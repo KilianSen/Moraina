@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"diskvis/internal/fileops"
 	"diskvis/internal/scan"
 	"diskvis/internal/volumes"
 
@@ -191,4 +192,130 @@ func (s *DiskService) Extensions(id uint32, mode string) ([]scan.ExtStat, error)
 		return nil, errNoScan
 	}
 	return sc.Tree.Extensions(id, scan.ParseMode(mode)), nil
+}
+
+// File actions: reveal, open, copy path and move to trash.
+
+// TrashResult tells what happened to one of the items passed to Trash.
+type TrashResult struct {
+	ID    uint32 `json:"id"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// path returns the absolute path of a node of the current scan.
+func (s *DiskService) path(id uint32) (string, error) {
+	sc := s.current()
+	if sc == nil {
+		return "", errNoScan
+	}
+	if p := sc.Tree.Path(id); p != "" {
+		return p, nil
+	}
+	return "", scan.ErrUnknownNode
+}
+
+// Reveal shows the node selected in Explorer, Finder or the file manager.
+func (s *DiskService) Reveal(id uint32) error {
+	p, err := s.path(id)
+	if err != nil {
+		return err
+	}
+	return fileops.Reveal(p)
+}
+
+// Open opens the node with its default application.
+func (s *DiskService) Open(id uint32) error {
+	p, err := s.path(id)
+	if err != nil {
+		return err
+	}
+	return fileops.Open(p)
+}
+
+// CopyPath puts the node's absolute path on the clipboard.
+func (s *DiskService) CopyPath(id uint32) error {
+	p, err := s.path(id)
+	if err != nil {
+		return err
+	}
+	if !application.Get().Clipboard.SetText(p) {
+		return errors.New("could not copy to the clipboard")
+	}
+	return nil
+}
+
+// Trash moves the nodes to the Recycle Bin / Trash and removes them from
+// the tree. Each item gets its own result; an item inside another one in
+// the list shares that one's result. Refused while a scan is running.
+func (s *DiskService) Trash(ids []uint32) []TrashResult {
+	sc := s.current()
+	results := make([]TrashResult, len(ids))
+	fail := func(err error) []TrashResult {
+		for i, id := range ids {
+			results[i] = TrashResult{ID: id, Error: err.Error()}
+		}
+		return results
+	}
+	if sc == nil {
+		return fail(errNoScan)
+	}
+	select {
+	case <-sc.Done():
+	default:
+		return fail(scan.ErrScanning)
+	}
+
+	// The root is refused, so it covers nothing.
+	set := make(map[uint32]bool, len(ids))
+	for _, id := range ids {
+		set[id] = id != sc.Tree.Root.ID
+	}
+	done := make(map[uint32]TrashResult, len(ids))
+	covered := map[uint32]uint32{} // item -> the listed ancestor it goes with
+	for _, id := range ids {
+		for _, a := range sc.Tree.Ancestors(id) {
+			if set[a] {
+				covered[id] = a
+				break
+			}
+		}
+	}
+	for i, id := range ids {
+		if _, ok := covered[id]; ok {
+			continue
+		}
+		r, ok := done[id]
+		if !ok {
+			r = TrashResult{ID: id, OK: true}
+			if err := trashNode(sc, id); err != nil {
+				r = TrashResult{ID: id, Error: err.Error()}
+			}
+			done[id] = r
+		}
+		results[i] = r
+	}
+	for i, id := range ids {
+		if a, ok := covered[id]; ok {
+			results[i] = done[a]
+			results[i].ID = id
+		}
+	}
+	return results
+}
+
+func trashNode(sc *scan.Scan, id uint32) error {
+	it, ok := sc.Tree.Node(id)
+	switch {
+	case !ok:
+		return scan.ErrUnknownNode
+	case id == sc.Tree.Root.ID:
+		return scan.ErrRemoveRoot
+	case it.Mount:
+		return errors.New("a mount point (another filesystem) cannot be moved to the trash")
+	}
+	if err := fileops.Trash(sc.Tree.Path(id)); err != nil {
+		return err
+	}
+	return sc.Remove(id)
 }

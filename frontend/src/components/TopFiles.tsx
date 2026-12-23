@@ -12,9 +12,10 @@ interface Props {
   rootPath: string;
   selectedId: number;
   onSelect: (id: number) => void;
+  onContextMenu: (e: React.MouseEvent, id: number) => void;
 }
 
-export function TopFiles({ files, mode, rootPath, selectedId, onSelect }: Props) {
+export function TopFiles({ files, mode, rootPath, selectedId, onSelect, onContextMenu }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const list = files ?? [];
   const virtualizer = useVirtualizer({
@@ -50,6 +51,9 @@ export function TopFiles({ files, mode, rootPath, selectedId, onSelect }: Props)
               style={{ top: v.start, height: ROW_HEIGHT }}
               onMouseDown={() => {
                 onSelect(f.id);
+              }}
+              onContextMenu={(e) => {
+                onContextMenu(e, f.id);
               }}
             >
               <span className="tabular w-8 shrink-0 text-right text-[11px] text-zinc-400">{v.index + 1}</span>

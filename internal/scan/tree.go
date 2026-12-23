@@ -9,10 +9,11 @@ import (
 )
 
 const (
-	flagDir   uint32 = 1 << iota
-	flagErr          // the directory could not be (fully) read
-	flagLink         // a symlink, junction or other reparse point (never followed)
-	flagMount        // a directory on another filesystem (not descended into)
+	flagDir     uint32 = 1 << iota
+	flagErr            // the directory could not be (fully) read
+	flagLink           // a symlink, junction or other reparse point (never followed)
+	flagMount          // a directory on another filesystem (not descended into)
+	flagRemoved        // detached from the tree by Remove (moved to the trash)
 )
 
 // Node is a file or directory. For directories the counters hold the totals
@@ -122,10 +123,22 @@ func (t *Tree) setLinkTargets(links []linkTarget) {
 func (t *Tree) Get(id uint32) *Node {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
+	return t.lookup(id)
+}
+
+// lookup returns the node with the given ID, or nil if the ID is unknown or
+// the node (or one of its ancestors) was removed. Caller holds t.mu.
+func (t *Tree) lookup(id uint32) *Node {
 	if int(id) >= len(t.nodes) {
 		return nil
 	}
-	return t.nodes[id]
+	n := t.nodes[id]
+	for p := n; p != nil; p = p.Parent {
+		if p.has(flagRemoved) {
+			return nil
+		}
+	}
+	return n
 }
 
 // path returns the absolute path of n. Node names and parents never change,

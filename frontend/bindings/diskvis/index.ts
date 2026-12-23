@@ -7,5 +7,6 @@ export {
 };
 
 export type {
-    ScanInfo
+    ScanInfo,
+    TrashResult
 } from "./models.js";

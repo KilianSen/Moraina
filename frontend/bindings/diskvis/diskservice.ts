@@ -43,6 +43,13 @@ export function CancelScan(): $CancellablePromise<void> {
 }
 
 /**
+ * CopyPath puts the node's absolute path on the clipboard.
+ */
+export function CopyPath(id: number): $CancellablePromise<void> {
+    return $Call.ByID(3614490970, id);
+}
+
+/**
  * Extensions groups the files under id by extension.
  */
 export function Extensions(id: number, mode: string): $CancellablePromise<scan$0.ExtStat[] | null> {
@@ -54,6 +61,13 @@ export function Extensions(id: number, mode: string): $CancellablePromise<scan$0
  */
 export function Node(id: number): $CancellablePromise<scan$0.Item> {
     return $Call.ByID(3314855672, id);
+}
+
+/**
+ * Open opens the node with its default application.
+ */
+export function Open(id: number): $CancellablePromise<void> {
+    return $Call.ByID(3903097052, id);
 }
 
 /**
@@ -78,6 +92,13 @@ export function Progress(): $CancellablePromise<scan$0.Progress> {
 }
 
 /**
+ * Reveal shows the node selected in Explorer, Finder or the file manager.
+ */
+export function Reveal(id: number): $CancellablePromise<void> {
+    return $Call.ByID(951892849, id);
+}
+
+/**
  * Rows returns the visible rows of the tree view for the given expanded
  * directories. mode is "size" or "alloc".
  */
@@ -97,6 +118,15 @@ export function StartScan(path: string): $CancellablePromise<$models.ScanInfo> {
  */
 export function TopFiles(id: number, limit: number, mode: string): $CancellablePromise<scan$0.FileItem[] | null> {
     return $Call.ByID(988599846, id, limit, mode);
+}
+
+/**
+ * Trash moves the nodes to the Recycle Bin / Trash and removes them from
+ * the tree. Each item gets its own result; an item inside another one in
+ * the list shares that one's result. Refused while a scan is running.
+ */
+export function Trash(ids: number[] | null): $CancellablePromise<$models.TrashResult[] | null> {
+    return $Call.ByID(560027926, ids);
 }
 
 /**
