@@ -17,6 +17,10 @@ export {
 export type {
     CompareInfo,
     DeniedInfo,
+    DiskMapCell,
+    DiskMapCells,
+    DiskMapProgress,
+    DiskMapStatus,
     DupFile,
     DupGroup,
     DupOptions,

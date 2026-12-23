@@ -3,6 +3,12 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as diskmap$0 from "./internal/diskmap/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as drive$0 from "./internal/drive/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as elevate$0 from "./internal/elevate/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -80,6 +86,85 @@ export interface DeniedInfo {
      * Command (Linux and other Unix) scans the folder as root in a terminal.
      */
     "command"?: string;
+}
+
+/**
+ * DiskMapCell is what lies in one cell.
+ */
+export interface DiskMapCell {
+    "from": number;
+    "to": number;
+    "files": diskmap$0.CellFile[] | null;
+
+    /**
+     * Total is how many files have data in the cell; Files lists the
+     * largest shares.
+     */
+    "total": number;
+}
+
+/**
+ * DiskMapCells is the map drawn in Count cells (fewer than asked for on a
+ * small volume), each a diskmap.Class.
+ */
+export interface DiskMapCells {
+    "cells": string | null;
+    "count": number;
+
+    /**
+     * BytesPerCell is how much of the volume one cell stands for.
+     */
+    "bytesPerCell": number;
+}
+
+/**
+ * DiskMapProgress tells how far AnalyzeDiskMap is.
+ */
+export interface DiskMapProgress {
+    "generation": number;
+    "progress": diskmap$0.Progress;
+}
+
+/**
+ * DiskMapStatus describes the volume of a scan, its drive, the analysis if
+ * one was made, and the advice.
+ */
+export interface DiskMapStatus {
+    "generation": number;
+
+    /**
+     * Volume is the drive or mount point the scan is on, FS its
+     * filesystem.
+     */
+    "volume": string;
+    "fs": string;
+    "network": boolean;
+
+    /**
+     * Supported is false where no map can be drawn (macOS, network
+     * drives, filesystems that do not tell); Reason then says why.
+     */
+    "supported": boolean;
+    "reason": string;
+    "drive": drive$0.Info;
+
+    /**
+     * DriveError says why nothing is known about the drive, if so.
+     */
+    "driveError": string;
+
+    /**
+     * Elevated: running as administrator or root. On Windows, without it
+     * the map cannot tell free space from other files' space.
+     */
+    "elevated": boolean;
+    "running": boolean;
+
+    /**
+     * Summary is the analysis, nil before AnalyzeDiskMap.
+     */
+    "summary": diskmap$0.Summary | null;
+    "advice": diskmap$0.Advice[] | null;
 }
 
 /**
