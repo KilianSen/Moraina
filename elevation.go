@@ -19,6 +19,9 @@ type StartupInfo struct {
 	ScanPath string `json:"scanPath"`
 	// OpenPath is the saved scan given on the command line to open at once.
 	OpenPath string `json:"openPath,omitempty"`
+	// Session lists the saved scans of the last session's tabs to reopen
+	// (Snapshots.RestoreTabs), when nothing was given on the command line.
+	Session []string `json:"session"`
 	// Elevated: running as administrator (Windows) or root.
 	Elevated bool `json:"elevated"`
 	// Elevation is the help offered for folders a scan was denied: "admin"
@@ -34,9 +37,18 @@ type StartupInfo struct {
 
 // Startup describes how the app was started.
 func (s *DiskService) Startup() StartupInfo {
+	session := []string{}
+	if s.startPath == "" && s.openPath == "" && s.store().Get().Snapshots.RestoreTabs {
+		session = lastSession()
+	}
+	scanPath := ""
+	if len(session) == 0 {
+		scanPath = s.initialScanPath()
+	}
 	return StartupInfo{
-		ScanPath:  s.initialScanPath(),
+		ScanPath:  scanPath,
 		OpenPath:  s.openPath,
+		Session:   session,
 		Elevated:  elevate.IsElevated(),
 		Elevation: elevate.Offered(),
 		AdminUser: elevate.AdminUser(),

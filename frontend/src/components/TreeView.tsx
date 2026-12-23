@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRight, Ellipsis, File, Folder, FolderOpen, HardDrive, Link2, TriangleAlert } from "lucide-react";
 import { type Item, type Mode, type Rule, sizeOf } from "../lib/api";
@@ -63,6 +63,7 @@ export function TreeView({
   flash,
 }: Props) {
   const columns = comparing ? COLUMNS_COMPARE : COLUMNS;
+  const uid = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowHeight = dense ? ROW_HEIGHT_COMPACT : ROW_HEIGHT;
   const virtualizer = useVirtualizer({
@@ -189,7 +190,7 @@ export function TreeView({
       role="tree"
       aria-label="Folders and files"
       aria-multiselectable="true"
-      aria-activedescendant={selectedRow ? rowId(selectedRow) : undefined}
+      aria-activedescendant={selectedRow ? rowId(uid, selectedRow) : undefined}
       onKeyDown={onKeyDown}
       className="group h-full overflow-auto outline-none"
     >
@@ -235,6 +236,7 @@ export function TreeView({
           return (
             <Row
               key={row.more ? `more-${row.id}` : row.id}
+              uid={uid}
               row={row}
               rule={row.tag ? rules[row.tag - 1] : undefined}
               mode={mode}
@@ -268,7 +270,8 @@ export function TreeView({
   );
 }
 
-const rowId = (row: Item) => `tree-row-${row.id}`;
+/** A row's element id; uid keeps the trees of several tabs apart. */
+const rowId = (uid: string, row: Item) => `${uid}tree-row-${row.id}`;
 
 interface RowProps {
   row: Item;
@@ -286,9 +289,11 @@ interface RowProps {
   onSelect: (item: Item, e: React.MouseEvent) => void;
   onToggle: (item: Item) => void;
   onContextMenu: (e: React.MouseEvent, item: Item) => void;
+  uid: string;
 }
 
 function Row({
+  uid,
   row,
   rule,
   mode,
@@ -348,7 +353,7 @@ function Row({
 
   return (
     <div
-      id={rowId(row)}
+      id={rowId(uid, row)}
       role="treeitem"
       aria-level={row.depth + 1}
       aria-selected={selected}

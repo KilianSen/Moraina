@@ -9,12 +9,12 @@ import (
 	"diskvis/internal/scan"
 )
 
-// waitLive waits until the live status satisfies ok.
-func waitLive(t *testing.T, s *DiskService, what string, ok func(LiveStatus) bool) LiveStatus {
+// waitLive waits until the live status of the scan of gen satisfies ok.
+func waitLive(t *testing.T, s *DiskService, gen int, what string, ok func(LiveStatus) bool) LiveStatus {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		st := s.LiveStatus()
+		st := s.LiveStatus(gen)
 		if ok(st) {
 			return st
 		}
@@ -31,24 +31,25 @@ func TestLiveService(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.bin"), make([]byte, 100), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sc, err := scan.Start(root, 1, s.scanOptions())
+	sc, err := scan.Start(root, s.nextGeneration(), s.scanOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
 	<-sc.Idle()
-	s.mu.Lock()
-	s.scan, s.generation = sc, 1
-	s.mu.Unlock()
-	if st := s.LiveStatus(); st.State != LiveNone || st.Generation != 1 {
+	tab, err := s.install(sc, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := s.LiveStatus(1); st.State != LiveNone || st.Generation != 1 {
 		t.Fatalf("before the scan finished: %+v", st)
 	}
-	s.startLive(sc)
-	waitLive(t, s, "start", func(st LiveStatus) bool { return st.State == LiveOn })
+	s.startLive(tab)
+	waitLive(t, s, 1, "start", func(st LiveStatus) bool { return st.State == LiveOn })
 
 	if err := os.WriteFile(filepath.Join(root, "b.bin"), make([]byte, 5000), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st := waitLive(t, s, "change", func(st LiveStatus) bool { return st.Version > 0 })
+	st := waitLive(t, s, 1, "change", func(st LiveStatus) bool { return st.Version > 0 })
 	if st.Changed == 0 || sc.Tree.Root.Size() != 5100 {
 		t.Fatalf("after a change: %+v, root size %d", st, sc.Tree.Root.Size())
 	}
@@ -59,12 +60,12 @@ func TestLiveService(t *testing.T) {
 	if _, err := s.SetSettings(v); err != nil {
 		t.Fatal(err)
 	}
-	waitLive(t, s, "off", func(st LiveStatus) bool { return st.State == LiveOff })
+	waitLive(t, s, 1, "off", func(st LiveStatus) bool { return st.State == LiveOff })
 	v.Scan.Live = true
 	if _, err := s.SetSettings(v); err != nil {
 		t.Fatal(err)
 	}
-	waitLive(t, s, "on again", func(st LiveStatus) bool { return st.State == LiveOn })
+	waitLive(t, s, 1, "on again", func(st LiveStatus) bool { return st.State == LiveOn })
 
 	// Nearest leads from a removed folder to the folder above.
 	sub := filepath.Join(root, "sub")
@@ -72,7 +73,7 @@ func TestLiveService(t *testing.T) {
 		t.Fatal(err)
 	}
 	var inner uint32
-	waitLive(t, s, "new folder", func(LiveStatus) bool {
+	waitLive(t, s, 1, "new folder", func(LiveStatus) bool {
 		id, ok := sc.Tree.Lookup(filepath.Join(sub, "inner"))
 		inner = id
 		return ok
@@ -80,7 +81,7 @@ func TestLiveService(t *testing.T) {
 	if err := os.RemoveAll(sub); err != nil {
 		t.Fatal(err)
 	}
-	waitLive(t, s, "removed folder", func(LiveStatus) bool {
+	waitLive(t, s, 1, "removed folder", func(LiveStatus) bool {
 		_, ok := sc.Tree.Lookup(sub)
 		return !ok
 	})
@@ -88,22 +89,32 @@ func TestLiveService(t *testing.T) {
 		t.Fatalf("Nearest = %d, %v; want the root", got, err)
 	}
 
-	// A new scan replaces it: live refresh of the old one stops.
-	sc2, err := scan.Start(root, 2, s.scanOptions())
+	// Stopping it lets go of the folder; a rescan watches again.
+	if err := s.StopWatching(1); err != nil {
+		t.Fatal(err)
+	}
+	waitLive(t, s, 1, "stopped", func(st LiveStatus) bool { return st.State == LiveStopped })
+
+	// A rescan replaces it: live refresh of the old one stops.
+	sc2, err := scan.Start(root, s.nextGeneration(), s.scanOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
 	<-sc2.Idle()
-	s.mu.Lock()
-	s.scan, s.generation = sc2, 2
-	s.mu.Unlock()
-	sc.Cancel()
-	if st := s.LiveStatus(); st.Generation != 2 || st.State != LiveNone {
+	tab2, err := s.install(sc2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tab.closed() || tab.live.live != nil {
+		t.Fatal("the replaced scan is still live")
+	}
+	if st := s.LiveStatus(2); st.Generation != 2 || st.State != LiveNone {
 		t.Fatalf("after a new scan: %+v", st)
 	}
-	s.startLive(sc2)
-	waitLive(t, s, "new scan", func(st LiveStatus) bool { return st.State == LiveOn && st.Generation == 2 })
-	sc2.Cancel()
+	s.startLive(tab2)
+	waitLive(t, s, 2, "new scan", func(st LiveStatus) bool { return st.State == LiveOn && st.Generation == 2 })
+	s.CloseScan(2)
+	waitLive(t, s, 2, "closed", func(st LiveStatus) bool { return st.State == LiveNone })
 }
 
 func TestLiveSettingOff(t *testing.T) {
@@ -113,16 +124,17 @@ func TestLiveSettingOff(t *testing.T) {
 	if _, err := s.SetSettings(v); err != nil {
 		t.Fatal(err)
 	}
-	sc, err := scan.Start(t.TempDir(), 1, s.scanOptions())
+	sc, err := scan.Start(t.TempDir(), s.nextGeneration(), s.scanOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
 	<-sc.Idle()
-	s.mu.Lock()
-	s.scan, s.generation = sc, 1
-	s.mu.Unlock()
-	s.startLive(sc)
-	if st := s.LiveStatus(); st.State != LiveOff {
+	tab, err := s.install(sc, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.startLive(tab)
+	if st := s.LiveStatus(1); st.State != LiveOff {
 		t.Fatalf("with the setting off: %+v", st)
 	}
 }

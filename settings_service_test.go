@@ -80,12 +80,14 @@ func TestProtectedAndIgnored(t *testing.T) {
 		writeFile(t, filepath.Join(root, p, "package-lock.json"), 1)
 		writeFile(t, filepath.Join(root, p, "node_modules", "x.js"), 100)
 	}
-	sc, err := scan.Start(root, 1, s.scanOptions())
+	sc, err := scan.Start(root, s.nextGeneration(), s.scanOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
 	<-sc.Idle()
-	s.scan = sc
+	if _, err := s.install(sc, 0); err != nil {
+		t.Fatal(err)
+	}
 
 	v := s.GetSettings()
 	v.FileActions.Protected = []string{filepath.Join(root, "a", "node_modules")}
@@ -105,7 +107,7 @@ func TestProtectedAndIgnored(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "a")); err != nil {
 		t.Fatal("the protected folder's parent was moved")
 	}
-	groups, err := s.Cleanup(0, "size")
+	groups, err := s.Cleanup(1, 0, "size")
 	if err != nil || len(groups) != 1 || groups[0].Count != 1 || !strings.Contains(groups[0].Items[0].Path, filepath.Join(root, "a")) {
 		t.Fatalf("cleanup = %+v, %v; want only a/node_modules", groups, err)
 	}
@@ -133,7 +135,7 @@ func TestDisabledAndUserRules(t *testing.T) {
 	if _, err := s.SetSettings(v); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(s.Rules()); n != builtin-1 {
+	if n := len(s.Rules(0)); n != builtin-1 {
 		t.Fatalf("Rules() with two disabled = %d, want %d", n, builtin-1)
 	}
 	if n := len(s.CleanupRules().Rules); n != builtin+1 {

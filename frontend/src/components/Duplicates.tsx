@@ -171,7 +171,7 @@ export function Duplicates(props: Props) {
       });
   };
   const stop = () => {
-    void Disk.CancelDuplicates();
+    void Disk.CancelDuplicates(generation);
   };
 
   /** Selects exactly these copies (all groups' helpers). */

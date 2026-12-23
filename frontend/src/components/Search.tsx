@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { File, Folder, LoaderCircle, Search as SearchIcon, SearchX, TriangleAlert, X } from "lucide-react";
 import { Disk, type Mode, type Rule, isMac, sizeOf } from "../lib/api";
@@ -538,6 +538,7 @@ interface ResultsProps extends Props {
 export const SEARCH_RESULTS_ID = "search-results";
 
 function Results({ items, more, onMore, mode, rootPath, rules, sel, onOpen, onContextMenu, onTrash }: ResultsProps) {
+  const uid = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const footer = more > 0 ? 1 : 0;
   const virtualizer = useVirtualizer({
@@ -607,7 +608,7 @@ function Results({ items, more, onMore, mode, rootPath, rules, sel, onOpen, onCo
       role="listbox"
       aria-label="Search results"
       aria-multiselectable="true"
-      aria-activedescendant={cursor ? `search-${cursor.id}` : undefined}
+      aria-activedescendant={cursor ? `${uid}search-${cursor.id}` : undefined}
       onKeyDown={onKeyDown}
       className="group h-full overflow-auto outline-none"
     >
@@ -641,7 +642,7 @@ function Results({ items, more, onMore, mode, rootPath, rules, sel, onOpen, onCo
           return (
             <div
               key={f.id}
-              id={`search-${f.id}`}
+              id={`${uid}search-${f.id}`}
               role="option"
               aria-selected={selected}
               className={`absolute left-0 flex w-full cursor-default items-center gap-3 border-b border-line/60 px-3 ${

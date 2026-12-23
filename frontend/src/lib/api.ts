@@ -11,7 +11,8 @@ export type { Item, TMNode, FileItem, ExtStat, Progress, Crumb } from "../../bin
 export type { CleanupGroup, CleanupItem } from "../../bindings/diskvis/internal/scan/models";
 export type { Change, GrowthItem, Origin } from "../../bindings/diskvis/internal/scan/models";
 export { type Rule, Safety } from "../../bindings/diskvis/internal/patterns/models";
-export type { Volume } from "../../bindings/diskvis/internal/volumes/models";
+import type { Volume } from "../../bindings/diskvis/internal/volumes/models";
+export type { Volume };
 export {
   AppLaunch,
   ScanChanged,
@@ -27,3 +28,8 @@ export type Mode = "size" | "alloc";
 export const sizeOf = (x: { size: number; alloc: number }, mode: Mode) => (mode === "alloc" ? x.alloc : x.size);
 
 export const isMac = navigator.userAgent.includes("Mac");
+
+/** A drive's name as Explorer shows it: "Local Disk (C:)". */
+export function volumeName(v: Volume) {
+  return v.label && v.label !== v.path ? `${v.label} (${v.path.replace(/\\$/, "")})` : v.path;
+}

@@ -27,6 +27,7 @@ export type {
     LaunchRequest,
     LiveChange,
     LiveStatus,
+    OpenScanInfo,
     RecentScan,
     RulesInfo,
     ScanInfo,

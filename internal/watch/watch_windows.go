@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -39,21 +41,37 @@ type winWatch struct {
 	stopEv windows.Handle
 	buf    []byte
 	ov     windows.Overlapped
+
+	// Device notifications (device_windows.go): devEv is set when the
+	// notifier handed over devNext; ackEv once the handle was closed for a
+	// removal. notify is the registration, 0 if there is none.
+	devEv   windows.Handle
+	ackEv   windows.Handle
+	devMu   sync.Mutex
+	devNext devEvent
+	notify  uintptr
+	exited  atomic.Bool
 }
 
 // batchDelay is how long changes collect between two reads.
 const batchDelay = 50 // ms
 
+// openDir opens the folder for watching. FILE_SHARE_DELETE lets others
+// rename or delete the folder itself meanwhile.
+func openDir(root string) (windows.Handle, error) {
+	p, err := windows.UTF16PtrFromString(longPath(root))
+	if err != nil {
+		return 0, err
+	}
+	return windows.CreateFile(p, windows.FILE_LIST_DIRECTORY,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OVERLAPPED, 0)
+}
+
 func start(w *Watcher, _ Options) error {
 	root := w.root
 	remote := isRemote(root)
-	p, err := windows.UTF16PtrFromString(longPath(root))
-	if err != nil {
-		return err
-	}
-	dir, err := windows.CreateFile(p, windows.FILE_LIST_DIRECTORY,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OVERLAPPED, 0)
+	dir, err := openDir(root)
 	if err != nil {
 		return unavailable(fmt.Sprintf("the folder cannot be opened for watching: %v", err))
 	}
@@ -64,13 +82,16 @@ func start(w *Watcher, _ Options) error {
 		w.note = "This is a network folder: the server may not report every change."
 	}
 	cleanup := func() {
-		if ww.ov.HEvent != 0 {
-			_ = windows.CloseHandle(ww.ov.HEvent)
+		devices.unregister(ww.notify)
+		// Under devMu: the notifier checks exited before it signals.
+		ww.devMu.Lock()
+		ww.exited.Store(true)
+		ww.devMu.Unlock()
+		for _, h := range []windows.Handle{ww.ov.HEvent, ww.stopEv, ww.devEv, ww.ackEv, ww.dir} {
+			if h != 0 {
+				_ = windows.CloseHandle(h)
+			}
 		}
-		if ww.stopEv != 0 {
-			_ = windows.CloseHandle(ww.stopEv)
-		}
-		_ = windows.CloseHandle(dir)
 	}
 	ww.buf = make([]byte, size)
 	if ww.ov.HEvent, err = windows.CreateEvent(nil, 1, 0, nil); err != nil {
@@ -78,6 +99,14 @@ func start(w *Watcher, _ Options) error {
 		return err
 	}
 	if ww.stopEv, err = windows.CreateEvent(nil, 1, 0, nil); err != nil {
+		cleanup()
+		return err
+	}
+	if ww.devEv, err = windows.CreateEvent(nil, 0, 0, nil); err != nil {
+		cleanup()
+		return err
+	}
+	if ww.ackEv, err = windows.CreateEvent(nil, 0, 0, nil); err != nil {
 		cleanup()
 		return err
 	}
@@ -89,6 +118,10 @@ func start(w *Watcher, _ Options) error {
 			return unavailable("this drive does not report changes")
 		}
 		return unavailable(fmt.Sprintf("watching the folder failed: %v", err))
+	}
+	// Network folders send no device notifications.
+	if !remote {
+		ww.notify = devices.register(ww)
 	}
 	w.stop = func() { _ = windows.SetEvent(ww.stopEv) }
 	w.run(func() {
@@ -108,16 +141,28 @@ func (ww *winWatch) issue() error {
 	return windows.ReadDirectoryChanges(ww.dir, &ww.buf[0], uint32(len(ww.buf)), true, notifyFilter, nil, &ww.ov, 0)
 }
 
+// cancel cancels the pending read and waits for it, since the kernel
+// writes into the buffer until it completes.
+func (ww *winWatch) cancel() {
+	_ = windows.CancelIoEx(ww.dir, &ww.ov)
+	var n uint32
+	_ = windows.GetOverlappedResult(ww.dir, &ww.ov, &n, true)
+}
+
 func (ww *winWatch) loop() {
 	w := ww.w
 	for {
-		ev, err := windows.WaitForMultipleObjects([]windows.Handle{ww.ov.HEvent, ww.stopEv}, false, windows.INFINITE)
+		ev, err := windows.WaitForMultipleObjects([]windows.Handle{ww.ov.HEvent, ww.stopEv, ww.devEv}, false, windows.INFINITE)
+		if err == nil && ev == windows.WAIT_OBJECT_0+2 {
+			ww.cancel()
+			if !ww.suspend() {
+				return
+			}
+			continue
+		}
 		if err != nil || ev != windows.WAIT_OBJECT_0 {
-			// Stopped (or the wait failed): cancel the read and wait for it,
-			// since the kernel writes into the buffer until it completes.
-			_ = windows.CancelIoEx(ww.dir, &ww.ov)
-			var n uint32
-			_ = windows.GetOverlappedResult(ww.dir, &ww.ov, &n, true)
+			// Stopped (or the wait failed).
+			ww.cancel()
 			if err != nil {
 				w.fail(err)
 			}
@@ -134,14 +179,79 @@ func (ww *winWatch) loop() {
 		default:
 			parseNotify(ww.buf[:n], w.root, w.add)
 		}
-		if ev, _ := windows.WaitForSingleObject(ww.stopEv, batchDelay); ev == windows.WAIT_OBJECT_0 {
+		ev, _ = windows.WaitForMultipleObjects([]windows.Handle{ww.stopEv, ww.devEv}, false, batchDelay)
+		switch ev {
+		case windows.WAIT_OBJECT_0:
 			return // stopped; no read is pending
+		case windows.WAIT_OBJECT_0 + 1:
+			if !ww.suspend() {
+				return
+			}
+			continue // suspend issued the next read
 		}
 		if err := ww.issue(); err != nil {
 			w.fail(fmt.Errorf("watching %s failed: %w", w.root, err))
 			return
 		}
 	}
+}
+
+// suspend follows a device event while no read is pending: for a removal
+// it closes the folder and waits until the removal was vetoed (then opens
+// it again, issues a read and reports false only if that fails) or
+// completed, or the watch is stopped (false).
+func (ww *winWatch) suspend() bool {
+	w := ww.w
+	for {
+		switch ww.takeDevice() {
+		case devGone:
+			w.fail(ErrDriveRemoved)
+			return false
+		case devRemoving:
+			if ww.dir != 0 {
+				_ = windows.CloseHandle(ww.dir)
+				ww.dir = 0
+			}
+			_ = windows.SetEvent(ww.ackEv)
+		case devVetoed:
+			if ww.dir == 0 {
+				return ww.reopen()
+			}
+		}
+		if ww.dir != 0 {
+			// Nothing to wait for: an event that changed nothing.
+			if err := ww.issue(); err != nil {
+				w.fail(fmt.Errorf("watching %s failed: %w", w.root, err))
+				return false
+			}
+			return true
+		}
+		ev, err := windows.WaitForMultipleObjects([]windows.Handle{ww.stopEv, ww.devEv}, false, windows.INFINITE)
+		if err != nil || ev != windows.WAIT_OBJECT_0+1 {
+			return false
+		}
+	}
+}
+
+// reopen opens the folder again after a vetoed removal, with a new
+// registration for device notifications, and reports the whole folder as
+// changed: what changed while it was closed was not seen.
+func (ww *winWatch) reopen() bool {
+	w := ww.w
+	dir, err := openDir(w.root)
+	if err != nil {
+		w.fail(fmt.Errorf("watching %s failed: %w", w.root, err))
+		return false
+	}
+	ww.dir = dir
+	devices.unregister(ww.notify)
+	ww.notify = devices.register(ww)
+	if err := ww.issue(); err != nil {
+		w.fail(fmt.Errorf("watching %s failed: %w", w.root, err))
+		return false
+	}
+	w.add(w.root, true)
+	return true
 }
 
 // parseNotify reads FILE_NOTIFY_INFORMATION records:

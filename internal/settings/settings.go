@@ -162,6 +162,9 @@ type Snapshots struct {
 	Autosave bool `json:"autosave"`
 	// AutosaveKeep is how many autosaved scans are kept per folder.
 	AutosaveKeep int `json:"autosaveKeep"`
+	// RestoreTabs reopens the tabs of the last session at startup, from
+	// their saved scans (autosaves), without scanning again.
+	RestoreTabs bool `json:"restoreTabs"`
 }
 
 // TreemapColoring is what the treemap's colors show.

@@ -172,7 +172,7 @@ func (s *DiskService) writeReport(w *bytes.Buffer, sc *scan.Scan, id uint32, opt
 		Extensions: sc.Tree.Extensions(id, m),
 		Cleanup:    sc.Tree.CleanupWith(id, m, time.Now(), s.cleanupOptions(sc)),
 	}
-	if info, err := s.Insights(id, opts.Mode); err == nil {
+	if info, err := s.Insights(sc.Generation, id, opts.Mode); err == nil {
 		x.Insights = info.Result
 	}
 	if opts.Format == FormatHTML {

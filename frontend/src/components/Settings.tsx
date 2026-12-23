@@ -368,6 +368,12 @@ function SnapshotsSection({ s, update }: SectionProps) {
           onChange={(autosaveKeep) => set({ autosaveKeep })}
         />
       </Row>
+      <SwitchRow
+        label="Reopen the last session’s tabs"
+        description="When DiskVis starts, the tabs open when it was closed come back from their saved scans, without scanning again (rescan a tab to bring it up to date). Tabs still scanning or stopped have no saved scan and are left out; so are all tabs while autosave is off, except saved scans you opened."
+        checked={v.restoreTabs}
+        onChange={(restoreTabs) => set({ restoreTabs })}
+      />
     </Group>
   );
 }

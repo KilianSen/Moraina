@@ -75,10 +75,11 @@ func (s *DiskService) ResetSettings() (settings.Settings, error) {
 
 // settingsChanged applies what takes effect at once and tells the frontend.
 func (s *DiskService) settingsChanged(v settings.Settings) {
-	if sc := s.current(); sc != nil {
-		sc.Tree.SetShowHidden(v.Display.ShowHidden)
+	for _, t := range s.allScans() {
+		t.sc.Tree.SetShowHidden(v.Display.ShowHidden)
 	}
 	s.applyLive(v)
+	s.saveSession()
 	if app := application.Get(); app != nil {
 		app.Event.Emit(EventSettings, v)
 	}

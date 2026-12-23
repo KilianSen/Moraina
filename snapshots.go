@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -25,9 +26,10 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-// Saved scans ("snapshots"): saving the current scan, opening one instead
-// of scanning, autosaving every finished scan, and comparing the current
-// scan with an earlier one. The file format is internal/snapshot's.
+// Saved scans ("snapshots"): saving a scan, opening one instead of
+// scanning, autosaving every finished scan, and comparing a scan with an
+// earlier one (a saved scan, or another open scan of the same folder). The
+// file format is internal/snapshot's.
 
 // EventSnapshots is emitted when the list of saved scans changed (a scan
 // was autosaved), so the frontend can refresh RecentScans.
@@ -58,8 +60,6 @@ type snapshots struct {
 	mu sync.Mutex
 	// autosaved maps a scan generation to the file it was autosaved to.
 	autosaved map[int]string
-	diff      *scan.Diff
-	compare   CompareInfo
 	// saving counts autosaves in progress (tests wait for them).
 	saving sync.WaitGroup
 }
@@ -137,6 +137,7 @@ func (s *DiskService) scanFinished(sc *scan.Scan) {
 			}
 			return
 		}
+		s.saveSession()
 		if app := application.Get(); app != nil {
 			app.Event.Emit(EventSnapshots, path)
 		}
@@ -286,11 +287,11 @@ func (s *DiskService) RecentScans(limit int) []RecentScan {
 	return out
 }
 
-// Baselines lists the saved scans of the current scan's folder that it can
-// be compared with, newest first, without the current scan's own file.
-func (s *DiskService) Baselines() []RecentScan {
-	sc := s.current()
-	if sc == nil {
+// Baselines lists the saved scans of the folder of the scan of generation
+// that it can be compared with, newest first, without the scan's own file.
+func (s *DiskService) Baselines(generation int) []RecentScan {
+	sc, err := s.scanFor(generation)
+	if err != nil {
 		return []RecentScan{}
 	}
 	own := s.ownFile(sc)
@@ -321,16 +322,19 @@ func takenAt(sc *scan.Scan) int64 {
 	return sc.StartedAt().UnixMilli()
 }
 
-// finishedScan returns the current scan once all of it was read.
-func (s *DiskService) finishedScan() (*scan.Scan, error) {
-	sc := s.current()
-	switch {
-	case sc == nil:
-		return nil, errNoScan
-	case !idle(sc):
-		return nil, errors.New("wait for the scan to finish")
+// errUnfinished refuses saving or comparing a scan that still runs.
+var errUnfinished = errors.New("wait for the scan to finish")
+
+// finishedScan returns the open scan of generation once all of it was read.
+func (s *DiskService) finishedScan(generation int) (*openScan, error) {
+	t, err := s.tabFor(generation)
+	if err != nil {
+		return nil, err
 	}
-	return sc, nil
+	if !idle(t.sc) {
+		return nil, errUnfinished
+	}
+	return t, nil
 }
 
 // suggestedName is the file name offered for saving sc.
@@ -347,13 +351,14 @@ func suggestedName(sc *scan.Scan) string {
 	return name + " " + time.UnixMilli(takenAt(sc)).Format("2006-01-02 15-04") + snapshot.Ext
 }
 
-// SaveScan asks where to save the current scan and saves it there. It
-// returns the path, or "" if the user cancelled.
-func (s *DiskService) SaveScan() (string, error) {
-	sc, err := s.finishedScan()
+// SaveScan asks where to save the scan of generation and saves it there.
+// It returns the path, or "" if the user cancelled.
+func (s *DiskService) SaveScan(generation int) (string, error) {
+	t, err := s.finishedScan(generation)
 	if err != nil {
 		return "", err
 	}
+	sc := t.sc
 	path, err := application.Get().Dialog.SaveFile().
 		SetMessage("Save the scan").
 		SetFilename(suggestedName(sc)).
@@ -366,15 +371,16 @@ func (s *DiskService) SaveScan() (string, error) {
 	if filepath.Ext(path) == "" {
 		path += snapshot.Ext
 	}
-	return path, s.SaveScanTo(path)
+	return path, s.SaveScanTo(generation, path)
 }
 
-// SaveScanTo saves the current scan to path.
-func (s *DiskService) SaveScanTo(path string) error {
-	sc, err := s.finishedScan()
+// SaveScanTo saves the scan of generation to path.
+func (s *DiskService) SaveScanTo(generation int, path string) error {
+	t, err := s.finishedScan(generation)
 	if err != nil {
 		return err
 	}
+	sc := t.sc
 	if err := snapshot.WriteFile(context.Background(), path, sc.Tree, snapshot.MetaFor(sc, "DiskVis "+version)); err != nil {
 		return err
 	}
@@ -408,15 +414,15 @@ func loadSnapshot(path string) (*scan.Tree, snapshot.Meta, error) {
 	return tr, meta, err
 }
 
-// OpenScan shows the saved scan at path instead of the current scan. Its
-// paths are checked against the disk before any file action, and file
-// actions other than copying a path are refused for a scan made on another
-// computer.
-func (s *DiskService) OpenScan(path string) (ScanInfo, error) {
-	s.mu.Lock()
-	s.generation++
-	gen := s.generation
-	s.mu.Unlock()
+// OpenScan opens the saved scan at path: in a new tab (replace 0) or
+// instead of the scan of generation replace. Its paths are checked against
+// the disk before any file action, and file actions other than copying a
+// path are refused for a scan made on another computer.
+func (s *DiskService) OpenScan(path string, replace int) (ScanInfo, error) {
+	if err := s.canOpen(replace); err != nil {
+		return ScanInfo{}, err
+	}
+	gen := s.nextGeneration()
 
 	tr, meta, err := loadSnapshot(path)
 	if err != nil {
@@ -428,17 +434,8 @@ func (s *DiskService) OpenScan(path string) (ScanInfo, error) {
 	tr.SetShowHidden(s.store().Get().Display.ShowHidden)
 	origin := &scan.Origin{File: path, TakenAt: meta.TakenAt, Host: meta.Host, OS: meta.OS, Remote: !snapshot.IsLocal(meta.Host)}
 	sc := scan.Loaded(tr, gen, meta.Progress(), meta.DeniedPaths, origin)
-
-	s.mu.Lock()
-	if s.scan != nil && s.scan.Generation > gen {
-		s.mu.Unlock()
-		return ScanInfo{}, errSuperseded
-	}
-	old := s.scan
-	s.scan = sc
-	s.mu.Unlock()
-	if old != nil {
-		old.Cancel()
+	if _, err := s.install(sc, replace); err != nil {
+		return ScanInfo{}, err
 	}
 	addRecent(path)
 	if app := application.Get(); app != nil {
@@ -447,13 +444,17 @@ func (s *DiskService) OpenScan(path string) (ScanInfo, error) {
 	return ScanInfo{Generation: gen, RootID: tr.Root.ID, RootPath: tr.RootPath, Snapshot: origin}, nil
 }
 
-// CompareInfo describes the comparison of the current scan with a baseline.
+// CompareInfo describes the comparison of a scan with a baseline.
 type CompareInfo struct {
 	// Generation is the scan the comparison belongs to.
-	Generation int    `json:"generation"`
-	File       string `json:"file"`
-	RootPath   string `json:"rootPath"`
-	Host       string `json:"host"`
+	Generation int `json:"generation"`
+	// File is the saved scan compared with, "" for an open scan.
+	File string `json:"file"`
+	// Baseline is the generation of the open scan compared with, 0 for a
+	// saved scan.
+	Baseline int    `json:"baseline,omitempty"`
+	RootPath string `json:"rootPath"`
+	Host     string `json:"host"`
 	// TakenAt is when the baseline was made, in unix milliseconds.
 	TakenAt int64 `json:"takenAt"`
 	// SameRoot: the baseline is of the same folder. Comparing others
@@ -465,18 +466,19 @@ type CompareInfo struct {
 	Cancelled bool `json:"cancelled"`
 }
 
-// errNoCompare is returned while the current scan is not being compared.
+// errNoCompare is returned while a scan is not being compared.
 var errNoCompare = errors.New("not comparing")
 
-// Compare compares the current scan with the saved scan at path, by
+// Compare compares the scan of generation with the saved scan at path, by
 // default ("") with the newest earlier scan of the same folder.
-func (s *DiskService) Compare(path string) (CompareInfo, error) {
-	sc, err := s.finishedScan()
+func (s *DiskService) Compare(generation int, path string) (CompareInfo, error) {
+	t, err := s.finishedScan(generation)
 	if err != nil {
 		return CompareInfo{}, err
 	}
+	sc := t.sc
 	if path == "" {
-		list := s.Baselines()
+		list := s.Baselines(generation)
 		i := slices.IndexFunc(list, func(r RecentScan) bool { return r.TakenAt < takenAt(sc) })
 		if i < 0 {
 			return CompareInfo{}, errors.New("there is no earlier scan of this folder to compare with")
@@ -501,37 +503,118 @@ func (s *DiskService) Compare(path string) (CompareInfo, error) {
 		TakenAt: meta.TakenAt, SameRoot: sameRoot(meta.RootPath, sc.Tree.RootPath),
 		Change: change, Cancelled: meta.Cancelled,
 	}
-	s.snap.mu.Lock()
-	defer s.snap.mu.Unlock()
-	if cur := s.current(); cur != sc {
-		return CompareInfo{}, errStale
+	return info, t.setDiff(d, info)
+}
+
+// setDiff makes d the comparison of t, unless t was closed meanwhile.
+func (t *openScan) setDiff(d *scan.Diff, info CompareInfo) error {
+	t.cmp.mu.Lock()
+	defer t.cmp.mu.Unlock()
+	if t.closed() {
+		return errClosed
 	}
-	s.snap.diff, s.snap.compare = d, info
-	return info, nil
+	t.cmp.diff, t.cmp.info = d, info
+	return nil
 }
 
-// StopCompare ends the comparison.
-func (s *DiskService) StopCompare() {
-	s.snap.mu.Lock()
-	s.snap.diff = nil
-	s.snap.mu.Unlock()
+// errStopExport ends a tree's Export early.
+var errStopExport = errors.New("stopped")
+
+// CompareWithScan compares the scan of generation with another open scan
+// (another tab), usually an earlier scan of the same folder. Both must be
+// finished.
+func (s *DiskService) CompareWithScan(generation, baseline int) (CompareInfo, error) {
+	if generation == baseline {
+		return CompareInfo{}, errors.New("a scan cannot be compared with itself")
+	}
+	t, err := s.finishedScan(generation)
+	if err != nil {
+		return CompareInfo{}, err
+	}
+	b, err := s.finishedScan(baseline)
+	if err != nil {
+		return CompareInfo{}, fmt.Errorf("the scan to compare with: %w", err)
+	}
+	sc, base := t.sc, b.sc
+	goos, baseOS, host := runtime.GOOS, runtime.GOOS, snapshot.Hostname()
+	if o := sc.Origin(); o != nil {
+		goos = o.OS
+	}
+	if o := base.Origin(); o != nil {
+		baseOS, host = o.OS, o.Host
+	}
+	// The baseline's records come straight from its tree, in the order a
+	// saved scan holds them. Both trees are read-locked meanwhile; one such
+	// comparison at a time, so two tabs compared with each other at once
+	// cannot wait for each other's write lock.
+	s.crossCompare.Lock()
+	defer s.crossCompare.Unlock()
+	next, stop := iter.Pull(func(yield func(scan.Record) bool) {
+		_ = base.Tree.Export(b.ctx, func(rec *scan.Record) error {
+			if !yield(*rec) {
+				return errStopExport
+			}
+			return nil
+		})
+	})
+	defer stop()
+	d, err := scan.NewDiff(sc.Tree, snapshot.FoldCase(goos) || snapshot.FoldCase(baseOS), func(rec *scan.Record) error {
+		r, ok := next()
+		if !ok {
+			if b.closed() {
+				return errClosed
+			}
+			return fmt.Errorf("%w: the scan to compare with ended early", scan.ErrCorrupt)
+		}
+		*rec = r
+		return nil
+	})
+	if err != nil {
+		return CompareInfo{}, err
+	}
+	change, _ := d.Change(sc.Tree.Root.ID)
+	info := CompareInfo{
+		Generation: sc.Generation, Baseline: base.Generation, RootPath: base.Tree.RootPath, Host: host,
+		TakenAt: takenAt(base), SameRoot: sameRoot(base.Tree.RootPath, sc.Tree.RootPath),
+		Change: change, Cancelled: base.Progress().Cancelled,
+	}
+	return info, t.setDiff(d, info)
 }
 
-// diffFor returns the comparison of the current scan.
-func (s *DiskService) diffFor() (*scan.Diff, error) {
-	sc := s.current()
-	s.snap.mu.Lock()
-	defer s.snap.mu.Unlock()
-	if sc == nil || s.snap.diff == nil || s.snap.compare.Generation != sc.Generation {
+// StopCompare ends the comparison of the scan of generation.
+func (s *DiskService) StopCompare(generation int) {
+	t, err := s.tabFor(generation)
+	if err != nil {
+		return
+	}
+	t.cmp.mu.Lock()
+	t.cmp.diff = nil
+	t.cmp.mu.Unlock()
+}
+
+// diff returns the comparison of t.
+func (t *openScan) diff() (*scan.Diff, error) {
+	t.cmp.mu.Lock()
+	defer t.cmp.mu.Unlock()
+	if t.cmp.diff == nil {
 		return nil, errNoCompare
 	}
-	return s.snap.diff, nil
+	return t.cmp.diff, nil
+}
+
+// diffFor returns the comparison of the scan of generation.
+func (s *DiskService) diffFor(generation int) (*scan.Diff, error) {
+	t, err := s.tabFor(generation)
+	if err != nil {
+		return nil, err
+	}
+	return t.diff()
 }
 
 // CompareRows is Rows while comparing: every row carries its change, and
 // items that are gone are listed with no size. byChange sorts by growth.
-func (s *DiskService) CompareRows(expanded []uint32, mode string, byChange bool) ([]scan.Item, error) {
-	d, err := s.diffFor()
+func (s *DiskService) CompareRows(generation int, expanded []uint32, mode string, byChange bool) ([]scan.Item, error) {
+	d, err := s.diffFor(generation)
 	if err != nil {
 		return nil, err
 	}
@@ -543,8 +626,8 @@ func (s *DiskService) CompareRows(expanded []uint32, mode string, byChange bool)
 }
 
 // Changes returns the changes of the given nodes (for the treemap).
-func (s *DiskService) Changes(ids []uint32) ([]scan.Change, error) {
-	d, err := s.diffFor()
+func (s *DiskService) Changes(generation int, ids []uint32) ([]scan.Change, error) {
+	d, err := s.diffFor(generation)
 	if err != nil {
 		return nil, err
 	}
@@ -552,8 +635,8 @@ func (s *DiskService) Changes(ids []uint32) ([]scan.Change, error) {
 }
 
 // GrewMost lists what grew most below id.
-func (s *DiskService) GrewMost(id uint32, limit int, mode string) ([]scan.GrowthItem, error) {
-	d, err := s.diffFor()
+func (s *DiskService) GrewMost(generation int, id uint32, limit int, mode string) ([]scan.GrowthItem, error) {
+	d, err := s.diffFor(generation)
 	if err != nil {
 		return nil, err
 	}

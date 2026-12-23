@@ -1,17 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  ChevronDown,
-  FolderSearch,
-  X,
-  HardDrive,
-  LoaderCircle,
-  Network,
-  RefreshCw,
-  Settings,
-  Square,
-  TriangleAlert,
-} from "lucide-react";
-import { type LiveStatus, type Mode, type Progress, type RecentScan, type Volume, isMac } from "../lib/api";
+import { ChevronDown, FolderSearch, X, HardDrive, LoaderCircle, Network, Settings, TriangleAlert } from "lucide-react";
+import { type LiveStatus, type Mode, type Progress, type RecentScan, type Volume, isMac, volumeName } from "../lib/api";
 import { formatBytes, formatCount, formatDuration, middleEllipsis } from "../lib/format";
 import { customWindowButtons, titleBarInset, useWindowTitle } from "../lib/window";
 import { AppMark, WindowButtons } from "./TitleBar";
@@ -26,7 +15,7 @@ export function Button({
   expanded,
 }: {
   children: ReactNode;
-  onClick: () => void;
+  onClick: (e: React.MouseEvent) => void;
   primary?: boolean;
   title?: string;
   /** For a button that opens a menu. */
@@ -58,10 +47,6 @@ function UsageBar({ total, free, className = "" }: { total: number; free: number
       <div className={`h-full rounded-full ${color}`} style={{ width: `${used * 100}%` }} />
     </div>
   );
-}
-
-function volumeName(v: Volume) {
-  return v.label && v.label !== v.path ? `${v.label} (${v.path.replace(/\\$/, "")})` : v.path;
 }
 
 function VolumeIcon({ volume, className }: { volume: Volume; className: string }) {
@@ -98,7 +83,8 @@ function VolumeMenu({
 }: {
   volumes: Volume[];
   onRefresh: () => void;
-  onScan: (path: string) => void;
+  /** newTab: Ctrl-click (Cmd-click) or middle-click opens a new tab. */
+  onScan: (path: string, newTab: boolean) => void;
   recentScans?: RecentScan[];
   onOpenScan?: (path: string) => void;
 }) {
@@ -174,16 +160,23 @@ function VolumeMenu({
             <button
               key={v.path}
               role="menuitem"
-              title={volumeHint(v)}
+              title={v.available ? `${volumeHint(v) ?? `Scan ${v.path}`} · Ctrl+click: in a new tab` : volumeHint(v)}
               className={`flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left outline-none hover:bg-zinc-100 focus-visible:bg-zinc-100 dark:hover:bg-zinc-700 dark:focus-visible:bg-zinc-700 ${
                 v.available ? "" : "opacity-60"
               }`}
-              onClick={() => {
+              onClick={(e) => {
                 if (v.available) {
                   setOpen(false);
-                  onScan(v.path);
+                  onScan(v.path, e.ctrlKey || e.metaKey);
                 } else {
                   onRefresh();
+                }
+              }}
+              onAuxClick={(e) => {
+                if (e.button === 1 && v.available) {
+                  e.preventDefault();
+                  setOpen(false);
+                  onScan(v.path, true);
                 }
               }}
             >
@@ -222,28 +215,29 @@ function VolumeMenu({
 
 interface ToolbarProps {
   volumes: Volume[];
+  /** The folder of the tab shown, for the window title. */
   rootPath: string | null;
-  scanning: boolean;
   mode: Mode;
   onMode: (m: Mode) => void;
   onRefreshVolumes: () => void;
-  onScan: (path: string) => void;
-  onPickFolder: () => void;
-  onStop: () => void;
-  /** The search box, once there is a scan to search. */
-  search?: ReactNode;
+  /** Scans a drive in the tab shown, or in a new tab. */
+  onScan: (path: string, newTab: boolean) => void;
+  onPickFolder: (newTab: boolean) => void;
   /** Saved scans, listed in the Drives menu. */
   recentScans?: RecentScan[];
   onOpenScan?: (path: string) => void;
-  /** The menu for saved scans (ScanMenu). */
-  scanMenu?: ReactNode;
   onSettings: () => void;
+  /**
+   * Where the tab shown puts its own controls (stop or rescan, the Scans
+   * menu, its path) and its search box: each tab keeps their state.
+   */
+  scanSlot: (el: HTMLElement | null) => void;
+  searchSlot: (el: HTMLElement | null) => void;
 }
 
 /** The toolbar is also the window's title bar (see TitleBar.tsx). */
-export function Toolbar(p: ToolbarProps) {
-  const { rootPath } = p;
-  useWindowTitle(rootPath);
+export function Toolbar({ scanSlot, searchSlot, ...p }: ToolbarProps) {
+  useWindowTitle(p.rootPath);
   return (
     <header
       className={`drag titlebar flex h-(--titlebar-height) shrink-0 items-center gap-2 border-b border-line ${titleBarInset} ${
@@ -261,37 +255,18 @@ export function Toolbar(p: ToolbarProps) {
         recentScans={p.recentScans}
         onOpenScan={p.onOpenScan}
       />
-      <Button onClick={p.onPickFolder}>
+      <Button
+        onClick={(e) => {
+          p.onPickFolder(e.ctrlKey || e.metaKey);
+        }}
+        title="Choose a folder to scan · Ctrl+click: in a new tab"
+      >
         <FolderSearch className="size-4" /> Folder…
       </Button>
-      {rootPath &&
-        (p.scanning ? (
-          <Button onClick={p.onStop} title="Stop scanning (keeps what was read)">
-            <Square className="size-3.5 fill-current" /> Stop
-          </Button>
-        ) : (
-          <Button
-            onClick={() => {
-              p.onScan(rootPath);
-            }}
-            title="Scan this folder again"
-          >
-            <RefreshCw className="size-3.5" /> Rescan
-          </Button>
-        ))}
-      {p.scanMenu}
-      {p.rootPath && (
-        <span
-          className="min-w-0 truncate px-1 font-mono text-[12px] text-zinc-600 dark:text-zinc-400"
-          title={p.rootPath}
-          dir="auto"
-        >
-          {p.rootPath}
-        </span>
-      )}
+      <div ref={scanSlot} className="contents" />
       {/* Always some empty space to drag the window by. */}
       <div className="min-w-8 flex-1" />
-      {p.search}
+      <div ref={searchSlot} className="contents" />
       <div className="no-drag flex shrink-0 rounded-md border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
         {(["size", "alloc"] as const).map((m) => (
           <button
@@ -338,6 +313,7 @@ export function StatusBar({
   error,
   badge,
   live,
+  onStopWatching,
   onDismissError,
 }: {
   progress: Progress | null;
@@ -347,6 +323,8 @@ export function StatusBar({
   badge?: string | null;
   /** Whether the finished scan is kept up to date (LiveIndicator). */
   live?: LiveStatus | null;
+  /** Stops live refresh (LiveIndicator's menu). */
+  onStopWatching?: () => void;
   onDismissError: () => void;
 }) {
   let content: ReactNode = "Ready";
@@ -407,7 +385,7 @@ export function StatusBar({
     <footer className="flex h-7 shrink-0 items-center overflow-hidden border-t border-line bg-canvas px-3 text-[12px] text-fg-muted">
       {content}
       <span className="ml-auto flex shrink-0 items-center gap-2 pl-3">
-        {progress?.done && <LiveIndicator live={live ?? null} />}
+        {progress?.done && <LiveIndicator live={live ?? null} onStopWatching={onStopWatching} />}
         {badge && (
           <span
             className="shrink-0 rounded bg-amber-100 px-1.5 py-px text-[11px] font-semibold text-amber-800 dark:bg-amber-900/60 dark:text-amber-200"
