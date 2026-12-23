@@ -62,6 +62,9 @@ type Scan struct {
 type item struct {
 	node *Node
 	path string
+	// covered is set inside a directory a cleanup rule matched: the
+	// outermost match wins, so nothing below it is matched again.
+	covered bool
 }
 
 // Start begins scanning root in the background.
@@ -94,7 +97,7 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 	}
 	s.Tree.Root.MTime = fi.ModTime().Unix()
 	s.rootDev = devOf(fi)
-	s.q = newQueue(item{s.Tree.Root, abs})
+	s.q = newQueue(item{node: s.Tree.Root, path: abs})
 
 	var wg sync.WaitGroup
 	for range opts.Workers {
@@ -166,12 +169,16 @@ func (s *Scan) scanDir(it item) {
 		s.errs.Add(1)
 	}
 
+	tags, covered := s.match(it, entries)
 	kids := make([]*Node, 0, len(entries))
 	var sub []item
 	var size, alloc, nfiles int64
 	for i := range entries {
 		e := &entries[i]
 		n := &Node{Name: e.name, Parent: dir, MTime: e.mtime}
+		if tags != nil && !e.link {
+			n.setTag(tags[i])
+		}
 		switch {
 		case e.link:
 			// Symlinks and junctions are listed but never followed, so nothing
@@ -182,7 +189,7 @@ func (s *Scan) scanDir(it item) {
 			if s.opts.OneFileSystem && e.dev != s.rootDev {
 				n.setFlag(flagMount)
 			} else {
-				sub = append(sub, item{n, filepath.Join(it.path, n.Name)})
+				sub = append(sub, item{n, filepath.Join(it.path, n.Name), covered || n.tag() != 0})
 			}
 		default:
 			if e.nlink > 1 && !s.firstLink(e.dev, e.ino) {

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"diskvis/internal/patterns"
 )
 
 // Item describes one node for the UI. Rows of the tree view also carry
@@ -25,10 +27,13 @@ type Item struct {
 	Link        bool   `json:"link"`
 	Mount       bool   `json:"mount"`
 	HasChildren bool   `json:"hasChildren"`
-	Depth       int    `json:"depth"`
-	Expanded    bool   `json:"expanded"`
-	ParentSize  int64  `json:"parentSize"` // in the requested mode, for percent bars
-	More        int    `json:"more"`
+	// Tag is the cleanup rule that matched the node (see patterns.Rule.Tag),
+	// or 0. It sits in the padding after the flags, so rows do not grow.
+	Tag        patterns.Tag `json:"tag,omitempty"`
+	Depth      int          `json:"depth"`
+	Expanded   bool         `json:"expanded"`
+	ParentSize int64        `json:"parentSize"` // in the requested mode, for percent bars
+	More       int          `json:"more"`
 }
 
 func (t *Tree) item(n *Node) Item {
@@ -50,6 +55,7 @@ func (t *Tree) item(n *Node) Item {
 		Link:        n.has(flagLink),
 		Mount:       n.has(flagMount),
 		HasChildren: len(n.children) > 0,
+		Tag:         n.tag(),
 	}
 }
 
