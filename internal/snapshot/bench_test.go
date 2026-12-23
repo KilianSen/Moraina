@@ -120,3 +120,36 @@ func TestBenchmarkSnapshot(t *testing.T) {
 	c, _ := d.Change(0)
 	t.Logf("root change %+v", c)
 }
+
+// TestBenchmarkRealScan measures a real folder, read-only:
+// DISKVIS_BENCH_DIR=C:\Users go test -run BenchmarkRealScan -v.
+func TestBenchmarkRealScan(t *testing.T) {
+	dir := os.Getenv("DISKVIS_BENCH_DIR")
+	if dir == "" {
+		t.Skip("set DISKVIS_BENCH_DIR")
+	}
+	start := time.Now()
+	sc := scanDir(t, dir)
+	t.Logf("scan %v: %+v", time.Since(start), sc.Progress())
+	var buf bytes.Buffer
+	start = time.Now()
+	if err := Write(context.Background(), &buf, sc.Tree, MetaFor(sc, "bench")); err != nil {
+		t.Fatal(err)
+	}
+	nodes := sc.Tree.Count()
+	t.Logf("nodes %d: write %v, %.1f MiB (%.1f bytes/node)", nodes, time.Since(start), float64(buf.Len())/(1<<20), float64(buf.Len())/float64(nodes))
+	start = time.Now()
+	if _, _, err := Load(bytes.NewReader(buf.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("load %v", time.Since(start))
+	start = time.Now()
+	d, _, err := Compare(sc.Tree, bytes.NewReader(buf.Bytes()), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("compare with itself %v", time.Since(start))
+	if c, _ := d.Change(sc.Tree.Root.ID); c.Size != 0 || c.Files != 0 {
+		t.Errorf("a scan compared with itself changed: %+v", c)
+	}
+}

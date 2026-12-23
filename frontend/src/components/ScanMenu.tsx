@@ -1,0 +1,198 @@
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, FileClock, FolderOpen, GitCompareArrows, Globe, Save, X } from "lucide-react";
+import { Disk, type RecentScan } from "../lib/api";
+import { formatBytes } from "../lib/format";
+import { formatTaken } from "../lib/snapshots";
+import { Button } from "./Chrome";
+
+interface Props {
+  /** The scan shown, if any: it can be saved and compared once it finished. */
+  hasScan: boolean;
+  finished: boolean;
+  comparing: boolean;
+  onOpenFile: () => void;
+  onSave: () => void;
+  /** Compares with a saved scan; "" for the previous scan of the folder. */
+  onCompare: (path: string) => void;
+  onCompareFile: () => void;
+  onStopCompare: () => void;
+}
+
+/** How many earlier scans the menu offers to compare with. */
+const BASELINES = 6;
+
+/** The toolbar's menu for saved scans: open, save, compare. */
+export function ScanMenu(p: Props) {
+  const [open, setOpen] = useState(false);
+  const [baselines, setBaselines] = useState<RecentScan[] | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const close = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", close);
+    listRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    return () => {
+      window.removeEventListener("mousedown", close);
+    };
+  }, [open]);
+
+  const toggle = () => {
+    if (!open && p.hasScan) {
+      setBaselines(null);
+      Disk.Baselines()
+        .then((b) => {
+          setBaselines(b ?? []);
+        })
+        .catch(() => {
+          setBaselines([]);
+        });
+    }
+    setOpen(!open);
+  };
+
+  const run = (fn: () => void) => () => {
+    setOpen(false);
+    fn();
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!open) {
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setOpen(false);
+      ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
+      return;
+    }
+    const items = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    const i = items.findIndex((b) => b === document.activeElement);
+    const next =
+      e.key === "ArrowDown"
+        ? items[(i + 1) % items.length]
+        : e.key === "ArrowUp"
+          ? items[(i - 1 + items.length) % items.length]
+          : undefined;
+    if (next) {
+      e.preventDefault();
+      next.focus();
+    }
+  };
+
+  const canCompare = p.hasScan && p.finished;
+  const compareHint = !p.hasScan
+    ? "Scan a folder or open a saved scan first"
+    : !p.finished
+      ? "Wait for the scan to finish"
+      : undefined;
+  const previous = baselines?.[0];
+
+  return (
+    <div ref={ref} className="relative" onKeyDown={onKeyDown}>
+      <Button expanded={open} onClick={toggle} title="Open, save and compare scans">
+        <FileClock className="size-4" /> Scans <ChevronDown className="size-3.5 opacity-60" />
+      </Button>
+      {open && (
+        <div
+          ref={listRef}
+          role="menu"
+          className="no-drag absolute top-8 left-0 z-20 max-h-[min(30rem,calc(100vh-4rem))] w-96 overflow-y-auto rounded-lg border border-line bg-raised p-1 shadow-xl"
+        >
+          <Item icon={FolderOpen} label="Open saved scan…" onClick={run(p.onOpenFile)} />
+          <Item
+            icon={Save}
+            label="Save scan…"
+            disabled={!canCompare}
+            hint={compareHint ?? "Save this scan to open it later or compare with it"}
+            onClick={run(p.onSave)}
+          />
+          <div role="separator" className="my-1 h-px bg-line" />
+          {p.comparing && <Item icon={X} label="Stop comparing" onClick={run(p.onStopCompare)} />}
+          <Item
+            icon={GitCompareArrows}
+            label="Compare with previous scan"
+            detail={
+              previous
+                ? formatTaken(previous.takenAt)
+                : baselines && canCompare
+                  ? "No earlier scan of this folder"
+                  : undefined
+            }
+            disabled={!canCompare || !previous}
+            hint={compareHint ?? (previous ? previous.path : "No earlier scan of this folder was saved")}
+            onClick={run(() => {
+              p.onCompare(previous?.path ?? "");
+            })}
+          />
+          {canCompare && baselines && baselines.length > 1 && (
+            <>
+              <div className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-semibold text-fg-subtle">Compare with</div>
+              {baselines.slice(1, BASELINES + 1).map((b) => (
+                <Item
+                  key={b.path}
+                  icon={b.remote ? Globe : FileClock}
+                  label={formatTaken(b.takenAt)}
+                  detail={`${formatBytes(b.bytes)}${b.remote && b.host ? ` · on ${b.host}` : ""}`}
+                  hint={b.path}
+                  inset
+                  onClick={run(() => {
+                    p.onCompare(b.path);
+                  })}
+                />
+              ))}
+            </>
+          )}
+          <Item
+            icon={GitCompareArrows}
+            label="Compare with a saved scan…"
+            disabled={!canCompare}
+            hint={compareHint}
+            onClick={run(p.onCompareFile)}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Item({
+  icon: Icon,
+  label,
+  detail,
+  hint,
+  disabled,
+  inset,
+  onClick,
+}: {
+  icon: typeof Save;
+  label: string;
+  detail?: string;
+  hint?: string;
+  disabled?: boolean;
+  inset?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      role="menuitem"
+      title={hint}
+      disabled={disabled}
+      onClick={onClick}
+      className={`flex w-full items-center gap-2 rounded-md py-1.5 pr-2.5 text-left outline-none hover:bg-hover focus-visible:bg-hover disabled:opacity-45 disabled:hover:bg-transparent ${
+        inset ? "pl-5" : "pl-2.5"
+      }`}
+    >
+      <Icon className="size-4 shrink-0 text-fg-muted" strokeWidth={1.75} />
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {detail && <span className="tabular shrink-0 text-[11px] text-fg-subtle">{detail}</span>}
+    </button>
+  );
+}
