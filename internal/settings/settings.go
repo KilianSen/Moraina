@@ -19,8 +19,8 @@ import (
 const CurrentVersion = 1
 
 // Settings is everything the user can set. Sections that later versions
-// add (integration: context menu, tray, start with the system) go next to the others; until then their keys are kept in the
-// file untouched.
+// add go next to the others; until then their keys are kept in the file
+// untouched.
 type Settings struct {
 	// Version is the format version; see CurrentVersion.
 	Version     int         `json:"version"`
@@ -31,6 +31,7 @@ type Settings struct {
 	Elevation   Elevation   `json:"elevation"`
 	Snapshots   Snapshots   `json:"snapshots"`
 	Treemap     Treemap     `json:"treemap"`
+	Integration Integration `json:"integration"`
 }
 
 // Scan settings apply to the next scan started.
@@ -179,6 +180,42 @@ type Treemap struct {
 	Coloring TreemapColoring `json:"coloring"`
 }
 
+// Integration settings: the tray icon, disk history and low-space alerts.
+// Starting with the system and the context menu entry are not settings:
+// the OS registration itself is the truth (see internal/integrate).
+type Integration struct {
+	// Tray shows an icon in the notification area (menu bar on macOS)
+	// with the drives and their free space.
+	Tray bool `json:"tray"`
+	// CloseToTray keeps DiskVis running in the tray when its window is
+	// closed. Only with Tray.
+	CloseToTray bool `json:"closeToTray"`
+	// HistoryMinutes is how often the free space of every drive is
+	// recorded while DiskVis runs: 0 (off), 15 or 60.
+	HistoryMinutes int `json:"historyMinutes"`
+	// Alerts shows a notification when a drive runs low on space.
+	Alerts bool `json:"alerts"`
+	// AlertPercent and AlertGB: a drive is low when its free space is
+	// below AlertPercent of its size and below AlertGB gigabytes (0: no
+	// such limit), that is, below the smaller of the two.
+	AlertPercent int `json:"alertPercent"`
+	AlertGB      int `json:"alertGB"`
+	// Drives overrides the threshold of single drives.
+	Drives []DriveAlert `json:"drives"`
+}
+
+// DriveAlert is the low-space threshold of one drive.
+type DriveAlert struct {
+	// Path is the drive or mount point as listed (C:\ or /home).
+	Path    string `json:"path"`
+	Off     bool   `json:"off"`
+	Percent int    `json:"percent"`
+	GB      int    `json:"gb"`
+}
+
+// HistoryIntervals are the sampling intervals offered, in minutes.
+var HistoryIntervals = []int{0, 15, 60}
+
 // Limits on what is kept.
 const (
 	MaxWorkers     = 64
@@ -189,6 +226,12 @@ const (
 	// MaxAutosaveKeep caps Snapshots.AutosaveKeep.
 	MaxAutosaveKeep = 1000
 	defaultKeep     = 10
+	// MaxAlertPercent and MaxAlertGB cap the low-space thresholds.
+	MaxAlertPercent = 90
+	MaxAlertGB      = 100000
+	defaultAlertPct = 10
+	defaultAlertGB  = 10
+	maxDrives       = 64
 )
 
 // Defaults returns the settings of a fresh install.
@@ -218,6 +261,11 @@ func Defaults() Settings {
 		Elevation: Elevation{Offer: ElevationAsk},
 		Snapshots: Snapshots{Autosave: true, AutosaveKeep: defaultKeep},
 		Treemap:   Treemap{Coloring: ColorByFolder},
+		Integration: Integration{
+			AlertPercent: defaultAlertPct,
+			AlertGB:      defaultAlertGB,
+			Drives:       []DriveAlert{},
+		},
 	}
 }
 
@@ -253,7 +301,56 @@ func Normalize(s Settings) Settings {
 	s.Snapshots.AutosaveKeep = min(max(s.Snapshots.AutosaveKeep, 1), MaxAutosaveKeep)
 
 	s.Treemap.Coloring = oneOf(s.Treemap.Coloring, d.Treemap.Coloring, ColorByType, ColorByAge)
+	s.Integration = normalizeIntegration(s.Integration)
 	return s
+}
+
+// normalizeIntegration makes the integration settings valid.
+func normalizeIntegration(in Integration) Integration {
+	in.CloseToTray = in.CloseToTray && in.Tray
+	if !slices.Contains(HistoryIntervals, in.HistoryMinutes) {
+		// The nearest offered interval that is not shorter, else the longest.
+		next := 0
+		for _, m := range HistoryIntervals {
+			if m >= in.HistoryMinutes {
+				next = m
+				break
+			}
+			next = m
+		}
+		in.HistoryMinutes = next
+	}
+	in.AlertPercent = clampAlert(in.AlertPercent, defaultAlertPct, MaxAlertPercent)
+	in.AlertGB = min(max(in.AlertGB, 0), MaxAlertGB)
+	drives := make([]DriveAlert, 0, len(in.Drives))
+	seen := map[string]bool{}
+	for _, d := range in.Drives {
+		d.Path = strings.TrimSpace(d.Path)
+		key := d.Path
+		if foldNames() {
+			key = strings.ToLower(key)
+		}
+		if d.Path == "" || len(d.Path) > maxEntryLen || !filepath.IsAbs(d.Path) || seen[key] {
+			continue
+		}
+		seen[key] = true
+		d.Percent = clampAlert(d.Percent, in.AlertPercent, MaxAlertPercent)
+		d.GB = min(max(d.GB, 0), MaxAlertGB)
+		drives = append(drives, d)
+		if len(drives) == maxDrives {
+			break
+		}
+	}
+	in.Drives = drives
+	return in
+}
+
+// clampAlert returns p within 1..maxPct, def if p is not positive.
+func clampAlert(p, def, maxPct int) int {
+	if p <= 0 {
+		return def
+	}
+	return min(p, maxPct)
 }
 
 // oneOf returns v if it is def or one of others, else def.
@@ -318,5 +415,6 @@ func (s Settings) Clone() Settings {
 	s.Cleanup.DisabledRules = slices.Clone(s.Cleanup.DisabledRules)
 	s.Cleanup.Ignored = slices.Clone(s.Cleanup.Ignored)
 	s.FileActions.Protected = slices.Clone(s.FileActions.Protected)
+	s.Integration.Drives = slices.Clone(s.Integration.Drives)
 	return s
 }

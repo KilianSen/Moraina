@@ -9,6 +9,11 @@ import type {} from "../github.com/wailsapp/wails/v3/internal/eventdata.js";
 import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 
 /**
+ * Name of the custom event "app:launch".
+ */
+export const AppLaunch = "app:launch";
+
+/**
  * Name of the custom event "scan:progress".
  */
 export const ScanProgress = "scan:progress";

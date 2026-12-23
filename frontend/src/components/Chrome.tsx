@@ -425,6 +425,8 @@ export function Welcome({
   onRefresh,
   onPickFolder,
   recent,
+  volumeExtra,
+  drivesAction,
 }: {
   volumes: Volume[];
   onScan: (path: string) => void;
@@ -432,13 +434,21 @@ export function Welcome({
   onPickFolder: () => void;
   /** Saved scans to open without scanning (RecentScansSection). */
   recent?: ReactNode;
+  /** Shown at the end of a drive card's size line (its free space history). */
+  volumeExtra?: (v: Volume) => ReactNode;
+  /** Shown beside the drives heading (a link to the history). */
+  drivesAction?: ReactNode;
 }) {
   return (
     <div className="flex h-full overflow-auto bg-canvas">
       <div className="m-auto w-full max-w-3xl px-8 py-10">
         <h1 className="text-[28px] leading-tight font-semibold tracking-tight">What's taking up space?</h1>
         <p className="mt-1.5 text-[14px] text-fg-muted">Pick a drive or a folder to scan.</p>
-        <h2 className="mt-8 mb-2 text-[12px] font-semibold text-fg-muted">Devices and drives</h2>
+        <div className="mt-8 mb-2 flex items-center gap-2">
+          <h2 className="text-[12px] font-semibold text-fg-muted">Devices and drives</h2>
+          <div className="flex-1" />
+          {drivesAction}
+        </div>
         <div className="grid gap-2 sm:grid-cols-2">
           {volumes.map((v) => (
             <button
@@ -458,8 +468,11 @@ export function Welcome({
                 className={`size-8 shrink-0 ${v.available ? "text-fg-muted" : "text-fg-subtle"}`}
               />
               <div className="min-w-0 flex-1">
-                <div className={`truncate font-semibold ${v.available ? "" : "text-fg-muted"}`}>
-                  <bdi>{volumeName(v)}</bdi>
+                <div className="flex items-center gap-2">
+                  <div className={`min-w-0 flex-1 truncate font-semibold ${v.available ? "" : "text-fg-muted"}`}>
+                    <bdi>{volumeName(v)}</bdi>
+                  </div>
+                  {v.available && volumeExtra?.(v)}
                 </div>
                 {v.available ? (
                   <UsageBar total={v.total} free={v.free} className="my-1.5" />

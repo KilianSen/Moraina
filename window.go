@@ -23,9 +23,21 @@ var (
 // written, so dragging it around does not write the file on every pixel.
 const saveDelay = 750 * time.Millisecond
 
+// windowStart says how the main window opens, and who learns of it.
+type windowStart struct {
+	// Hidden: started for the tray (--tray); the window shows when the
+	// tray icon is clicked.
+	Hidden bool
+	// Minimised: started with --tray but without a tray icon.
+	Minimised bool
+	// Created is called with the window once it exists; maximise says it
+	// is hidden but goes back maximised when shown.
+	Created func(w *application.WebviewWindow, maximise bool)
+}
+
 // openMainWindow creates the main window once the application has started
 // (only then are the screens known everywhere), where it was last time.
-func openMainWindow(app *application.App, theme settings.Theme) {
+func openMainWindow(app *application.App, theme settings.Theme, start windowStart) {
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		p := newPlacement(app)
 		screens := app.Screen.GetAll()
@@ -36,7 +48,10 @@ func openMainWindow(app *application.App, theme settings.Theme) {
 		// the maximised window off its screen: open it hidden at its normal
 		// place, then maximise and show it. (The window exists once
 		// NewWithOptions returns, the application running.)
-		opts.Hidden = p.state.Maximised
+		opts.Hidden = p.state.Maximised || start.Hidden
+		if start.Minimised && !opts.Hidden {
+			opts.StartState = application.WindowStateMinimised
+		}
 		if runtime.GOOS == "linux" {
 			// Without a screen, Linux reads X and Y relative to the screen
 			// the window happens to be on; with one, relative to its work area.
@@ -52,11 +67,14 @@ func openMainWindow(app *application.App, theme settings.Theme) {
 		}
 		w := app.Window.NewWithOptions(opts)
 		watchDrops(w)
-		if opts.Hidden {
+		if opts.Hidden && !start.Hidden {
 			w.Maximise()
 			w.Show()
 		}
 		p.track(w)
+		if start.Created != nil {
+			start.Created(w, start.Hidden && p.state.Maximised)
+		}
 	})
 }
 

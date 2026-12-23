@@ -6,11 +6,13 @@ import {
   ChartPie,
   Files,
   LayoutGrid,
+  LineChart,
   Search as SearchIcon,
   Sparkles,
   TrendingUp,
 } from "lucide-react";
 import {
+  AppLaunch,
   type Change,
   type CompareInfo,
   Disk,
@@ -52,6 +54,8 @@ import { RecentScansSection } from "./components/RecentScans";
 import { CompareBar, SnapshotBanner } from "./components/CompareBar";
 import { GrewMost } from "./components/GrewMost";
 import { isSnapshotPath, useRecentScans } from "./lib/snapshots";
+import { HistorySheet, Sparkline } from "./components/History";
+import { SPARK_DAYS, useHistories } from "./lib/history";
 
 type Tab = "map" | "files" | "types" | "age" | "cleanup" | "search" | "grew";
 
@@ -139,6 +143,10 @@ export default function App() {
   const prefs = useSettingsState();
   const settings = prefs.settings;
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The settings section to open with (the history's "Turn it on").
+  const [settingsSection, setSettingsSection] = useState<"integration" | undefined>();
+  // "Free space over time" (History.tsx), open for a drive.
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
   const mode = modeOf(settings);
   const { update: updateSettings } = prefs;
   const setMode = useCallback(
@@ -198,6 +206,8 @@ export default function App() {
       .catch(console.error);
   }, []);
   useEffect(refreshVolumes, [refreshVolumes]);
+  // The drive cards' sparklines, fetched again with the drive list.
+  const histories = useHistories(SPARK_DAYS, 60, volumes);
 
   // The cleanup rules the shown scan was tagged with (each scan takes them
   // from the settings when it starts); tree rows refer to them by tag.
@@ -396,6 +406,21 @@ export default function App() {
             }
           })
           .catch(console.error);
+      }),
+    [openScan, startScan],
+  );
+
+  // A folder or saved scan handed over by a second launch (the context
+  // menu entry), the tray menu or a low-space notification (integration.go).
+  useEffect(
+    () =>
+      Events.On(AppLaunch, (ev) => {
+        const { scanPath, openPath } = ev.data;
+        if (openPath) {
+          openScan(openPath);
+        } else if (scanPath) {
+          startScan(scanPath);
+        }
       }),
     [openScan, startScan],
   );
@@ -887,6 +912,17 @@ export default function App() {
               onRefresh={refreshVolumes}
               onPickFolder={pickFolder}
               recent={<RecentScansSection scans={recentScans} onOpen={openScan} />}
+              volumeExtra={(v) => <Sparkline samples={histories.get(v.path)} />}
+              drivesAction={
+                <button
+                  onClick={() => {
+                    setHistoryFor(volumes.find((v) => v.available)?.path ?? "");
+                  }}
+                  className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
+                >
+                  <LineChart className="size-3.5" /> Free space over time
+                </button>
+              }
             />
           )}
         </div>
@@ -1101,8 +1137,24 @@ export default function App() {
         }}
       />
       {fileActions.element}
+      {historyFor !== null && (
+        <HistorySheet
+          volumes={volumes}
+          initialPath={historyFor || undefined}
+          recording={(settings?.integration.historyMinutes ?? 0) > 0}
+          onOpenSettings={() => {
+            setHistoryFor(null);
+            setSettingsSection("integration");
+            setSettingsOpen(true);
+          }}
+          onClose={() => {
+            setHistoryFor(null);
+          }}
+        />
+      )}
       {settingsOpen && settings && (
         <SettingsSheet
+          initialSection={settingsSection}
           state={{ ...prefs, settings }}
           platform={startup?.platform ?? ""}
           onRescan={
@@ -1115,6 +1167,7 @@ export default function App() {
           }
           onClose={() => {
             setSettingsOpen(false);
+            setSettingsSection(undefined);
           }}
         />
       )}
