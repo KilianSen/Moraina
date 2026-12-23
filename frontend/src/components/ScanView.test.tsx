@@ -120,6 +120,7 @@ describe("ScanView", () => {
         onState={onState}
         onOpenInNewTab={vi.fn()}
         onHistory={vi.fn()}
+        onHealth={vi.fn()}
         sameRoot={(a, b) => a === b}
       />,
     );
