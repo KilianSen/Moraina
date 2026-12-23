@@ -88,7 +88,7 @@ func recentScan(path string, m *snapshot.Meta, autosave bool) RecentScan {
 	return RecentScan{
 		Path: path, RootPath: m.RootPath, Host: m.Host, OS: m.OS, TakenAt: m.TakenAt,
 		Files: m.Files, Dirs: m.Dirs, Bytes: m.Bytes, Alloc: m.Alloc, Cancelled: m.Cancelled,
-		Autosave: autosave, Remote: !snapshot.IsLocal(m.Host),
+		Autosave: autosave, Remote: !madeHere(m, path),
 	}
 }
 
@@ -225,6 +225,7 @@ func addRecent(file string) {
 	if dir, err := autosaveDir(); err == nil && filepath.Dir(file) == dir {
 		return
 	}
+	legacyList() // made from the list as it was before this file joins it
 	recentMu.Lock()
 	defer recentMu.Unlock()
 	list := slices.DeleteFunc(readRecent(), func(p string) bool { return sameRoot(p, file) })
@@ -432,7 +433,7 @@ func (s *DiskService) OpenScan(path string, replace int) (ScanInfo, error) {
 	// user's), and it hides hidden items if the settings say so.
 	tr.Retag(s.ruleSet(true).Matcher, meta.Rules)
 	tr.SetShowHidden(s.store().Get().Display.ShowHidden)
-	origin := &scan.Origin{File: path, TakenAt: meta.TakenAt, Host: meta.Host, OS: meta.OS, Remote: !snapshot.IsLocal(meta.Host)}
+	origin := originOf(path, &meta)
 	sc := scan.Loaded(tr, gen, meta.Progress(), meta.DeniedPaths, origin)
 	if _, err := s.install(sc, replace); err != nil {
 		return ScanInfo{}, err
@@ -690,5 +691,5 @@ func (s *DiskService) localPath(generation int, id uint32) (string, error) {
 	if err := checkLocal(sc); err != nil {
 		return "", err
 	}
-	return s.path(generation, id)
+	return sc.Tree.LocalPath(id)
 }

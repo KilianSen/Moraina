@@ -516,6 +516,12 @@ export interface StartupInfo {
      * Platform is runtime.GOOS.
      */
     "platform": string;
+
+    /**
+     * ForeignUser: elevated with another account's credentials than the
+     * user who launched DiskVis, so moving to the trash is turned off.
+     */
+    "foreignUser": boolean;
 }
 
 /**

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"diskvis/internal/elevate"
 	"diskvis/internal/fileops"
 	"diskvis/internal/patterns"
 	"diskvis/internal/scan"
@@ -316,8 +317,8 @@ func (s *DiskService) PrepareTrash(generation int, ids []uint32) ([]TrashCandida
 		c.Unscanned, c.Unreadable = info.Unscanned, info.Unreadable
 		if err := s.checkProtected(c.Path); err != nil {
 			c.Refused = err.Error()
-		} else if allCopies[id] {
-			c.Refused = allCopiesRefusal
+		} else if why := allCopies[id]; why != "" {
+			c.Refused = why
 		} else if err := canTrashNode(sc, id); err != nil {
 			c.Refused = err.Error()
 		}
@@ -408,8 +409,8 @@ func (s *DiskService) Trash(generation int, ids []uint32) []TrashResult {
 			r = TrashResult{ID: id, OK: true}
 			if err := s.checkProtected(sc.Tree.Path(id)); err != nil {
 				r = TrashResult{ID: id, Error: err.Error()}
-			} else if allCopies[id] {
-				r = TrashResult{ID: id, Error: allCopiesRefusal}
+			} else if why := allCopies[id]; why != "" {
+				r = TrashResult{ID: id, Error: why}
 			} else if err := trashNode(sc, id, owner); err != nil {
 				r = TrashResult{ID: id, Error: err.Error()}
 			}
@@ -463,23 +464,58 @@ func checkNode(sc *scan.Scan, id uint32) (scan.Item, error) {
 
 // canTrashNode makes every check Trash makes, without moving anything.
 func canTrashNode(sc *scan.Scan, id uint32) error {
-	it, err := checkNode(sc, id)
+	path, want, err := trashTarget(sc, id)
 	if err != nil {
 		return err
 	}
-	return fileops.CanTrash(sc.Tree.Path(id), expect(it))
+	return fileops.CanTrash(path, want)
 }
 
-func trashNode(sc *scan.Scan, id uint32, owner uintptr) error {
+// trashTarget makes the checks of the tree before moving a node to the
+// trash, and returns its path, checked to lie in the scanned folder, and
+// what fileops must find there.
+func trashTarget(sc *scan.Scan, id uint32) (string, fileops.Expect, error) {
 	it, err := checkNode(sc, id)
+	if err != nil {
+		return "", fileops.Expect{}, err
+	}
+	if err := elevate.CheckTrash(); err != nil {
+		return "", fileops.Expect{}, err
+	}
+	path, err := sc.Tree.LocalPath(id)
+	if err != nil {
+		return "", fileops.Expect{}, err
+	}
+	want := expect(it)
+	if it.IsDir && !it.Link {
+		if runtime.GOOS == "windows" {
+			want.Longest = sc.Tree.LongestPath(id)
+		}
+		if err := checkSavedFolder(sc, id, path); err != nil {
+			return "", fileops.Expect{}, err
+		}
+	}
+	return path, want, nil
+}
+
+// trashFile moves a file to the trash; tests replace it.
+var trashFile = fileops.Trash
+
+func trashNode(sc *scan.Scan, id uint32, owner uintptr) error {
+	path, want, err := trashTarget(sc, id)
 	if err != nil {
 		return err
 	}
 	// fileops.Trash checks again that the item is still what the scan saw.
-	if err := fileops.Trash(sc.Tree.Path(id), expect(it), owner); err != nil {
+	if err := trashFile(path, want, owner); err != nil {
 		return err
 	}
-	return sc.Remove(id)
+	// The item is in the trash. Live refresh may have dropped its node
+	// first (it saw the item go): that is no failure.
+	if err := sc.Remove(id); err != nil && !errors.Is(err, scan.ErrUnknownNode) {
+		return err
+	}
+	return nil
 }
 
 // ownerWindow returns the native handle of the app's window, which owns
