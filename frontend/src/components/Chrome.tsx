@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ChevronDown,
   FolderSearch,
+  X,
   HardDrive,
   LoaderCircle,
   Network,
@@ -17,15 +18,20 @@ export function Button({
   onClick,
   primary,
   title,
+  expanded,
 }: {
   children: ReactNode;
   onClick: () => void;
   primary?: boolean;
   title?: string;
+  /** For a button that opens a menu. */
+  expanded?: boolean;
 }) {
   return (
     <button
       title={title}
+      aria-haspopup={expanded === undefined ? undefined : "menu"}
+      aria-expanded={expanded}
       onClick={onClick}
       className={`no-drag inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors ${
         primary
@@ -84,6 +90,7 @@ function VolumeMenu({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) {
       return;
@@ -94,14 +101,45 @@ function VolumeMenu({
       }
     };
     window.addEventListener("mousedown", close);
+    // Keyboard users land on the first drive.
+    listRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     return () => {
       window.removeEventListener("mousedown", close);
     };
   }, [open]);
 
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!open) {
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setOpen(false);
+      ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
+      return;
+    }
+    const items = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+    const i = items.findIndex((b) => b === document.activeElement);
+    const next =
+      e.key === "ArrowDown"
+        ? items[(i + 1) % items.length]
+        : e.key === "ArrowUp"
+          ? items[(i - 1 + items.length) % items.length]
+          : e.key === "Home"
+            ? items[0]
+            : e.key === "End"
+              ? items[items.length - 1]
+              : undefined;
+    if (next) {
+      e.preventDefault();
+      next.focus();
+    }
+  };
+
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative" onKeyDown={onKeyDown}>
       <Button
+        expanded={open}
         onClick={() => {
           if (!open) {
             onRefresh();
@@ -112,12 +150,18 @@ function VolumeMenu({
         <HardDrive className="size-4" /> Drives <ChevronDown className="size-3.5 opacity-60" />
       </Button>
       {open && (
-        <div className="no-drag absolute top-8 left-0 z-20 w-80 rounded-lg border border-zinc-200 bg-white p-1 shadow-xl dark:border-zinc-700 dark:bg-zinc-800">
+        <div
+          ref={listRef}
+          role="menu"
+          className="no-drag absolute top-8 left-0 z-20 max-h-[min(28rem,calc(100vh-4rem))] w-80 overflow-y-auto rounded-lg border border-zinc-200 bg-white p-1 shadow-xl dark:border-zinc-700 dark:bg-zinc-800"
+        >
+          {volumes.length === 0 && <div className="px-2.5 py-2 text-zinc-500">No drives found.</div>}
           {volumes.map((v) => (
             <button
               key={v.path}
+              role="menuitem"
               title={volumeHint(v)}
-              className={`flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-700 ${
+              className={`flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left outline-none hover:bg-zinc-100 focus-visible:bg-zinc-100 dark:hover:bg-zinc-700 dark:focus-visible:bg-zinc-700 ${
                 v.available ? "" : "opacity-60"
               }`}
               onClick={() => {
@@ -131,8 +175,10 @@ function VolumeMenu({
             >
               <div className="flex w-full items-center justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-1.5 font-medium">
-                  {v.network && <Network className="size-3.5 shrink-0 text-zinc-400" />}
-                  <span className="truncate">{volumeName(v)}</span>
+                  {v.network && <Network className="size-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />}
+                  <span className="truncate">
+                    <bdi>{volumeName(v)}</bdi>
+                  </span>
                 </span>
                 <span
                   className={`tabular shrink-0 text-[11px] ${
@@ -200,8 +246,9 @@ export function Toolbar(p: ToolbarProps) {
         ))}
       {p.rootPath && (
         <span
-          className="min-w-0 truncate px-1 font-mono text-[12px] text-zinc-500 dark:text-zinc-400"
+          className="min-w-0 truncate px-1 font-mono text-[12px] text-zinc-600 dark:text-zinc-400"
           title={p.rootPath}
+          dir="auto"
         >
           {p.rootPath}
         </span>
@@ -237,13 +284,34 @@ export function ProgressLine({ active }: { active: boolean }) {
   );
 }
 
-export function StatusBar({ progress, mode, error }: { progress: Progress | null; mode: Mode; error: string | null }) {
+export function StatusBar({
+  progress,
+  mode,
+  error,
+  onDismissError,
+}: {
+  progress: Progress | null;
+  mode: Mode;
+  error: string | null;
+  onDismissError: () => void;
+}) {
   let content: ReactNode = "Ready";
   const total = progress && (mode === "alloc" ? `${formatBytes(progress.alloc)} on disk` : formatBytes(progress.bytes));
   if (error) {
     content = (
-      <span className="flex items-center gap-1.5 text-red-600 dark:text-red-400">
-        <TriangleAlert className="size-3.5" /> {error}
+      <span role="alert" className="flex min-w-0 flex-1 items-center gap-1.5 text-red-600 dark:text-red-400">
+        <TriangleAlert className="size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate select-text" title={error}>
+          {error}
+        </span>
+        <button
+          className="flex size-5 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-200 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          title="Dismiss"
+          aria-label="Dismiss error"
+          onClick={onDismissError}
+        >
+          <X className="size-3.5" />
+        </button>
       </span>
     );
   } else if (progress && !progress.done) {
@@ -254,14 +322,14 @@ export function StatusBar({ progress, mode, error }: { progress: Progress | null
           Scanning… {formatCount(progress.files)} files · {formatCount(progress.dirs)} folders · {total} ·{" "}
           {formatDuration(progress.elapsedMs)}
         </span>
-        <span className="min-w-0 truncate font-mono text-[11px] text-zinc-400">
+        <span className="min-w-0 truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
           {middleEllipsis(progress.current, 120)}
         </span>
       </span>
     );
   } else if (progress) {
     content = (
-      <span className="tabular flex items-center gap-1.5">
+      <span className="tabular flex min-w-0 items-center gap-1.5 truncate">
         {progress.cancelled ? "Stopped. Partial results:" : "Scanned"} {formatCount(progress.files)} files and{" "}
         {formatCount(progress.dirs)} folders ({total}) in {formatDuration(progress.elapsedMs)}
         {progress.errors > 0 && (
@@ -277,7 +345,7 @@ export function StatusBar({ progress, mode, error }: { progress: Progress | null
     );
   }
   return (
-    <footer className="flex h-7 shrink-0 items-center border-t border-zinc-200 bg-white/80 px-3 text-[12px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+    <footer className="flex h-7 shrink-0 items-center overflow-hidden border-t border-zinc-200 bg-white/80 px-3 text-[12px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
       {content}
     </footer>
   );
@@ -320,7 +388,9 @@ export function Welcome({
                   <VolumeIcon volume={v} className="size-5" />
                 </div>
                 <div className="min-w-0">
-                  <div className="truncate font-medium text-zinc-900 dark:text-zinc-100">{volumeName(v)}</div>
+                  <div className="truncate font-medium text-zinc-900 dark:text-zinc-100">
+                    <bdi>{volumeName(v)}</bdi>
+                  </div>
                   <div
                     className={`tabular text-[12px] ${
                       v.available ? "text-zinc-500 dark:text-zinc-400" : "text-amber-600 dark:text-amber-400"

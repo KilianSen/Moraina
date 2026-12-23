@@ -1,19 +1,30 @@
 import { useState } from "react";
-import { Check, ChevronRight, Copy, File, Folder, Terminal } from "lucide-react";
+import { Check, ChevronRight, Copy, File, Folder, Terminal, Trash2 } from "lucide-react";
 import { type CleanupGroup, type Mode, sizeOf } from "../lib/api";
-import { formatAge, formatBytes, formatCount } from "../lib/format";
+import { formatAge, formatAgo, formatBytes, formatCount } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 
-interface Props {
+const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
+
+interface Actions {
+  /** True while a scan runs: nothing can be moved to the trash yet. */
+  scanning: boolean;
+  onSelect: (id: number) => void;
+  onContextMenu: (e: React.MouseEvent, id: number) => void;
+  /** Asks for confirmation, then moves the nodes to the trash. */
+  onTrash: (ids: number[]) => void;
+  onError: (message: string) => void;
+}
+
+interface Props extends Actions {
   groups: CleanupGroup[] | undefined;
   mode: Mode;
   rootPath: string;
   selectedId: number;
-  onSelect: (id: number) => void;
 }
 
 /** Recognized kinds of space under the focused folder, grouped by rule. */
-export function Cleanup({ groups, mode, rootPath, selectedId, onSelect }: Props) {
+export function Cleanup({ groups, mode, rootPath, selectedId, ...actions }: Props) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
 
   if (!groups) {
@@ -21,7 +32,7 @@ export function Cleanup({ groups, mode, rootPath, selectedId, onSelect }: Props)
   }
   if (groups.length === 0) {
     return (
-      <div className="flex h-full items-center justify-center text-zinc-400">Nothing recognized in this folder.</div>
+      <div className="flex h-full items-center justify-center text-zinc-500">Nothing recognized in this folder.</div>
     );
   }
 
@@ -40,7 +51,8 @@ export function Cleanup({ groups, mode, rootPath, selectedId, onSelect }: Props)
     <div className="h-full overflow-auto">
       <div className="px-4 pt-3 pb-2 text-[12px] text-zinc-500 dark:text-zinc-400">
         <span className="font-semibold text-zinc-900 dark:text-white">{formatBytes(total)}</span> recognized in{" "}
-        {formatCount(groups.length)} {groups.length === 1 ? "category" : "categories"}. Nothing is deleted from here.
+        {formatCount(groups.length)} {groups.length === 1 ? "category" : "categories"}. Items go to the {trashName} only
+        after you confirm.
       </div>
       <div className="space-y-2 px-3 pb-3">
         {groups.map((g) => (
@@ -54,7 +66,7 @@ export function Cleanup({ groups, mode, rootPath, selectedId, onSelect }: Props)
             onToggle={() => {
               toggle(g.rule.id);
             }}
-            onSelect={onSelect}
+            {...actions}
           />
         ))}
       </div>
@@ -62,26 +74,51 @@ export function Cleanup({ groups, mode, rootPath, selectedId, onSelect }: Props)
   );
 }
 
-interface GroupProps {
+interface GroupProps extends Actions {
   group: CleanupGroup;
   mode: Mode;
   rootPath: string;
   open: boolean;
   selectedId: number;
   onToggle: () => void;
-  onSelect: (id: number) => void;
 }
 
-function Group({ group: g, mode, rootPath, open, selectedId, onToggle, onSelect }: GroupProps) {
+const SCAN_HINT = `Wait for the scan to finish before moving items to the ${trashName}.`;
+
+/** Moves keyboard focus to the previous or next item row. */
+function focusSibling(el: HTMLElement, forward: boolean) {
+  const next = forward ? el.nextElementSibling : el.previousElementSibling;
+  if (next instanceof HTMLElement && next.dataset.item !== undefined) {
+    next.focus();
+  }
+}
+
+function Group({
+  group: g,
+  mode,
+  rootPath,
+  open,
+  selectedId,
+  onToggle,
+  scanning,
+  onSelect,
+  onContextMenu,
+  onTrash,
+  onError,
+}: GroupProps) {
   const safety = SAFETY[g.rule.safety];
   const items = g.items ?? [];
   const staleSize = mode === "alloc" ? g.staleAlloc : g.staleSize;
 
   return (
     <div className="rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-      <button className="flex w-full items-center gap-2 px-3 py-2 text-left" onClick={onToggle}>
+      <button
+        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+        aria-expanded={open}
+        onClick={onToggle}
+      >
         <ChevronRight
-          className={`size-3.5 shrink-0 text-zinc-400 transition-transform duration-100 ${open ? "rotate-90" : ""}`}
+          className={`size-3.5 shrink-0 text-zinc-500 transition-transform duration-100 ${open ? "rotate-90" : ""}`}
         />
         <span className="truncate font-medium text-zinc-900 dark:text-white">{g.rule.name}</span>
         <span
@@ -97,7 +134,7 @@ function Group({ group: g, mode, rootPath, open, selectedId, onToggle, onSelect 
       </button>
       <div className="space-y-1.5 px-3 pb-2.5 pl-8.5 text-[12px] text-zinc-600 dark:text-zinc-400">
         <p>{g.rule.description}</p>
-        <p className="text-zinc-500">
+        <p className="text-zinc-600 dark:text-zinc-500">
           {g.stale > 0 ? (
             <>
               <span className="font-medium text-zinc-700 dark:text-zinc-300">
@@ -107,10 +144,27 @@ function Group({ group: g, mode, rootPath, open, selectedId, onToggle, onSelect 
               ({formatBytes(staleSize)})
             </>
           ) : (
-            g.newest > 0 && <>Last changed {formatAge(g.newest)} ago</>
+            g.newest > 0 && <>Last changed {formatAgo(g.newest)}</>
           )}
         </p>
-        {g.rule.command && <CommandLine command={g.rule.command} />}
+        {g.rule.command && <CommandLine command={g.rule.command} onError={onError} />}
+        {items.length > 0 && (
+          <button
+            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 px-2 py-0.5 text-[12px] font-medium text-rose-700 hover:bg-rose-500/10 disabled:opacity-40 disabled:hover:bg-transparent dark:border-zinc-700 dark:text-rose-300"
+            disabled={scanning}
+            title={scanning ? SCAN_HINT : `Asks for confirmation first`}
+            onClick={() => {
+              onTrash(items.map((it) => it.id));
+            }}
+          >
+            <Trash2 className="size-3.5" />
+            {items.length === 1
+              ? `Move it to the ${trashName}…`
+              : g.count > items.length
+                ? `Move the ${formatCount(items.length)} largest to the ${trashName}…`
+                : `Move all ${formatCount(items.length)} to the ${trashName}…`}
+          </button>
+        )}
       </div>
       {open && (
         <div className="border-t border-zinc-200 py-1 dark:border-zinc-800">
@@ -120,13 +174,27 @@ function Group({ group: g, mode, rootPath, open, selectedId, onToggle, onSelect 
             return (
               <div
                 key={it.id}
-                className={`flex cursor-default items-center gap-2 py-1 pr-3 pl-8.5 ${
+                data-item=""
+                tabIndex={0}
+                className={`group flex cursor-default items-center gap-2 py-1 pr-2 pl-8.5 outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-sky-500)] ${
                   it.id === selectedId
                     ? "bg-sky-500/15 dark:bg-sky-400/15"
                     : "hover:bg-zinc-200/50 dark:hover:bg-zinc-800/60"
                 }`}
-                onMouseDown={() => {
+                onFocus={() => {
                   onSelect(it.id);
+                }}
+                onContextMenu={(e) => {
+                  onContextMenu(e, it.id);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    focusSibling(e.currentTarget, e.key === "ArrowDown");
+                  } else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) {
+                    e.preventDefault();
+                    onTrash([it.id]);
+                  }
                 }}
               >
                 <Icon
@@ -134,17 +202,29 @@ function Group({ group: g, mode, rootPath, open, selectedId, onToggle, onSelect 
                   strokeWidth={1.75}
                 />
                 <span className="min-w-0 flex-1 truncate" title={it.path}>
-                  {rel || "."}
+                  <bdi>{rel || "."}</bdi>
                 </span>
-                <span className="tabular shrink-0 text-[11px] text-zinc-500 dark:text-zinc-400">
+                <span className="tabular shrink-0 text-[11px] text-zinc-600 dark:text-zinc-400">
                   {it.newest > 0 ? formatAge(it.newest) : ""}
                 </span>
                 <span className="tabular w-20 shrink-0 text-right">{formatBytes(sizeOf(it, mode))}</span>
+                <button
+                  className="flex size-6 shrink-0 items-center justify-center rounded text-zinc-500 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-rose-500/15 hover:text-rose-700 focus-visible:opacity-100 disabled:hover:bg-transparent disabled:hover:text-zinc-500 dark:hover:text-rose-300"
+                  tabIndex={-1}
+                  disabled={scanning}
+                  title={scanning ? SCAN_HINT : `Move to the ${trashName}…`}
+                  aria-label={`Move ${it.path} to the ${trashName}`}
+                  onClick={() => {
+                    onTrash([it.id]);
+                  }}
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
               </div>
             );
           })}
           {g.count > items.length && (
-            <div className="py-1 pl-8.5 text-[12px] text-zinc-400 italic">
+            <div className="py-1 pl-8.5 text-[12px] text-zinc-500 italic">
               {formatCount(g.count - items.length)} smaller matches not listed
             </div>
           )}
@@ -155,7 +235,7 @@ function Group({ group: g, mode, rootPath, open, selectedId, onToggle, onSelect 
 }
 
 /** The proper cleanup command for a rule, with a copy button. */
-function CommandLine({ command }: { command: string }) {
+function CommandLine({ command, onError }: { command: string; onError: (message: string) => void }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     navigator.clipboard.writeText(command).then(
@@ -166,19 +246,20 @@ function CommandLine({ command }: { command: string }) {
         }, 1500);
       },
       (e: unknown) => {
-        console.error(e);
+        onError(`Could not copy the command: ${e instanceof Error ? e.message : String(e)}`);
       },
     );
   };
   return (
     <div className="flex items-center gap-2 rounded-md bg-zinc-100 px-2 py-1 font-mono text-[11.5px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-      <Terminal className="size-3.5 shrink-0 text-zinc-400" />
-      <code className="min-w-0 flex-1 truncate" title={command}>
+      <Terminal className="size-3.5 shrink-0 text-zinc-500" />
+      <code className="min-w-0 flex-1 truncate select-text" title={command}>
         {command}
       </code>
       <button
         className="flex size-6 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-200 hover:text-zinc-800 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
         title="Copy command"
+        aria-label="Copy command"
         onClick={copy}
       >
         {copied ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}

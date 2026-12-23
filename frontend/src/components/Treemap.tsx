@@ -1,14 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { hierarchy, treemap, treemapSquarify, type HierarchyRectangularNode } from "d3-hierarchy";
 import type { TMNode } from "../lib/api";
-import { HUES, hueAt } from "../lib/colors";
+import { hueAt } from "../lib/colors";
 import { formatBytes, formatPercent } from "../lib/format";
-import { useDarkMode, useSize } from "../lib/hooks";
+import { useDarkMode, useDevicePixelRatio, useSize, useThrottled } from "../lib/hooks";
 
 type Rect = HierarchyRectangularNode<TMNode>;
 
 const HEADER = 16; // height of a directory's label band
 const FONT = `11px "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif`;
+const TOOLTIP_WIDTH = 260;
+/** At most one relayout per this many ms while the pane is being resized. */
+const RESIZE_THROTTLE = 100;
+
+/** A color in a branch's hue; nodes outside every branch (hue null) are gray. */
+function hsl(hue: number | null, sat: number, light: number) {
+  return hue === null ? `hsl(240 5% ${light}%)` : `hsl(${hue} ${sat}% ${light}%)`;
+}
+
+function tooltipPosition(x: number, y: number, width: number, height: number) {
+  const left = x + 16 + TOOLTIP_WIDTH > width ? x - 16 - TOOLTIP_WIDTH : x + 16;
+  const top = Math.min(y + 16, height - 80);
+  return { left: Math.max(4, left), top: Math.max(4, top) };
+}
 
 interface Props {
   data: TMNode | undefined;
@@ -19,11 +33,17 @@ interface Props {
 }
 
 export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: Props) {
-  const [boxRef, { width, height }] = useSize<HTMLDivElement>();
+  const [boxRef, liveSize] = useSize<HTMLDivElement>();
+  // Dragging the splitter changes the size every frame; a full relayout and
+  // redraw each time would make the drag stutter.
+  const { width, height } = useThrottled(liveSize, RESIZE_THROTTLE);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
   const dark = useDarkMode();
-  const [hover, setHover] = useState<{ node: Rect; x: number; y: number } | null>(null);
+  const dpr = useDevicePixelRatio();
+  // The hovered node belongs to one layout: a refresh makes it stale.
+  const [hovered, setHovered] = useState<{ root: Rect; node: Rect; x: number; y: number } | null>(null);
 
   const root = useMemo(() => {
     if (!data || width < 10 || height < 10 || data.v <= 0) {
@@ -43,13 +63,28 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
       .round(true)(h);
   }, [data, width, height]);
 
+  const hover = hovered?.root === root ? hovered : null;
+
+  // Node by id, for the selection outline (12k nodes: no linear search on
+  // every render). "Small items" tiles share their folder's id.
+  const byId = useMemo(() => {
+    const map = new Map<number, Rect>();
+    root?.each((n) => {
+      if (!n.data.other) {
+        map.set(n.data.id, n);
+      }
+    });
+    return map;
+  }, [root]);
+  const selected = root && selectedId !== root.data.id ? byId.get(selectedId) : undefined;
+
   // Main drawing: every rectangle, colored by top-level branch and depth.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) {
       return;
     }
-    const ctx = setupCanvas(canvas, width, height);
+    const ctx = setupCanvas(canvas, width, height, dpr);
     if (!ctx) {
       return;
     }
@@ -63,6 +98,7 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
     ctx.textBaseline = "middle";
     // Each branch gets its own hue, starting at the first level that really
     // splits: while one subfolder holds nearly everything, color inside it.
+    // What lies outside that subfolder is drawn gray.
     let base: Rect = root;
     for (;;) {
       const total = base.value ?? 0;
@@ -88,12 +124,12 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
       while (top.parent && top.parent !== base) {
         top = top.parent;
       }
-      const hue = branchHue.get(top) ?? HUES[0];
+      const hue = branchHue.get(top) ?? null;
       const d = node.data;
 
       if (d.other) {
         // Many items too small to draw: a muted tile in the branch's hue.
-        ctx.fillStyle = `hsl(${hue} ${dark ? 14 : 18}% ${dark ? 30 : 72}%)`;
+        ctx.fillStyle = hsl(hue, dark ? 14 : 18, dark ? 30 : 72);
         ctx.fillRect(node.x0, node.y0, w, h);
         if (w > 70 && h > 16) {
           drawLabel(
@@ -109,7 +145,11 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
       }
       if (node.children) {
         // A directory frame; its children are drawn on top.
-        ctx.fillStyle = `hsl(${hue} ${dark ? 26 : 32}% ${dark ? 24 + Math.min(node.depth, 6) * 2.5 : 82 - Math.min(node.depth, 6) * 3}%)`;
+        ctx.fillStyle = hsl(
+          hue,
+          dark ? 26 : 32,
+          dark ? 24 + Math.min(node.depth, 6) * 2.5 : 82 - Math.min(node.depth, 6) * 3,
+        );
         ctx.fillRect(node.x0, node.y0, w, h);
         if (node.y1 - node.y0 > HEADER + 12 && w > 48) {
           drawLabel(
@@ -127,8 +167,8 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
       const light = dark ? 40 + Math.min(node.depth, 8) * 2 : 62 + Math.min(node.depth, 8) * 1.5;
       const sat = d.dir ? (dark ? 34 : 38) : dark ? 52 : 58;
       const grad = ctx.createLinearGradient(node.x0, node.y0, node.x1, node.y1);
-      grad.addColorStop(0, `hsl(${hue} ${sat}% ${light + 8}%)`);
-      grad.addColorStop(1, `hsl(${hue} ${sat}% ${light - 6}%)`);
+      grad.addColorStop(0, hsl(hue, sat, light + 8));
+      grad.addColorStop(1, hsl(hue, sat, light - 6));
       ctx.fillStyle = grad;
       ctx.fillRect(node.x0, node.y0, w, h);
       if (w > 56 && h > 30) {
@@ -153,29 +193,26 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
         );
       }
     }
-  }, [root, width, height, dark]);
+  }, [root, width, height, dark, dpr]);
 
   // Overlay: hover and selection outlines, redrawn without touching the map.
+  const hoverNode = hover?.node;
   useEffect(() => {
     const canvas = overlayRef.current;
     if (!canvas) {
       return;
     }
-    const ctx = setupCanvas(canvas, width, height);
+    const ctx = setupCanvas(canvas, width, height, dpr);
     if (!ctx || !root) {
       return;
     }
-    const selected =
-      selectedId !== root.data.id
-        ? root.descendants().find((n) => n.data.id === selectedId && !n.data.other)
-        : undefined;
     if (selected) {
       outline(ctx, selected, dark ? "#38bdf8" : "#0284c7", 2);
     }
-    if (hover) {
-      outline(ctx, hover.node, dark ? "#ffffff" : "#18181b", 1.5);
+    if (hoverNode) {
+      outline(ctx, hoverNode, dark ? "#ffffff" : "#18181b", 1.5);
     }
-  }, [root, hover, selectedId, width, height, dark]);
+  }, [root, hoverNode, selected, width, height, dark, dpr]);
 
   const hit = (e: React.MouseEvent): Rect | null => {
     if (!root) {
@@ -192,16 +229,31 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
         ref={overlayRef}
         className="absolute inset-0"
         onMouseMove={(e) => {
-          const node = hit(e);
+          const found = hit(e);
+          const node = found && found.depth > 0 ? found : null;
           const r = e.currentTarget.getBoundingClientRect();
-          setHover(node && node.depth > 0 ? { node, x: e.clientX - r.left, y: e.clientY - r.top } : null);
+          const x = e.clientX - r.left;
+          const y = e.clientY - r.top;
+          if (node === (hover?.node ?? null)) {
+            // Same node: only move the tooltip, without a React render.
+            const el = tooltipRef.current;
+            if (el) {
+              const pos = tooltipPosition(x, y, width, height);
+              el.style.left = `${pos.left}px`;
+              el.style.top = `${pos.top}px`;
+            }
+            return;
+          }
+          setHovered(node && root ? { root, node, x, y } : null);
         }}
         onMouseLeave={() => {
-          setHover(null);
+          setHovered(null);
         }}
         onClick={(e) => {
           const node = hit(e);
-          if (node && node.depth > 0) {
+          // A "small items" tile has its folder's id: selecting the folder
+          // would be misleading.
+          if (node && node.depth > 0 && !node.data.other) {
             onSelect(node.data.id);
           }
         }}
@@ -222,70 +274,74 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
         onContextMenu={(e) => {
           e.preventDefault();
           const node = hit(e);
-          // "small items" tiles stand for many nodes, so they have no actions.
-          if (!node || node.data.other) {
+          // "small items" tiles stand for many nodes, so they have no actions;
+          // the gaps between top-level tiles belong to the focused folder,
+          // which a stray click must not offer to delete.
+          if (!node || node.data.other || node.depth === 0) {
             return;
           }
-          if (node.depth > 0) {
-            onSelect(node.data.id);
-          }
+          onSelect(node.data.id);
           onContextMenu(e, node.data.id);
         }}
       />
       {!root && data && data.v <= 0 && (
-        <div className="absolute inset-0 flex items-center justify-center text-zinc-400">This folder is empty.</div>
+        <div className="absolute inset-0 flex items-center justify-center text-zinc-500">This folder is empty.</div>
       )}
       {hover && root && (
-        <Tooltip node={hover.node} total={root.value ?? 0} x={hover.x} y={hover.y} width={width} height={height} />
+        <Tooltip
+          ref={tooltipRef}
+          node={hover.node}
+          total={root.value ?? 0}
+          position={tooltipPosition(hover.x, hover.y, width, height)}
+        />
       )}
     </div>
   );
 }
 
 function Tooltip({
+  ref,
   node,
   total,
-  x,
-  y,
-  width,
-  height,
+  position,
 }: {
+  ref: React.Ref<HTMLDivElement>;
   node: Rect;
   total: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+  position: { left: number; top: number };
 }) {
-  const path = node
-    .ancestors()
-    .reverse()
-    .slice(1, -1)
-    .map((n) => n.data.name);
-  const left = x + 16 + 260 > width ? x - 16 - 260 : x + 16;
-  const top = Math.min(y + 16, height - 80);
+  const path = node.ancestors().reverse().slice(1, -1);
   return (
     <div
-      className="pointer-events-none absolute z-10 w-[260px] rounded-md border border-zinc-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-zinc-700 dark:bg-zinc-800/95"
-      style={{ left: Math.max(4, left), top: Math.max(4, top) }}
+      ref={ref}
+      className="pointer-events-none absolute z-10 rounded-md border border-zinc-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-zinc-700 dark:bg-zinc-800/95"
+      style={{ ...position, width: TOOLTIP_WIDTH }}
     >
-      <div className="truncate font-medium">{node.data.name}</div>
+      <div className="truncate font-medium">
+        <bdi>{node.data.name}</bdi>
+      </div>
       {path.length > 0 && (
-        <div className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">{path.join(" › ")}</div>
+        <div className="truncate text-[11px] text-zinc-600 dark:text-zinc-400">
+          {path.map((n, i) => (
+            <span key={n.data.id}>
+              {i > 0 && " › "}
+              <bdi>{n.data.name}</bdi>
+            </span>
+          ))}
+        </div>
       )}
-      <div className="tabular mt-1 flex justify-between text-zinc-600 dark:text-zinc-300">
+      <div className="tabular mt-1 flex justify-between text-zinc-700 dark:text-zinc-300">
         <span>{formatBytes(node.data.v)}</span>
         <span>{formatPercent(node.value ?? 0, total)} of view</span>
       </div>
       {node.data.dir && !node.data.other && (
-        <div className="mt-0.5 text-[11px] text-zinc-400">Double-click to open</div>
+        <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">Double-click to open</div>
       )}
     </div>
   );
 }
 
-function setupCanvas(canvas: HTMLCanvasElement, width: number, height: number) {
-  const dpr = window.devicePixelRatio || 1;
+function setupCanvas(canvas: HTMLCanvasElement, width: number, height: number, dpr: number) {
   const w = Math.round(width * dpr);
   const h = Math.round(height * dpr);
   if (canvas.width !== w || canvas.height !== h) {
