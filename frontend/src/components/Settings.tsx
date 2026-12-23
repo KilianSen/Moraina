@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FileCog,
   History,
+  Keyboard,
   FolderOpen,
   FolderSearch,
   LoaderCircle,
@@ -43,12 +44,13 @@ import { formatBytes } from "../lib/format";
 import { MIN_SIZE_PRESETS } from "../lib/duplicates";
 import { UpdateMode } from "../../bindings/diskvis/internal/settings/models";
 import { kindLabel, percent, UpdateState, useUpdateStatus, whenText } from "../lib/updates";
-import { fileManagerName, isWindows, trashName } from "../lib/platform";
+import { fileManagerName, isWindows, modKey, trashName } from "../lib/platform";
 import { errorText } from "../lib/errors";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
 import { Segmented } from "./Segmented";
 import { ConfirmDialog } from "./ContextMenu";
+import { ShortcutsDialog } from "./ShortcutsDialog";
 
 export type SectionId =
   | "scan"
@@ -106,6 +108,7 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
   const [section, setSection] = useState<SectionId>(initialSection ?? "scan");
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
   const titleId = useId();
   const { ref: modalRef, onKeyDown: onModalKey } = useModal({ onClose });
 
@@ -227,8 +230,24 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
           >
             <RotateCcw className="size-3.5" /> Reset to defaults…
           </SmallButton>
+          <div className="flex-1" />
+          <SmallButton
+            onClick={() => {
+              setShortcuts(true);
+            }}
+            title={`All keyboard shortcuts (? or ${modKey}/)`}
+          >
+            <Keyboard className="size-3.5" /> Keyboard shortcuts
+          </SmallButton>
         </footer>
       </div>
+      {shortcuts && (
+        <ShortcutsDialog
+          onClose={() => {
+            setShortcuts(false);
+          }}
+        />
+      )}
       {confirmReset && (
         <ConfirmDialog
           title="Reset every setting to its default?"

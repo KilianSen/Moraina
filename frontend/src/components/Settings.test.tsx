@@ -155,4 +155,13 @@ describe("SettingsSheet", () => {
     expect(screen.getByRole("tab", { name: /Integration/, selected: true })).toBeTruthy();
     expect(screen.queryByRole("radiogroup", { name: "Record the free space" })).toBeNull();
   });
+
+  it("opens the keyboard shortcuts over the sheet", () => {
+    sheet();
+    fireEvent.click(screen.getByRole("button", { name: /Keyboard shortcuts/ }));
+    expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
+  });
 });
