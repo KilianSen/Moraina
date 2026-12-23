@@ -288,11 +288,14 @@ export function StatusBar({
   progress,
   mode,
   error,
+  badge,
   onDismissError,
 }: {
   progress: Progress | null;
   mode: Mode;
   error: string | null;
+  /** Shown at the right, e.g. "Administrator" when running elevated. */
+  badge?: string | null;
   onDismissError: () => void;
 }) {
   let content: ReactNode = "Ready";
@@ -347,6 +350,14 @@ export function StatusBar({
   return (
     <footer className="flex h-7 shrink-0 items-center overflow-hidden border-t border-zinc-200 bg-white/80 px-3 text-[12px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
       {content}
+      {badge && (
+        <span
+          className="ml-auto shrink-0 rounded bg-amber-100 px-1.5 py-px text-[11px] font-semibold text-amber-800 dark:bg-amber-900/60 dark:text-amber-200"
+          title="DiskVis runs with elevated rights"
+        >
+          {badge}
+        </span>
+      )}
     </footer>
   );
 }

@@ -3,12 +3,14 @@ import { Events } from "@wailsio/runtime";
 import { ArrowUp, ChartPie, Files, LayoutGrid, Sparkles } from "lucide-react";
 import {
   Disk,
+  Elevation,
   type Item,
   type Mode,
   type Progress,
   type Rule,
   type ScanInfo,
   ScanProgress,
+  type StartupInfo,
   type Volume,
   sizeOf,
 } from "./lib/api";
@@ -22,6 +24,7 @@ import { Treemap } from "./components/Treemap";
 import { TopFiles } from "./components/TopFiles";
 import { FileTypes } from "./components/FileTypes";
 import { Cleanup } from "./components/Cleanup";
+import { ElevationBanner } from "./components/ElevationBanner";
 
 type Tab = "map" | "files" | "types" | "cleanup";
 
@@ -191,6 +194,36 @@ export default function App() {
         setError(errorText(e));
       });
   }, []);
+
+  // How the app was started: a folder to scan at once (--scan), and whether
+  // it runs as administrator. Until known, neither the welcome screen nor a
+  // scan is shown.
+  const [startup, setStartup] = useState<StartupInfo | null>(null);
+  useEffect(() => {
+    let live = true;
+    Disk.Startup()
+      .then((info) => {
+        if (live) {
+          setStartup(info);
+          if (info.scanPath) {
+            startScan(info.scanPath);
+          }
+        }
+      })
+      .catch((e: unknown) => {
+        console.error(e);
+        setStartup({
+          scanPath: "",
+          elevated: false,
+          elevation: Elevation.KindNone,
+          adminUser: false,
+          platform: "",
+        });
+      });
+    return () => {
+      live = false;
+    };
+  }, [startScan]);
 
   const pickFolder = useCallback(() => {
     Disk.PickFolder()
@@ -432,10 +465,23 @@ export default function App() {
         }}
       />
       <ProgressLine active={scanning || starting} />
+      <ElevationBanner
+        key={scan?.generation ?? 0}
+        startup={startup}
+        progress={scan ? progress : null}
+        rootPath={scan?.rootPath ?? null}
+        onRescan={() => {
+          if (scan) {
+            startScan(scan.rootPath);
+          }
+        }}
+      />
 
       {!scan ? (
         <div className="min-h-0 flex-1">
-          <Welcome volumes={volumes} onScan={startScan} onRefresh={refreshVolumes} onPickFolder={pickFolder} />
+          {startup && !(starting && startup.scanPath) && (
+            <Welcome volumes={volumes} onScan={startScan} onRefresh={refreshVolumes} onPickFolder={pickFolder} />
+          )}
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
@@ -565,6 +611,7 @@ export default function App() {
         progress={scan ? progress : null}
         mode={mode}
         error={error}
+        badge={startup?.elevated ? (startup.platform === "windows" ? "Administrator" : "root") : null}
         onDismissError={() => {
           setError(null);
         }}
