@@ -7,7 +7,7 @@ Known issues and planned work, most important first within each section.
 Implemented, but only compiled and linted, run in Docker/WSL, or tested in a
 mocked UI so far:
 
-- [ ] **Disk map elevated on Windows**: the volume bitmap (free space and other files' space) and the `$MFT` entry need administrator rights; only the unelevated path was run. Also FAT32/exFAT and ReFS volumes, a USB hard disk, Storage Spaces.
+- [ ] **Disk map elevated on Windows**: the volume bitmap (free space and other files' space) and the `$MFT` entry need administrator rights; only the unelevated path was run. Elevated on NTFS the extents come from the MFT runlists (`internal/diskmap/mft.go`, tested on the ntfs-3g images only): check on C: that the summary says "from the master file table", the time (seconds instead of ~3 min for 3.5M files), peak memory (expected about the MFT scan's), that the map and the fragmentation figures match the per-file path, that hard links and CompactOS (WOF) files are mapped and that the metafiles ($MFT, $LogFile, $UsnJrnl:$J, …) show as metadata. Also FAT32/exFAT and ReFS volumes, a USB hard disk, Storage Spaces.
 - [ ] **Disk map on Linux hardware**: run in WSL 2 on ext4 only; Btrfs (shared extents, the anonymous device), XFS, LVM/LUKS and md stacks, NVMe and SATA sysfs layouts are covered by fake-sysfs tests only.
 - [ ] **MFT fast scan on a real volume**: run elevated in the repo:
   `go run ./cmd/diskvis-cli bench --compare-mft C:\Users` (tested on ntfs-3g images only).
@@ -51,8 +51,6 @@ mocked UI so far:
 - [ ] Frontend component tests beyond the pure helpers.
 
 ## Performance ideas
-
-- Disk map: read extents from the MFT runlists when elevated (internal/ntfs already decodes them) instead of one FSCTL_GET_RETRIEVAL_POINTERS per file, which tops out at about 13k files/s however many workers.
 
 - [ ] macOS: `getattrlistbulk` for faster directory listing.
 - [ ] Windows: live refresh from the USN journal when elevated (no buffer overflows).

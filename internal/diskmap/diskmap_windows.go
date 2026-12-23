@@ -5,7 +5,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math/bits"
+	"os"
 	"strings"
 	"sync"
 	"unsafe"
@@ -65,30 +67,77 @@ func volumeGeometry(path string) (geometry, error) {
 // FSCTL_GET_VOLUME_BITMAP needs: opened with fewer rights, NTFS answers
 // "incorrect function", and on a directory or file handle "access denied".
 // Opening a volume for reading takes administrator rights; without them the
-// map shows the scanned files only.
-func volumeHandle(root string) (windows.Handle, error) {
-	r, err := windows.UTF16PtrFromString(root)
-	if err != nil {
-		return 0, err
-	}
-	guid := make([]uint16, 64)
-	if err := windows.GetVolumeNameForVolumeMountPoint(r, &guid[0], uint32(len(guid))); err != nil {
-		return 0, err
-	}
-	dev, err := windows.UTF16PtrFromString(strings.TrimSuffix(windows.UTF16ToString(guid), `\`))
+// map shows the scanned files only. flags are CreateFile's.
+func volumeHandle(root string, flags uint32) (windows.Handle, error) {
+	dev, err := volumeDevice(root)
 	if err != nil {
 		return 0, err
 	}
 	return windows.CreateFile(dev, windows.GENERIC_READ,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, flags, 0)
+}
+
+// volumeDevice returns the device of the volume mounted at root,
+// \\?\Volume{guid}, which works for drive letters and folder mount points.
+func volumeDevice(root string) (*uint16, error) {
+	r, err := windows.UTF16PtrFromString(root)
+	if err != nil {
+		return nil, err
+	}
+	guid := make([]uint16, 64)
+	if err := windows.GetVolumeNameForVolumeMountPoint(r, &guid[0], uint32(len(guid))); err != nil {
+		return nil, err
+	}
+	return windows.UTF16PtrFromString(strings.TrimSuffix(windows.UTF16ToString(guid), `\`))
+}
+
+// openVolume opens a local NTFS volume raw for reading its MFT (mft.go),
+// which takes administrator rights, like the MFT scan does.
+func openVolume(geo geometry) (io.ReaderAt, func(), error) {
+	p, err := windows.UTF16PtrFromString(geo.root)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch windows.GetDriveType(p) {
+	case windows.DRIVE_FIXED, windows.DRIVE_REMOVABLE:
+	default:
+		return nil, nil, fmt.Errorf("%s is not a local disk", geo.root)
+	}
+	h, err := volumeHandle(geo.root, windows.FILE_FLAG_SEQUENTIAL_SCAN)
+	if err != nil {
+		return nil, nil, &os.PathError{Op: "open", Path: geo.root, Err: err}
+	}
+	flushVolume(geo.root)
+	f := os.NewFile(uintptr(h), geo.root)
+	return f, func() { _ = f.Close() }, nil
+}
+
+// flushVolume writes out what the volume has in the cache only: reads of
+// the raw volume see what is on disk, and records changed in the cache
+// only (files written seconds ago) would be out of date. Flushing takes a
+// handle with write access, which administrators get; nothing is written
+// through it. Best effort, as in the MFT scan.
+func flushVolume(root string) {
+	dev, err := volumeDevice(root)
+	if err != nil {
+		return
+	}
+	h, err := windows.CreateFile(dev, windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return
+	}
+	_ = windows.FlushFileBuffers(h)
+	_ = windows.CloseHandle(h)
 }
 
 // volumeBitmap reads which clusters are in use, counting them per fine
 // bucket as it goes: the bitmap itself (64 MiB for 2 TiB in 4 KiB
 // clusters) is never held whole.
 func volumeBitmap(ctx context.Context, geo geometry) (*bitmap, error) {
-	h, err := volumeHandle(geo.root)
+	h, err := volumeHandle(geo.root, 0)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errNoBitmap, err)
 	}

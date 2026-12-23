@@ -27,8 +27,9 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   select a folder to see where its data is. Shows how fragmented the files
   are, the drive's type (SSD or hard disk, bus, TRIM) and what the
   platform's own tools advise (`defrag`, `e4defrag`, `xfs_fsr`, TRIM
-  settings). DiskVis never moves data itself. Windows and Linux; macOS has
-  no way to ask where files are (APFS).
+  settings). Run as administrator on NTFS, the map is read from the master
+  file table in seconds. DiskVis never moves data itself. Windows and
+  Linux; macOS has no way to ask where files are (APFS).
 - **Duplicate finder** (size, then partial and full SHA-256; hard links and
   cloud files handled).
 - **Search** with a query syntax (`*.iso size>1GB age>1y rule:node-modules`)

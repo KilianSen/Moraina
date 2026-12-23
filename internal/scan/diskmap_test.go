@@ -7,11 +7,15 @@ import (
 )
 
 func TestMapFiles(t *testing.T) {
-	tr := buildTree(file("a", 10), dir("d", file("b", 20), file("empty", 0), dir("e", file("c", 30))), file("cloud", 40))
+	tr := buildTree(file("a", 10), dir("d", file("b", 20), file("empty", 0), dir("e", file("c", 30))), file("cloud", 40), file("link", 50))
 	var cloud, b *Node
 	for _, c := range tr.Root.children {
-		if c.Name == "cloud" {
+		switch c.Name {
+		case "cloud":
 			cloud = c
+		case "link":
+			// A further hard link: data, its allocation counted elsewhere.
+			c.alloc.Store(0)
 		}
 	}
 	cloud.setFlag(flagCloud)
@@ -19,7 +23,7 @@ func TestMapFiles(t *testing.T) {
 	names := make([]string, 0, len(got))
 	for _, f := range got {
 		names = append(names, f.Name)
-		if f.Alloc <= 0 {
+		if f.Alloc <= 0 && f.Name != "link" {
 			t.Errorf("%s: alloc %d", f.Name, f.Alloc)
 		}
 		if p := tr.Path(f.ID); filepath.Base(p) != f.Name {
@@ -30,8 +34,8 @@ func TestMapFiles(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"a", "b", "c"}) {
-		t.Errorf("got %v, want a b c (no empty or cloud file)", names)
+	if !slices.Equal(names, []string{"a", "b", "c", "link"}) {
+		t.Errorf("got %v, want a b c link (no empty or cloud file)", names)
 	}
 	if b == nil {
 		t.Fatal("b not found")
@@ -52,5 +56,15 @@ func TestMapFiles(t *testing.T) {
 	}
 	if ids := tr.FileIDs(9999); ids != nil {
 		t.Errorf("unknown id: %v", ids)
+	}
+
+	if p, name, ok := tr.Parent(b.ID); !ok || name != "b" || p != b.Parent.ID {
+		t.Errorf("Parent(b) = %d %q %v", p, name, ok)
+	}
+	if _, _, ok := tr.Parent(tr.Root.ID); ok {
+		t.Error("Parent(root): ok")
+	}
+	if _, _, ok := tr.Parent(9999); ok {
+		t.Error("Parent(unknown): ok")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,3 +172,7 @@ func fsLabel(fs string) string {
 	}
 	return fs
 }
+
+// openVolume: NTFS volumes on Linux (ntfs3, ntfs-3g) are mapped through
+// FIEMAP like any other; reading the MFT raw would need root.
+func openVolume(geometry) (io.ReaderAt, func(), error) { return nil, nil, errNoMFT }
