@@ -326,7 +326,7 @@ func TestEscapeControl(t *testing.T) {
 }
 
 func TestTableEscapesNames(t *testing.T) {
-	e := &entry{Name: "evil\x1b]0;title\a\nname", Type: "file", depth: 1}
+	e := &entry{Name: "evil\x1b]0;title\a\nname", Type: "file", Depth: 1}
 	if got, want := tableName(e), `  evil\x1b]0;title\x07\nname`; got != want {
 		t.Fatalf("tableName = %q, want %q", got, want)
 	}
