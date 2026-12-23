@@ -127,28 +127,31 @@ export function DriveHealthBadge({
   const [report, setReport] = useState<{ path: string; r: HealthReport | null } | null>(null);
   // The path last answered for: asked once, not each time the tab is shown.
   const done = useRef("");
+  // The latest request: only its answer counts, so that a late answer for
+  // a path left meanwhile neither shows nor marks that path as done. (An
+  // answer for the same path, arriving after the tab was hidden, is
+  // still right and is kept.)
+  const request = useRef(0);
   useEffect(() => {
     if (!active || !path || done.current === path) {
       return;
     }
-    let live = true;
+    const id = ++request.current;
+    const answer = (r: HealthReport | null) => {
+      if (id !== request.current) {
+        return;
+      }
+      done.current = path;
+      setReport({ path, r });
+    };
     Health.DriveHealth(path)
       .then((r) => {
-        done.current = path;
-        if (live) {
-          setReport({ path, r });
-        }
+        answer(r);
       })
       .catch(() => {
         // Not on a drive whose health can be read: no badge.
-        done.current = path;
-        if (live) {
-          setReport({ path, r: null });
-        }
+        answer(null);
       });
-    return () => {
-      live = false;
-    };
   }, [path, active]);
 
   const r = report?.path === path ? report.r : null;
@@ -511,6 +514,11 @@ function DriveCard({
     counterFigure("Reallocated sectors", h.reallocated, "Sectors replaced with spares (SMART 5)"),
     counterFigure("Pending sectors", h.pending, "Unreadable sectors waiting to be replaced (SMART 197)"),
     counterFigure("Uncorrectable", h.uncorrectable, "Sectors the drive's own scan could not read (SMART 198)"),
+    counterFigure(
+      "Reported errors",
+      h.reportedUncorrectable,
+      "Reads the drive could not correct and reported as failed (SMART 187, device statistics)",
+    ),
     counterFigure("CRC errors", h.crcErrors, "Data garbled in the cable or connector (SMART 199)", "ok"),
     counterFigure("Unsafe shutdowns", h.unsafeShutdowns, "Power lost without the drive being told first", "ok"),
   );
@@ -539,6 +547,13 @@ function DriveCard({
             {r.drive.removable && <Chip>Removable</Chip>}
             {h.virtual && <Chip>Virtual</Chip>}
             {h.asleep && <Chip title="Left in standby rather than woken up">Asleep</Chip>}
+            {h.staleAt > 0 && (
+              <Chip
+                title={`The drive gave no figures now; these are from ${dayTime.format(new Date(h.staleAt * 1000))}`}
+              >
+                Last known
+              </Chip>
+            )}
             {volumes.length > 0 && (
               <span className="text-[12px] text-fg-subtle">{volumes.map((v) => v.replace(/\\$/, "")).join(", ")}</span>
             )}
@@ -627,6 +642,27 @@ function ElevateButton({
 function SourceLine({ report: r }: { report: HealthReport }) {
   const h = r.health;
   const [showSerial, setShowSerial] = useState(false);
+  // Asked for only when the user wants to see it: the reports leave it out.
+  const [serial, setSerial] = useState<{ id: string; value: string } | null>(null);
+  const shownSerial = showSerial && serial?.id === r.id ? serial.value : null;
+  const toggleSerial = () => {
+    if (showSerial) {
+      setShowSerial(false);
+      return;
+    }
+    setShowSerial(true);
+    if (serial?.id === r.id) {
+      return;
+    }
+    const id = r.id;
+    Health.DriveSerial(id)
+      .then((value) => {
+        setSerial({ id, value });
+      })
+      .catch(() => {
+        setSerial({ id, value: "unavailable" });
+      });
+  };
   const usedSmartctl = h.source === "smartctl" || h.source === "native+smartctl";
   const sourceTitle = [
     usedSmartctl && h.smartctl
@@ -655,20 +691,18 @@ function SourceLine({ report: r }: { report: HealthReport }) {
           <span>Firmware {h.firmware}</span>
         </>
       )}
-      {h.serial && (
+      {h.hasSerial && (
         <>
           <span aria-hidden>·</span>
           <span className="inline-flex items-center gap-1">
             Serial{" "}
-            {showSerial ? (
-              <span className="font-mono text-fg-muted select-text">{h.serial}</span>
+            {shownSerial !== null ? (
+              <span className="font-mono text-fg-muted select-text">{shownSerial}</span>
             ) : (
               <span aria-label="hidden">••••••••</span>
             )}
             <button
-              onClick={() => {
-                setShowSerial((s) => !s);
-              }}
+              onClick={toggleSerial}
               title={showSerial ? "Hide the serial number" : "Show the serial number"}
               aria-label={showSerial ? "Hide the serial number" : "Show the serial number"}
               aria-pressed={showSerial}

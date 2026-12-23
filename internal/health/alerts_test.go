@@ -80,10 +80,72 @@ func TestAlertsNVMe(t *testing.T) {
 		t.Fatalf("spare: %v", got)
 	}
 	h.CriticalWarning = new(NVMeWarnSpare | NVMeWarnTemperature)
-	if got := kinds(a.Check(&h, now)); len(got) != 1 || got[0] != "warning" {
+	if got := kinds(a.Check(&h, now)); len(got) != 1 || got[0] != "temperature" {
 		t.Fatalf("temperature bit: %v", got)
+	}
+	h.CriticalWarning = new(NVMeWarnSpare | NVMeWarnReliability)
+	if got := kinds(a.Check(&h, now)); len(got) != 1 || got[0] != "warning" {
+		t.Fatalf("reliability bit: %v", got)
 	}
 	if got := a.Check(&Health{ID: "dZ"}, now); got != nil {
 		t.Errorf("no data alerted: %v", kinds(got))
+	}
+}
+
+// A reading without a verdict, spare figures or critical warning keeps
+// what was known: failed, then (no verdict), then failed alerts once.
+func TestAlertsMissingVerdictKeepsState(t *testing.T) {
+	a := OpenAlerts("")
+	now := time.Unix(1_800_000_000, 0)
+	failing := Health{
+		ID: "dF", Model: "Disk", SmartPassed: new(false), CriticalWarning: new(NVMeWarnReliability),
+		AvailableSpare: new(5), AvailableSpareThreshold: new(10), Temperature: new(40),
+	}
+	if got := kinds(a.Check(&failing, now)); len(got) != 3 {
+		t.Fatalf("first look: %v", got)
+	}
+	unread := Health{ID: "dF", Model: "Disk", Temperature: new(41)} // data, but no verdict
+	if got := a.Check(&unread, now.Add(time.Hour)); len(got) != 0 {
+		t.Fatalf("no verdict alerted: %v", kinds(got))
+	}
+	if got := a.Check(&failing, now.Add(2*time.Hour)); len(got) != 0 {
+		t.Fatalf("failed again after a reading without a verdict: %v", kinds(got))
+	}
+}
+
+// The NVMe temperature bit does not fail the drive; it alerts once per hot
+// spell, at most once a day.
+func TestAlertsTemperatureCooldown(t *testing.T) {
+	a := OpenAlerts("")
+	now := time.Unix(1_800_000_000, 0)
+	var l NVMeSMARTLog
+	l.CriticalWarning = NVMeWarnTemperature
+	l.Temperature = 80
+	h := Health{ID: "dT", Model: "Hot SSD"}
+	applyNVMeLog(&h, l)
+	if h.SmartPassed == nil || !*h.SmartPassed {
+		t.Fatal("the temperature bit failed the drive")
+	}
+	if got := kinds(a.Check(&h, now)); len(got) != 1 || got[0] != "temperature" {
+		t.Fatalf("hot: %v", got)
+	}
+	if got := a.Check(&h, now.Add(time.Hour)); len(got) != 0 {
+		t.Fatalf("still hot alerted again: %v", kinds(got))
+	}
+	cool := h
+	cool.CriticalWarning = new(0)
+	a.Check(&cool, now.Add(2*time.Hour))
+	if got := a.Check(&h, now.Add(3*time.Hour)); len(got) != 0 {
+		t.Fatalf("hot again within the cooldown alerted: %v", kinds(got))
+	}
+	a.Check(&cool, now.Add(4*time.Hour))
+	if got := kinds(a.Check(&h, now.Add(30*time.Hour))); len(got) != 1 || got[0] != "temperature" {
+		t.Fatalf("hot after the cooldown: %v", got)
+	}
+	// A reading without temperature information keeps the spell going.
+	none := Health{ID: "dT", Model: "Hot SSD", PowerOnHours: new(int64(5))}
+	a.Check(&none, now.Add(31*time.Hour))
+	if got := a.Check(&h, now.Add(60*time.Hour)); len(got) != 0 {
+		t.Fatalf("an unread temperature ended the spell: %v", kinds(got))
 	}
 }

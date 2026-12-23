@@ -22,8 +22,8 @@ func AlertsPath() (string, error) {
 
 // Alert is a change in a drive's health worth a notification.
 type Alert struct {
-	// Kind is what changed: "failed", "spare", "warning", "wear",
-	// "pending", "reallocated", "uncorrectable", "media".
+	// Kind is what changed: "failed", "spare", "warning", "temperature",
+	// "wear", "pending", "reallocated", "uncorrectable", "media".
 	Kind  string `json:"kind"`
 	Title string `json:"title"`
 	Text  string `json:"text"`
@@ -40,7 +40,16 @@ type alertState struct {
 	Reallocated   int64 `json:"reallocated,omitempty"`
 	Uncorrectable int64 `json:"uncorrectable,omitempty"`
 	Media         int64 `json:"media,omitempty"`
+	// Hot: the drive was too hot (or cold) when last seen; HotAlertAt is
+	// when it was last alerted about (Unix seconds).
+	Hot        bool  `json:"hot,omitempty"`
+	HotAlertAt int64 `json:"hotAlertAt,omitempty"`
 }
+
+// hotCooldown is the least time between two temperature alerts of a
+// drive: one whose temperature hovers around its limit alerts once, not
+// at every reading that crosses it.
+const hotCooldown = 24 * time.Hour
 
 // wearBands are the endurance levels alerted about as they are crossed.
 var wearBands = []int{80, 90, 100}
@@ -90,31 +99,8 @@ func (a *Alerts) Check(h *Health, now time.Time) []Alert {
 	if name == "" {
 		name = h.Device
 	}
-	var out []Alert
-
-	cur.Failed = h.SmartPassed != nil && !*h.SmartPassed
-	if cur.Failed && !old.Failed {
-		out = append(out, Alert{
-			Kind: "failed", Title: name + " reports that it is failing",
-			Text: "The drive's own health check failed. Back up what is on it now.",
-		})
-	}
-	if s, t := h.AvailableSpare, h.AvailableSpareThreshold; s != nil && t != nil && *t > 0 {
-		cur.SpareLow = *s < *t
-	}
-	if cur.SpareLow && !old.SpareLow {
-		out = append(out, Alert{
-			Kind: "spare", Title: name + " is running out of spare blocks",
-			Text: fmt.Sprintf("%d%% left, below its limit of %d%%. It may soon switch to read-only.", *h.AvailableSpare, *h.AvailableSpareThreshold),
-		})
-	}
-	if h.CriticalWarning != nil {
-		cur.Warning = *h.CriticalWarning
-		// The spare bit is covered above.
-		if added := cur.Warning &^ old.Warning &^ NVMeWarnSpare; added != 0 {
-			out = append(out, Alert{Kind: "warning", Title: name + " raised a critical warning", Text: criticalWarningText(added)})
-		}
-	}
+	out := verdictAlerts(h, old, &cur, name)
+	out = append(out, hotAlerts(h, old, &cur, name, now)...)
 	if h.PercentUsed != nil {
 		for _, b := range wearBands {
 			if *h.PercentUsed >= b {
@@ -153,6 +139,83 @@ func (a *Alerts) Check(h *Health, now time.Time) []Alert {
 	// If it cannot be saved, the state lives on in memory.
 	_ = a.saveLocked()
 	return out
+}
+
+// verdictAlerts compares what the drive says of itself (its verdict, its
+// spare blocks, its critical warning bits) with old and sets them in cur.
+func verdictAlerts(h *Health, old alertState, cur *alertState, name string) []Alert {
+	var out []Alert
+	// What the drive did not tell this time (no verdict, no spare
+	// figures, no critical warning) keeps its earlier state, so that
+	// failed, then unread, then failed again alerts once.
+	cur.Failed = old.Failed
+	if h.SmartPassed != nil {
+		cur.Failed = !*h.SmartPassed
+	}
+	if cur.Failed && !old.Failed {
+		out = append(out, Alert{
+			Kind: "failed", Title: name + " reports that it is failing",
+			Text: "The drive's own health check failed. Back up what is on it now.",
+		})
+	}
+	cur.SpareLow = old.SpareLow
+	if s, t := h.AvailableSpare, h.AvailableSpareThreshold; s != nil && t != nil {
+		cur.SpareLow = *t > 0 && *s < *t
+	}
+	if cur.SpareLow && !old.SpareLow {
+		out = append(out, Alert{
+			Kind: "spare", Title: name + " is running out of spare blocks",
+			Text: fmt.Sprintf("%d%% left, below its limit of %d%%. It may soon switch to read-only.", *h.AvailableSpare, *h.AvailableSpareThreshold),
+		})
+	}
+	cur.Warning = old.Warning &^ NVMeWarnTemperature
+	if h.CriticalWarning != nil {
+		// The temperature bit is a temperature alert (hotAlerts), not a
+		// critical one.
+		cur.Warning = *h.CriticalWarning &^ NVMeWarnTemperature
+		// The spare bit is covered above.
+		if added := cur.Warning &^ old.Warning &^ NVMeWarnSpare; added != 0 {
+			out = append(out, Alert{Kind: "warning", Title: name + " raised a critical warning", Text: criticalWarningText(added)})
+		}
+	}
+	return out
+}
+
+// hotAlerts alerts about a drive outside its temperature limits, once per
+// hot spell and at most every hotCooldown, and sets its state in cur.
+func hotAlerts(h *Health, old alertState, cur *alertState, name string, now time.Time) []Alert {
+	var out []Alert
+	cur.Hot, cur.HotAlertAt = old.Hot, old.HotAlertAt
+	if hot, known := tooHot(h); known {
+		cur.Hot = hot
+		if hot && !old.Hot && now.Unix()-old.HotAlertAt >= int64(hotCooldown/time.Second) {
+			cur.HotAlertAt = now.Unix()
+			out = append(out, Alert{Kind: "temperature", Title: name + " is outside its temperature limits", Text: hotText(h)})
+		}
+	}
+	return out
+}
+
+// tooHot reports whether the drive is outside its temperature limits: its
+// NVMe temperature warning bit, or a temperature at or above its own
+// critical limit. known is false when neither was read.
+func tooHot(h *Health) (hot, known bool) {
+	if h.CriticalWarning != nil {
+		known = true
+		hot = *h.CriticalWarning&NVMeWarnTemperature != 0
+	}
+	if h.Temperature != nil && h.TempCritical != nil && *h.TempCritical > 0 {
+		known = true
+		hot = hot || *h.Temperature >= *h.TempCritical
+	}
+	return hot, known
+}
+
+func hotText(h *Health) string {
+	if h.Temperature != nil {
+		return fmt.Sprintf("It reports %d °C. Heat shortens a drive's life and makes it slow down: check the cooling.", *h.Temperature)
+	}
+	return "Heat shortens a drive's life and makes it slow down: check the cooling."
 }
 
 func (a *Alerts) saveLocked() error {

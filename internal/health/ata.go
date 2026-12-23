@@ -104,14 +104,19 @@ func ParseATASMART(data, thresholds []byte) ([]Attribute, error) {
 	return out, nil
 }
 
-// checksumOK checks a SMART data sector's checksum. A sector of zeros in
-// byte 511 with a zero revision is a device that does not fill it in.
+// checksumOK checks a SMART data sector's checksum: all 512 bytes add up
+// to 0. A sector whose checksum byte (511) and revision (bytes 0-1) are
+// both zero is from a device that does not fill the checksum in, and
+// passes too.
 func checksumOK(b []byte) bool {
+	if len(b) < ataSectorSize {
+		return false
+	}
 	var sum byte
-	for _, c := range b {
+	for _, c := range b[:ataSectorSize] {
 		sum += c
 	}
-	return sum == 0 || b[511] == 0
+	return sum == 0 || (b[511] == 0 && b[0] == 0 && b[1] == 0)
 }
 
 // ATAIdentify is what IDENTIFY DEVICE tells.
@@ -217,7 +222,9 @@ func ApplyDeviceStatsPage(h *Health, page []byte, sectorSize int) bool {
 		set(&h.DataWritten, 24, int64(sectorSize))
 		set(&h.DataRead, 40, int64(sectorSize))
 	case devStatErrors:
-		set(&h.Uncorrectable, 8, 1)
+		// "Number of Reported Uncorrectable Errors": attribute 187's
+		// counterpart, not 198's.
+		set(&h.ReportedUncorrectable, 8, 1)
 	case devStatTemperature:
 		if v, ok := devStat(page, 8); ok {
 			h.Temperature = new(int(int8(v & 0xFF)))
@@ -238,7 +245,13 @@ func ApplyDeviceStatsPage(h *Health, page []byte, sectorSize int) bool {
 // applyATA fills h's summary fields from an attribute table. Only IDs
 // whose meaning nearly every vendor shares are used; wear comes from the
 // vendor attributes that report remaining life as their normalized value.
-func applyATA(h *Health, attrs []Attribute, ssd bool) {
+//
+// native says the table is the native reader's, whose attribute names are
+// the generic defaults: "Total_LBAs_Written" is then a guess, and vendors
+// count 241/242 in 512-byte sectors, 32 MiB (Intel) or GiB (SandForce,
+// Kingston, many others). Those are used only for vendors known to count
+// sectors; smartctl's names come from its drive database and carry the unit.
+func applyATA(h *Health, attrs []Attribute, ssd, native bool) {
 	h.Protocol = ProtocolATA
 	h.Attributes = attrs
 	byID := map[int]Attribute{}
@@ -254,6 +267,7 @@ func applyATA(h *Health, attrs []Attribute, ssd bool) {
 		{&h.Reallocated, 5},
 		{&h.Pending, 197},
 		{&h.Uncorrectable, 198},
+		{&h.ReportedUncorrectable, 187},
 		{&h.CRCErrors, 199},
 		{&h.PowerOnHours, 9},
 		{&h.PowerCycles, 12},
@@ -268,11 +282,17 @@ func applyATA(h *Health, attrs []Attribute, ssd bool) {
 	if h.Temperature == nil {
 		h.Temperature = ataTemperature(byID)
 	}
-	if h.DataWritten == nil {
-		h.DataWritten = ataBytes(byID, 241)
-	}
-	if h.DataRead == nil {
-		h.DataRead = ataBytes(byID, 242)
+	if !native || lbaVendor(h.Model) {
+		fromAttrs := false
+		if h.DataWritten == nil {
+			h.DataWritten = ataBytes(byID, 241)
+			fromAttrs = h.DataWritten != nil
+		}
+		if h.DataRead == nil {
+			h.DataRead = ataBytes(byID, 242)
+			fromAttrs = fromAttrs || h.DataRead != nil
+		}
+		h.dataFromAttrs = native && fromAttrs
 	}
 	if ssd && h.PercentUsed == nil {
 		if a, src, ok := wearAttribute(byID, h.Model); ok {
@@ -380,6 +400,22 @@ func nameHas(a Attribute, parts ...string) bool {
 		if strings.Contains(strings.ToLower(a.Name), strings.ToLower(p)) {
 			return true
 		}
+	}
+	return false
+}
+
+// lbaVendor reports whether a drive's maker counts attributes 241/242 in
+// 512-byte sectors (smartctl's drive database: Samsung, Crucial / Micron,
+// Seagate's hard disks and WD's hard disks). Others use larger units.
+func lbaVendor(model string) bool {
+	m := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "ata ") // Windows' vendor placeholder
+	switch {
+	case isSamsung(model), isMicron(model):
+		return true
+	case strings.HasPrefix(m, "st") && len(m) > 2 && m[2] >= '0' && m[2] <= '9':
+		return true // Seagate: ST2000DM008
+	case strings.HasPrefix(m, "wdc wd") && !strings.HasPrefix(m, "wdc wds"):
+		return true // WD hard disks, not their SSDs (WDS..., in GiB)
 	}
 	return false
 }

@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"diskvis/internal/elevate"
 )
 
 // SmartctlTimeout bounds one smartctl run.
@@ -36,39 +38,51 @@ const (
 // describe the drive.
 func SmartctlFatal(code int) bool { return code&(ExitCommandLine|ExitOpenFailed) != 0 }
 
-// smartctlCandidates are the places looked in after PATH: a GUI app's PATH
-// often lacks the sbin folders smartmontools installs to.
-func smartctlCandidates() []string {
-	switch runtime.GOOS {
-	case "windows":
-		var out []string
-		for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"} {
-			if d := os.Getenv(env); d != "" {
-				out = append(out, filepath.Join(d, "smartmontools", "bin", "smartctl.exe"))
-			}
-		}
-		return append(out, `C:\Program Files\smartmontools\bin\smartctl.exe`)
-	case "darwin":
-		return []string{"/opt/homebrew/sbin/smartctl", "/usr/local/sbin/smartctl", "/opt/local/sbin/smartctl", "/usr/local/bin/smartctl"}
-	default:
-		return []string{"/usr/sbin/smartctl", "/usr/local/sbin/smartctl", "/sbin/smartctl"}
-	}
+// FindSmartctl returns the smartctl to use, "" if none is installed.
+//
+// DiskVis may run as administrator (root), and then runs this smartctl
+// with those rights: it must not come from a folder a user can write to.
+// On Windows only smartmontools' own folders below Program Files are
+// looked in (found through the known-folder API, not the environment,
+// which the user controls), never PATH: a user-writable PATH folder such
+// as %LOCALAPPDATA%\Microsoft\WindowsApps could hold a planted
+// smartctl.exe. On Linux and macOS, root looks only in fixed system folders
+// and takes a smartctl only if it and its folder are owned by root and
+// writable by no one else; an ordinary user may use PATH (which a GUI app
+// often lacks the sbin folders of), then the same folders.
+func FindSmartctl() string {
+	return findSmartctl(elevate.IsElevated(), exec.LookPath, smartctlCandidates(), smartctlTrusted)
 }
 
-// FindSmartctl returns the smartctl to use, "" if none is installed.
-func FindSmartctl() string {
-	if p, err := exec.LookPath("smartctl"); err == nil {
-		if abs, err := filepath.Abs(p); err == nil {
-			return abs
+// findSmartctl is FindSmartctl with its dependencies given: whether
+// running elevated, PATH lookup, the fixed candidates and the check a
+// candidate must pass when elevated.
+func findSmartctl(elevated bool, lookPath func(string) (string, error), candidates []string, trusted func(string) bool) string {
+	if !elevated && runtime.GOOS != "windows" {
+		if p, err := lookPath("smartctl"); err == nil {
+			if abs, err := filepath.Abs(p); err == nil {
+				return abs
+			}
+			return p
 		}
-		return p
 	}
-	for _, c := range smartctlCandidates() {
-		if st, err := os.Stat(c); err == nil && !st.IsDir() {
-			return c
+	for _, c := range candidates {
+		if st, err := os.Stat(c); err != nil || st.IsDir() {
+			continue
 		}
+		if elevated && !trusted(c) {
+			continue
+		}
+		return c
 	}
 	return ""
+}
+
+// rootOnlyWritable reports whether a file or folder with this owner and
+// mode can be changed by root alone: owned by root (uid 0) and writable by
+// neither its group nor others.
+func rootOnlyWritable(uid uint32, mode os.FileMode) bool {
+	return uid == 0 && mode.Perm()&0o022 == 0
 }
 
 // SmartctlDevice returns the device name smartctl takes for an OS device:
@@ -99,29 +113,66 @@ func SmartctlDevice(goos, device string) string {
 	}
 }
 
+// smartctlWaitDelay is how long a stopped smartctl may take to end and let
+// go of its output before it is abandoned.
+const smartctlWaitDelay = 2 * time.Second
+
 // RunSmartctl runs smartctl -j -a on dev and parses what it says. -n
 // standby keeps a sleeping hard disk asleep. The returned Health has
 // Source "smartctl" if smartctl gave data.
+//
+// It returns within SmartctlTimeout plus a few seconds whatever smartctl
+// does: a smartctl stuck in uninterruptible I/O (a dying disk, a hung USB
+// bridge) cannot be killed, and is then left behind rather than waited for.
 func RunSmartctl(ctx context.Context, smartctl, dev string) (Health, error) {
 	ctx, cancel := context.WithTimeout(ctx, SmartctlTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, smartctl, "-j", "-a", "-n", "standby", dev) //nolint:gosec // G204: smartctl found by FindSmartctl; the device is one argument, never parsed by a shell
 	hideWindow(cmd)
+	// Once killed, Wait gives up on output still held open (by a child of
+	// smartctl's) after this long.
+	cmd.WaitDelay = smartctlWaitDelay
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return Health{}, err
+	}
+	ok, err := waitAbandonable(ctx, cmd.Wait, smartctlWaitDelay+time.Second)
+	if !ok {
+		return Health{}, errors.New("smartctl did not answer in time and could not be stopped")
+	}
 	code := 0
 	var exitErr *exec.ExitError
 	switch {
+	case ctx.Err() != nil && err != nil:
+		return Health{}, errors.New("smartctl did not answer in time")
 	case errors.As(err, &exitErr):
 		code = exitErr.ExitCode()
 	case err != nil:
-		if ctx.Err() != nil {
-			return Health{}, errors.New("smartctl did not answer in time")
-		}
 		return Health{}, err
 	}
 	return ParseSmartctl(stdout.Bytes(), code)
+}
+
+// waitAbandonable calls wait in a goroutine and returns true and its
+// result, unless ctx ends and wait has not returned grace later: then it
+// returns false and leaves the goroutine behind.
+func waitAbandonable(ctx context.Context, wait func() error, grace time.Duration) (bool, error) {
+	done := make(chan error, 1)
+	go func() { done <- wait() }()
+	select {
+	case err := <-done:
+		return true, err
+	case <-ctx.Done():
+	}
+	t := time.NewTimer(grace)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return true, err
+	case <-t.C:
+		return false, nil
+	}
 }
 
 // smartctlJSON is the part of smartctl's JSON output read here.
@@ -145,8 +196,9 @@ type smartctlJSON struct {
 	UserCapacity    struct {
 		Bytes json.Number `json:"bytes"`
 	} `json:"user_capacity"`
-	RotationRate *int `json:"rotation_rate"`
-	SmartStatus  *struct {
+	RotationRate     *int `json:"rotation_rate"`
+	LogicalBlockSize *int `json:"logical_block_size"`
+	SmartStatus      *struct {
 		Passed *bool `json:"passed"`
 	} `json:"smart_status"`
 	Temperature struct {
@@ -229,11 +281,15 @@ func ParseSmartctl(out []byte, exitCode int) (Health, error) {
 		applySmartctlNVMe(&h, j.NVMeLog)
 	}
 	if j.ATADeviceStats != nil {
-		applySmartctlDevStats(&h, j.ATADeviceStats.Pages)
+		sector := 512
+		if j.LogicalBlockSize != nil && *j.LogicalBlockSize > 0 {
+			sector = *j.LogicalBlockSize // 4096 on 4Kn drives
+		}
+		applySmartctlDevStats(&h, j.ATADeviceStats.Pages, int64(sector))
 	}
 	if j.ATAAttributes != nil {
 		ssd := j.RotationRate == nil || *j.RotationRate == 0
-		applyATA(&h, smartctlAttributes(j.ATAAttributes), ssd)
+		applyATA(&h, smartctlAttributes(j.ATAAttributes), ssd, false)
 	}
 	if j.SCSIGrownDefects != nil && h.Reallocated == nil {
 		h.Reallocated = numPtr(*j.SCSIGrownDefects)
@@ -296,8 +352,10 @@ func applySmartctlNVMe(h *Health, l *smartctlNVMeLog) {
 	h.UnsafeShutdowns = numPtr(l.UnsafeShutdowns)
 	h.MediaErrors = numPtr(l.MediaErrors)
 	h.ErrorLogEntries = numPtr(l.ErrLogEntries)
-	if h.SmartPassed == nil && l.CriticalWarning != nil {
-		h.SmartPassed = new(*l.CriticalWarning == 0)
+	if cw := l.CriticalWarning; cw != nil && (h.SmartPassed == nil || (*cw != 0 && nvmePassed(*cw))) {
+		// smartctl fails an NVMe drive on any critical warning bit, the
+		// temperature bit too; that one is a temperature warning here.
+		h.SmartPassed = new(nvmePassed(*l.CriticalWarning))
 	}
 }
 
@@ -315,8 +373,9 @@ func smartctlAttributes(t *smartctlATATable) []Attribute {
 }
 
 // applySmartctlDevStats takes the Device Statistics smartctl read (it
-// knows the pages; the offsets are the same as in the log).
-func applySmartctlDevStats(h *Health, pages []smartctlDevStatPage) {
+// knows the pages; the offsets are the same as in the log). The logical
+// sectors written and read are counted in sector bytes.
+func applySmartctlDevStats(h *Health, pages []smartctlDevStatPage, sector int64) {
 	for _, p := range pages {
 		for _, e := range p.Table {
 			if e.Value == nil || !e.Flags.Valid {
@@ -331,9 +390,11 @@ func applySmartctlDevStats(h *Health, pages []smartctlDevStatPage) {
 				h.PercentUsed = new(int(v))
 				h.WearSource = "ata:device-statistics"
 			case p.Number == devStatGeneral && e.Offset == 24 && h.DataWritten == nil:
-				h.DataWritten = new(v * 512)
+				h.DataWritten = new(v * sector)
 			case p.Number == devStatGeneral && e.Offset == 40 && h.DataRead == nil:
-				h.DataRead = new(v * 512)
+				h.DataRead = new(v * sector)
+			case p.Number == devStatErrors && e.Offset == 8 && h.ReportedUncorrectable == nil:
+				h.ReportedUncorrectable = new(v)
 			}
 		}
 	}

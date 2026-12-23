@@ -78,10 +78,13 @@ type Health struct {
 	ID       string   `json:"id"`
 	Protocol Protocol `json:"protocol"`
 	Model    string   `json:"model"`
-	// Serial is the serial number. It is shown to the user but never
-	// logged nor written to a file.
-	Serial   string `json:"serial"`
-	Firmware string `json:"firmware"`
+	// Serial is the serial number. It is never logged nor written to a
+	// file, and not sent to the frontend with the rest: the user asks for
+	// it (DriveSerial) when they want to see it.
+	Serial string `json:"-"`
+	// HasSerial says there is a serial number to ask for.
+	HasSerial bool   `json:"hasSerial"`
+	Firmware  string `json:"firmware"`
 	// Capacity in bytes, 0 if unknown.
 	Capacity int64 `json:"capacity"`
 
@@ -112,11 +115,17 @@ type Health struct {
 	MediaErrors             *int64 `json:"mediaErrors"`
 	ErrorLogEntries         *int64 `json:"errorLogEntries"`
 
-	// ATA only: attributes 5, 197, 198 and 199.
+	// ATA only: attributes 5, 197, 198 (offline uncorrectable sectors)
+	// and 199.
 	Reallocated   *int64 `json:"reallocated"`
 	Pending       *int64 `json:"pending"`
 	Uncorrectable *int64 `json:"uncorrectable"`
 	CRCErrors     *int64 `json:"crcErrors"`
+	// ReportedUncorrectable is the number of errors the drive could not
+	// correct and reported to the host: attribute 187 or the Device
+	// Statistics' "Number of Reported Uncorrectable Errors". Not the same
+	// as Uncorrectable (198), which counts sectors its own scan found.
+	ReportedUncorrectable *int64 `json:"reportedUncorrectable"`
 
 	// SmartPassed is the drive's own overall verdict; nil if not read.
 	SmartPassed *bool `json:"smartPassed"`
@@ -133,13 +142,23 @@ type Health struct {
 	NeedsAdmin bool `json:"needsAdmin"`
 	// Smartctl is the smartctl used, "" if none was found.
 	Smartctl string `json:"smartctl"`
-	// Asleep: the disk was in standby and smartctl left it asleep.
+	// Asleep: the disk was in standby (or the system had powered it
+	// down) and was left asleep rather than woken up to read it.
 	Asleep bool `json:"asleep"`
+	// StaleAt is set (Unix seconds) when the figures are not from this
+	// reading but carried over from the last one that had any, because the
+	// drive was asleep or did not answer now; 0 for a fresh reading.
+	StaleAt int64 `json:"staleAt"`
 	// Notes say what could not be read and why.
 	Notes []string `json:"notes"`
 	// Methods lists the ways of reading that worked, for diagnosis
 	// ("nvme-log(no access)", "smartctl").
 	Methods []string `json:"methods"`
+
+	// dataFromAttrs: DataWritten / DataRead come from the native reader's
+	// attributes 241 / 242 rather than the Device Statistics, so a value
+	// from smartctl, which knows each vendor's unit, replaces them.
+	dataFromAttrs bool
 }
 
 // Device is a physical device to read.
@@ -169,10 +188,44 @@ func (h *Health) complete() bool {
 	case ProtocolNVMe:
 		return h.PercentUsed != nil && h.AvailableSpare != nil
 	case ProtocolATA:
-		return len(h.Attributes) > 0 && h.SmartPassed != nil
+		// Without the Device Statistics, the data written and read come
+		// from attributes 241/242 at best, whose unit only smartctl's
+		// drive database knows: smartctl is still worth asking.
+		return len(h.Attributes) > 0 && h.SmartPassed != nil && slices.Contains(h.Methods, methodDeviceStats)
 	case ProtocolSCSI, ProtocolUnknown:
 	}
 	return false
+}
+
+// methodDeviceStats is the method name of the ATA Device Statistics log.
+const methodDeviceStats = "ata-device-statistics"
+
+// CarryOver returns prev, the last reading of a drive that had figures,
+// for a drive that gave none now (cur: asleep, or it did not answer), so
+// that its figures stay on screen marked as stale (StaleAt is when prev
+// was read, Unix seconds). cur's state (Asleep, notes, the smartctl used)
+// is kept. If cur has figures, or prev is of another drive (another
+// model), cur is returned as it is.
+func CarryOver(cur, prev Health, prevAt int64) Health {
+	if cur.HasData() || !prev.HasData() || (cur.Model != "" && prev.Model != "" && cur.Model != prev.Model) {
+		return cur
+	}
+	out := prev
+	if out.StaleAt == 0 {
+		out.StaleAt = prevAt
+	}
+	out.Device = cur.Device
+	out.Asleep = cur.Asleep
+	out.Smartctl = cur.Smartctl
+	out.NeedsAdmin = cur.NeedsAdmin
+	out.Notes = slices.Clone(cur.Notes)
+	out.Methods = slices.Clone(cur.Methods)
+	if cur.Asleep {
+		out.note("The figures are from when the disk was last awake.")
+	} else {
+		out.note("The figures are from the last reading that worked.")
+	}
+	return out
 }
 
 func (h *Health) note(s string) {

@@ -79,7 +79,23 @@ func readNative(dev Device) Health {
 
 	bus := ""
 	if b, err := storageQuery(hd, propStorageDevice, 1024); err == nil {
+		// The class driver answers this from what it read at start-up:
+		// nothing reaches the drive.
 		bus = applyDescriptor(&h, b)
+	}
+	// From here on, the queries reach the drive: a hard disk in standby
+	// would spin up for them. Leave a sleeping drive alone.
+	if asleep, how := sleeping(dev.Path, hd, bus != "NVMe"); asleep {
+		h.Asleep = true
+		h.method("power-state(" + how + ")")
+		h.note(ErrAsleep.Error())
+		switch bus {
+		case "NVMe":
+			h.Protocol = ProtocolNVMe
+		case "SATA", "ATA":
+			h.Protocol = ProtocolATA
+		}
+		return h
 	}
 	if b, err := ioctl(hd, ioctlDiskGeometryEx, nil, 256); err == nil && len(b) >= 32 {
 		if n := int64(binary.LittleEndian.Uint64(b[24:])); n > 0 {
@@ -110,6 +126,68 @@ func readNative(dev Device) Health {
 		h.Source = SourceNative
 	}
 	return h
+}
+
+var procGetDevicePowerState = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetDevicePowerState")
+
+// sleeping reports whether the drive is powered down or in standby, asked
+// in ways that do not wake it, and how that was found out:
+//
+//   - GetDevicePowerState asks the power manager for the device's power
+//     state (D0 working, else a low-power state). It sends nothing to the
+//     drive (smartmontools uses it for -n standby on Windows for the same
+//     reason) and works with the no-access handle. It sees a disk that
+//     Windows powered down ("turn off hard disk after"), and an NVMe drive
+//     in D3, but not a disk that went to standby on its own timer: Windows
+//     still has that one in D0.
+//   - Elevated (a read/write handle opens), CHECK POWER MODE (ATA E5h, no
+//     data) through ATA pass-through asks the drive itself; the ATA
+//     standard has it answer without spinning up. Sent only to a drive
+//     that is in D0, so the storage stack has no reason to power it up,
+//     and only to ATA drives (an NVMe drive or USB bridge rejects it).
+//
+// Unelevated, a hard disk asleep by its own timer cannot be told apart
+// and may be woken by the reads that follow; Windows' own power plan, the
+// usual way disks spin down, is seen. An NVMe drive's autonomous low-power
+// states (APST) are left to the drive: the health log page is an admin
+// command, which the NVMe standard lets the controller answer without
+// leaving a non-operational state, and there is nothing to spin up.
+func sleeping(path string, hd windows.Handle, ata bool) (bool, string) {
+	if on, ok := devicePowerOn(hd); ok && !on {
+		return true, "device"
+	}
+	if !ata {
+		return false, ""
+	}
+	rh, err := openDevice(path, rwAccess)
+	if err != nil {
+		return false, ""
+	}
+	defer func() { _ = windows.CloseHandle(rh) }()
+	mode, err := ataCheckPowerMode(rh)
+	if err != nil {
+		return false, ""
+	}
+	return ataStandby(mode), "check-power-mode"
+}
+
+// devicePowerOn asks GetDevicePowerState whether the device is in its
+// working state (D0); ok is false if it could not tell.
+func devicePowerOn(hd windows.Handle) (on, ok bool) {
+	var fOn int32 = 1
+	r, _, _ := procGetDevicePowerState.Call(uintptr(hd), uintptr(unsafe.Pointer(&fOn)))
+	return fOn != 0, r != 0
+}
+
+// ataStandby reads CHECK POWER MODE's answer (the sector count register):
+// 00h standby (or standby_z), 01h standby_y; 80h, 81h, 82h, 83h idle;
+// FFh active or idle; 40h, 41h are NV cache states of a spun-down disk.
+func ataStandby(count byte) bool {
+	switch count {
+	case 0x00, 0x01, 0x40, 0x41:
+		return true
+	}
+	return false
 }
 
 // withAccess runs fn with a handle opened with no access (hd), and again
@@ -212,7 +290,7 @@ func readATAWindows(h *Health, path string, hd windows.Handle) {
 	}
 	if stats {
 		h.Protocol = ProtocolATA
-		h.method("ata-device-statistics")
+		h.method(methodDeviceStats)
 	}
 
 	rh, err := openDevice(path, rwAccess)
@@ -240,7 +318,7 @@ func readATAWindows(h *Health, path string, hd windows.Handle) {
 	if ok, err := ataSMARTStatus(rh); err == nil {
 		h.SmartPassed = new(ok)
 	}
-	applyATA(h, attrs, isSSDATA(attrs))
+	applyATA(h, attrs, isSSDATA(attrs), true)
 	h.method("ata-smart(read/write)")
 }
 
@@ -424,11 +502,31 @@ const (
 	ataFlagsDRDYRequired = 1
 	ataFlagsDataIn       = 2
 	ataCmdSMART          = 0xB0
+	ataCmdCheckPowerMode = 0xE5
 )
 
-// ataPassThrough sends an ATA command; it returns the data read and the
+// ataPassThrough sends a SMART command; it returns the data read and the
 // task file after the command.
 func ataPassThrough(h windows.Handle, features byte, dataIn bool) ([]byte, [8]byte, error) {
+	// Sector count 1, LBA low 1, LBA mid and high the SMART signature.
+	return ataCommand(h, ataCmdSMART, [5]byte{features, 1, 1, 0x4F, 0xC2}, dataIn)
+}
+
+// ataCheckPowerMode sends CHECK POWER MODE (E5h, no data) and returns the
+// power mode the drive answers in the sector count register.
+func ataCheckPowerMode(h windows.Handle) (byte, error) {
+	_, tf, err := ataCommand(h, ataCmdCheckPowerMode, [5]byte{}, false)
+	if err != nil {
+		return 0, err
+	}
+	return tf[1], nil
+}
+
+// ataCommand sends an ATA command with the given features, sector count
+// and LBA low, mid and high registers (regs); it reads one sector if
+// dataIn. Only read commands are ever sent: SMART READ DATA / THRESHOLDS
+// / RETURN STATUS and CHECK POWER MODE.
+func ataCommand(h windows.Handle, command byte, regs [5]byte, dataIn bool) ([]byte, [8]byte, error) {
 	var tf [8]byte
 	dataLen := 0
 	flags := uint16(ataFlagsDRDYRequired)
@@ -447,20 +545,16 @@ func ataPassThrough(h windows.Handle, features byte, dataIn bool) ([]byte, [8]by
 		binary.LittleEndian.PutUint32(buf[ataPTOffset:], uint32(ataPTSize))
 	}
 	cur := buf[ataPTTaskFile:]
-	cur[0] = features
-	cur[1] = 1    // sector count
-	cur[2] = 1    // LBA low
-	cur[3] = 0x4F // LBA mid: the SMART signature
-	cur[4] = 0xC2 // LBA high
-	cur[5] = 0xA0
-	cur[6] = ataCmdSMART
+	copy(cur[:5], regs[:])
+	cur[5] = 0xA0 // device
+	cur[6] = command
 	var n uint32
 	if err := windows.DeviceIoControl(h, ioctlATAPassThrough, &buf[0], uint32(len(buf)), &buf[0], uint32(len(buf)), &n, nil); err != nil {
 		return nil, tf, err
 	}
 	copy(tf[:], buf[ataPTTaskFile:ataPTTaskFile+8])
 	if tf[6]&0x01 != 0 { // status register: ERR
-		return nil, tf, errors.New("the drive rejected the SMART command")
+		return nil, tf, errors.New("the drive rejected the command")
 	}
 	if !dataIn {
 		return nil, tf, nil

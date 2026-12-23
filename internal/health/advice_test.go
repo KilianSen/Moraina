@@ -145,3 +145,21 @@ func TestAdviceUnreadable(t *testing.T) {
 		t.Errorf("partial data: %s", titles(got))
 	}
 }
+
+// The NVMe temperature bit is a temperature warning, not a failing drive
+// nor a critical warning.
+func TestAdviceTemperatureBit(t *testing.T) {
+	h := Health{Protocol: ProtocolNVMe, CriticalWarning: new(NVMeWarnTemperature), SmartPassed: new(true), Temperature: new(45), PercentUsed: new(3)}
+	got := Advise(AdviceInput{Health: h, Kind: drive.KindSSD})
+	if has(got, LevelWarn, "critical warning") || has(got, LevelWarn, "failing") || !has(got, LevelWarn, "temperature limits") {
+		t.Errorf("temperature bit: %s", titles(got))
+	}
+	h.Temperature = nil
+	if got := Advise(AdviceInput{Health: h, Kind: drive.KindSSD}); !has(got, LevelWarn, "temperature limits") {
+		t.Errorf("temperature bit without a temperature: %s", titles(got))
+	}
+	h.ReportedUncorrectable = new(int64(2))
+	if got := Advise(AdviceInput{Health: h, Kind: drive.KindSSD}); !has(got, LevelWarn, "2 reported uncorrectable errors") {
+		t.Errorf("reported uncorrectable: %s", titles(got))
+	}
+}

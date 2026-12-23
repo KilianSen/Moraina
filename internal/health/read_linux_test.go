@@ -93,3 +93,14 @@ func TestVPDSerial(t *testing.T) {
 		t.Errorf("vpdSerial = %q", got)
 	}
 }
+
+// A runtime-suspended disk is not asked anything (the hwmon read would
+// resume it).
+func TestLinuxSuspendedLeftAlone(t *testing.T) {
+	fakeSys(t)
+	writeFile(t, filepath.Join(sysBlock, "sda", "device", "power", "runtime_status"), "suspended\n")
+	h := readNative(Device{Path: "/dev/sda", Info: drive.Info{Bus: "SATA"}})
+	if !h.Asleep || h.Temperature != nil || h.Protocol != ProtocolATA || h.Model != "Samsung SSD 870" {
+		t.Errorf("suspended disk: asleep %v temperature %v protocol %s model %q", h.Asleep, h.Temperature, h.Protocol, h.Model)
+	}
+}
