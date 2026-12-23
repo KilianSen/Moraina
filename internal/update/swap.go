@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,15 +31,22 @@ const (
 // Windows) and the new one renamed into its place, so that target is
 // always either the old or the new file. If start fails the old file goes
 // back. It returns the old file, to be removed at the next start.
+//
+// The new file is created with a fresh name (O_EXCL), so that a link
+// planted in a folder other accounts can write to is never written
+// through; the old one is renamed to a fresh name too.
 func replaceFile(target, staged string, want [32]byte, start func() error) ([]string, error) {
 	fi, err := os.Stat(target)
 	if err != nil {
 		return nil, err
 	}
-	next := target + ".new"
-	old := target + ".old"
-	_ = os.Remove(next)
-	if err := copyFile(staged, next, fi.Mode().Perm()|0o500); err != nil {
+	dir, base := filepath.Dir(target), filepath.Base(target)
+	out, err := os.CreateTemp(dir, "."+base+".new-*")
+	if err != nil {
+		return nil, err
+	}
+	next := out.Name()
+	if err := copyInto(out, staged, fi.Mode().Perm()|0o500); err != nil {
 		_ = os.Remove(next)
 		return nil, err
 	}
@@ -46,7 +54,7 @@ func replaceFile(target, staged string, want [32]byte, start func() error) ([]st
 		_ = os.Remove(next)
 		return nil, err
 	}
-	_ = os.Remove(old) // left over from an earlier update
+	old := filepath.Join(dir, "."+base+".old-"+strconv.FormatInt(time.Now().UnixNano(), 36))
 	if err := os.Rename(target, old); err != nil {
 		_ = os.Remove(next)
 		return nil, err
@@ -134,21 +142,26 @@ func findApp(dir string) (string, error) {
 
 // copyFile copies src to dst (replacing it) with mode perm.
 func copyFile(src, dst string, perm os.FileMode) error {
-	in, err := os.Open(src) //nolint:gosec // our own downloaded or running file
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm) //nolint:gosec // a path we chose
 	if err != nil {
 		return err
 	}
-	_, cerr := io.Copy(out, in)
-	serr := out.Sync()
-	if err := errors.Join(cerr, serr, out.Close()); err != nil {
+	return copyInto(out, src, perm)
+}
+
+// copyInto copies src into the open file out, sets its mode to perm
+// (through the handle, not the path) and closes it.
+func copyInto(out *os.File, src string, perm os.FileMode) error {
+	in, err := os.Open(src) //nolint:gosec // our own downloaded or running file
+	if err != nil {
+		_ = out.Close()
 		return err
 	}
-	return os.Chmod(dst, perm)
+	defer func() { _ = in.Close() }()
+	_, cerr := io.Copy(out, in)
+	merr := out.Chmod(perm)
+	serr := out.Sync()
+	return errors.Join(cerr, merr, serr, out.Close())
 }
 
 // writeAtomic writes data to path through a temporary file and a rename.
