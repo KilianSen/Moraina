@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"diskvis/internal/patterns"
 )
 
 var (
@@ -57,8 +59,16 @@ func useImage(t *testing.T, r io.ReaderAt, rel ...string) {
 // scanImage scans an image to the end and returns the scan.
 func scanImage(t *testing.T, name string, rel ...string) *Scan {
 	t.Helper()
+	return scanImageWith(t, func(string) Options { return Options{} }, name, rel...)
+}
+
+// scanImageWith is scanImage with the options opts returns for the scan
+// root (a temporary folder standing for the image's root).
+func scanImageWith(t *testing.T, opts func(root string) Options, name string, rel ...string) *Scan {
+	t.Helper()
 	useImage(t, bytes.NewReader(mftImage(t, name)), rel...)
-	s, err := Start(t.TempDir(), 1, Options{})
+	root := t.TempDir()
+	s, err := Start(root, 1, opts(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +200,7 @@ func checkTotals(t *testing.T, n *Node) {
 		size += c.Size()
 		alloc += c.Alloc()
 		switch {
-		case c.has(flagLink):
+		case c.has(flagLink), c.has(flagExcluded): // count nothing
 		case c.IsDir():
 			checkTotals(t, c)
 			files += c.files.Load()
@@ -203,7 +213,7 @@ func checkTotals(t *testing.T, n *Node) {
 		t.Errorf("%s: totals %d/%d/%d/%d, children sum to %d/%d/%d/%d", n.Name,
 			n.Size(), n.Alloc(), n.files.Load(), n.dirs.Load(), size, alloc, files, dirs)
 	}
-	if n.IsDir() && !n.has(flagLink) && !n.has(flagCloud) && !n.has(flagListed) {
+	if n.IsDir() && !n.has(flagLink) && !n.has(flagCloud) && !n.has(flagExcluded) && !n.has(flagListed) {
 		t.Errorf("%s: not marked listed", n.Name)
 	}
 }
@@ -373,5 +383,100 @@ func TestCompareTrees(t *testing.T) {
 	}
 	if !found {
 		t.Error("the hard-linked data.bin: allocation difference not reported")
+	}
+}
+
+func TestMFTExclude(t *testing.T) {
+	var small string
+	s := scanImageWith(t, func(root string) Options {
+		small = filepath.Join(root, "small")
+		return Options{Exclude: NewExcluder([]string{"DEEP", "*.txt", small})}
+	}, "c4k")
+	if p := s.Progress(); p.Method != "mft" {
+		t.Fatalf("method %q, fallback %q", p.Method, s.MFTFallback())
+	}
+	tr := s.Tree
+	checkTotals(t, tr.Root)
+	// Excluded folders (by name, case-insensitively, and by path) are
+	// listed and marked, but neither read nor counted.
+	for _, name := range []string{"deep", "small"} {
+		n := nodeAt(t, tr, name)
+		if !n.has(flagExcluded) || !n.IsDir() || len(n.children) != 0 || n.Size() != 0 || n.dirs.Load() != 0 {
+			t.Errorf("%s: flags %#x, %d children, size %d", name, n.flags.Load(), len(n.children), n.Size())
+		}
+	}
+	// Excluded files are left out everywhere.
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		for _, c := range n.children {
+			if !c.IsDir() && strings.HasSuffix(strings.ToLower(c.Name), ".txt") {
+				t.Errorf("excluded file %s listed", tr.Path(c.ID))
+			}
+			walk(c)
+		}
+	}
+	walk(tr.Root)
+
+	// The totals are those of a full scan less what was excluded.
+	full := scanImage(t, "c4k")
+	if s.Tree.Root.dirs.Load() >= full.Tree.Root.dirs.Load() || s.Tree.Root.files.Load() >= full.Tree.Root.files.Load() {
+		t.Errorf("excluding changed nothing: %d/%d dirs, %d/%d files",
+			s.Tree.Root.dirs.Load(), full.Tree.Root.dirs.Load(), s.Tree.Root.files.Load(), full.Tree.Root.files.Load())
+	}
+}
+
+func TestMFTHidden(t *testing.T) {
+	s := scanImage(t, "c4k")
+	tr := s.Tree
+	// The NTFS metafiles are hidden and system files.
+	for _, name := range []string{"$MFT", "$LogFile", "$Bitmap"} {
+		if n := nodeAt(t, tr, name); !n.has(flagHidden) {
+			t.Errorf("%s: not hidden", name)
+		}
+	}
+	for _, path := range []string{"small", "small/tiny", "deep", "ads/file.txt"} {
+		if n := nodeAt(t, tr, path); n.has(flagHidden) {
+			t.Errorf("%s: hidden", path)
+		}
+	}
+	// Hiding hidden items leaves the metafiles out of the rows.
+	tr.SetShowHidden(false)
+	for _, r := range tr.Rows(map[uint32]bool{tr.Root.ID: true}, ModeSize, 1000) {
+		if strings.HasPrefix(r.Name, "$") {
+			t.Errorf("row %s listed with hidden items hidden", r.Name)
+		}
+	}
+}
+
+func TestMFTFallsBackForOptions(t *testing.T) {
+	useImage(t, bytes.NewReader(mftImage(t, "c4k")))
+	for _, o := range []Options{{FollowLinks: true}, {ReadCloud: true}} {
+		s, err := Start(t.TempDir(), 1, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-s.Idle()
+		if p := s.Progress(); p.Method != "listing" {
+			t.Errorf("%+v: method %q", o, p.Method)
+		}
+	}
+}
+
+func TestMFTRules(t *testing.T) {
+	// A user rule tags the "deep" folder; with the built-in rules nothing
+	// does.
+	user := []byte(`[{"id": "test-deep", "name": "Deep", "category": "cache", "safety": "safe",
+		"description": "test", "match": {"dirs": ["deep"]}}]`)
+	set := patterns.CompileSet(user, nil, patterns.HostEnv())
+	if len(set.Errors) != 0 {
+		t.Fatal(set.Errors)
+	}
+	s := scanImageWith(t, func(string) Options { return Options{Rules: set.Matcher} }, "c4k")
+	deep := nodeAt(t, s.Tree, "deep")
+	if tag := deep.tag(); tag == 0 || s.Tree.Rules()[tag-1].ID != "test-deep" {
+		t.Errorf("deep: tag %d", tag)
+	}
+	if n := nodeAt(t, scanImage(t, "c4k").Tree, "deep"); n.tag() != 0 {
+		t.Errorf("deep tagged %d by the built-in rules", n.tag())
 	}
 }

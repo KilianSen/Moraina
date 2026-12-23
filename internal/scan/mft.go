@@ -37,6 +37,13 @@ package scan
 //     reparse data. Cloud placeholders get flagCloud; cloud folders whose
 //     listing is not local are not descended into.
 //   - Folders count 0 bytes, as listings report them.
+//   - Hidden and system files and folders get flagHidden, as the lister's
+//     entries do from the same attributes.
+//   - Excluded names and paths (Options.Exclude) are matched per folder like
+//     the lister does: excluded files and links are left out, excluded
+//     folders listed with flagExcluded but neither read nor counted.
+//   - The cleanup rules are the scan's (Options.Rules, through the tree),
+//     so disabled and user rules apply as when listing.
 //
 // Unlike the lister, a scan of a volume's root also shows the NTFS
 // metafiles under it ($MFT, $LogFile, $Bitmap, $Extend\$UsnJrnl, …), which
@@ -53,11 +60,12 @@ package scan
 // itself costs what the lister's does).
 //
 // Options the MFT path cannot honour make it fall back (see mftUsable):
-// the standard-library lister, a test lister. Options added later
-// (excluded paths, following links, hidden files…) must either be applied
-// in buildMFT (paths are known per folder, attributes per file, so
-// exclusions and hidden-file filters fit naturally) or be added to
-// mftUsable as a reason to fall back.
+// the standard-library lister, a test lister, FollowLinks (link targets
+// may lie on other volumes, and following needs the loop checks of
+// follow.go) and ReadCloud (a cloud folder's listing is not in the MFT
+// until it is downloaded, which only listing it does). Options added later
+// must either be applied in buildMFT (paths are known per folder,
+// attributes per file) or be added to mftUsable as a reason to fall back.
 
 import (
 	"errors"
@@ -140,7 +148,7 @@ var openMFTHook = openMFT
 
 // mftUsable reports whether the options allow reading the MFT.
 func mftUsable(o *Options, testLister bool) bool {
-	return o.Method != MethodListing && !o.StdLister && !testLister
+	return o.Method != MethodListing && !o.StdLister && !testLister && !o.FollowLinks && !o.ReadCloud
 }
 
 // startMFT starts reading the tree from the MFT if the options and the
@@ -375,23 +383,41 @@ func (b *mftBuilder) expand(it mftItem) {
 	b.order = append(b.order, dir)
 	entries := b.idx.of(it.rec)
 	b.list.kids, b.list.ents = b.list.kids[:0], b.list.ents[:0]
-	kids := make([]*Node, len(entries))
-	for i, e := range entries {
+	for _, e := range entries {
 		f := &b.tab.Files[e.rec]
 		n := &Node{Name: e.name, Parent: dir, MTime: ntfs.UnixSeconds(f.MTime)}
-		kids[i] = n
+		if f.Attrs&(ntfs.AttrHidden|ntfs.AttrSystem) != 0 {
+			n.setFlag(flagHidden)
+		}
 		b.list.kids = append(b.list.kids, n)
 		b.list.ents = append(b.list.ents, mftEntry{size: f.Size, dir: f.IsDir() && !f.IsLink()})
 	}
+	// Like Scan.scanDir, the rules see every entry, excluded ones too.
 	tags, covered := b.s.matchMFT(it, &b.list)
 
+	ex := b.s.opts.Exclude
+	var exHere map[string]bool
+	if ex != nil {
+		exHere = ex.inDir(it.path)
+	}
+	kids := make([]*Node, 0, len(entries))
 	var t [4]int64 // size, alloc, files, dirs
 	for i, e := range entries {
 		f := &b.tab.Files[e.rec]
-		if tags != nil && !f.IsLink() {
-			kids[i].setTag(tags[i])
+		n := b.list.kids[i]
+		if ex != nil && ex.match(exHere, n.Name) {
+			if !f.IsDir() || f.IsLink() {
+				continue // excluded files and links are left out
+			}
+			n.setFlag(flagDir | flagExcluded)
+			kids = append(kids, n)
+			continue
 		}
-		b.entry(it, covered, kids[i], e.rec, &t)
+		if tags != nil && !f.IsLink() {
+			n.setTag(tags[i])
+		}
+		b.entry(it, covered, n, e.rec, &t)
+		kids = append(kids, n)
 	}
 	if dir == b.s.Tree.Root {
 		b.rootKids, b.rootTotals = kids, t
