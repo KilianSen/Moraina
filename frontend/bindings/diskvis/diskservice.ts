@@ -32,58 +32,59 @@ import * as $models from "./models.js";
  * largest folders under it untouched for the Cleanup tab's staleness
  * threshold (see scan.Tree.Age).
  */
-export function Age(id: number, mode: string): $CancellablePromise<scan$0.AgeReport> {
-    return $Call.ByID(2375425407, id, mode);
+export function Age(generation: number, id: number, mode: string): $CancellablePromise<scan$0.AgeReport> {
+    return $Call.ByID(2375425407, generation, id, mode);
 }
 
 /**
  * Ancestors returns the IDs from the root down to the node's parent.
  */
-export function Ancestors(id: number): $CancellablePromise<number[] | null> {
-    return $Call.ByID(3963115970, id);
+export function Ancestors(generation: number, id: number): $CancellablePromise<number[] | null> {
+    return $Call.ByID(3963115970, generation, id);
 }
 
 /**
- * Baselines lists the saved scans of the current scan's folder that it can
- * be compared with, newest first, without the current scan's own file.
+ * Baselines lists the saved scans of the folder of the scan of generation
+ * that it can be compared with, newest first, without the scan's own file.
  */
-export function Baselines(): $CancellablePromise<$models.RecentScan[] | null> {
-    return $Call.ByID(3199668672);
+export function Baselines(generation: number): $CancellablePromise<$models.RecentScan[] | null> {
+    return $Call.ByID(3199668672, generation);
 }
 
 /**
  * Breadcrumbs returns the path from the scan root to id.
  */
-export function Breadcrumbs(id: number): $CancellablePromise<scan$0.Crumb[] | null> {
-    return $Call.ByID(920504042, id);
+export function Breadcrumbs(generation: number, id: number): $CancellablePromise<scan$0.Crumb[] | null> {
+    return $Call.ByID(920504042, generation, id);
 }
 
 /**
- * CancelDuplicates stops the running search for duplicates.
+ * CancelDuplicates stops the running search for duplicates of the scan of
+ * generation.
  */
-export function CancelDuplicates(): $CancellablePromise<void> {
-    return $Call.ByID(3854478260);
+export function CancelDuplicates(generation: number): $CancellablePromise<void> {
+    return $Call.ByID(3854478260, generation);
 }
 
 /**
- * CancelScan stops the running scan, keeping what was read so far.
+ * CancelScan stops the scan of generation, keeping what was read so far.
  */
-export function CancelScan(): $CancellablePromise<void> {
-    return $Call.ByID(3263106731);
+export function CancelScan(generation: number): $CancellablePromise<void> {
+    return $Call.ByID(3263106731, generation);
 }
 
 /**
  * Changes returns the changes of the given nodes (for the treemap).
  */
-export function Changes(ids: number[] | null): $CancellablePromise<scan$0.Change[] | null> {
-    return $Call.ByID(3366060685, ids);
+export function Changes(generation: number, ids: number[] | null): $CancellablePromise<scan$0.Change[] | null> {
+    return $Call.ByID(3366060685, generation, ids);
 }
 
 /**
  * Cleanup groups the cleanup-rule matches under id by rule, largest first.
  */
-export function Cleanup(id: number, mode: string): $CancellablePromise<scan$0.CleanupGroup[] | null> {
-    return $Call.ByID(1306586320, id, mode);
+export function Cleanup(generation: number, id: number, mode: string): $CancellablePromise<scan$0.CleanupGroup[] | null> {
+    return $Call.ByID(1306586320, generation, id, mode);
 }
 
 /**
@@ -94,19 +95,37 @@ export function CleanupRules(): $CancellablePromise<$models.RulesInfo> {
 }
 
 /**
- * Compare compares the current scan with the saved scan at path, by
+ * CloseScan closes the scan of generation (its tab was closed): the scan
+ * stops, and so do its live refresh, comparison, search for duplicates and
+ * running search; its memory is freed.
+ */
+export function CloseScan(generation: number): $CancellablePromise<void> {
+    return $Call.ByID(727803673, generation);
+}
+
+/**
+ * Compare compares the scan of generation with the saved scan at path, by
  * default ("") with the newest earlier scan of the same folder.
  */
-export function Compare(path: string): $CancellablePromise<$models.CompareInfo> {
-    return $Call.ByID(3596698187, path);
+export function Compare(generation: number, path: string): $CancellablePromise<$models.CompareInfo> {
+    return $Call.ByID(3596698187, generation, path);
 }
 
 /**
  * CompareRows is Rows while comparing: every row carries its change, and
  * items that are gone are listed with no size. byChange sorts by growth.
  */
-export function CompareRows(expanded: number[] | null, mode: string, byChange: boolean): $CancellablePromise<scan$0.Item[] | null> {
-    return $Call.ByID(2372331238, expanded, mode, byChange);
+export function CompareRows(generation: number, expanded: number[] | null, mode: string, byChange: boolean): $CancellablePromise<scan$0.Item[] | null> {
+    return $Call.ByID(2372331238, generation, expanded, mode, byChange);
+}
+
+/**
+ * CompareWithScan compares the scan of generation with another open scan
+ * (another tab), usually an earlier scan of the same folder. Both must be
+ * finished.
+ */
+export function CompareWithScan(generation: number, baseline: number): $CancellablePromise<$models.CompareInfo> {
+    return $Call.ByID(3371976850, generation, baseline);
 }
 
 /**
@@ -177,16 +196,17 @@ export function ExportReportTo(generation: number, id: number, opts: $models.Exp
 /**
  * Extensions groups the files under id by extension.
  */
-export function Extensions(id: number, mode: string): $CancellablePromise<scan$0.ExtStat[] | null> {
-    return $Call.ByID(4154517270, id, mode);
+export function Extensions(generation: number, id: number, mode: string): $CancellablePromise<scan$0.ExtStat[] | null> {
+    return $Call.ByID(4154517270, generation, id, mode);
 }
 
 /**
  * FindDuplicates looks for files with the same contents below rootID in
  * the scan of the given generation, emitting EventDuplicates as it goes,
- * and keeps the result for DuplicateGroups. A search still running is
- * stopped first. Stopped by CancelDuplicates (or a new search), it keeps
- * the groups found so far and returns with Cancelled set.
+ * and keeps the result for DuplicateGroups. A search of the same scan
+ * still running is stopped first. Stopped by CancelDuplicates (or a new
+ * search), it keeps the groups found so far and returns with Cancelled
+ * set. Closing the scan stops it too.
  */
 export function FindDuplicates(generation: number, rootID: number, opts: $models.DupOptions): $CancellablePromise<$models.DupSummary> {
     return $Call.ByID(1973911993, generation, rootID, opts);
@@ -202,16 +222,16 @@ export function GetSettings(): $CancellablePromise<settings$0.Settings> {
 /**
  * GrewMost lists what grew most below id.
  */
-export function GrewMost(id: number, limit: number, mode: string): $CancellablePromise<scan$0.GrowthItem[] | null> {
-    return $Call.ByID(963594270, id, limit, mode);
+export function GrewMost(generation: number, id: number, limit: number, mode: string): $CancellablePromise<scan$0.GrowthItem[] | null> {
+    return $Call.ByID(963594270, generation, id, limit, mode);
 }
 
 /**
  * Insights returns the insights for the subtree of id; mode is "size" or
  * "alloc". While the scan runs it only says they are pending.
  */
-export function Insights(id: number, mode: string): $CancellablePromise<$models.InsightsInfo> {
-    return $Call.ByID(20717785, id, mode);
+export function Insights(generation: number, id: number, mode: string): $CancellablePromise<$models.InsightsInfo> {
+    return $Call.ByID(20717785, generation, id, mode);
 }
 
 /**
@@ -222,10 +242,10 @@ export function IsDir(path: string): $CancellablePromise<boolean> {
 }
 
 /**
- * LiveStatus returns whether the current scan is kept up to date.
+ * LiveStatus returns whether the scan of generation is kept up to date.
  */
-export function LiveStatus(): $CancellablePromise<$models.LiveStatus> {
-    return $Call.ByID(3666319096);
+export function LiveStatus(generation: number): $CancellablePromise<$models.LiveStatus> {
+    return $Call.ByID(3666319096, generation);
 }
 
 /**
@@ -240,8 +260,8 @@ export function Nearest(generation: number, id: number): $CancellablePromise<num
 /**
  * Node returns one node.
  */
-export function Node(id: number): $CancellablePromise<scan$0.Item> {
-    return $Call.ByID(3314855672, id);
+export function Node(generation: number, id: number): $CancellablePromise<scan$0.Item> {
+    return $Call.ByID(3314855672, generation, id);
 }
 
 /**
@@ -268,20 +288,27 @@ export function OpenRulesFile(): $CancellablePromise<void> {
 }
 
 /**
- * OpenScan shows the saved scan at path instead of the current scan. Its
- * paths are checked against the disk before any file action, and file
- * actions other than copying a path are refused for a scan made on another
- * computer.
+ * OpenScan opens the saved scan at path: in a new tab (replace 0) or
+ * instead of the scan of generation replace. Its paths are checked against
+ * the disk before any file action, and file actions other than copying a
+ * path are refused for a scan made on another computer.
  */
-export function OpenScan(path: string): $CancellablePromise<$models.ScanInfo> {
-    return $Call.ByID(37281309, path);
+export function OpenScan(path: string, replace: number): $CancellablePromise<$models.ScanInfo> {
+    return $Call.ByID(37281309, path, replace);
+}
+
+/**
+ * OpenScans lists the open scans in the order they were opened.
+ */
+export function OpenScans(): $CancellablePromise<$models.OpenScanInfo[] | null> {
+    return $Call.ByID(3984992042);
 }
 
 /**
  * Path returns the absolute path of a node.
  */
-export function Path(id: number): $CancellablePromise<string> {
-    return $Call.ByID(1806761947, id);
+export function Path(generation: number, id: number): $CancellablePromise<string> {
+    return $Call.ByID(1806761947, generation, id);
 }
 
 /**
@@ -307,10 +334,10 @@ export function PrepareTrash(generation: number, ids: number[] | null): $Cancell
 }
 
 /**
- * Progress returns the state of the current scan.
+ * Progress returns the state of the scan of generation.
  */
-export function Progress(): $CancellablePromise<scan$0.Progress> {
-    return $Call.ByID(674721655);
+export function Progress(generation: number): $CancellablePromise<scan$0.Progress> {
+    return $Call.ByID(674721655, generation);
 }
 
 /**
@@ -349,37 +376,39 @@ export function Reveal(generation: number, id: number): $CancellablePromise<void
  * Rows returns the visible rows of the tree view for the given expanded
  * directories. mode is "size" or "alloc".
  */
-export function Rows(expanded: number[] | null, mode: string): $CancellablePromise<scan$0.Item[] | null> {
-    return $Call.ByID(290369969, expanded, mode);
+export function Rows(generation: number, expanded: number[] | null, mode: string): $CancellablePromise<scan$0.Item[] | null> {
+    return $Call.ByID(290369969, generation, expanded, mode);
 }
 
 /**
- * Rules lists the cleanup rules of the current scan (those of the next one
- * if there is none); Item.Tag t refers to Rules()[t-1].
+ * Rules lists the cleanup rules the scan of generation was tagged with
+ * (those of the next scan for 0 or a scan that is not open); Item.Tag t
+ * refers to Rules(generation)[t-1].
  */
-export function Rules(): $CancellablePromise<patterns$0.Rule[] | null> {
-    return $Call.ByID(2540841699);
+export function Rules(generation: number): $CancellablePromise<patterns$0.Rule[] | null> {
+    return $Call.ByID(2540841699, generation);
 }
 
 /**
- * SaveScan asks where to save the current scan and saves it there. It
- * returns the path, or "" if the user cancelled.
+ * SaveScan asks where to save the scan of generation and saves it there.
+ * It returns the path, or "" if the user cancelled.
  */
-export function SaveScan(): $CancellablePromise<string> {
-    return $Call.ByID(1506210036);
+export function SaveScan(generation: number): $CancellablePromise<string> {
+    return $Call.ByID(1506210036, generation);
 }
 
 /**
- * SaveScanTo saves the current scan to path.
+ * SaveScanTo saves the scan of generation to path.
  */
-export function SaveScanTo(path: string): $CancellablePromise<void> {
-    return $Call.ByID(4051989021, path);
+export function SaveScanTo(generation: number, path: string): $CancellablePromise<void> {
+    return $Call.ByID(4051989021, generation, path);
 }
 
 /**
  * Search finds the nodes of the given scan generation that match the
- * query. A search still running when the next one starts is cancelled
- * and fails with "context canceled".
+ * query. A search of the same scan still running when the next one starts
+ * is cancelled and fails with "context canceled"; so is one whose scan is
+ * closed. Searches of different scans (tabs) do not cancel each other.
  */
 export function Search(generation: number, req: scan$0.SearchRequest): $CancellablePromise<scan$0.SearchResult> {
     return $Call.ByID(2451872960, generation, req);
@@ -403,6 +432,14 @@ export function SetSettings(v: settings$0.Settings): $CancellablePromise<setting
 }
 
 /**
+ * SetTabOrder tells the order of the tabs, by generation, for restoring
+ * them at the next start (session.go).
+ */
+export function SetTabOrder(generations: number[] | null): $CancellablePromise<void> {
+    return $Call.ByID(2698374469, generations);
+}
+
+/**
  * SetWindowDark gives the native window parts (the Mica backdrop, the
  * window menu) the frontend's resolved theme.
  */
@@ -411,13 +448,15 @@ export function SetWindowDark(dark: boolean): $CancellablePromise<void> {
 }
 
 /**
- * StartScan starts scanning path and then cancels the scan it replaces. If
- * path cannot be scanned, the running scan goes on. The path is checked
- * without holding s.mu: on a dead network share that can take a minute,
- * and every other call would wait for it.
+ * StartScan starts scanning path: in a new tab (replace 0) or instead of
+ * the scan of generation replace (a rescan, or another folder in the same
+ * tab), which is then closed. If path cannot be scanned, the scan it would
+ * replace goes on. The path is checked without holding s.mu: on a dead
+ * network share that can take a minute, and every other call would wait
+ * for it.
  */
-export function StartScan(path: string): $CancellablePromise<$models.ScanInfo> {
-    return $Call.ByID(4185623049, path);
+export function StartScan(path: string, replace: number): $CancellablePromise<$models.ScanInfo> {
+    return $Call.ByID(4185623049, path, replace);
 }
 
 /**
@@ -428,17 +467,26 @@ export function Startup(): $CancellablePromise<$models.StartupInfo> {
 }
 
 /**
- * StopCompare ends the comparison.
+ * StopCompare ends the comparison of the scan of generation.
  */
-export function StopCompare(): $CancellablePromise<void> {
-    return $Call.ByID(1665923411);
+export function StopCompare(generation: number): $CancellablePromise<void> {
+    return $Call.ByID(1665923411, generation);
+}
+
+/**
+ * StopWatching stops live refresh of the scan of generation until it is
+ * scanned again (the Live indicator's menu): the folder is no longer held
+ * open, so a drive can be ejected and the folder renamed.
+ */
+export function StopWatching(generation: number): $CancellablePromise<void> {
+    return $Call.ByID(4078798801, generation);
 }
 
 /**
  * TopFiles returns the largest files under id.
  */
-export function TopFiles(id: number, limit: number, mode: string): $CancellablePromise<scan$0.FileItem[] | null> {
-    return $Call.ByID(988599846, id, limit, mode);
+export function TopFiles(generation: number, id: number, limit: number, mode: string): $CancellablePromise<scan$0.FileItem[] | null> {
+    return $Call.ByID(988599846, generation, id, limit, mode);
 }
 
 /**
@@ -454,16 +502,16 @@ export function Trash(generation: number, ids: number[] | null): $CancellablePro
 /**
  * Treemap returns the treemap data for the subtree under id.
  */
-export function Treemap(id: number, mode: string): $CancellablePromise<scan$0.TMNode | null> {
-    return $Call.ByID(2347435538, id, mode);
+export function Treemap(generation: number, id: number, mode: string): $CancellablePromise<scan$0.TMNode | null> {
+    return $Call.ByID(2347435538, generation, id, mode);
 }
 
 /**
  * TreemapAges is Treemap with each tile's modification time, for coloring
  * the treemap by age.
  */
-export function TreemapAges(id: number, mode: string): $CancellablePromise<scan$0.TMNode | null> {
-    return $Call.ByID(3447859850, id, mode);
+export function TreemapAges(generation: number, id: number, mode: string): $CancellablePromise<scan$0.TMNode | null> {
+    return $Call.ByID(3447859850, generation, id, mode);
 }
 
 /**

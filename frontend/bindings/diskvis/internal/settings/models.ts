@@ -279,6 +279,12 @@ export interface Snapshots {
      * AutosaveKeep is how many autosaved scans are kept per folder.
      */
     "autosaveKeep": number;
+
+    /**
+     * RestoreTabs reopens the tabs of the last session at startup, from
+     * their saved scans (autosaves), without scanning again.
+     */
+    "restoreTabs": boolean;
 }
 
 /**

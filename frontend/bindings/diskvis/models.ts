@@ -15,14 +15,24 @@ import * as patterns$0 from "./internal/patterns/models.js";
 import * as scan$0 from "./internal/scan/models.js";
 
 /**
- * CompareInfo describes the comparison of the current scan with a baseline.
+ * CompareInfo describes the comparison of a scan with a baseline.
  */
 export interface CompareInfo {
     /**
      * Generation is the scan the comparison belongs to.
      */
     "generation": number;
+
+    /**
+     * File is the saved scan compared with, "" for an open scan.
+     */
     "file": string;
+
+    /**
+     * Baseline is the generation of the open scan compared with, 0 for a
+     * saved scan.
+     */
+    "baseline"?: number;
     "rootPath": string;
     "host": string;
 
@@ -342,6 +352,12 @@ export enum LiveState {
      * LiveUnavailable: the folder cannot be watched; Reason says why.
      */
     LiveUnavailable = "unavailable",
+
+    /**
+     * LiveStopped: the user stopped watching (to eject the drive or
+     * rename the folder); a rescan watches again.
+     */
+    LiveStopped = "stopped",
 };
 
 /**
@@ -366,6 +382,24 @@ export interface LiveStatus {
      * Changed is when the tree last changed, unix ms; 0 if never.
      */
     "changed": number;
+}
+
+/**
+ * OpenScanInfo describes an open scan for the tab strip.
+ */
+export interface OpenScanInfo {
+    "generation": number;
+    "rootPath": string;
+
+    /**
+     * Memory estimates the memory the scan takes, in bytes.
+     */
+    "memory": number;
+
+    /**
+     * Snapshot is set for a saved scan that was opened.
+     */
+    "snapshot"?: scan$0.Origin | null;
 }
 
 /**
@@ -453,6 +487,12 @@ export interface StartupInfo {
      * OpenPath is the saved scan given on the command line to open at once.
      */
     "openPath"?: string;
+
+    /**
+     * Session lists the saved scans of the last session's tabs to reopen
+     * (Snapshots.RestoreTabs), when nothing was given on the command line.
+     */
+    "session": string[] | null;
 
     /**
      * Elevated: running as administrator (Windows) or root.

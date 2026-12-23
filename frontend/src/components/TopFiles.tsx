@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { File, FileSearch } from "lucide-react";
 import { type FileItem, type Mode, sizeOf } from "../lib/api";
@@ -26,6 +26,7 @@ interface Props {
 
 export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, onTrash, dense = false }: Props) {
   const selectedId = sel.cursor;
+  const uid = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const list = files ?? [];
   const rowHeight = dense ? ROW_HEIGHT_COMPACT : ROW_HEIGHT;
@@ -102,7 +103,7 @@ export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, 
       role="listbox"
       aria-label="Largest files"
       aria-multiselectable="true"
-      aria-activedescendant={selected ? `file-${selected.id}` : undefined}
+      aria-activedescendant={selected ? `${uid}file-${selected.id}` : undefined}
       onKeyDown={onKeyDown}
       className="group h-full overflow-auto outline-none"
     >
@@ -118,7 +119,7 @@ export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, 
           return (
             <div
               key={f.id}
-              id={`file-${f.id}`}
+              id={`${uid}file-${f.id}`}
               role="option"
               aria-selected={selected}
               className={`absolute left-0 flex w-full cursor-default items-center gap-3 border-b border-line/60 px-3 ${

@@ -1,11 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, FileClock, FileDown, FolderOpen, GitCompareArrows, Globe, Save, X } from "lucide-react";
+import { ChevronDown, FileClock, FileDown, FolderOpen, GitCompareArrows, Globe, PanelTop, Save, X } from "lucide-react";
 import { Disk, type RecentScan } from "../lib/api";
 import { formatBytes } from "../lib/format";
 import { formatTaken } from "../lib/snapshots";
 import { Button } from "./Chrome";
 
+/** Another open tab the scan can be compared with. */
+export interface OpenTabBaseline {
+  generation: number;
+  label: string;
+  /** When its scan was made (unix ms). */
+  takenAt: number;
+  bytes: number;
+}
+
 interface Props {
+  /** The generation of the scan shown, 0 for none. */
+  generation: number;
   /** The scan shown, if any: it can be saved and compared once it finished. */
   hasScan: boolean;
   finished: boolean;
@@ -15,6 +26,10 @@ interface Props {
   /** Compares with a saved scan; "" for the previous scan of the folder. */
   onCompare: (path: string) => void;
   onCompareFile: () => void;
+  /** Finished scans of the same folder in other tabs. */
+  openTabs?: OpenTabBaseline[];
+  /** Compares with the scan of another tab. */
+  onCompareTab?: (generation: number) => void;
   onStopCompare: () => void;
   /** Exports the focused folder as a report (HTML, Excel, CSV or text). */
   onExport?: () => void;
@@ -51,7 +66,7 @@ export function ScanMenu(p: Props) {
   const toggle = () => {
     if (!open && p.hasScan) {
       setBaselines(null);
-      Disk.Baselines()
+      Disk.Baselines(p.generation)
         .then((b) => {
           setBaselines(b ?? []);
         })
@@ -159,6 +174,24 @@ export function ScanMenu(p: Props) {
                   inset
                   onClick={run(() => {
                     p.onCompare(b.path);
+                  })}
+                />
+              ))}
+            </>
+          )}
+          {canCompare && p.openTabs && p.openTabs.length > 0 && p.onCompareTab && (
+            <>
+              <div className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-semibold text-fg-subtle">Compare with a tab</div>
+              {p.openTabs.map((t) => (
+                <Item
+                  key={t.generation}
+                  icon={PanelTop}
+                  label={t.label}
+                  detail={`${formatTaken(t.takenAt)} · ${formatBytes(t.bytes)}`}
+                  hint="Compare with the scan open in this tab"
+                  inset
+                  onClick={run(() => {
+                    p.onCompareTab?.(t.generation);
                   })}
                 />
               ))}

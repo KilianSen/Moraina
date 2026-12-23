@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { File, Folder, TrendingUp } from "lucide-react";
 import { type GrowthItem, type Mode, sizeOf } from "../lib/api";
@@ -23,6 +23,7 @@ interface Props {
  * and folders whose growth is spread over many items.
  */
 export function GrewMost({ items, mode, rootPath, selectedId, onSelect, onContextMenu }: Props) {
+  const uid = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const list = items ?? [];
   const virtualizer = useVirtualizer({
@@ -71,7 +72,7 @@ export function GrewMost({ items, mode, rootPath, selectedId, onSelect, onContex
         tabIndex={0}
         role="listbox"
         aria-label="What grew most"
-        aria-activedescendant={selected ? `grew-${selected.id}` : undefined}
+        aria-activedescendant={selected ? `${uid}grew-${selected.id}` : undefined}
         onKeyDown={onKeyDown}
         className="group min-h-0 flex-1 overflow-auto outline-none"
       >
@@ -87,7 +88,7 @@ export function GrewMost({ items, mode, rootPath, selectedId, onSelect, onContex
             return (
               <div
                 key={f.id}
-                id={`grew-${f.id}`}
+                id={`${uid}grew-${f.id}`}
                 role="option"
                 aria-selected={f.id === selectedId}
                 className={`absolute left-0 flex w-full cursor-default items-center gap-3 border-b border-line/60 px-3 ${

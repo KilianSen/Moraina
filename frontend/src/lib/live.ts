@@ -63,7 +63,7 @@ export function useLiveRefresh(
     if (!generation || !done) {
       return;
     }
-    Disk.LiveStatus()
+    Disk.LiveStatus(generation)
       .then((st) => {
         if (st.generation === gen.current) {
           setLive(st);

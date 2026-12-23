@@ -426,6 +426,11 @@ export interface Progress {
      * Snapshot is set for a scan read back from a saved snapshot.
      */
     "snapshot"?: Origin | null;
+
+    /**
+     * Memory estimates the memory the tree takes, in bytes.
+     */
+    "memory": number;
 }
 
 /**

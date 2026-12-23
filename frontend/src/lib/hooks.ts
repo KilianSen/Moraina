@@ -13,6 +13,9 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState, type Dependen
  * When `reset` changes (a new scan), the data is cleared synchronously: node
  * ids are reused across scans, so old data must never be shown, or clicked,
  * against the new tree.
+ *
+ * While `paused` (a tab in the background), nothing is fetched: the data
+ * shown last stays, and a fetch missed meanwhile runs once it resumes.
  */
 export function useLive<T>(
   fetcher: () => Promise<T> | null,
@@ -20,6 +23,7 @@ export function useLive<T>(
   tick: number,
   throttleMs: number,
   reset?: unknown,
+  paused = false,
 ): T | undefined {
   const [data, setData] = useState<T>();
   const [lastReset, setLastReset] = useState(reset);
@@ -34,11 +38,19 @@ export function useLive<T>(
   const timer = useRef<number | undefined>(undefined);
   // Bumped when a fetch completes with a tick pending, to schedule it.
   const [settled, setSettled] = useState(0);
+  // A fetch was due while paused.
+  const missed = useRef(false);
 
   const fetchNow = useEffectEvent(() => {
     window.clearTimeout(timer.current);
     timer.current = undefined;
     dirty.current = false;
+    if (paused) {
+      missed.current = true;
+      seq.current++; // a response still on its way is outdated too
+      inFlight.current = false;
+      return;
+    }
     const my = ++seq.current;
     inFlight.current = true;
     // A null fetcher clears the data, through the same async path.
@@ -92,6 +104,13 @@ export function useLive<T>(
       schedule();
     }
   }, [tick, settled]);
+
+  useEffect(() => {
+    if (!paused && missed.current) {
+      missed.current = false;
+      fetchNow();
+    }
+  }, [paused]);
 
   useEffect(
     () => () => {
