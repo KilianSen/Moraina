@@ -41,7 +41,7 @@ import { formatBytes } from "../lib/format";
 import { MIN_SIZE_PRESETS } from "../lib/duplicates";
 import { UpdateMode } from "../../bindings/diskvis/internal/settings/models";
 import { kindLabel, percent, UpdateState, useUpdateStatus, whenText } from "../lib/updates";
-import { isWindows, trashName } from "../lib/platform";
+import { fileManagerName, isWindows, trashName } from "../lib/platform";
 import { errorText } from "../lib/errors";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
@@ -894,7 +894,6 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
 
   const trayName = platform === "darwin" ? "menu bar" : "notification area";
   const tray = platform === "darwin" ? "menu bar" : "tray";
-  const fileManager = platform === "windows" ? "Explorer" : platform === "darwin" ? "Finder" : "the file manager";
 
   const act = (what: "autostart" | "menu", call: () => Promise<IntegrationStatus>, done: string) => {
     setBusy(what);
@@ -981,7 +980,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
       </Group>
       <Group title="Context menu">
         <Row
-          label={`“Scan with DiskVis” in ${fileManager}`}
+          label={`“Scan with DiskVis” in ${fileManagerName}`}
           description={
             menu?.supported
               ? `${menu.installed ? (menu.current ? "Installed." : "Installed for another copy of DiskVis: install again to use this one.") : "Not installed."} ${menu.note ?? ""}`
