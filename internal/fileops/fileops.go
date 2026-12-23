@@ -62,6 +62,10 @@ type Expect struct {
 	// directory's own times change whenever an entry in it does.
 	Size  int64
 	MTime int64
+	// Longest is, for a folder, the length of the longest path in it as
+	// the scan saw it (Windows refuses folders whose contents the Recycle
+	// Bin cannot hold); 0 if unknown.
+	Longest int
 }
 
 var (
@@ -75,15 +79,19 @@ const opTrash = "move to trash"
 
 // CanTrash runs every check Trash makes before moving path, without moving
 // it: path is absolute and exists, is not inside a trash or system folder,
-// can be moved to the trash on its volume, and still matches want.
+// can be moved to the trash on its volume, and still matches want. A system
+// or profile folder itself (CheckSystem) is refused too.
 func CanTrash(path string, want Expect) error {
 	if err := check(opTrash, path); err != nil {
+		return err
+	}
+	if err := CheckSystem(path); err != nil {
 		return err
 	}
 	if part := protectedPart(path); part != "" {
 		return &fs.PathError{Op: opTrash, Path: path, Err: fmt.Errorf("%w (%s)", ErrProtected, part)}
 	}
-	if err := canTrash(path); err != nil {
+	if err := canTrash(path, want); err != nil {
 		return err
 	}
 	if err := verify(path, want); err != nil {

@@ -56,9 +56,28 @@ func start(op, path, name string, args ...string) error {
 	return nil
 }
 
-// canTrash has nothing to refuse up front: trash finds a trash directory
-// on the item's own filesystem or fails without touching it.
-func canTrash(string) error { return nil }
+// refuseTmpfs refuses items on a tmpfs (tests turn it off for their
+// temporary folders).
+var refuseTmpfs = true
+
+// canTrash refuses items on a file system that lives in memory (tmpfs,
+// ramfs): their trash is on the same file system, emptied at restart, so
+// they could not be restored afterwards. Otherwise trash finds a trash
+// directory on the item's own filesystem or fails without touching it.
+func canTrash(path string, _ Expect) error {
+	if !refuseTmpfs {
+		return nil
+	}
+	var st unix.Statfs_t
+	if err := unix.Statfs(path, &st); err != nil {
+		return &fs.PathError{Op: opTrash, Path: path, Err: err}
+	}
+	if st.Type == unix.TMPFS_MAGIC || uint32(st.Type) == unix.RAMFS_MAGIC {
+		return &fs.PathError{Op: opTrash, Path: path, Err: errors.New(
+			"it is on a file system in memory (tmpfs), which is emptied at restart, so it could not be restored from the trash; delete it in the file manager instead")}
+	}
+	return nil
+}
 
 // trash implements the freedesktop.org Trash specification, which the
 // desktop environments' trash (and "Restore") use: the item is renamed into
@@ -303,10 +322,16 @@ func renameNoReplace(src, dst string) error {
 	return os.Rename(src, dst)
 }
 
-// protectedDirs are never moved to the trash, nor anything inside them.
+// protectedDirs are never moved to the trash, nor anything inside them:
+// the home trash where XDG_DATA_HOME puts it and where it usually is
+// (~/.local/share/Trash, which the cleanup rules know).
 func protectedDirs() []string {
-	home, _ := homeTrash()
-	return []string{home}
+	trash, _ := homeTrash()
+	out := []string{trash}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		out = append(out, filepath.Join(home, ".local", "share", "Trash"))
+	}
+	return out
 }
 
 // protectedName reports whether a path component is a trash directory at
