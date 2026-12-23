@@ -15,10 +15,9 @@ import (
 )
 
 const (
-	dirBufSize     = 256 * 1024
-	attrSparse     = 0x200
-	attrCompressed = 0x800
-	attrOffline    = 0x1000
+	dirBufSize  = 256 * 1024
+	attrSparse  = 0x200
+	attrOffline = 0x1000
 	// A reparse tag with this bit is a "name surrogate": it points somewhere
 	// else (symlinks, junctions, mounted folders). Others, such as OneDrive
 	// placeholders or deduplicated files, are ordinary files and directories.
@@ -93,7 +92,7 @@ const seenPageBits = 1 << 16
 func newVolInfo(root string) *volInfo {
 	v := &volInfo{}
 	v.class.Store(classFull)
-	volRoot := volumeRoot(root)
+	volRoot := volumeRoot(localFinalPath(root))
 	if volRoot == "" {
 		return v
 	}
@@ -131,6 +130,59 @@ func volumeRoot(path string) string {
 		return ""
 	}
 	return windows.UTF16ToString(buf)
+}
+
+// localFinalPath resolves the links in path (a scan root that is a
+// junction to another volume is read as that volume) unless it is on a
+// network drive, which is not asked anything. It returns path when it
+// cannot be resolved.
+func localFinalPath(path string) string {
+	volRoot := volumeRoot(path)
+	if volRoot == "" {
+		return path
+	}
+	p, err := windows.UTF16PtrFromString(volRoot)
+	if err != nil || windows.GetDriveType(p) == windows.DRIVE_REMOTE {
+		return path
+	}
+	final, err := finalPath(path)
+	if err != nil {
+		return path
+	}
+	return final
+}
+
+// finalPath returns the path a folder really is at, its links resolved:
+// "C:\â€¦", or "\\server\share\â€¦" for a link to a network share.
+func finalPath(path string) (string, error) {
+	p, err := windows.UTF16PtrFromString(longPath(path))
+	if err != nil {
+		return "", err
+	}
+	h, err := windows.CreateFile(p, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	buf := make([]uint16, windows.MAX_PATH)
+	for {
+		n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0) // FILE_NAME_NORMALIZED, VOLUME_NAME_DOS
+		if err != nil {
+			return "", err
+		}
+		if int(n) < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]uint16, n+1)
+	}
+	s := windows.UTF16ToString(buf)
+	if rest, ok := strings.CutPrefix(s, `\\?\UNC\`); ok {
+		return `\\` + rest, nil
+	}
+	return strings.TrimPrefix(s, `\\?\`), nil
 }
 
 // firstLinks clears the allocation of every file in out whose MFT record
@@ -315,7 +367,11 @@ func makeEntry(dir string, info *dirInfo, name []uint16) entry {
 		// The data of a cloud placeholder is not on this disk: what the
 		// listing reports is right, and asking more could download it.
 		e.cloud = attrs&(windows.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS|attrOffline) != 0
-		if !e.cloud && (attrs&(attrSparse|attrCompressed) != 0 || e.alloc == 0 && e.size > 0) {
+		// NTFS reports what a compressed or sparse file really allocates
+		// in the listing already; a file compressed by the Windows Overlay
+		// Filter shows as allocating nothing (and as neither sparse nor a
+		// reparse point), so only those are asked.
+		if !e.cloud && e.alloc == 0 && e.size > 0 && attrs&attrSparse == 0 {
 			e.alloc = compressedSize(filepath.Join(dir, e.name), e.alloc)
 		}
 	}
@@ -347,10 +403,9 @@ func filetimeToUnix(ft int64) int64 {
 }
 
 // compressedSize asks Windows what a file occupies on disk. A directory
-// listing does not tell for files compressed by NTFS or sparse files,
-// whose allocation it reports as if they were neither, nor for files
-// compressed by the Windows Overlay Filter (CompactOS, compact /exe),
-// whose data is kept in another stream and which it reports as using none.
+// listing does not tell for files compressed by the Windows Overlay Filter
+// (CompactOS, compact /exe), whose data is kept in another stream and
+// which it reports as using none.
 func compressedSize(path string, fallback int64) int64 {
 	p, err := windows.UTF16PtrFromString(longPath(path))
 	if err != nil {

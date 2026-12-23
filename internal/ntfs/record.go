@@ -108,6 +108,9 @@ type Record struct {
 	// Streams is the space taken by named data streams (alternate data
 	// streams) whose first segment is in this record.
 	Streams int64
+	// Wof is the space taken by the WofCompressedData stream, where the
+	// Windows Overlay Filter keeps the data of a file it compressed.
+	Wof int64
 
 	HasReparse bool
 	Tag        uint32
@@ -250,6 +253,22 @@ func parseAttr(h []byte, a *attr) error {
 	return nil
 }
 
+// wofName is the name of the stream holding WOF-compressed data.
+const wofName = "WofCompressedData"
+
+// isWofName reports whether the UTF-16LE stream name b is wofName.
+func isWofName(b []byte) bool {
+	if len(b) != 2*len(wofName) {
+		return false
+	}
+	for i := range len(wofName) {
+		if b[2*i] != wofName[i] || b[2*i+1] != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // ParseRecord parses the MFT record num in b, which must be exactly one
 // record long and is modified (the fixups are undone). It returns
 // ErrNotInUse for free records. r is reset and reused, including its
@@ -320,6 +339,9 @@ func (r *Record) add(a *attr) error {
 		}
 		if len(a.name) > 0 {
 			r.Streams += a.total
+			if isWofName(a.name) {
+				r.Wof += a.total
+			}
 			return nil
 		}
 		r.HasData = true

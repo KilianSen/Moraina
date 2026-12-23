@@ -74,6 +74,7 @@ type Table struct {
 	Files   []File
 	names   []nameRec
 	targets map[uint32]string // link targets by record
+	wof     map[uint32]int64  // WofCompressedData stream sizes by record
 	// Skipped counts records that could not be parsed (damaged).
 	Skipped int
 	// Records is the number of MFT records read.
@@ -89,6 +90,10 @@ const FirstUserRecord = 16
 
 // Target returns where the link in record rec points, or "".
 func (t *Table) Target(rec uint32) string { return t.targets[rec] }
+
+// Wof returns the space taken by the WofCompressedData stream of record rec,
+// where the Windows Overlay Filter keeps a compressed file's data; 0 if none.
+func (t *Table) Wof(rec uint32) int64 { return t.wof[rec] }
 
 // NameRef is one name of a file as a link in its parent folder.
 type NameRef struct {
@@ -207,6 +212,12 @@ func (t *Table) add(r *Record) error {
 		}
 	}
 	f.Streams += r.Streams
+	if r.Wof > 0 {
+		if t.wof == nil {
+			t.wof = map[uint32]int64{}
+		}
+		t.wof[uint32(target)] += r.Wof
+	}
 	if r.HasReparse {
 		f.Tag = r.Tag
 		if r.Target != "" {

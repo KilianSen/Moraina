@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"unicode/utf16"
 )
@@ -129,4 +130,70 @@ func TestLinkNameEndingInDot(t *testing.T) {
 		}
 	}
 	t.Fatal("no row for the link")
+}
+
+// TestCompressedAllocation: the listing's allocation of NTFS-compressed and
+// sparse files is what they really take; WOF-compressed files, which list
+// as allocating nothing, are asked.
+func TestCompressedAllocation(t *testing.T) {
+	root := t.TempDir()
+	if v := newVolInfo(root); !v.dedupe {
+		t.Skip("not on NTFS")
+	}
+	run := func(args ...string) bool {
+		return exec.CommandContext(t.Context(), args[0], args[1:]...).Run() == nil
+	}
+	data := make([]byte, 2_000_000)
+	for i := range data {
+		data[i] = "wofdata\n"[i%8]
+	}
+	for name, b := range map[string][]byte{"ntfs.bin": data, "wof.bin": data, "sparse.bin": nil} {
+		if err := os.WriteFile(filepath.Join(root, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !run("compact", "/c", filepath.Join(root, "ntfs.bin")) || !run("compact", "/c", "/exe:xpress4k", filepath.Join(root, "wof.bin")) {
+		t.Skip("compact failed")
+	}
+	sparse := filepath.Join(root, "sparse.bin")
+	if !run("fsutil", "sparse", "setflag", sparse) || !run("fsutil", "file", "seteof", sparse, "10000000") {
+		t.Skip("fsutil failed")
+	}
+	out, err := listDir(root, newVolInfo(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range out {
+		want := compressedSize(filepath.Join(root, e.name), -1)
+		if e.alloc != want || e.size == 0 {
+			t.Errorf("%s: size %d alloc %d, Windows says %d", e.name, e.size, e.alloc, want)
+		}
+		if e.name != "sparse.bin" && e.alloc >= e.size {
+			t.Errorf("%s: alloc %d not compressed", e.name, e.alloc)
+		}
+	}
+}
+
+// TestFinalPath: a scan root that is a junction is resolved to its target,
+// whose volume is the one read and deduplicated.
+func TestFinalPath(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	if err := os.MkdirAll(filepath.Join(target, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	j := filepath.Join(root, "j")
+	if exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", j, target).Run() != nil {
+		t.Skip("cannot create a junction")
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(target, "sub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := localFinalPath(filepath.Join(j, "sub")); !strings.EqualFold(got, want) {
+		t.Errorf("localFinalPath = %q, want %q", got, want)
+	}
+	if got := localFinalPath(filepath.Join(root, "missing")); got != filepath.Join(root, "missing") {
+		t.Errorf("a path that cannot be resolved changed to %q", got)
+	}
 }

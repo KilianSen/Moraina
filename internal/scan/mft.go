@@ -453,7 +453,7 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 			covered: covered || n.tag() != 0, meta: meta,
 		})
 	default:
-		size, alloc, cloud := fileSizes(f, meta)
+		size, alloc, cloud := fileSizes(f, b.tab.Wof(rec), meta)
 		if cloud {
 			n.setFlag(flagCloud)
 		}
@@ -528,14 +528,26 @@ const wofTag = 0x80000017
 
 // fileSizes returns the size and allocation of a file as the Windows
 // lister reports them (see makeEntry and compressedSize), and whether it
-// is a cloud placeholder. meta adds named streams for NTFS metafiles.
-func fileSizes(f *ntfs.File, meta bool) (size, alloc int64, cloud bool) {
+// is a cloud placeholder. wof is the size of its WofCompressedData stream.
+// meta adds named streams for NTFS metafiles.
+//
+// The attribute header's allocated size counts the holes of a sparse
+// stream; Total is what is really allocated. A cloud placeholder whose
+// data is not on this disk (OneDrive's are sparse) takes only that, which
+// is also what the listing reports for it.
+func fileSizes(f *ntfs.File, wof int64, meta bool) (size, alloc int64, cloud bool) {
 	size, alloc = f.Size, f.Alloc
 	cloud = f.Attrs&(ntfs.AttrRecallOnDataAccess|ntfs.AttrOffline) != 0
-	if !cloud && (f.Attrs&(ntfs.AttrSparse|ntfs.AttrCompressed) != 0 || f.Sparse() || alloc == 0 && size > 0) {
+	switch {
+	case f.Attrs&(ntfs.AttrSparse|ntfs.AttrCompressed) != 0 || f.Sparse():
+		alloc = f.Total
+		if f.Tag == wofTag && !cloud {
+			alloc = wof
+		}
+	case !cloud && alloc == 0 && size > 0:
 		alloc = f.Total
 		if f.Tag == wofTag {
-			alloc = f.Streams
+			alloc = wof
 		}
 	}
 	if meta && f.Tag != wofTag {

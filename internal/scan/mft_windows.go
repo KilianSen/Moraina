@@ -13,6 +13,9 @@ import (
 // volume (fixed or removable), opened raw, which takes administrator
 // rights. Without them it fails with access denied.
 func openMFT(abs string) (*mftSource, error) {
+	// A root that is a junction (or lies below one) is read from the
+	// volume it leads to, not as a link on the volume it is on.
+	abs = localFinalPath(abs)
 	volRoot := volumeRoot(abs)
 	if volRoot == "" {
 		return nil, errors.New("not on a local volume")
