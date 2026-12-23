@@ -1,7 +1,9 @@
 # Feel free to remove those if you don't want/need to use them.
 # Make sure to check the documentation at https://nfpm.goreleaser.com
 #
-# The lines below are called `modelines`. See `:help modeline`
+# Hand-maintained: `wails3 task common:update:build-assets` would overwrite it
+# with the Wails template, so build/set-version.sh keeps this copy and only
+# stamps `version` (the release workflow sets it from the tag).
 
 name: "diskvis"
 arch: ${GOARCH}
@@ -9,10 +11,9 @@ platform: "linux"
 version: "0.1.0"
 section: "default"
 priority: "extra"
-maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>
+maintainer: "KilianSen"
 description: "See what takes up space on your disks"
-vendor: "My Company"
-homepage: "https://wails.io"
+vendor: "KilianSen"
 license: "MIT"
 release: "1"
 

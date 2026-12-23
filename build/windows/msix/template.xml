@@ -10,24 +10,24 @@
     <Installer
         Path="diskvis.exe"
         Arguments=""
-        InstallLocation="C:\Program Files\My Company\My Product">
+        InstallLocation="C:\Program Files\KilianSen\DiskVis">
     </Installer>
     <PackageInformation
-        PackageName="My Product"
-        PackageDisplayName="My Product"
-        PublisherName="CN=My Company"
-        PublisherDisplayName="My Company"
+        PackageName="DiskVis"
+        PackageDisplayName="DiskVis"
+        PublisherName="CN=KilianSen"
+        PublisherDisplayName="KilianSen"
         Version="0.1.0.0"
-        PackageDescription="A diskvis application">
+        PackageDescription="See what takes up space on your disks">
         <Capabilities>
             <Capability Name="runFullTrust" />
             
         </Capabilities>
         <Applications>
             <Application
-                Id="com.example.diskvis"
-                Description="A diskvis application"
-                DisplayName="My Product"
+                Id="com.kiliansen.diskvis"
+                Description="See what takes up space on your disks"
+                DisplayName="DiskVis"
                 ExecutableName="diskvis.exe"
                 EntryPoint="Windows.FullTrustApplication">
                 
@@ -41,9 +41,9 @@
         </Dependencies>
         <Properties>
             <Framework>false</Framework>
-            <DisplayName>My Product</DisplayName>
-            <PublisherDisplayName>My Company</PublisherDisplayName>
-            <Description>A diskvis application</Description>
+            <DisplayName>DiskVis</DisplayName>
+            <PublisherDisplayName>KilianSen</PublisherDisplayName>
+            <Description>See what takes up space on your disks</Description>
             <Logo>Assets\AppIcon.png</Logo>
         </Properties>
     </PackageInformation>

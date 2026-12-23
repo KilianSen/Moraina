@@ -7,11 +7,11 @@
 		"0409": {
 			"FileVersion": "0.1.0",
 			"ProductVersion": "0.1.0",
-			"CompanyName": "My Company",
-			"FileDescription": "A diskvis application",
-			"LegalCopyright": "© 2026, My Company",
-			"ProductName": "My Product",
-			"Comments": "This is a comment"
+			"CompanyName": "KilianSen",
+			"FileDescription": "See what takes up space on your disks",
+			"LegalCopyright": "Copyright (c) 2026 KilianSen. MIT License.",
+			"ProductName": "DiskVis",
+			"Comments": "See what takes up space on your disks"
 		}
 	}
 }
