@@ -286,3 +286,38 @@ func TestCancel(t *testing.T) {
 		t.Errorf("took %v to stop", d)
 	}
 }
+
+// Full reads pushed to the front go first, the last pushed first, without
+// moving the queued reads (pushing to the front cost O(n) per push).
+func TestQueueOrder(t *testing.T) {
+	q := newQueue(false)
+	mk := func(size int64) job { return job{st: &state{f: scan.DupFile{Size: size}}} }
+	for i := range int64(3) {
+		q.push(mk(i+1), false)
+	}
+	q.push(mk(10), true)
+	q.push(mk(20), true)
+	got := make([]int64, 0, 5)
+	for range 5 {
+		j, ok := q.pop()
+		if !ok {
+			t.Fatal("closed")
+		}
+		got = append(got, j.st.f.Size)
+	}
+	if want := []int64{20, 10, 1, 2, 3}; !slices.Equal(got, want) {
+		t.Errorf("order %v, want %v", got, want)
+	}
+	// Many front pushes onto a long queue stay cheap.
+	for i := range int64(100_000) {
+		q.push(mk(i), false)
+	}
+	start := time.Now()
+	for i := range int64(100_000) {
+		q.push(mk(i), true)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("100,000 front pushes took %v", d)
+	}
+	q.close()
+}

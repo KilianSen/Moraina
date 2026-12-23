@@ -19,14 +19,18 @@ import (
 
 // rec is a node for treeOf: a file with a size, or a folder with children.
 type rec struct {
-	name string
-	size int64
-	dir  bool
-	kids []rec
+	name   string
+	size   int64
+	dir    bool
+	hidden bool
+	kids   []rec
 }
 
 func file(name string, size int64) rec { return rec{name: name, size: size} }
 func dir(name string, kids ...rec) rec { return rec{name: name, dir: true, kids: kids} }
+
+// hidden marks r hidden (a hidden or system item).
+func hidden(r rec) rec { r.hidden = true; return r }
 
 // scanOf builds a finished scan in memory, the way a saved scan is read
 // back, so that names Windows would refuse on disk can be tested.
@@ -39,6 +43,9 @@ func scanOf(t *testing.T, kids ...rec) *scan.Scan {
 		if r.dir {
 			x.Flags = scan.RecDir | scan.RecListed
 			x.Children = len(r.kids)
+		}
+		if r.hidden {
+			x.Flags |= scan.RecHidden
 		}
 		flat = append(flat, x)
 		kids := slices.Clone(r.kids)
@@ -174,16 +181,36 @@ func TestText(t *testing.T) {
 }
 
 func TestHideHidden(t *testing.T) {
-	// Records cannot be hidden through rec; check that the option at least
-	// keeps every visible entry.
-	s := evilScan(t)
-	r := BuildAt(s, s.Tree.Root.ID, "test", Options{Depth: -1, HideHidden: true})
-	n := 0
-	if err := r.Walk(Visitor{Enter: func(*Entry) error { n++; return nil }}); err != nil {
-		t.Fatal(err)
+	s := scanOf(t,
+		file("seen.txt", 100),
+		hidden(file("desktop.ini", 10)),
+		hidden(dir(".git", file("pack", 1000))),
+		dir("src", file("a.go", 50), hidden(file(".swp", 5))),
+	)
+	names := func(o Options) []string {
+		var out []string
+		r := BuildAt(s, s.Tree.Root.ID, "test", o)
+		if err := r.Walk(Visitor{Enter: func(e *Entry) error { out = append(out, e.Name); return nil }}); err != nil {
+			t.Fatal(err)
+		}
+		return out
 	}
-	if n != 7 {
-		t.Fatalf("%d entries, want 7", n)
+	all := names(Options{Depth: -1})
+	if len(all) != 8 {
+		t.Fatalf("without hiding: %v, want 8 entries", all)
+	}
+	shown := names(Options{Depth: -1, HideHidden: true})
+	for _, n := range shown {
+		if n == "desktop.ini" || n == ".git" || n == "pack" || n == ".swp" {
+			t.Errorf("hidden entry %q listed", n)
+		}
+	}
+	if len(shown) != 4 { // the root, seen.txt, src, a.go
+		t.Errorf("with hiding: %v, want 4 entries", shown)
+	}
+	// Hidden items still count in their folders' totals.
+	if r := BuildAt(s, s.Tree.Root.ID, "test", Options{Depth: -1, HideHidden: true}); r.root.Size != 1165 {
+		t.Errorf("root size %d, want 1165", r.root.Size)
 	}
 }
 

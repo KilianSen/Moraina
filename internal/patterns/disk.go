@@ -38,12 +38,14 @@ func (m *Matcher) readGitignore(file string) map[string]bool {
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if neg, ok := strings.CutPrefix(line, "!"); ok {
-			if n, ok := parseNegation(neg); ok {
+			// Names are compared folded where the file system ignores case,
+			// as Git there does (core.ignorecase).
+			if n, ok := parseNegation(m.key(neg)); ok {
 				negs = append(negs, n)
 			}
 			continue
 		}
-		n := gitignoreName(line)
+		n := m.key(gitignoreName(line))
 		if n == "" {
 			continue
 		}
@@ -65,7 +67,7 @@ func (m *Matcher) readGitignore(file string) map[string]bool {
 			}
 		}
 		if ignored {
-			names[m.key(n)] = true
+			names[n] = true
 		}
 	}
 	return names

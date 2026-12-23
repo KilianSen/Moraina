@@ -54,9 +54,21 @@ type Node struct {
 	files atomic.Int64 // number of files in the subtree
 	dirs  atomic.Int64 // number of directories in the subtree
 
-	MTime int64 // modification time, unix seconds
+	// mtime is the modification time, unix seconds. A live refresh
+	// updates it under Tree.mu while queries read it after unlocking.
+	mtime atomic.Int64
 	ID    uint32
 	flags atomic.Uint32
+}
+
+// MTime returns the modification time of n, unix seconds.
+func (n *Node) MTime() int64 { return n.mtime.Load() }
+
+// newNode returns a node named name in parent, modified at mtime.
+func newNode(name string, parent *Node, mtime int64) *Node {
+	n := &Node{Name: name, Parent: parent}
+	n.mtime.Store(mtime)
+	return n
 }
 
 // IsDir reports whether n is a directory.
@@ -221,16 +233,25 @@ func (t *Tree) visible() func(ranked) bool {
 	return func(x ranked) bool { return !x.n.has(flagHidden) }
 }
 
-// attach publishes the children of dir and assigns their IDs.
-func (t *Tree) attach(dir *Node, kids []*Node) {
+// attach publishes the children of dir and assigns their IDs. It reports
+// false, and publishes nothing, if dir was removed meanwhile (Remove while
+// a live refresh scans a new folder): the subtree is gone, and its nodes
+// would only take memory.
+func (t *Tree) attach(dir *Node, kids []*Node) bool {
 	t.lockW()
+	defer t.unlockW()
+	for p := dir; p != nil; p = p.Parent {
+		if p.has(flagRemoved) {
+			return false
+		}
+	}
 	base := uint32(len(t.nodes))
 	for i, k := range kids {
 		k.ID = base + uint32(i)
 	}
 	t.nodes = append(t.nodes, kids...)
 	dir.children = kids
-	t.unlockW()
+	return true
 }
 
 // setLinkTargets records where links point. Their IDs must be assigned.
@@ -268,12 +289,12 @@ func (t *Tree) forget(n *Node) {
 		if int(c.ID) < len(t.nodes) && t.nodes[c.ID] == c {
 			t.nodes[c.ID] = n
 		}
-		if c.has(flagLink) {
+		if c.has(flagLink | flagFollowed) {
 			delete(t.linkTargets, c.ID)
 		}
 		stack = append(stack, c.children...)
 	}
-	if n.has(flagLink) {
+	if n.has(flagLink | flagFollowed) {
 		delete(t.linkTargets, n.ID)
 	}
 }

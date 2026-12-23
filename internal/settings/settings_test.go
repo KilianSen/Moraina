@@ -2,6 +2,8 @@ package settings
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -368,5 +370,38 @@ func TestHealthAlertsDecode(t *testing.T) {
 	got, _, _, _ = Decode([]byte(`{"integration":{"healthAlerts":"yes"}}`))
 	if got.Integration.HealthAlerts {
 		t.Error("a value of the wrong type turned health alerts on")
+	}
+}
+
+// WriteAtomicFunc streams to the file; if the writer fails, the file is
+// left as it was and no temporary file stays behind.
+func TestWriteAtomicFunc(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.csv")
+	if err := WriteAtomicFunc(path, func(w io.Writer) error {
+		for range 1000 {
+			if _, err := io.WriteString(w, "a line of a large report\n"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Size() != 25_000 {
+		t.Fatalf("written: %v, %v", fi, err)
+	}
+	boom := errors.New("boom")
+	if err := WriteAtomicFunc(path, func(w io.Writer) error {
+		_, _ = io.WriteString(w, "half")
+		return boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want boom", err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Size() != 25_000 {
+		t.Errorf("after a failed write: %v, %v", fi, err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("left behind: %v", entries)
 	}
 }

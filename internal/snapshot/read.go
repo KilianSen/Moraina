@@ -68,7 +68,15 @@ func recordLimit(m *Meta) uint64 {
 type countingReader struct {
 	r io.Reader
 	n int64
+	// base is where the compressed records start: the limits below count
+	// the bytes from there, so that a header padded with metadata does not
+	// raise them.
+	base int64
 }
+
+// body returns how many bytes of the compressed records were read (or
+// buffered to be read).
+func (c *countingReader) body() int64 { return max(c.n-c.base, 0) }
 
 func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
@@ -87,7 +95,7 @@ type bombGuard struct {
 func (g *bombGuard) Read(p []byte) (int, error) {
 	n, err := g.r.Read(p)
 	g.out += int64(n)
-	if g.out > maxRatio*g.in.n+ratioFloor {
+	if g.out > maxRatio*g.in.body()+ratioFloor {
 		return n, corrupt("it expands to far more data than a snapshot of its size can hold")
 	}
 	return n, err
@@ -137,6 +145,7 @@ func NewReader(r io.Reader) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
+	in.base = in.n - int64(src.Buffered())
 	zr, err := gzip.NewReader(src)
 	if err != nil {
 		return nil, corrupt("%v", err)
@@ -190,7 +199,7 @@ func (r *Reader) next(rec *scan.Record) error {
 	switch {
 	case r.count >= r.limit:
 		return corrupt("more records than the scan counted (%d files, %d folders)", r.Meta.Files, r.Meta.Dirs)
-	case r.count >= recordsPerByte*uint64(max(r.in.n, 0))+recordsFloor:
+	case r.count >= recordsPerByte*uint64(r.in.body())+recordsFloor:
 		return corrupt("far more records than a snapshot of its size can hold")
 	}
 	bits, err := r.uvarint()

@@ -24,7 +24,11 @@ type fileID struct{ dev, ino uint64 }
 //     already followed is not read again inside it: it shows there as a
 //     folder that is not descended into (like a mount point);
 //   - a target on another drive is followed only when crossing drives is on;
-//   - a target that is excluded is not followed.
+//   - a target that is excluded is not followed;
+//   - nor is one the scan would not descend into where it is: a kernel
+//     filesystem such as /proc or a bind mount (or a folder inside one),
+//     or a cloud folder whose listing is not on this disk (unless
+//     ReadCloud).
 type follower struct {
 	once    sync.Once
 	root    string // the scanned folder with links resolved
@@ -74,7 +78,7 @@ func (s *Scan) follow(it item, name string) (target string, dev uint64, ok bool)
 	if err != nil {
 		return "", 0, false
 	}
-	if s.opts.Exclude.covers(target) || within(f.root, target) || within(target, here) {
+	if s.opts.Exclude.covers(target) || within(f.root, target) || within(target, here) || s.offLimits(target) {
 		return "", 0, false
 	}
 	f.mu.Lock()
@@ -103,6 +107,22 @@ func (s *Scan) follow(it item, name string) (target string, dev uint64, ok bool)
 		dev = 0 // items carry devOf's device, always 0 on Windows
 	}
 	return target, dev, true
+}
+
+// offLimits reports whether the scan stops at the folder target, met as a
+// link's target: in a kernel filesystem or bind mount, or a cloud folder.
+func (s *Scan) offLimits(target string) bool {
+	for p := target; ; {
+		if s.pseudo[p] || s.binds[p] {
+			return true
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			break
+		}
+		p = parent
+	}
+	return !s.opts.ReadCloud && cloudDir(target)
 }
 
 var errNotDir = errors.New("not a directory")

@@ -182,7 +182,7 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 		idle:       make(chan struct{}),
 		links:      make(map[[2]uint64]struct{}),
 	}
-	s.Tree.Root.MTime = fi.ModTime().Unix()
+	s.Tree.Root.mtime.Store(fi.ModTime().Unix())
 	s.rootDev = devOf(fi)
 	var firmlinks map[string]string
 	s.dataDev, firmlinks = macDataVolume(s.rootDev)
@@ -400,7 +400,7 @@ func (s *Scan) readDir(it item, l *listerHandle) []item {
 	l.vol.countLinks(it.path, entries, func(i int) bool { return len(excluded) > i && excluded[i] })
 	for i := range entries {
 		e := &entries[i]
-		n := &Node{Name: e.name, Parent: dir, MTime: e.mtime}
+		n := newNode(e.name, dir, e.mtime)
 		if e.hidden {
 			n.setFlag(flagHidden)
 		}
@@ -421,7 +421,9 @@ func (s *Scan) readDir(it item, l *listerHandle) []item {
 	if s.ctx.Err() != nil {
 		return nil
 	}
-	s.Tree.attach(dir, d.kids)
+	if !s.Tree.attach(dir, d.kids) {
+		return nil // removed meanwhile: nothing more to read below it
+	}
 	s.Tree.setLinkTargets(d.links)
 
 	ndirs := int64(len(d.sub)) + d.ncloud
@@ -464,6 +466,17 @@ type dirResult struct {
 	sub                         []item // directories to descend into
 	links                       []linkTarget
 	size, alloc, nfiles, ncloud int64
+	// follows holds what was decided for links before the tree was
+	// locked (a live refresh; see refresher.prepare), by name.
+	follows map[string]followed
+}
+
+// follow is Scan.follow, unless it was asked already (follows).
+func (d *dirResult) follow(s *Scan, it item, name string) (target string, dev uint64, ok bool) {
+	if f, ok := d.follows[name]; ok {
+		return f.target, f.dev, f.ok
+	}
+	return s.follow(it, name)
 }
 
 // addEntry sets up n for the listing entry e of the directory it.
@@ -476,7 +489,7 @@ func (s *Scan) addEntry(d *dirResult, it item, covered bool, n *Node, e *entry) 
 		// Links are listed but not followed, so nothing is counted twice
 		// and loops are impossible, unless FollowLinks makes sure of that.
 		if s.opts.FollowLinks {
-			if target, dev, ok := s.follow(it, n.Name); ok {
+			if target, dev, ok := d.follow(s, it, n.Name); ok {
 				n.setFlag(flagDir | flagFollowed)
 				// The target is read by its resolved path: on Windows that
 				// tells listDir which volume's file IDs it lists.

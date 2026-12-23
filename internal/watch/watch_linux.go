@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -42,11 +43,15 @@ var remoteFS = map[int64]string{
 }
 
 type linuxWatch struct {
-	w    *Watcher
-	fd   int
+	w  *Watcher
+	fd int
+	// file holds fd once watching started; Close closes it from another
+	// goroutine. raw is its SyscallConn: watches are added and removed
+	// through it, so that a descriptor closed meanwhile (and reused by
+	// whatever opens next) is never touched.
 	file *os.File
+	raw  syscall.RawConn
 	skip func(string) bool
-	dev  uint64
 	// wds maps watch descriptors to folders, paths to watch descriptors.
 	wds   map[int]string
 	paths map[string]int
@@ -79,7 +84,7 @@ func start(w *Watcher, o Options) error {
 		return unavailable(fmt.Sprintf("inotify is not available: %v", err))
 	}
 	lw := &linuxWatch{
-		w: w, fd: fd, skip: o.Skip, dev: uint64(st.Dev), //nolint:unconvert // Dev is uint32 on some architectures
+		w: w, fd: fd, skip: o.Skip,
 		wds: map[int]string{}, paths: map[string]int{}, limit: limit,
 	}
 	for _, d := range dirs {
@@ -94,7 +99,9 @@ func start(w *Watcher, o Options) error {
 	}
 	// A non-blocking descriptor in an os.File goes through the runtime's
 	// poller: Read parks the goroutine, and Close wakes it.
-	lw.file = os.NewFile(uintptr(fd), "inotify")
+	if err := lw.setFile(os.NewFile(uintptr(fd), "inotify")); err != nil {
+		return unavailable(fmt.Sprintf("inotify is not available: %v", err))
+	}
 	w.stop = func() { _ = lw.file.Close() }
 	w.run(lw.loop)
 	return nil
@@ -115,10 +122,35 @@ func maxUserWatches() int {
 	return n
 }
 
+// setFile hands the descriptor to f, which closes it on error.
+func (lw *linuxWatch) setFile(f *os.File) error {
+	raw, err := f.SyscallConn()
+	if err != nil {
+		_ = f.Close()
+		return err
+	}
+	lw.file, lw.raw = f, raw
+	return nil
+}
+
+// control runs op on the inotify descriptor, which stays open meanwhile.
+// Once Close closed it, op is not run and the error says so.
+func (lw *linuxWatch) control(op func(fd int)) error {
+	if lw.raw == nil {
+		op(lw.fd) // Start: nobody else has the descriptor yet
+		return nil
+	}
+	return lw.raw.Control(func(fd uintptr) { op(int(fd)) })
+}
+
 // addWatch watches the folder path. Folders that vanished or cannot be
 // read are left out; ENOSPC (the watch limit) is returned.
 func (lw *linuxWatch) addWatch(path string) error {
-	wd, err := unix.InotifyAddWatch(lw.fd, path, watchMask)
+	var wd int
+	var err error
+	if cerr := lw.control(func(fd int) { wd, err = unix.InotifyAddWatch(fd, path, watchMask) }); cerr != nil {
+		return cerr
+	}
 	if err != nil {
 		return err
 	}
@@ -130,18 +162,20 @@ func (lw *linuxWatch) addWatch(path string) error {
 	return nil
 }
 
-// addTree watches a folder created (or moved in) after Start, and the
-// folders inside it, on the same filesystem and not skipped. It reports
+// addTree watches a folder created (or moved in) after Start in a watched
+// folder on the device parentDev, and the folders inside it, on the same
+// filesystem as their parent and not skipped. (Not the root's: a scan that
+// crossed into other filesystems watches folders there too.) It reports
 // whether the watch must stop: the watch limit was reached, so the tree
 // is no longer fully watched. The caller stops and closes the
-// descriptor; until then lw.fd stays valid (closing it here would let
-// a later InotifyRmWatch hit a descriptor reused by something else).
-func (lw *linuxWatch) addTree(path string) (stop bool) {
+// descriptor (closing it here would let a later InotifyRmWatch hit a
+// descriptor reused by something else; see control for Close).
+func (lw *linuxWatch) addTree(path string, parentDev uint64) (stop bool) {
 	if lw.skip != nil && lw.skip(path) {
 		return false
 	}
 	var st unix.Stat_t
-	if unix.Lstat(path, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || uint64(st.Dev) != lw.dev { //nolint:unconvert // Dev is uint32 on some architectures
+	if unix.Lstat(path, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || uint64(st.Dev) != parentDev { //nolint:unconvert // Dev is uint32 on some architectures
 		return false
 	}
 	if err := lw.addWatch(path); err != nil {
@@ -157,7 +191,7 @@ func (lw *linuxWatch) addTree(path string) (stop bool) {
 	}
 	for _, e := range entries {
 		if e.Type()&fs.ModeType == fs.ModeDir {
-			if lw.addTree(filepath.Join(path, e.Name())) {
+			if lw.addTree(filepath.Join(path, e.Name()), uint64(st.Dev)) { //nolint:unconvert // Dev is uint32 on some architectures
 				return true
 			}
 		}
@@ -171,7 +205,7 @@ func (lw *linuxWatch) dropTree(path string) {
 	prefix := path + "/"
 	for p, wd := range lw.paths {
 		if p == path || strings.HasPrefix(p, prefix) {
-			_, _ = unix.InotifyRmWatch(lw.fd, uint32(wd))
+			_ = lw.control(func(fd int) { _, _ = unix.InotifyRmWatch(fd, uint32(wd)) })
 			delete(lw.paths, p)
 			delete(lw.wds, wd)
 		}
@@ -244,7 +278,8 @@ func (lw *linuxWatch) parse(buf []byte) bool {
 		if mask&unix.IN_ISDIR != 0 {
 			switch {
 			case mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0:
-				if lw.addTree(path) {
+				var parent unix.Stat_t
+				if unix.Lstat(dir, &parent) == nil && lw.addTree(path, uint64(parent.Dev)) { //nolint:unconvert // Dev is uint32 on some architectures
 					return true
 				}
 			case mask&unix.IN_MOVED_FROM != 0:

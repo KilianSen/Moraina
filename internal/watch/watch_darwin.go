@@ -219,25 +219,29 @@ func start(w *Watcher, _ Options) error {
 	}
 	queue := f.queueCreate("diskvis.watch", 0)
 	f.streamSetQueue(ref, queue)
-	if !f.streamStart(ref) {
-		f.streamInval(ref)
-		f.streamRelease(ref)
-		f.queueRelease(queue)
-		forget()
-		return unavailable("FSEvents could not start watching the folder")
-	}
+	// Ready to stop before the stream starts: its first event may be that
+	// the root went away, and the callback then closes the watcher.
 	stopped := make(chan struct{})
 	var once sync.Once
 	w.stop = func() { once.Do(func() { close(stopped) }) }
+	started := make(chan bool, 1)
 	w.run(func() {
-		<-stopped
-		// Stop and invalidate before release: no callback runs after
+		if <-started {
+			<-stopped
+			f.streamStop(ref)
+		}
+		// Invalidate before release: no callback runs after
 		// FSEventStreamInvalidate returns.
-		f.streamStop(ref)
 		f.streamInval(ref)
 		f.streamRelease(ref)
 		f.queueRelease(queue)
 		forget()
 	})
+	if !f.streamStart(ref) {
+		started <- false
+		w.wait.Wait()
+		return unavailable("FSEvents could not start watching the folder")
+	}
+	started <- true
 	return nil
 }

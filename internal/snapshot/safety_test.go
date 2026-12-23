@@ -7,10 +7,14 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"diskvis/internal/configdir"
 	"diskvis/internal/scan"
@@ -220,4 +224,108 @@ func TestInstallID(t *testing.T) {
 	if got := InstallID(); len(got) != 32 || got == id {
 		t.Errorf("a broken ID file gave %q", got)
 	}
+}
+
+// A second instance starting while the first has created the ID file but
+// not written it yet takes the first one's ID.
+func TestInstallIDFirstRun(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(configdir.EnvOverride, dir)
+	path := filepath.Join(dir, installIDFile)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const first = "0123456789abcdef0123456789abcdef"
+	written := make(chan error, 1)
+	go func() {
+		time.Sleep(3 * installIDWait)
+		written <- os.WriteFile(path, []byte(first+"\n"), 0o600)
+	}()
+	got := InstallID()
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	if got != first {
+		t.Errorf("InstallID = %q, want the first instance's %q", got, first)
+	}
+	if again := InstallID(); again != first {
+		t.Errorf("then InstallID = %q", again)
+	}
+}
+
+// Metadata padded to its limit does not raise the bomb guard's limits:
+// they count the compressed records, not the header.
+func TestBombGuardPaddedHeader(t *testing.T) {
+	const n = 1_500_000
+	gen := func(i int, rec *scan.Record) {
+		if i == 0 {
+			*rec = scan.Record{Flags: scan.RecDir | scan.RecListed, Children: n - 1}
+			return
+		}
+		*rec = scan.Record{Name: "a", Size: 1, Alloc: 1}
+	}
+	pad := make([]string, 0, 64)
+	for range 60 {
+		pad = append(pad, strings.Repeat("p", 16<<10))
+	}
+	meta := Meta{RootPath: `C:\bomb`, OS: "windows", Files: n, DeniedPaths: pad}
+	data := craft(t, meta, gzip.BestCompression, n, gen)
+	t.Logf("%d bytes for %d records", len(data), n)
+	if _, _, err := Load(bytes.NewReader(data)); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("bomb behind padded metadata: %v, want ErrCorrupt", err)
+	}
+}
+
+// The children of a link or mount point in a JSON report are left out:
+// they would be taken for its siblings.
+func TestImportJSONLinkChildren(t *testing.T) {
+	root := `C:\scan`
+	if runtime.GOOS != "windows" {
+		root = "/scan"
+	}
+	doc := `{"root":` + strconv.Quote(root) + `,"tree":{"name":"x","type":"dir","children":[` +
+		`{"name":"l","type":"link","children":[{"name":"in-link","type":"file","size":5}]},` +
+		`{"name":"m","type":"mount","children":[{"name":"in-mount","type":"file","size":7}]},` +
+		`{"name":"z","type":"file","size":1}]}}`
+	tr, _, err := ImportJSON(strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := func(p ...string) string { return filepath.Join(append([]string{root}, p...)...) }
+	for _, p := range []string{j("l"), j("m"), j("z")} {
+		if _, ok := tr.Lookup(p); !ok {
+			t.Errorf("%s missing", p)
+		}
+	}
+	for _, p := range []string{j("in-link"), j("in-mount"), j("l", "in-link"), j("m", "in-mount")} {
+		if _, ok := tr.Lookup(p); ok {
+			t.Errorf("%s imported", p)
+		}
+	}
+	if it, _ := tr.Node(tr.Root.ID); it.Size != 1 {
+		t.Errorf("root size %d, want 1", it.Size)
+	}
+}
+
+// A report that is too large, or has a name no file system allows, is
+// refused before a tree is built.
+func TestImportJSONLimits(t *testing.T) {
+	long := `{"root":"/scan","tree":{"name":"/scan","type":"dir","children":[{"name":"` + strings.Repeat("n", maxName+1) + `","type":"file","size":1}]}}`
+	if _, _, err := ImportJSON(strings.NewReader(long)); err == nil || !strings.Contains(err.Error(), "longer") {
+		t.Errorf("a name of %d bytes: %v", maxName+1, err)
+	}
+	huge := io.MultiReader(strings.NewReader(`{"root":"/scan","version":"`), neverEnding('v'))
+	if _, _, err := ImportJSON(huge); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("an endless report: %v", err)
+	}
+}
+
+// neverEnding reads as an endless run of one byte.
+type neverEnding byte
+
+func (b neverEnding) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(b)
+	}
+	return len(p), nil
 }

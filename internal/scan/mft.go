@@ -401,7 +401,7 @@ func (b *mftBuilder) expand(it mftItem) {
 	b.list.kids, b.list.ents = b.list.kids[:0], b.list.ents[:0]
 	for _, e := range entries {
 		f := &b.tab.Files[e.rec]
-		n := &Node{Name: e.name, Parent: dir, MTime: ntfs.UnixSeconds(f.MTime)}
+		n := newNode(e.name, dir, ntfs.UnixSeconds(f.MTime))
 		if f.Attrs&(ntfs.AttrHidden|ntfs.AttrSystem) != 0 {
 			n.setFlag(flagHidden)
 		}
@@ -524,7 +524,14 @@ func (s *Scan) matchMFT(it mftItem, l *kidList) (tags []patterns.Tag, covered bo
 func (s *Scan) publishMFT(order, rootKids []*Node, totals [4]int64, links []linkTarget) {
 	t := s.Tree
 	root := t.Root
+	n := len(rootKids)
+	for _, d := range order {
+		if d != root {
+			n += len(d.children)
+		}
+	}
 	t.lockW()
+	t.nodes = slices.Grow(t.nodes, n) // millions of nodes: grow once, not by doubling
 	for _, d := range order {
 		kids := d.children
 		if d == root {

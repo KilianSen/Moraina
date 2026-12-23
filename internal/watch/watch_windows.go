@@ -81,39 +81,27 @@ func start(w *Watcher, _ Options) error {
 		size = remoteBufSize
 		w.note = "This is a network folder: the server may not report every change."
 	}
-	cleanup := func() {
-		devices.unregister(ww.notify)
-		// Under devMu: the notifier checks exited before it signals.
-		ww.devMu.Lock()
-		ww.exited.Store(true)
-		ww.devMu.Unlock()
-		for _, h := range []windows.Handle{ww.ov.HEvent, ww.stopEv, ww.devEv, ww.ackEv, ww.dir} {
-			if h != 0 {
-				_ = windows.CloseHandle(h)
-			}
-		}
-	}
 	ww.buf = make([]byte, size)
 	if ww.ov.HEvent, err = windows.CreateEvent(nil, 1, 0, nil); err != nil {
-		cleanup()
+		ww.close()
 		return err
 	}
 	if ww.stopEv, err = windows.CreateEvent(nil, 1, 0, nil); err != nil {
-		cleanup()
+		ww.close()
 		return err
 	}
 	if ww.devEv, err = windows.CreateEvent(nil, 0, 0, nil); err != nil {
-		cleanup()
+		ww.close()
 		return err
 	}
 	if ww.ackEv, err = windows.CreateEvent(nil, 0, 0, nil); err != nil {
-		cleanup()
+		ww.close()
 		return err
 	}
 	// The first read is issued here, so that a folder that cannot be
 	// watched (a file system without change notification) fails Start.
 	if err := ww.issue(); err != nil {
-		cleanup()
+		ww.close()
 		if errors.Is(err, windows.ERROR_INVALID_FUNCTION) || errors.Is(err, windows.ERROR_NOT_SUPPORTED) {
 			return unavailable("this drive does not report changes")
 		}
@@ -123,12 +111,43 @@ func start(w *Watcher, _ Options) error {
 	if !remote {
 		ww.notify = devices.register(ww)
 	}
-	w.stop = func() { _ = windows.SetEvent(ww.stopEv) }
+	w.stop = ww.signalStop
 	w.run(func() {
-		defer cleanup()
+		defer ww.close()
 		ww.loop()
 	})
 	return nil
+}
+
+// close lets go of the watch's handles once its loop is over (or Start
+// failed). Under devMu, which signalStop and the notifier hold to check
+// exited before they signal: neither touches a handle closed here, whose
+// value the system may already have handed out again. A removal query
+// waiting for the folder to be let go (device, on its own handle to
+// ackEv) is answered at once: the folder is closed here too.
+func (ww *winWatch) close() {
+	devices.unregister(ww.notify)
+	ww.devMu.Lock()
+	ww.exited.Store(true)
+	if ww.ackEv != 0 {
+		_ = windows.SetEvent(ww.ackEv)
+	}
+	ww.devMu.Unlock()
+	for _, h := range []windows.Handle{ww.ov.HEvent, ww.stopEv, ww.devEv, ww.ackEv, ww.dir} {
+		if h != 0 {
+			_ = windows.CloseHandle(h)
+		}
+	}
+}
+
+// signalStop asks the loop to stop, unless it is over already (the drive
+// was removed, watching failed) and stopEv is closed.
+func (ww *winWatch) signalStop() {
+	ww.devMu.Lock()
+	defer ww.devMu.Unlock()
+	if !ww.exited.Load() {
+		_ = windows.SetEvent(ww.stopEv)
+	}
 }
 
 // issue starts an overlapped read.

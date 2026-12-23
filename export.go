@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -87,11 +88,15 @@ func (s *DiskService) ExportReportTo(generation int, id uint32, opts ExportOptio
 	if err != nil {
 		return err
 	}
-	var buf bytes.Buffer
-	if err := s.writeReport(&buf, sc, id, opts); err != nil {
-		return err
-	}
-	if err := settings.WriteAtomic(path, buf.Bytes()); err != nil {
+	var reportErr error
+	err = settings.WriteAtomicFunc(path, func(w io.Writer) error {
+		reportErr = s.writeReport(w, sc, id, opts)
+		return reportErr
+	})
+	switch {
+	case reportErr != nil:
+		return reportErr
+	case err != nil:
 		return fmt.Errorf("could not save the report: %w", err)
 	}
 	return nil
@@ -142,7 +147,7 @@ const maxTextLines = 5000
 const maxExportFiles = 10000
 
 // writeReport writes the report of the node id of sc in opts.Format.
-func (s *DiskService) writeReport(w *bytes.Buffer, sc *scan.Scan, id uint32, opts ExportOptions) error {
+func (s *DiskService) writeReport(w io.Writer, sc *scan.Scan, id uint32, opts ExportOptions) error {
 	prefs := s.store().Get()
 	m := scan.ParseMode(opts.Mode)
 	units := report.Binary

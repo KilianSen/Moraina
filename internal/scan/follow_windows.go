@@ -53,6 +53,17 @@ func resolveDir(path string) (string, fileID, error) {
 	return final, id, nil
 }
 
+// cloudDir reports whether the folder at path (links resolved) is a cloud
+// placeholder whose listing is not on this disk, as listDir tells them.
+func cloudDir(path string) bool {
+	p, err := windows.UTF16PtrFromString(longPath(path))
+	if err != nil {
+		return false
+	}
+	attrs, err := windows.GetFileAttributes(p)
+	return err == nil && attrs&windows.FILE_ATTRIBUTE_RECALL_ON_OPEN != 0
+}
+
 // attrHidden are the attributes that make Explorer hide an entry.
 const attrHidden = windows.FILE_ATTRIBUTE_HIDDEN | windows.FILE_ATTRIBUTE_SYSTEM
 

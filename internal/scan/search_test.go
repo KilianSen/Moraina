@@ -78,7 +78,7 @@ func searchTree(t *testing.T) *Tree {
 		if err != nil {
 			t.Fatal(err)
 		}
-		findNode(t, tr, p).MTime = ts.Unix()
+		findNode(t, tr, p).mtime.Store(ts.Unix())
 	}
 	return tr
 }
@@ -251,7 +251,7 @@ func syntheticTree(n int) *Tree {
 		queue = queue[1:]
 		kids := make([]*Node, 20)
 		for i := range kids {
-			k := &Node{Parent: d, MTime: int64(1.6e9 + count*97%3e7)}
+			k := newNode("", d, int64(1.6e9+count*97%3e7))
 			if i < 4 {
 				k.Name = "Folder " + strconv.Itoa(count)
 				k.setFlag(flagDir)

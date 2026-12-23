@@ -8,12 +8,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"diskvis/internal/configdir"
 )
 
 // installIDFile is the file in the config folder that holds InstallID.
 const installIDFile = "install-id"
+
+// How long InstallID waits for a file another process is writing.
+const (
+	installIDTries = 10
+	installIDWait  = 20 * time.Millisecond
+)
 
 // InstallID returns the random ID of this DiskVis installation and user,
 // stored in the config folder and created there the first time; "" if
@@ -37,14 +44,24 @@ func InstallID() string {
 	// Exclusive, so that two processes starting at once agree on one ID.
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: our own file in the config folder
 	if errors.Is(err, fs.ErrExist) {
-		if got := readInstallID(path); got != "" {
-			return got
+		// Another process may have just created it and not written it yet.
+		for range installIDTries {
+			if got := readInstallID(path); got != "" {
+				return got
+			}
+			time.Sleep(installIDWait)
 		}
-		// Damaged: replace it.
-		if os.WriteFile(path, []byte(id+"\n"), 0o600) != nil {
+		// Damaged: replace it, in one step, and go by what is there then
+		// (another process may have replaced it too).
+		tmp := path + "." + id + ".tmp"
+		if os.WriteFile(tmp, []byte(id+"\n"), 0o600) != nil {
 			return ""
 		}
-		return id
+		if os.Rename(tmp, path) != nil {
+			_ = os.Remove(tmp)
+			return ""
+		}
+		return readInstallID(path)
 	}
 	if err != nil {
 		return ""

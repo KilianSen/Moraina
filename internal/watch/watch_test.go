@@ -67,11 +67,9 @@ func TestWatch(t *testing.T) {
 		}, []string{j("a.txt")}},
 		{"rename it", func() error { return os.Rename(j("a.txt"), j("b.txt")) }, []string{j("b.txt")}},
 		{"create a folder", func() error { return os.Mkdir(j("sub"), 0o755) }, []string{j("sub")}},
-		// On Linux this file is seen only if the new folder got a watch.
-		{"create a file in it", func() error {
-			time.Sleep(100 * time.Millisecond)
-			return os.WriteFile(j("sub", "c.txt"), []byte("y"), 0o644)
-		}, []string{j("sub", "c.txt")}},
+		// On Linux this file is seen only if the new folder got a watch,
+		// which it got before the folder was reported (the step above).
+		{"create a file in it", func() error { return os.WriteFile(j("sub", "c.txt"), []byte("y"), 0o644) }, []string{j("sub", "c.txt")}},
 		{"delete the file", func() error { return os.Remove(j("b.txt")) }, []string{j("b.txt")}},
 		{"delete the folder", func() error { return os.RemoveAll(j("sub")) }, []string{j("sub")}},
 	}

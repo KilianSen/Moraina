@@ -152,8 +152,10 @@ func TestMaxScans(t *testing.T) {
 func TestCloseStopsJobs(t *testing.T) {
 	t.Setenv(configdir.EnvOverride, t.TempDir())
 	root := t.TempDir()
-	b := make([]byte, 4<<20)
-	for i := range 40 {
+	// Equal files, so that each is read in full; either outcome below is
+	// fine, so a few MiB do (not 160).
+	b := make([]byte, 1<<20)
+	for i := range 16 {
 		writeBytes(t, filepath.Join(root, "f", strconv.Itoa(i)), b)
 	}
 	s := &DiskService{}

@@ -58,9 +58,9 @@ func buildInsightTreeWith(t testing.TB, rules *patterns.Matcher, kids ...ifake) 
 	add = func(parent *Node, kids []ifake) {
 		nodes := make([]*Node, len(kids))
 		for i, k := range kids {
-			n := &Node{Name: k.name, Parent: parent, MTime: k.mtime}
-			if n.MTime == 0 {
-				n.MTime = insightNow.Add(-24 * time.Hour).Unix()
+			n := newNode(k.name, parent, k.mtime)
+			if n.MTime() == 0 {
+				n.mtime.Store(insightNow.Add(-24 * time.Hour).Unix())
 			}
 			if k.dir {
 				n.setFlag(flagDir)

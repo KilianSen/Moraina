@@ -605,10 +605,12 @@ func (f *finder) confirm(g *sizeGroup, files []*state) {
 	f.mu.Unlock()
 }
 
-// queue is a volume's reads: a deque, so that full reads can go first.
+// queue is a volume's reads: full reads go first, the last pushed first
+// (front, a stack), then the rest in order (jobs from head on).
 type queue struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
+	front   []job
 	jobs    []job
 	head    int
 	closed  bool
@@ -624,13 +626,9 @@ func newQueue(network bool) *queue {
 func (q *queue) push(j job, front bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	switch {
-	case front && q.head > 0:
-		q.head--
-		q.jobs[q.head] = j
-	case front:
-		q.jobs = slices.Insert(q.jobs, 0, j)
-	default:
+	if front {
+		q.front = append(q.front, j)
+	} else {
 		q.jobs = append(q.jobs, j)
 	}
 	q.cond.Signal()
@@ -639,15 +637,24 @@ func (q *queue) push(j job, front bool) {
 func (q *queue) pop() (job, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	for q.head == len(q.jobs) && !q.closed {
+	for len(q.front) == 0 && q.head == len(q.jobs) && !q.closed {
 		q.cond.Wait()
 	}
 	if q.closed {
 		return job{}, false
 	}
+	if n := len(q.front); n > 0 {
+		j := q.front[n-1]
+		q.front[n-1] = job{}
+		q.front = q.front[:n-1]
+		return j, true
+	}
 	j := q.jobs[q.head]
 	q.jobs[q.head] = job{}
 	q.head++
+	if q.head == len(q.jobs) {
+		q.jobs, q.head = q.jobs[:0], 0 // drained: reuse the array
+	}
 	return j, true
 }
 

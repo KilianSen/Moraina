@@ -11,6 +11,7 @@ package ntfs
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"unicode/utf16"
 )
 
@@ -353,11 +354,12 @@ func (r *Record) add(a *attr) error {
 		if a.nonRes && a.startVCN != 0 {
 			return nil // a later segment: the sizes are in the first one
 		}
-		if a.nonRes && !a.hasTotal && r.cluster > 0 && (a.lastVCN+1)*r.cluster >= a.alloc {
+		if a.nonRes && !a.hasTotal && r.cluster > 0 && mulSat(a.lastVCN+1, r.cluster) >= a.alloc {
 			// No stated allocation, but the whole stream in this segment
 			// ($BadClus:$Bad: one sparse run as large as the volume): count
-			// the runs that are allocated.
-			a.total = min(a.total, allocatedClusters(a.runs)*r.cluster)
+			// the runs that are allocated. Saturating: the runs of a
+			// damaged record can add up to more than an int64 holds.
+			a.total = min(a.total, mulSat(allocatedClusters(a.runs), r.cluster))
 		}
 		if len(a.name) > 0 {
 			r.Streams += a.total
@@ -473,8 +475,20 @@ func cutPrefix(s, prefix string) (string, bool) {
 	return s, false
 }
 
+// mulSat returns a*b for a, b >= 0, or math.MaxInt64 if that overflows.
+func mulSat(a, b int64) int64 {
+	if a <= 0 || b <= 0 {
+		return 0
+	}
+	if a > math.MaxInt64/b {
+		return math.MaxInt64
+	}
+	return a * b
+}
+
 // allocatedClusters counts the clusters a runlist allocates (its runs that
 // are not sparse), stopping at the first malformed run.
+
 func allocatedClusters(b []byte) int64 {
 	var n int64
 	for off := 0; off < len(b) && b[off] != 0; {

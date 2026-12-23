@@ -2,6 +2,7 @@ package scan
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -128,11 +129,42 @@ func TestParseSize(t *testing.T) {
 			t.Errorf("ParseSize(%q) = %d, %v; want %d", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "GB", "-1", "1ZB", "1kk"} {
+	for _, in := range []string{"", "GB", "-1", "1ZB", "1kk", "8192PB", "9223372036854775807", "99999999999999999999"} {
 		if _, err := ParseSize(in); err == nil {
 			t.Errorf("ParseSize(%q) succeeded", in)
 		}
 	}
+}
+
+// FuzzParseQuery checks that no query makes the parser panic, and that a
+// parsed one can be run on a tree.
+func FuzzParseQuery(f *testing.F) {
+	for _, q := range []string{
+		"", "*.iso", "size:>1.5GB modified:<30d", `name:"a b" -ext:tmp,log`, "re:^a.*z$ type:dir",
+		"in:/x/y depth:<3", "is:hidden rule:node_modules", "size:8192PB", "modified:2024-01-01..2024-02-01",
+		"(", `"unterminated`, "size:", "re:[", "-", "ext:,",
+	} {
+		f.Add(q)
+	}
+	tr := newTree(filepath.Join(string(filepath.Separator), "r"))
+	a := newNode("a.iso", tr.Root, 1.7e9)
+	a.size.Store(1 << 30)
+	d := newNode("node_modules", tr.Root, 1.6e9)
+	d.setFlag(flagDir)
+	tr.attach(tr.Root, []*Node{a, d})
+	now := time.Unix(1.8e9, 0)
+	f.Fuzz(func(t *testing.T, q string) {
+		parsed, err := ParseQuery(q, now, tr.Rules())
+		if err != nil {
+			return
+		}
+		if parsed == nil {
+			t.Fatal("nil query without an error")
+		}
+		if _, err := tr.Search(t.Context(), SearchRequest{Query: q}, now); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestGlob(t *testing.T) {
