@@ -3,12 +3,12 @@ module diskvis
 go 1.27.4
 
 require (
-	github.com/ebitengine/purego v0.11.1
-	github.com/godbus/dbus/v5 v5.2.2
-	github.com/mattn/go-runewidth v0.0.31
+	github.com/ebitengine/purego v0.11.3
+	github.com/godbus/dbus/v5 v5.2.4
+	github.com/mattn/go-runewidth v0.0.33
 	github.com/wailsapp/wails/v3 v3.1.0
-	golang.org/x/sys v0.49.0
-	golang.org/x/term v0.47.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
 )
 
 require (
