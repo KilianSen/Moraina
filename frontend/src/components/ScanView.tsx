@@ -1339,6 +1339,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   onContextMenu={openMenu}
                   onTrash={trashFrom}
                   resultsId={`${idPrefix}search-results`}
+                  paused={paused}
                 />
               )}
               {tab === "grew" && (
