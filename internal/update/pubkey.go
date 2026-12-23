@@ -15,7 +15,7 @@ import (
 // public key here. Until then it is the placeholder below, and DiskVis only
 // tells the user about new releases (with a link to the download page)
 // instead of installing them.
-const PublicKey = placeholderKey
+const PublicKey = "UIFQ035xIhz7nMhhhGT8U5EWBKXy3J9MDK7EfHh0Q8I="
 
 // placeholderKey marks that no key was set up yet.
 const placeholderKey = "PLACEHOLDER-run-go-run-./tools/updatekey-generate"
