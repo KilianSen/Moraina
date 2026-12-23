@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { FileClock, Folder, Globe, HardDrive, LoaderCircle, MemoryStick, Plus, X } from "lucide-react";
 import { isMac } from "../lib/api";
 import { formatBytes } from "../lib/format";
@@ -42,6 +43,11 @@ export function TabStrip({
   onClose: (key: number) => void;
   onNew: () => void;
 }) {
+  // With more tabs than fit, the strip scrolls to the tab shown.
+  useEffect(() => {
+    document.getElementById(`scan-tab-${activeKey}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeKey]);
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     const i = tabs.findIndex((t) => t.key === activeKey);
     let next: TabItem | undefined;
@@ -73,11 +79,13 @@ export function TabStrip({
   };
 
   return (
-    <div className="drag flex h-9 shrink-0 items-end gap-1 border-b border-line bg-canvas px-2">
+    <div className="drag relative flex h-9 shrink-0 items-end gap-1 bg-canvas px-2">
+      {/* The strip's bottom line; the tab shown covers it, joining the content. */}
+      <div aria-hidden className="absolute inset-x-0 bottom-0 h-px bg-line" />
       <div
         role="tablist"
         aria-label="Open scans"
-        className="flex min-w-0 [scrollbar-width:none] items-end gap-0.5 overflow-x-auto"
+        className="relative flex min-w-0 [scrollbar-width:none] items-end gap-0.5 overflow-x-auto overflow-y-hidden [&::-webkit-scrollbar]:hidden"
         onKeyDown={onKeyDown}
       >
         {tabs.map((t) => {
@@ -86,7 +94,7 @@ export function TabStrip({
           return (
             <div
               key={t.key}
-              className={`group no-drag relative -mb-px flex h-8 max-w-56 min-w-28 shrink items-center rounded-t-md border border-b-0 transition-colors ${
+              className={`group no-drag relative flex h-8 max-w-56 min-w-28 shrink items-center rounded-t-md border border-b-0 transition-colors ${
                 active
                   ? "border-line bg-surface text-fg"
                   : "border-transparent text-fg-muted hover:bg-hover hover:text-fg"
