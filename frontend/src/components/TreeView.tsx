@@ -1,12 +1,12 @@
 import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronRight, File, Folder, FolderOpen, HardDrive, Link2, TriangleAlert } from "lucide-react";
+import { ChevronRight, Ellipsis, File, Folder, FolderOpen, HardDrive, Link2, TriangleAlert } from "lucide-react";
 import { type Item, type Mode, type Rule, sizeOf } from "../lib/api";
 import { formatBytes, formatCount, formatDate, formatPercent } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 
 const ROW_HEIGHT = 26;
-const HEADER_HEIGHT = 28;
+const HEADER_HEIGHT = 30;
 const COLUMNS = "grid-cols-[minmax(180px,1fr)_84px_132px_76px_96px]";
 /** The columns' minimum widths plus padding: narrower panes scroll sideways. */
 const MIN_WIDTH = 180 + 84 + 132 + 76 + 96 + 16;
@@ -161,10 +161,10 @@ export function TreeView({
             and leaves the same room for the scrollbar. */}
         <div
           aria-hidden
-          className={`sticky top-0 z-10 grid ${COLUMNS} items-center border-b border-zinc-200 bg-zinc-100 px-2 text-[11px] font-medium tracking-wide text-zinc-600 uppercase group-focus-visible:border-sky-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:group-focus-visible:border-sky-400`}
+          className={`sticky top-0 z-10 grid ${COLUMNS} items-center border-b border-line bg-surface px-2 text-[12px] text-fg-muted group-focus-visible:border-accent`}
           style={{ height: HEADER_HEIGHT }}
         >
-          <div className="pl-1">Name</div>
+          <div className="pl-[26px]">Name</div>
           <div className="text-right">{mode === "alloc" ? "On disk" : "Size"}</div>
           <div className="pl-4">% of parent</div>
           <div className="text-right">Files</div>
@@ -219,17 +219,18 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
         aria-level={row.depth + 1}
         aria-disabled
         aria-selected={false}
-        className={`absolute left-0 grid w-full ${COLUMNS} items-center px-2 text-zinc-500 italic`}
+        className={`absolute left-0 grid w-full ${COLUMNS} items-center px-2 text-fg-subtle`}
         style={{ top, height: ROW_HEIGHT }}
         onContextMenu={(e) => {
           e.preventDefault();
         }}
       >
-        <div className="truncate" style={{ paddingLeft: indent + 22 }}>
-          {formatCount(row.more)} smaller items
+        <div className="flex min-w-0 items-center gap-1.5" style={{ paddingLeft: indent + 22 }}>
+          <Ellipsis className="size-4 shrink-0" strokeWidth={1.75} />
+          <span className="truncate">{formatCount(row.more)} smaller items</span>
         </div>
         <div className="tabular text-right">{formatBytes(size)}</div>
-        <div className="tabular pl-4 text-[11px]">{formatPercent(size, row.parentSize)}</div>
+        <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} muted />
         <div className="tabular text-right">{row.files ? formatCount(row.files) : ""}</div>
         <div />
       </div>
@@ -238,7 +239,13 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
 
   const Icon = row.depth === 0 ? HardDrive : row.link ? Link2 : row.isDir ? (row.expanded ? FolderOpen : Folder) : File;
   const iconColor =
-    row.isDir || row.depth === 0 ? "text-amber-500 dark:text-amber-400" : "text-zinc-400 dark:text-zinc-500";
+    row.depth === 0
+      ? "text-fg-muted"
+      : row.link
+        ? "text-fg-subtle"
+        : row.isDir
+          ? "fill-folder/25 text-folder"
+          : "text-fg-subtle";
 
   return (
     <div
@@ -249,8 +256,8 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
       aria-expanded={row.hasChildren ? row.expanded : undefined}
       className={`absolute left-0 grid w-full ${COLUMNS} cursor-default items-center px-2 ${
         selected
-          ? "bg-sky-500/15 group-focus:bg-sky-500/25 group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-sky-500)] dark:bg-sky-400/15 dark:group-focus:bg-sky-400/25"
-          : "hover:bg-zinc-200/50 dark:hover:bg-zinc-800/60"
+          ? "bg-select group-focus:bg-select-focus group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]"
+          : "hover:bg-hover"
       }`}
       style={{ top, height: ROW_HEIGHT }}
       onMouseDown={() => {
@@ -265,10 +272,11 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
         onContextMenu(e, row);
       }}
     >
-      <div className="flex min-w-0 items-center gap-1" style={{ paddingLeft: indent }}>
+      {selected && <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0.5 w-[3px] rounded-full bg-accent" />}
+      <div className="flex min-w-0 items-center gap-1.5" style={{ paddingLeft: indent }}>
         <button
           aria-hidden
-          className={`no-drag flex size-[18px] shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-300/60 hover:text-zinc-700 dark:hover:bg-zinc-700 dark:hover:text-zinc-200 ${
+          className={`no-drag -mr-0.5 flex size-[18px] shrink-0 items-center justify-center rounded text-fg-subtle hover:bg-pressed hover:text-fg ${
             row.hasChildren ? "" : "invisible"
           }`}
           onMouseDown={(e) => {
@@ -283,19 +291,19 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
         </button>
         <Icon className={`size-4 shrink-0 ${iconColor}`} strokeWidth={1.75} />
         <span
-          className={`truncate ${row.link || row.mount ? "text-zinc-500" : ""}`}
+          className={`truncate ${row.link || row.mount ? "text-fg-subtle" : ""}`}
           title={row.linkTarget ? `${row.name} → ${row.linkTarget}` : row.name}
         >
           <bdi>{row.name}</bdi>
           {row.linkTarget && (
-            <span className="ml-1.5 text-[11px] opacity-75">
+            <span className="ml-1.5 text-[11px]">
               → <bdi>{row.linkTarget}</bdi>
             </span>
           )}
         </span>
         {rule && (
           <span
-            className={`shrink-0 truncate rounded px-1 text-[10px] leading-4 font-medium ${SAFETY[rule.safety].chip}`}
+            className={`shrink-0 truncate rounded px-1.5 text-[11px] leading-4 ${SAFETY[rule.safety].chip}`}
             title={`${rule.description}\n${SAFETY[rule.safety].label}: ${SAFETY[rule.safety].hint}`}
           >
             {rule.name}
@@ -303,28 +311,35 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
         )}
         {row.error && (
           <span title="Some contents could not be read (access denied)">
-            <TriangleAlert className="size-3.5 shrink-0 text-amber-500" />
+            <TriangleAlert className="size-3.5 shrink-0 text-warn" />
           </span>
         )}
       </div>
       <div className="tabular text-right font-medium">
         {row.link || (row.isDir && row.mount) ? "" : formatBytes(size)}
       </div>
-      <div className="flex items-center gap-2 pl-4">
-        <div className="h-2.5 flex-1 overflow-hidden rounded-sm bg-zinc-200 dark:bg-zinc-800">
-          <div
-            className="h-full rounded-sm bg-gradient-to-r from-sky-500 to-sky-400 dark:from-sky-600 dark:to-sky-500"
-            style={{ width: `${Math.min(100, fraction * 100)}%` }}
-          />
-        </div>
-        <span className="tabular w-10 shrink-0 text-right text-[11px] text-zinc-600 dark:text-zinc-400">
-          {formatPercent(size, row.parentSize)}
-        </span>
+      {row.link || (row.isDir && row.mount) ? (
+        <div />
+      ) : (
+        <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} />
+      )}
+      <div className="tabular text-right text-fg-muted">{row.isDir ? formatCount(row.files) : ""}</div>
+      <div className="tabular pr-1 text-right text-fg-muted">{formatDate(row.mtime)}</div>
+    </div>
+  );
+}
+
+/** A row's share of its folder: a slim bar and the percentage. */
+function ShareBar({ fraction, label, muted }: { fraction: number; label: string; muted?: boolean }) {
+  return (
+    <div className="flex items-center gap-2 pl-4">
+      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-track">
+        <div
+          className={`h-full rounded-full ${muted ? "bg-fg-subtle/50" : "bg-bar"}`}
+          style={{ width: `${Math.min(100, fraction * 100)}%` }}
+        />
       </div>
-      <div className="tabular text-right text-zinc-600 dark:text-zinc-400">
-        {row.isDir ? formatCount(row.files) : ""}
-      </div>
-      <div className="tabular pr-1 text-right text-zinc-600 dark:text-zinc-400">{formatDate(row.mtime)}</div>
+      <span className="tabular w-10 shrink-0 text-right text-[12px] text-fg-muted">{label}</span>
     </div>
   );
 }

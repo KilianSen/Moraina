@@ -17,7 +17,7 @@ export function Breadcrumbs({ crumbs, onOpen }: { crumbs: Crumb[]; onOpen: (id: 
   const shown = collapse ? [crumbs[0], ...crumbs.slice(-2)] : crumbs;
 
   return (
-    <nav aria-label="Folder path" className="flex min-w-0 flex-1 items-center overflow-hidden text-[12px]">
+    <nav aria-label="Folder path" className="flex min-w-0 flex-1 items-center overflow-hidden">
       {shown.map((c, i) => {
         if (!c) {
           return null;
@@ -25,11 +25,11 @@ export function Breadcrumbs({ crumbs, onOpen }: { crumbs: Crumb[]; onOpen: (id: 
         const last = i === shown.length - 1;
         return (
           <span key={c.id} className={`flex min-w-0 items-center ${last ? "max-w-[75%] shrink-0" : "shrink"}`}>
-            {i > 0 && <ChevronRight className="mx-0.5 size-3 shrink-0 text-zinc-500" />}
+            {i > 0 && <ChevronRight className="size-3.5 shrink-0 text-fg-subtle" />}
             {collapse && i === 1 && (
               <>
                 <button
-                  className="shrink-0 rounded px-1 py-0.5 text-zinc-600 hover:bg-zinc-200 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                  className="shrink-0 rounded-md px-1.5 py-1 text-fg-muted focus-ring hover:bg-hover hover:text-fg"
                   title={hidden.map((h) => h.name).join(" › ")}
                   aria-label={`Show ${hidden.length} hidden folders`}
                   onClick={() => {
@@ -38,12 +38,12 @@ export function Breadcrumbs({ crumbs, onOpen }: { crumbs: Crumb[]; onOpen: (id: 
                 >
                   …
                 </button>
-                <ChevronRight className="mx-0.5 size-3 shrink-0 text-zinc-500" />
+                <ChevronRight className="size-3.5 shrink-0 text-fg-subtle" />
               </>
             )}
             <button
-              className={`min-w-6 truncate rounded px-1 py-0.5 hover:bg-zinc-200 dark:hover:bg-zinc-800 ${
-                last ? "font-semibold text-zinc-900 dark:text-white" : "max-w-40 text-zinc-600 dark:text-zinc-400"
+              className={`min-w-6 truncate rounded-md px-1.5 py-1 focus-ring hover:bg-hover ${
+                last ? "font-semibold text-fg" : "max-w-40 text-fg-muted hover:text-fg"
               }`}
               aria-current={last ? "location" : undefined}
               onClick={() => {
