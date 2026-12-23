@@ -85,6 +85,11 @@ type Table struct {
 	// last segment added, 0 for none.
 	runs    []byte
 	segHead []uint32
+
+	// early holds extension records read before their base record (the
+	// MFT is read in parallel): whether they belong to it is known once
+	// the base is read (see add).
+	early []Record
 }
 
 // RootRecord is the record number of the root folder.
@@ -195,7 +200,39 @@ func (v *Volume) readTable(ctx context.Context, progress Progress, keepRuns bool
 	if err != nil {
 		return nil, err
 	}
+	if err := t.addEarly(); err != nil {
+		return nil, err
+	}
 	return t, nil
+}
+
+// addEarly adds the extension records read before their base records,
+// now that all are read; those of a base not in use are dropped.
+func (t *Table) addEarly() error {
+	early := t.early
+	t.early = nil
+	for i := range early {
+		if !t.Files[early[i].Base].InUse() {
+			continue
+		}
+		if err := t.add(&early[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// belongs reports whether the extension record r is to be merged into
+// its base record f now. It belongs to it only while that is the same
+// file: a stale one left from a deleted file whose record was reused
+// names an older sequence number. One read before its base is held for
+// addEarly.
+func (t *Table) belongs(r *Record, f *File) bool {
+	if !f.InUse() {
+		t.early = append(t.early, *r)
+		return false
+	}
+	return r.BaseSeq == 0 || r.BaseSeq == f.Seq
 }
 
 // add merges a record into the table: a base record's own fields, and the
@@ -210,6 +247,9 @@ func (t *Table) add(r *Record) error {
 		return nil
 	}
 	f := &t.Files[target]
+	if r.Extension && !t.belongs(r, f) {
+		return nil
+	}
 	if !r.Extension {
 		f.flags |= fileInUse
 		f.Seq = r.Seq

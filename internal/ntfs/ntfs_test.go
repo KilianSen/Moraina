@@ -7,8 +7,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -340,5 +342,67 @@ func TestIsWofName(t *testing.T) {
 		if got := isWofName(enc(name)); got != want {
 			t.Errorf("isWofName(%q) = %v", name, got)
 		}
+	}
+}
+
+// A damaged record whose sparse runs add up to more clusters than an
+// int64 can count bytes of does not get a negative size.
+func TestAllocatedOverflow(t *testing.T) {
+	runs := make([]byte, 0, 801)
+	for range 100 {
+		runs = append(runs, 0x16, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01) // 2^48-1 clusters, allocated
+	}
+	runs = append(runs, 0)
+	r := Record{cluster: 1 << 20}
+	a := attr{typ: attrData, nonRes: true, lastVCN: 1<<20 - 1, runs: runs, alloc: 1 << 40, size: 1 << 40, total: 1 << 40}
+	if err := r.add(&a); err != nil {
+		t.Fatal(err)
+	}
+	if r.Data.Total != 1<<40 {
+		t.Fatalf("Total = %d, want %d", r.Data.Total, int64(1<<40))
+	}
+	if got := mulSat(1<<40, 1<<30); got != math.MaxInt64 {
+		t.Errorf("mulSat overflow = %d", got)
+	}
+}
+
+// Extension records are merged into their base record only while it is
+// the same file (sequence number), also when they are read before it.
+func TestExtensionSeq(t *testing.T) {
+	tab := &Table{Files: make([]File, 32)}
+	for i := range tab.Files {
+		tab.Files[i].first = -1
+	}
+	name := func(s string) []Name { return []Name{{Name: s, Parent: RootRecord, Namespace: NamespaceWin32}} }
+	add := func(r Record) {
+		t.Helper()
+		if err := tab.add(&r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(Record{Num: RootRecord, Seq: 5, Dir: true})
+	add(Record{Num: 27, Extension: true, Base: 21, BaseSeq: 5, Names: name("early")}) // before its base
+	add(Record{Num: 28, Extension: true, Base: 22, BaseSeq: 1, Names: name("orphan")})
+	add(Record{Num: 20, Seq: 3, Names: name("a")})
+	add(Record{Num: 25, Extension: true, Base: 20, BaseSeq: 2, Names: name("stale")})
+	add(Record{Num: 26, Extension: true, Base: 20, BaseSeq: 3, Names: name("ext")})
+	add(Record{Num: 21, Seq: 5, Names: name("b")})
+	if err := tab.addEarly(); err != nil {
+		t.Fatal(err)
+	}
+	names := func(rec uint32) []string {
+		var out []string
+		tab.Names(rec, func(n NameRef) { out = append(out, n.Name) })
+		slices.Sort(out)
+		return out
+	}
+	if got := names(20); !slices.Equal(got, []string{"a", "ext"}) {
+		t.Errorf("record 20: %v, want [a ext] (not the stale extension)", got)
+	}
+	if got := names(21); !slices.Equal(got, []string{"b", "early"}) {
+		t.Errorf("record 21: %v, want [b early]", got)
+	}
+	if got := names(22); len(got) != 0 || tab.Files[22].InUse() {
+		t.Errorf("record 22 (no base record): %v", got)
 	}
 }
