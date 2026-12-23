@@ -29,7 +29,14 @@ type Item struct {
 	// Cloud marks a cloud placeholder (OneDrive and the like): a file whose
 	// data is not on this disk, or a directory that was not read so as not
 	// to download it.
-	Cloud       bool `json:"cloud,omitempty"`
+	Cloud bool `json:"cloud,omitempty"`
+	// Hidden marks a hidden or system file or folder.
+	Hidden bool `json:"hidden,omitempty"`
+	// Excluded marks a folder excluded from the scan: not read, no size.
+	Excluded bool `json:"excluded,omitempty"`
+	// Followed marks a link (Link is set too) whose target folder was
+	// scanned: its size is the target's.
+	Followed    bool `json:"followed,omitempty"`
 	HasChildren bool `json:"hasChildren"`
 	// Tag is the cleanup rule that matched the node (see patterns.Rule.Tag),
 	// or 0. It sits in the padding after the flags, so rows do not grow.
@@ -57,10 +64,13 @@ func (t *Tree) item(n *Node) Item {
 		Dirs:        n.dirs.Load(),
 		MTime:       n.MTime,
 		Error:       n.has(flagErr),
-		Link:        n.has(flagLink),
+		Link:        n.has(flagLink | flagFollowed),
 		LinkTarget:  t.linkTargets[n.ID],
 		Mount:       n.has(flagMount),
 		Cloud:       n.has(flagCloud),
+		Hidden:      n.has(flagHidden),
+		Excluded:    n.has(flagExcluded),
+		Followed:    n.has(flagFollowed),
 		HasChildren: len(n.children) > 0,
 		Tag:         n.tag(),
 	}
@@ -105,9 +115,10 @@ func (t *Tree) Rows(expanded map[uint32]bool, m Mode, limit int) []Item {
 	root.Expanded = expanded[root.ID]
 	root.ParentSize = root.sizeBy(m)
 	rows := []Item{root}
+	keep := t.visible()
 	var walk func(n *Node, depth int)
 	walk = func(n *Node, depth int) {
-		top, rest := topChildren(r, n, m, limit, nil)
+		top, rest := topChildren(r, n, m, limit, keep)
 		// The parent is read after its children: the scanner adds to a
 		// directory before its ancestors, so read the other way round a
 		// child could exceed its parent. Clamping to the children's sum
@@ -206,6 +217,7 @@ func (t *Tree) treemap(id uint32, m Mode, maxNodes int) *TMNode {
 	}
 	rootSize := root.sizeBy(m)
 	minSize := max(rootSize/minFraction, 1)
+	hide := t.hideHidden.Load()
 	out := &TMNode{ID: root.ID, Name: root.Name, V: rootSize, Dir: root.IsDir()}
 
 	q := newPQueue(func(a, b tmPending) bool { return a.tm.V > b.tm.V })
@@ -222,6 +234,8 @@ func (t *Tree) treemap(id uint32, m Mode, maxNodes int) *TMNode {
 		var small totals
 		keep := func(x ranked) bool {
 			switch {
+			case hide && x.n.has(flagHidden):
+				return false
 			case x.size <= 0:
 				return false
 			case x.size < minSize:
@@ -267,8 +281,9 @@ type FileItem struct {
 	MTime int64  `json:"mtime"`
 }
 
-// walkFiles calls fn for every file below n. Caller holds r.
-func walkFiles(r *reader, n *Node, fn func(*Node)) {
+// walkFiles calls fn for every file below n, leaving out hidden files and
+// folders if skipHidden. Caller holds r.
+func walkFiles(r *reader, n *Node, skipHidden bool, fn func(*Node)) {
 	stack := []*Node{n}
 	for len(stack) > 0 {
 		d := stack[len(stack)-1]
@@ -276,6 +291,7 @@ func walkFiles(r *reader, n *Node, fn func(*Node)) {
 		r.visited(len(d.children))
 		for _, c := range d.children {
 			switch {
+			case skipHidden && c.has(flagHidden):
 			case c.IsDir():
 				stack = append(stack, c)
 			case !c.has(flagLink):
@@ -298,7 +314,7 @@ func (t *Tree) TopFiles(id uint32, limit int, m Mode) []FileItem {
 	}
 	// A heap of the largest files so far, with the smallest on top.
 	h := newPQueue(func(a, b ranked) bool { return compareRanked(a, b) > 0 })
-	walkFiles(r, n, func(f *Node) {
+	walkFiles(r, n, t.hideHidden.Load(), func(f *Node) {
 		x := ranked{f, f.sizeBy(m)}
 		if h.len() < limit {
 			h.push(x)
@@ -359,7 +375,7 @@ func (t *Tree) Extensions(id uint32, m Mode) []ExtStat {
 	}
 	stats := map[string]*ExtStat{}
 	var buf [maxExtLen]byte
-	walkFiles(r, n, func(f *Node) {
+	walkFiles(r, n, false, func(f *Node) {
 		ext := extOf(f.Name, &buf)
 		s := stats[string(ext)] // does not allocate
 		if s == nil {

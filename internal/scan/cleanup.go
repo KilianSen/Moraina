@@ -2,7 +2,10 @@ package scan
 
 import (
 	"cmp"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"diskvis/internal/patterns"
@@ -60,7 +63,8 @@ type CleanupGroup struct {
 	Alloc  int64         `json:"alloc"`
 	Count  int           `json:"count"`
 	Newest int64         `json:"newest"`
-	// Stale counts the matches untouched for StaleAfter, and their sizes.
+	// Stale counts the matches untouched for CleanupOptions.StaleAfter, and
+	// their sizes.
 	Stale      int   `json:"stale"`
 	StaleSize  int64 `json:"staleSize"`
 	StaleAlloc int64 `json:"staleAlloc"`
@@ -68,11 +72,26 @@ type CleanupGroup struct {
 	Items []CleanupItem `json:"items"`
 }
 
+// CleanupOptions tune Cleanup.
+type CleanupOptions struct {
+	// StaleAfter is how long a match must be untouched to count as stale;
+	// 0 means the default, StaleAfter.
+	StaleAfter time.Duration
+	// Skip holds IDs of matches the user chose not to see; they are left
+	// out of the groups and their totals.
+	Skip map[uint32]bool
+}
+
 // Cleanup groups the cleanup-rule matches below id (including id itself)
 // by rule. Groups and their items are sorted largest first; now decides
 // which matches are stale. Inside a match, where nothing is matched again,
 // it reports the enclosing match.
 func (t *Tree) Cleanup(id uint32, m Mode, now time.Time) []CleanupGroup {
+	return t.CleanupWith(id, m, now, CleanupOptions{})
+}
+
+// CleanupWith is Cleanup with options.
+func (t *Tree) CleanupWith(id uint32, m Mode, now time.Time, opts CleanupOptions) []CleanupGroup {
 	r := t.rlock()
 	start := t.lookup(id)
 	if start == nil {
@@ -91,6 +110,9 @@ func (t *Tree) Cleanup(id uint32, m Mode, now time.Time) []CleanupGroup {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		r.visited(1)
+		if opts.Skip[n.ID] {
+			continue
+		}
 		if tag := n.tag(); tag != 0 {
 			byTag[tag] = append(byTag[tag], CleanupItem{
 				ID: n.ID, IsDir: n.IsDir(), Size: n.Size(), Alloc: n.Alloc(), Newest: newest(r, n),
@@ -101,7 +123,11 @@ func (t *Tree) Cleanup(id uint32, m Mode, now time.Time) []CleanupGroup {
 	}
 	r.unlock()
 
-	staleBefore := now.Add(-StaleAfter).Unix()
+	stale := opts.StaleAfter
+	if stale <= 0 {
+		stale = StaleAfter
+	}
+	staleBefore := now.Add(-stale).Unix()
 	bySize := func(a, b CleanupItem) int {
 		if c := cmp.Compare(b.sizeBy(m), a.sizeBy(m)); c != 0 {
 			return c
@@ -168,4 +194,46 @@ func newest(r *reader, n *Node) int64 {
 		}
 	}
 	return latest
+}
+
+// Lookup returns the ID of the node at path, an absolute path inside the
+// scanned folder, spelled as the tree spells it (case is ignored on Windows
+// and macOS as a fallback). It walks down from the root, so it suits a
+// handful of paths, not every row.
+func (t *Tree) Lookup(path string) (uint32, bool) {
+	rel, err := filepath.Rel(t.RootPath, filepath.Clean(path))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return 0, false
+	}
+	r := t.rlock()
+	defer r.unlock()
+	n := t.Root
+	if rel != "." {
+		for name := range strings.SplitSeq(rel, string(filepath.Separator)) {
+			n = childNamed(n, name)
+			if n == nil {
+				return 0, false
+			}
+		}
+	}
+	if t.lookup(n.ID) == nil {
+		return 0, false
+	}
+	return n.ID, true
+}
+
+// childNamed returns the child of n called name: the exact spelling, or
+// else on Windows and macOS one that differs only in case. Caller holds
+// t.mu.
+func childNamed(n *Node, name string) *Node {
+	var folded *Node
+	for _, c := range n.children {
+		if c.Name == name {
+			return c
+		}
+		if folded == nil && (runtime.GOOS == "windows" || runtime.GOOS == "darwin") && strings.EqualFold(c.Name, name) {
+			folded = c
+		}
+	}
+	return folded
 }

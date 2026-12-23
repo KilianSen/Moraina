@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"diskvis/internal/patterns"
 )
 
 // Options tune a scan.
@@ -24,6 +26,18 @@ type Options struct {
 	// StdLister uses the portable standard-library directory lister instead
 	// of the platform one (for benchmarking).
 	StdLister bool
+	// Exclude skips the files and folders it matches; nil skips nothing.
+	// Excluded folders are listed, marked, but not read or counted;
+	// excluded files are left out.
+	Exclude *Excluder
+	// FollowLinks descends into symbolic links and junctions to folders
+	// outside the scanned folder (see follower).
+	FollowLinks bool
+	// ReadCloud descends into folders whose listing is only in the cloud,
+	// which downloads it; by default they are left unread.
+	ReadCloud bool
+	// Rules tags cleanup matches; nil uses patterns.Default().
+	Rules *patterns.Matcher
 
 	list lister // set by Start; tests replace it to simulate slow directories
 }
@@ -83,6 +97,8 @@ type Scan struct {
 
 	deniedMu    sync.Mutex
 	deniedPaths []string // the first maxDeniedPaths folders denied
+
+	follower follower // with FollowLinks
 }
 
 // maxDeniedPaths is how many denied folders a scan remembers by path.
@@ -119,9 +135,12 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 			opts.list = listDirStd
 		}
 	}
+	if opts.Rules == nil {
+		opts.Rules = patterns.Default()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Scan{
-		Tree:       newTree(abs),
+		Tree:       newTreeWith(abs, opts.Rules),
 		Generation: generation,
 		opts:       opts,
 		vol:        newVolInfo(abs),
@@ -314,9 +333,25 @@ func (s *Scan) scanDir(it item, l *listerHandle) {
 
 	tags, covered := s.match(it, entries)
 	d := dirResult{kids: make([]*Node, 0, len(entries))}
+	ex := s.opts.Exclude
+	var exHere map[string]bool
+	if ex != nil {
+		exHere = ex.inDir(it.path)
+	}
 	for i := range entries {
 		e := &entries[i]
 		n := &Node{Name: e.name, Parent: dir, MTime: e.mtime}
+		if e.hidden {
+			n.setFlag(flagHidden)
+		}
+		if ex != nil && ex.match(exHere, e.name) {
+			if !e.dir || e.link {
+				continue // excluded files and links are left out
+			}
+			n.setFlag(flagDir | flagExcluded)
+			d.kids = append(d.kids, n)
+			continue
+		}
 		if tags != nil && !e.link {
 			n.setTag(tags[i])
 		}
@@ -375,13 +410,22 @@ type dirResult struct {
 func (s *Scan) addEntry(d *dirResult, it item, covered bool, n *Node, e *entry) {
 	switch {
 	case e.link:
-		// Symlinks and junctions are listed but never followed, so nothing
-		// is counted twice and loops are impossible.
-		n.setFlag(flagLink)
 		if e.target != "" {
 			d.links = append(d.links, linkTarget{n, e.target})
 		}
-	case e.dir && e.cloud:
+		// Links are listed but not followed, so nothing is counted twice
+		// and loops are impossible, unless FollowLinks makes sure of that.
+		if s.opts.FollowLinks {
+			if target, dev, ok := s.follow(it, n.Name); ok {
+				n.setFlag(flagDir | flagFollowed)
+				// The target is read by its resolved path: on Windows that
+				// tells listDir which volume's file IDs it lists.
+				d.sub = append(d.sub, item{n, target, dev, covered})
+				return
+			}
+		}
+		n.setFlag(flagLink)
+	case e.dir && e.cloud && !s.opts.ReadCloud:
 		// Reading it would download its listing from the cloud.
 		n.setFlag(flagDir | flagCloud)
 		d.ncloud++
@@ -459,6 +503,7 @@ type entry struct {
 	dev, ino, nlink uint64
 	dir, link       bool
 	cloud           bool // a cloud placeholder; see flagCloud
+	hidden          bool // see flagHidden
 }
 
 // listDirStd lists a directory with the standard library only. It is the
@@ -472,7 +517,7 @@ func listDirStd(path string, _ *volInfo) ([]entry, error) {
 	des, err := f.ReadDir(-1)
 	out := make([]entry, 0, len(des))
 	for _, d := range des {
-		e := entry{name: d.Name()}
+		e := entry{name: d.Name(), hidden: isDotHidden(d.Name())}
 		fi, ierr := d.Info()
 		switch {
 		case errors.Is(ierr, fs.ErrNotExist):
@@ -487,6 +532,7 @@ func listDirStd(path string, _ *volInfo) ([]entry, error) {
 			continue
 		}
 		e.mtime = fi.ModTime().Unix()
+		e.hidden = stdHidden(e.name, fi)
 		switch {
 		case fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0:
 			e.link = true

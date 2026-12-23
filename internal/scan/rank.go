@@ -91,10 +91,11 @@ func compareFold(a, b string) int {
 // counts returns what n adds to its parent's file and directory counts,
 // the way the scanner counted it: a file is one file, a directory it
 // is one directory plus its subtree (none for a cloud-only directory, which
-// is not descended into), and links and mount points count nothing.
+// is not descended into), and links, mount points and excluded folders
+// count nothing.
 func (n *Node) counts() (files, dirs int64) {
 	switch f := n.flags.Load(); {
-	case f&(flagLink|flagMount) != 0:
+	case f&(flagLink|flagMount|flagExcluded) != 0:
 		return 0, 0
 	case f&flagDir != 0:
 		return n.files.Load(), n.dirs.Load() + 1

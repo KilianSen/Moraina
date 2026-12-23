@@ -76,8 +76,12 @@ type volInfo struct {
 	// costs one bit per record (a few hundred KiB for a system drive)
 	// rather than a map entry per file.
 	dedupe bool
-	seenMu sync.Mutex
-	seen   map[uint64]*[seenPageBits / 64]uint64
+	// volRoot is the root of the scanned volume ("C:\"). Only folders on
+	// it are deduplicated: a link followed to another volume lists file IDs
+	// of that volume, which would collide with this one's.
+	volRoot string
+	seenMu  sync.Mutex
+	seen    map[uint64]*[seenPageBits / 64]uint64
 }
 
 const seenPageBits = 1 << 16
@@ -106,6 +110,7 @@ func newVolInfo(root string) *volInfo {
 	if windows.UTF16ToString(fsName) == "NTFS" && flags&windows.FILE_SUPPORTS_OPEN_BY_FILE_ID != 0 && flags&hardLinks != 0 {
 		v.class.Store(classIDExtd)
 		v.dedupe = true
+		v.volRoot = volRoot
 		v.seen = map[uint64]*[seenPageBits / 64]uint64{}
 	}
 	return v
@@ -152,6 +157,11 @@ func (v *volInfo) firstLinks(out []entry) {
 	}
 }
 
+// onVolume reports whether path lies on the scanned volume.
+func (v *volInfo) onVolume(path string) bool {
+	return len(path) >= len(v.volRoot) && strings.EqualFold(path[:len(v.volRoot)], v.volRoot)
+}
+
 // devOf is unused on Windows: a drive letter is one volume, and mount
 // points inside it are reparse points, which are never followed.
 func devOf(fs.FileInfo) uint64 { return 0 }
@@ -182,7 +192,7 @@ func listDir(path string, v *volInfo) ([]entry, error) {
 			v.class.CompareAndSwap(class, next)
 			continue
 		}
-		if v.dedupe && class.idOff > 0 {
+		if v.dedupe && class.idOff > 0 && v.onVolume(path) {
 			v.firstLinks(out)
 		}
 		return out, err
@@ -289,7 +299,7 @@ func isDotName(name []uint16) bool {
 
 func makeEntry(dir string, info *dirInfo, name []uint16) entry {
 	attrs := info.attrs
-	e := entry{name: windows.UTF16ToString(name), mtime: filetimeToUnix(info.lastWrite)}
+	e := entry{name: windows.UTF16ToString(name), mtime: filetimeToUnix(info.lastWrite), hidden: attrs&attrHidden != 0}
 	switch {
 	case attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && info.tag&tagNameSurrogate != 0:
 		e.link = true
