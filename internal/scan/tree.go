@@ -74,6 +74,15 @@ type Tree struct {
 	nodes    []*Node
 	Root     *Node
 	RootPath string
+
+	// linkTargets holds where symlinks and junctions point, by node ID.
+	// Links are rare, so a side map is cheaper than a field on every Node.
+	linkTargets map[uint32]string // guarded by mu
+}
+
+type linkTarget struct {
+	node   *Node
+	target string
 }
 
 func newTree(rootPath string) *Tree {
@@ -91,6 +100,21 @@ func (t *Tree) attach(dir *Node, kids []*Node) {
 	}
 	t.nodes = append(t.nodes, kids...)
 	dir.children = kids
+	t.mu.Unlock()
+}
+
+// setLinkTargets records where links point. Their IDs must be assigned.
+func (t *Tree) setLinkTargets(links []linkTarget) {
+	if len(links) == 0 {
+		return
+	}
+	t.mu.Lock()
+	if t.linkTargets == nil {
+		t.linkTargets = map[uint32]string{}
+	}
+	for _, l := range links {
+		t.linkTargets[l.node.ID] = l.target
+	}
 	t.mu.Unlock()
 }
 

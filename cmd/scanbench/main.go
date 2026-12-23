@@ -54,8 +54,8 @@ func main() {
 	fmt.Printf("queries: rows %v, top files %v, extensions %v, treemap %v\n", tRows, tTop, tExt, tTM)
 
 	fmt.Println("\nLargest children:")
-	for _, r := range rows[1:min(len(rows), 11)] {
-		fmt.Printf("  %10s  %s\n", human(r.Size), r.Name)
+	for i := 1; i < min(len(rows), 11); i++ {
+		fmt.Printf("  %10s  %s\n", human(rows[i].Size), rows[i].Name)
 	}
 	fmt.Println("\nLargest files:")
 	for _, f := range top {
