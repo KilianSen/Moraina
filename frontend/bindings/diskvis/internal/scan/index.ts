@@ -9,5 +9,11 @@ export type {
     FileItem,
     Item,
     Progress,
+    QueryError,
+    QueryTerm,
+    SearchItem,
+    SearchRequest,
+    SearchResult,
+    SelectionInfo,
     TMNode
 } from "./models.js";

@@ -214,6 +214,8 @@ interface ToolbarProps {
   onScan: (path: string) => void;
   onPickFolder: () => void;
   onStop: () => void;
+  /** The search box, once there is a scan to search. */
+  search?: ReactNode;
 }
 
 /** The toolbar is also the window's title bar (see TitleBar.tsx). */
@@ -260,6 +262,7 @@ export function Toolbar(p: ToolbarProps) {
       )}
       {/* Always some empty space to drag the window by. */}
       <div className="min-w-8 flex-1" />
+      {p.search}
       <div className="no-drag flex shrink-0 rounded-md border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
         {(["size", "alloc"] as const).map((m) => (
           <button

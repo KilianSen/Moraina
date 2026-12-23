@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
-import { ArrowUp, ChartPie, Files, LayoutGrid, Sparkles } from "lucide-react";
+import { ArrowUp, ChartPie, Files, LayoutGrid, Search as SearchIcon, Sparkles } from "lucide-react";
 import {
   Disk,
   Elevation,
@@ -25,14 +25,18 @@ import { TopFiles } from "./components/TopFiles";
 import { FileTypes } from "./components/FileTypes";
 import { Cleanup } from "./components/Cleanup";
 import { ElevationBanner } from "./components/ElevationBanner";
+import { SEARCH_INPUT_ID, SEARCH_RESULTS_ID, Search, SearchBox } from "./components/Search";
+import { SelectionBar } from "./components/SelectionBar";
+import { modsOf, useSelection } from "./lib/selection";
 
-type Tab = "map" | "files" | "types" | "cleanup";
+type Tab = "map" | "files" | "types" | "cleanup" | "search";
 
 const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "map", label: "Treemap", icon: LayoutGrid },
   { id: "files", label: "Largest files", icon: Files },
   { id: "types", label: "File types", icon: ChartPie },
   { id: "cleanup", label: "Cleanup", icon: Sparkles },
+  { id: "search", label: "Search", icon: SearchIcon },
 ];
 const TAB_IDS = TABS.map((t) => t.id);
 const MODES: readonly Mode[] = ["size", "alloc"];
@@ -94,10 +98,13 @@ export default function App() {
   const [tab, setTab] = useStored<Tab>("diskvis.tab", "map", TAB_IDS);
 
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
-  // selectedId: highlighted in the tree and treemap. focusId: the directory
-  // the right-hand panel shows.
-  const [selectedId, setSelectedId] = useState(0);
+  // The selection: one or more nodes; its cursor (selectedId) is highlighted
+  // in the tree and treemap. focusId: the directory the right-hand panel shows.
+  const sel = useSelection(scan?.generation ?? 0, scan?.rootId ?? 0);
+  const { only: selectOnly } = sel;
+  const selectedId = sel.cursor;
   const [focusId, setFocusId] = useState(0);
+  const [query, setQuery] = useState("");
   const [scrollRequest, setScrollRequest] = useState(0);
   const windowWidth = useWindowWidth();
   const [leftFraction, setLeftFraction] = useState(0.5);
@@ -173,7 +180,6 @@ export default function App() {
         setScan(info);
         setProgress(buffered);
         setExpanded(new Set([info.rootId]));
-        setSelectedId(info.rootId);
         setFocusId(info.rootId);
         // In case no event arrives any more (the scan finished in between).
         Disk.Progress()
@@ -284,10 +290,13 @@ export default function App() {
     gen,
   );
 
-  const selectRow = useCallback((item: Item) => {
-    setSelectedId(item.id);
-    setFocusId(item.isDir ? item.id : item.parent);
-  }, []);
+  const selectRow = useCallback(
+    (item: Item) => {
+      selectOnly(item.id);
+      setFocusId(item.isDir ? item.id : item.parent);
+    },
+    [selectOnly],
+  );
 
   const toggle = useCallback(
     (item: Item) => {
@@ -321,23 +330,26 @@ export default function App() {
   );
 
   /** Selects a node anywhere in the tree, expanding and scrolling to it. */
-  const reveal = useCallback((id: number) => {
-    setSelectedId(id);
-    const g = generation.current;
-    Disk.Ancestors(id)
-      .then((list) => {
-        // The answer is about the scan that was current when asked.
-        if (g !== generation.current) {
-          return;
-        }
-        const ancestors = list ?? [];
-        setExpanded((prev) => (ancestors.every((a) => prev.has(a)) ? prev : new Set([...prev, ...ancestors])));
-        setScrollRequest((n) => n + 1);
-      })
-      .catch((e: unknown) => {
-        console.error(e);
-      });
-  }, []);
+  const reveal = useCallback(
+    (id: number) => {
+      selectOnly(id);
+      const g = generation.current;
+      Disk.Ancestors(id)
+        .then((list) => {
+          // The answer is about the scan that was current when asked.
+          if (g !== generation.current) {
+            return;
+          }
+          const ancestors = list ?? [];
+          setExpanded((prev) => (ancestors.every((a) => prev.has(a)) ? prev : new Set([...prev, ...ancestors])));
+          setScrollRequest((n) => n + 1);
+        })
+        .catch((e: unknown) => {
+          console.error(e);
+        });
+    },
+    [selectOnly],
+  );
 
   const openDir = useCallback(
     (id: number) => {
@@ -369,10 +381,10 @@ export default function App() {
           setFocusId(top.parent);
         });
       }
-      setSelectedId(selectionAfterTrash(rows ?? [], top, gone));
+      sel.without(gone, selectionAfterTrash(rows ?? [], top, gone));
       setTick((t) => t + 1);
     },
-    [crumbs, rows, focusId],
+    [crumbs, rows, focusId, sel],
   );
   const fileActions = useFileActions({
     generation: gen,
@@ -384,6 +396,45 @@ export default function App() {
   });
   /** Moves nodes to the trash after asking for confirmation. */
   const trash = fileActions.trash;
+  /** Delete on an item: the whole selection if the item is part of it. */
+  const trashFrom = (id: number) => {
+    trash(sel.multi && sel.ids.has(id) ? sel.list() : [id]);
+  };
+  /** Right-click on an item: the menu acts on the whole selection if the item is part of it. */
+  const openMenu = (e: React.MouseEvent, id: number) => {
+    fileActions.openMenu(e, id, sel.multi && sel.ids.has(id) ? sel.list() : undefined);
+  };
+  const selectionInfo = useLive(
+    () => (scan && sel.multi ? Disk.Selection(gen, sel.list()) : null),
+    [gen, sel.ids],
+    tick,
+    1000,
+    gen,
+  );
+
+  const onQuery = (q: string) => {
+    setQuery(q);
+    if (q.trim() && tab !== "search") {
+      setTab("search");
+    }
+  };
+  // Ctrl+F (Cmd+F) goes to the search box.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key === "f" || e.key === "F") && modsOf(e).toggle && !e.altKey && !e.shiftKey) {
+        const input = document.getElementById(SEARCH_INPUT_ID);
+        if (input instanceof HTMLInputElement) {
+          e.preventDefault();
+          input.focus();
+          input.select();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
   /**
    * Empties folders that must themselves stay (temp folders, the Recycle
    * Bin): their children go through the same confirmation as any trash.
@@ -463,6 +514,20 @@ export default function App() {
         onStop={() => {
           void Disk.CancelScan();
         }}
+        search={
+          scan && (
+            <SearchBox
+              query={query}
+              onQuery={onQuery}
+              onFocusResults={() => {
+                setTab("search");
+                window.setTimeout(() => {
+                  document.getElementById(SEARCH_RESULTS_ID)?.focus();
+                }, 0);
+              }}
+            />
+          )
+        }
       />
       <ProgressLine active={scanning || starting} />
       <ElevationBanner
@@ -491,14 +556,15 @@ export default function App() {
               rules={rules}
               mode={mode}
               selectedId={selectedId}
+              sel={sel}
               scrollRequest={scrollRequest}
               onSelect={selectRow}
               onToggle={toggle}
               onContextMenu={(e, item) => {
-                fileActions.openMenu(e, item.id);
+                openMenu(e, item.id);
               }}
               onTrash={(item) => {
-                trash([item.id]);
+                trashFrom(item.id);
               }}
             />
           </section>
@@ -571,7 +637,7 @@ export default function App() {
                   selectedId={selectedId}
                   onSelect={reveal}
                   onOpen={openDir}
-                  onContextMenu={fileActions.openMenu}
+                  onContextMenu={openMenu}
                 />
               )}
               {tab === "files" && (
@@ -579,24 +645,40 @@ export default function App() {
                   files={topFiles}
                   mode={mode}
                   rootPath={scan.rootPath}
-                  selectedId={selectedId}
+                  sel={sel}
                   onSelect={reveal}
-                  onContextMenu={fileActions.openMenu}
-                  onTrash={(id) => {
-                    trash([id]);
-                  }}
+                  onContextMenu={openMenu}
+                  onTrash={trashFrom}
                 />
               )}
               {tab === "types" && <FileTypes stats={fileTypes} mode={mode} />}
+              {tab === "search" && (
+                <Search
+                  generation={gen}
+                  rootId={scan.rootId}
+                  rootPath={scan.rootPath}
+                  focusId={focusId}
+                  focusName={crumbs?.[crumbs.length - 1]?.name ?? ""}
+                  mode={mode}
+                  tick={tick}
+                  query={query}
+                  onQuery={onQuery}
+                  rules={rules}
+                  sel={sel}
+                  onOpen={reveal}
+                  onContextMenu={openMenu}
+                  onTrash={trashFrom}
+                />
+              )}
               {tab === "cleanup" && (
                 <Cleanup
                   groups={cleanup}
                   mode={mode}
                   rootPath={scan.rootPath}
-                  selectedId={selectedId}
+                  sel={sel}
                   scanning={scanning}
                   onSelect={reveal}
-                  onContextMenu={fileActions.openMenu}
+                  onContextMenu={openMenu}
                   onTrash={trash}
                   onEmpty={emptyContents}
                   onError={setError}
@@ -605,6 +687,27 @@ export default function App() {
             </div>
           </section>
         </div>
+      )}
+      {scan && sel.multi && (
+        <SelectionBar
+          count={sel.ids.size}
+          info={selectionInfo ?? undefined}
+          mode={mode}
+          scanning={scanning}
+          onTrash={() => {
+            trash(sel.list());
+          }}
+          onCopyPaths={() => {
+            fileActions.copyPaths(sel.list());
+          }}
+          onReveal={() => {
+            const first = sel.list()[0];
+            if (first !== undefined) {
+              fileActions.reveal(first);
+            }
+          }}
+          onClear={sel.clear}
+        />
       )}
       <StatusBar
         progress={scan ? progress : null}

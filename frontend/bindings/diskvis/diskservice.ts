@@ -71,6 +71,13 @@ export function CopyPath(generation: number, id: number): $CancellablePromise<vo
 }
 
 /**
+ * CopyPaths puts the nodes' absolute paths on the clipboard, one per line.
+ */
+export function CopyPaths(generation: number, ids: number[] | null): $CancellablePromise<void> {
+    return $Call.ByID(1333793675, generation, ids);
+}
+
+/**
  * Denied describes the folders the given scan could not read for lack of
  * permission.
  */
@@ -166,6 +173,23 @@ export function Rows(expanded: number[] | null, mode: string): $CancellablePromi
  */
 export function Rules(): $CancellablePromise<patterns$0.Rule[] | null> {
     return $Call.ByID(2540841699);
+}
+
+/**
+ * Search finds the nodes of the given scan generation that match the
+ * query. A search still running when the next one starts is cancelled
+ * and fails with "context canceled".
+ */
+export function Search(generation: number, req: scan$0.SearchRequest): $CancellablePromise<scan$0.SearchResult> {
+    return $Call.ByID(2451872960, generation, req);
+}
+
+/**
+ * Selection sums up the selected nodes, counting a node inside another
+ * selected one once.
+ */
+export function Selection(generation: number, ids: number[] | null): $CancellablePromise<scan$0.SelectionInfo> {
+    return $Call.ByID(1137363154, generation, ids);
 }
 
 /**

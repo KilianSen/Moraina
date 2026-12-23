@@ -4,6 +4,7 @@ import { ChevronRight, Ellipsis, File, Folder, FolderOpen, HardDrive, Link2, Tri
 import { type Item, type Mode, type Rule, sizeOf } from "../lib/api";
 import { formatBytes, formatCount, formatDate, formatPercent } from "../lib/format";
 import { SAFETY } from "../lib/safety";
+import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 
 const ROW_HEIGHT = 26;
 const HEADER_HEIGHT = 30;
@@ -16,7 +17,10 @@ interface Props {
   /** The cleanup rules; a row with tag t was matched by rules[t - 1]. */
   rules: Rule[];
   mode: Mode;
+  /** The row the keyboard is on (the selection's cursor). */
   selectedId: number;
+  /** The selection: one or more rows. */
+  sel: Selection;
   /** Changes whenever the selected row should be scrolled into view. */
   scrollRequest: number;
   onSelect: (item: Item) => void;
@@ -31,6 +35,7 @@ export function TreeView({
   rules,
   mode,
   selectedId,
+  sel,
   scrollRequest,
   onSelect,
   onToggle,
@@ -49,6 +54,7 @@ export function TreeView({
   });
 
   const selectedIndex = rows.findIndex((r) => r.id === selectedId && r.more === 0);
+  const order = rows.filter((r) => !r.more).map((r) => r.id);
 
   // Scroll to the selection once per request (not on every refresh while a
   // scan runs); wait until the row is loaded.
@@ -65,7 +71,7 @@ export function TreeView({
    * Selects the row at `index`, skipping "N smaller items" rows in the
    * direction of travel (or back, past the ends of the list).
    */
-  const move = (index: number, direction: 1 | -1) => {
+  const move = (index: number, direction: 1 | -1, key?: React.KeyboardEvent) => {
     const start = Math.max(0, Math.min(rows.length - 1, index));
     let i = start;
     while (rows[i]?.more) {
@@ -81,30 +87,35 @@ export function TreeView({
     if (!row || row.more) {
       return;
     }
-    onSelect(row);
+    if (!key || !arrowTo(key, sel, order, row.id)) {
+      onSelect(row);
+    }
     virtualizer.scrollToIndex(i, { align: "auto" });
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const row = rows[selectedIndex];
+    if (handleSelectionKey(e, sel, order, row?.id)) {
+      return;
+    }
     switch (e.key) {
       case "ArrowDown":
-        move(selectedIndex + 1, 1);
+        move(selectedIndex + 1, 1, e);
         break;
       case "ArrowUp":
-        move(selectedIndex < 0 ? 0 : selectedIndex - 1, -1);
+        move(selectedIndex < 0 ? 0 : selectedIndex - 1, -1, e);
         break;
       case "PageDown":
-        move(selectedIndex + 20, 1);
+        move(selectedIndex + 20, 1, e);
         break;
       case "PageUp":
-        move(selectedIndex - 20, -1);
+        move(selectedIndex - 20, -1, e);
         break;
       case "Home":
-        move(0, 1);
+        move(0, 1, e);
         break;
       case "End":
-        move(rows.length - 1, -1);
+        move(rows.length - 1, -1, e);
         break;
       case "ArrowRight":
         if (row?.hasChildren && !row.expanded) {
@@ -124,7 +135,6 @@ export function TreeView({
         }
         break;
       case "Enter":
-      case " ":
         if (row?.hasChildren) {
           onToggle(row);
         }
@@ -152,6 +162,7 @@ export function TreeView({
       tabIndex={0}
       role="tree"
       aria-label="Folders and files"
+      aria-multiselectable="true"
       aria-activedescendant={selectedRow ? rowId(selectedRow) : undefined}
       onKeyDown={onKeyDown}
       className="group h-full overflow-auto outline-none"
@@ -181,9 +192,22 @@ export function TreeView({
               row={row}
               rule={row.tag ? rules[row.tag - 1] : undefined}
               mode={mode}
-              selected={row.id === selectedId && !row.more}
+              selected={sel.ids.has(row.id) && !row.more}
+              cursor={row.id === selectedId && !row.more}
               top={v.start}
-              onSelect={onSelect}
+              onSelect={(item, e) => {
+                if (e.button === 2 && sel.ids.has(item.id)) {
+                  return; // right-click on the selection: the menu acts on all of it
+                }
+                const mods = modsOf(e);
+                if (mods.toggle || mods.range) {
+                  e.preventDefault();
+                  scrollRef.current?.focus();
+                  sel.click(order, item.id, mods);
+                } else {
+                  onSelect(item);
+                }
+              }}
               onToggle={onToggle}
               onContextMenu={onContextMenu}
             />
@@ -201,13 +225,15 @@ interface RowProps {
   rule: Rule | undefined;
   mode: Mode;
   selected: boolean;
+  /** The row the keyboard is on. */
+  cursor: boolean;
   top: number;
-  onSelect: (item: Item) => void;
+  onSelect: (item: Item, e: React.MouseEvent) => void;
   onToggle: (item: Item) => void;
   onContextMenu: (e: React.MouseEvent, item: Item) => void;
 }
 
-function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu }: RowProps) {
+function Row({ row, rule, mode, selected, cursor, top, onSelect, onToggle, onContextMenu }: RowProps) {
   const size = sizeOf(row, mode);
   const fraction = row.parentSize > 0 ? size / row.parentSize : 0;
   const indent = row.depth * 16;
@@ -255,13 +281,11 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
       aria-selected={selected}
       aria-expanded={row.hasChildren ? row.expanded : undefined}
       className={`absolute left-0 grid w-full ${COLUMNS} cursor-default items-center px-2 ${
-        selected
-          ? "bg-select group-focus:bg-select-focus group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]"
-          : "hover:bg-hover"
-      }`}
+        selected ? "bg-select group-focus:bg-select-focus" : "hover:bg-hover"
+      } ${cursor ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""}`}
       style={{ top, height: ROW_HEIGHT }}
-      onMouseDown={() => {
-        onSelect(row);
+      onMouseDown={(e) => {
+        onSelect(row, e);
       }}
       onDoubleClick={() => {
         if (row.hasChildren) {
@@ -272,7 +296,9 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
         onContextMenu(e, row);
       }}
     >
-      {selected && <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0.5 w-[3px] rounded-full bg-accent" />}
+      {selected && cursor && (
+        <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0.5 w-[3px] rounded-full bg-accent" />
+      )}
       <div className="flex min-w-0 items-center gap-1.5" style={{ paddingLeft: indent }}>
         <button
           aria-hidden

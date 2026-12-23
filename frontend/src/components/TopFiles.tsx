@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { File, FileSearch } from "lucide-react";
 import { type FileItem, type Mode, sizeOf } from "../lib/api";
 import { formatBytes, formatDate } from "../lib/format";
+import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
 
 const ROW_HEIGHT = 42;
@@ -11,14 +12,16 @@ interface Props {
   files: FileItem[] | undefined;
   mode: Mode;
   rootPath: string;
-  selectedId: number;
+  /** The selection; its cursor is the item the keyboard is on. */
+  sel: Selection;
   onSelect: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, id: number) => void;
   /** Delete (Cmd+Backspace on macOS) on the selected file. */
   onTrash: (id: number) => void;
 }
 
-export function TopFiles({ files, mode, rootPath, selectedId, onSelect, onContextMenu, onTrash }: Props) {
+export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, onTrash }: Props) {
+  const selectedId = sel.cursor;
   const scrollRef = useRef<HTMLDivElement>(null);
   const list = files ?? [];
   const virtualizer = useVirtualizer({
@@ -34,33 +37,39 @@ export function TopFiles({ files, mode, rootPath, selectedId, onSelect, onContex
   }
 
   const selectedIndex = list.findIndex((f) => f.id === selectedId);
-  const select = (index: number) => {
+  const order = list.map((f) => f.id);
+  const select = (index: number, key?: React.KeyboardEvent) => {
     const i = Math.max(0, Math.min(list.length - 1, index));
     const f = list[i];
     if (f) {
-      onSelect(f.id);
+      if (!key || !arrowTo(key, sel, order, f.id)) {
+        onSelect(f.id);
+      }
       virtualizer.scrollToIndex(i, { align: "auto" });
     }
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (handleSelectionKey(e, sel, order, selectedIndex >= 0 ? selectedId : undefined)) {
+      return;
+    }
     switch (e.key) {
       case "ArrowDown":
-        select(selectedIndex + 1);
+        select(selectedIndex + 1, e);
         break;
       case "ArrowUp":
-        select(selectedIndex < 0 ? 0 : selectedIndex - 1);
+        select(selectedIndex < 0 ? 0 : selectedIndex - 1, e);
         break;
       case "PageDown":
-        select(selectedIndex + 10);
+        select(selectedIndex + 10, e);
         break;
       case "PageUp":
-        select(selectedIndex - 10);
+        select(selectedIndex - 10, e);
         break;
       case "Home":
-        select(0);
+        select(0, e);
         break;
       case "End":
-        select(list.length - 1);
+        select(list.length - 1, e);
         break;
       case "Delete":
       case "Backspace":
@@ -84,6 +93,7 @@ export function TopFiles({ files, mode, rootPath, selectedId, onSelect, onContex
       tabIndex={0}
       role="listbox"
       aria-label="Largest files"
+      aria-multiselectable="true"
       aria-activedescendant={selected ? `file-${selected.id}` : undefined}
       onKeyDown={onKeyDown}
       className="group h-full overflow-auto outline-none"
@@ -96,26 +106,35 @@ export function TopFiles({ files, mode, rootPath, selectedId, onSelect, onContex
           }
           const size = sizeOf(f, mode);
           const dir = f.dir.startsWith(rootPath) ? f.dir.slice(rootPath.length).replace(/^[\\/]/, "") : f.dir;
+          const selected = sel.ids.has(f.id);
           return (
             <div
               key={f.id}
               id={`file-${f.id}`}
               role="option"
-              aria-selected={f.id === selectedId}
+              aria-selected={selected}
               className={`absolute left-0 flex w-full cursor-default items-center gap-3 border-b border-line/60 px-3 ${
-                f.id === selectedId
-                  ? "bg-select group-focus:bg-select-focus group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]"
-                  : "hover:bg-hover"
-              }`}
+                selected ? "bg-select group-focus:bg-select-focus" : "hover:bg-hover"
+              } ${f.id === selectedId ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""}`}
               style={{ top: v.start, height: ROW_HEIGHT }}
-              onMouseDown={() => {
-                onSelect(f.id);
+              onMouseDown={(e) => {
+                if (e.button === 2 && selected) {
+                  return; // right-click on the selection: the menu acts on all of it
+                }
+                const mods = modsOf(e);
+                if (mods.toggle || mods.range) {
+                  e.preventDefault();
+                  scrollRef.current?.focus();
+                  sel.click(order, f.id, mods);
+                } else {
+                  onSelect(f.id);
+                }
               }}
               onContextMenu={(e) => {
                 onContextMenu(e, f.id);
               }}
             >
-              {f.id === selectedId && (
+              {f.id === selectedId && selected && (
                 <span aria-hidden className="absolute top-2 bottom-2 left-0.5 w-[3px] rounded-full bg-accent" />
               )}
               <span className="tabular w-7 shrink-0 text-right text-[12px] text-fg-subtle">{v.index + 1}</span>

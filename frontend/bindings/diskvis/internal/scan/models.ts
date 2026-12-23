@@ -150,6 +150,130 @@ export interface Progress {
 }
 
 /**
+ * QueryError is a term that could not be parsed.
+ */
+export interface QueryError {
+    "msg": string;
+    "start": number;
+    "end": number;
+}
+
+/**
+ * QueryTerm describes one parsed term, for the chips under the search box.
+ * Start and End are offsets in UTF-16 code units, as JavaScript counts them.
+ */
+export interface QueryTerm {
+    "key": string;
+    "label": string;
+    "raw": string;
+    "negated": boolean;
+    "start": number;
+    "end": number;
+}
+
+/**
+ * SearchItem is one match.
+ */
+export interface SearchItem {
+    "id": number;
+    "name": string;
+
+    /**
+     * absolute path of the parent folder
+     */
+    "dir": string;
+    "isDir": boolean;
+    "size": number;
+    "alloc": number;
+    "files": number;
+    "mtime": number;
+    "tag"?: patterns$0.Tag;
+}
+
+/**
+ * SearchRequest is a search of the tree (see ParseQuery for the syntax).
+ */
+export interface SearchRequest {
+    "query": string;
+
+    /**
+     * Scope is the folder searched; the folder itself is not a result.
+     */
+    "scope": number;
+
+    /**
+     * Mode is "size" or "alloc": what size: filters and sorting measure.
+     */
+    "mode": string;
+
+    /**
+     * Sort is "size" (largest first, the default), "name" (A to Z),
+     * "date" (newest first) or "path" (A to Z).
+     */
+    "sort": string;
+
+    /**
+     * Reverse flips the order.
+     */
+    "reverse": boolean;
+
+    /**
+     * Limit caps the items returned; Total still counts all matches.
+     */
+    "limit": number;
+}
+
+/**
+ * SearchResult holds the first Limit matches in order, and totals of all.
+ */
+export interface SearchResult {
+    "items": SearchItem[] | null;
+
+    /**
+     * Total counts all matches.
+     */
+    "total": number;
+
+    /**
+     * Size and Alloc add up all matches, counting a match inside another
+     * match once.
+     */
+    "size": number;
+    "alloc": number;
+
+    /**
+     * Terms describes the parsed query; Error is set instead if it could
+     * not be parsed.
+     */
+    "terms": QueryTerm[] | null;
+    "error"?: QueryError | null;
+    "visited": number;
+    "elapsedMs": number;
+}
+
+/**
+ * SelectionInfo sums up selected nodes, counting a node inside another
+ * selected node once.
+ */
+export interface SelectionInfo {
+    /**
+     * Count is the number of selected nodes that still exist; Top of them
+     * are not inside another selected node.
+     */
+    "count": number;
+    "top": number;
+    "size": number;
+    "alloc": number;
+    "files": number;
+    "dirs": number;
+
+    /**
+     * TopIDs lists the Top nodes in the order given.
+     */
+    "topIds": number[] | null;
+}
+
+/**
  * TMNode is a node of the treemap. Directories whose children are included
  * carry them in C; leaves carry their size in V. Other > 0 marks a node
  * that stands for that many small siblings.
