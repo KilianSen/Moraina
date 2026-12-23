@@ -12,6 +12,7 @@ import { EmptyState } from "./EmptyState";
 import { errorText } from "../lib/errors";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
+import { Segmented } from "./Segmented";
 
 const ROW_HEIGHT = 42;
 const PAGE = 500;
@@ -258,8 +259,9 @@ export function Search(p: Props) {
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-3 py-2">
         <Segmented
           label="Kind"
-          options={KIND_OPTIONS}
-          value={filterValue(query, "kind")}
+          size="sm"
+          options={KIND_OPTIONS.map((o) => [o.term, o.label] as const)}
+          value={kindTerm(filterValue(query, "kind"))}
           onChange={(t) => {
             setTerm("kind", t);
           }}
@@ -526,44 +528,10 @@ function FilterSelect({
   );
 }
 
-function Segmented({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: Option[];
-  value: string;
-  onChange: (term: string) => void;
-}) {
-  const current = options.find((o) => o.term === value.replace(/^is:(file|folder)s?$/i, "is:$1").toLowerCase());
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className="flex shrink-0 rounded-md border border-line-strong bg-sunken p-0.5"
-    >
-      {options.map((o) => {
-        const on = (current ?? options[0]) === o;
-        return (
-          <button
-            key={o.term}
-            role="radio"
-            aria-checked={on}
-            onClick={() => {
-              onChange(o.term);
-            }}
-            className={`h-[22px] rounded px-2 text-[12px] font-medium whitespace-nowrap focus-ring ${
-              on ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg"
-            }`}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
-  );
+/** The Kind option a kind: filter picks ("is:files" is "is:file"); the first (any) for none. */
+function kindTerm(value: string): string {
+  const v = value.replace(/^is:(file|folder)s?$/i, "is:$1").toLowerCase();
+  return KIND_OPTIONS.find((o) => o.term === v)?.term ?? KIND_OPTIONS[0]?.term ?? "";
 }
 
 interface ResultsProps extends Props {

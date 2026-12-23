@@ -25,6 +25,7 @@ import { EmptyState } from "./EmptyState";
 import { useDarkMode, useDevicePixelRatio, useSize, useThrottled } from "../lib/hooks";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
+import { Segmented } from "./Segmented";
 
 type Rect = HierarchyRectangularNode<TMNode>;
 
@@ -608,28 +609,17 @@ function Legend({
         {coloring === "folder" && <span className="ml-auto hidden xl:inline">Double-click a folder to open it</span>}
       </div>
       {onColoring && (
-        <div role="radiogroup" aria-label="Color by" className="flex shrink-0 items-center gap-1.5">
-          <span className="hidden lg:inline">Color by</span>
-          <div className="flex rounded-md border border-line-strong bg-sunken p-px">
-            {COLORINGS.map((c) => {
-              const on = c.id === coloring;
-              return (
-                <button
-                  key={c.id}
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => {
-                    onColoring(c.id);
-                  }}
-                  className={`h-[20px] rounded-[5px] px-2 text-[12px] font-medium focus-ring ${
-                    on ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg"
-                  }`}
-                >
-                  {c.label}
-                </button>
-              );
-            })}
-          </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="hidden lg:inline" aria-hidden="true">
+            Color by
+          </span>
+          <Segmented
+            label="Color by"
+            size="xs"
+            value={coloring}
+            options={COLORINGS.map((c) => [c.id, c.label] as const)}
+            onChange={onColoring}
+          />
         </div>
       )}
     </div>

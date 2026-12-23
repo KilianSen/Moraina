@@ -14,6 +14,7 @@ import {
 import { Disk, type Mode } from "../lib/api";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
+import { onRadioGroupKey } from "../lib/radiogroup";
 
 export type ExportFormat = "html" | "xlsx" | "csv" | "text";
 
@@ -176,7 +177,21 @@ export function ExportDialog({ generation, id, name, mode, initialFormat, onClos
           </button>
         </div>
         <div className="px-6 pt-4 pb-5">
-          <div role="radiogroup" aria-label="Format" className="grid grid-cols-2 gap-2">
+          <div
+            role="radiogroup"
+            aria-label="Format"
+            className="grid grid-cols-2 gap-2"
+            onKeyDown={(e) => {
+              onRadioGroupKey(
+                e,
+                FORMATS.map((f) => f.id),
+                v.format,
+                (format) => {
+                  set({ format });
+                },
+              );
+            }}
+          >
             {FORMATS.map((f) => {
               const Icon = f.icon;
               const on = v.format === f.id;
@@ -185,6 +200,8 @@ export function ExportDialog({ generation, id, name, mode, initialFormat, onClos
                   key={f.id}
                   role="radio"
                   aria-checked={on}
+                  tabIndex={on ? 0 : -1}
+                  disabled={busy}
                   className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-left focus-ring ${
                     on ? "border-accent bg-select" : "border-line hover:bg-hover"
                   }`}
@@ -204,6 +221,7 @@ export function ExportDialog({ generation, id, name, mode, initialFormat, onClos
               Folder depth
             </label>
             <select
+              disabled={busy}
               id="export-depth"
               className={select}
               value={v.depth}
@@ -223,6 +241,7 @@ export function ExportDialog({ generation, id, name, mode, initialFormat, onClos
                   Items per folder
                 </label>
                 <select
+                  disabled={busy}
                   id="export-top"
                   className={select}
                   value={v.top}
@@ -240,6 +259,7 @@ export function ExportDialog({ generation, id, name, mode, initialFormat, onClos
                   Largest files
                 </label>
                 <select
+                  disabled={busy}
                   id="export-files"
                   className={select}
                   value={v.files}

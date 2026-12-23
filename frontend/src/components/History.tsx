@@ -7,6 +7,7 @@ import { gapLimit, niceTicks } from "../lib/chart";
 import { formatBytes } from "../lib/format";
 import { SPARK_DAYS, useHistories } from "../lib/history";
 import { TimeChart } from "./TimeChart";
+import { Segmented } from "./Segmented";
 
 /** The time ranges the detail view offers, in days. */
 const RANGES: [number, string][] = [
@@ -291,27 +292,7 @@ export function HistorySheet({
               </select>
             </label>
             <div className="flex-1" />
-            <div
-              role="radiogroup"
-              aria-label="Time range"
-              className="flex rounded-md border border-line-strong bg-sunken p-0.5"
-            >
-              {RANGES.map(([d, label]) => (
-                <button
-                  key={d}
-                  role="radio"
-                  aria-checked={days === d}
-                  onClick={() => {
-                    setDays(d);
-                  }}
-                  className={`rounded px-2.5 py-0.5 font-medium whitespace-nowrap focus-ring transition-colors ${
-                    days === d ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Segmented label="Time range" value={days} options={RANGES} onChange={setDays} />
           </div>
           {first && last ? (
             <>

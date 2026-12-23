@@ -45,6 +45,7 @@ import { isWindows, trashName } from "../lib/platform";
 import { errorText } from "../lib/errors";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
+import { Segmented } from "./Segmented";
 
 export type SectionId =
   "scan" | "snapshots" | "display" | "cleanup" | "duplicates" | "files" | "elevation" | "integration" | "updates";
@@ -1265,56 +1266,6 @@ function SwitchRow({
           }`}
         />
       </button>
-    </div>
-  );
-}
-
-function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: [T, string][];
-  onChange: (v: T) => unknown;
-}) {
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    const i = options.findIndex(([v]) => v === value);
-    const step =
-      e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    const next = options[(i + step + options.length) % options.length];
-    if (step && next) {
-      e.preventDefault();
-      void onChange(next[0]);
-      const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>("button");
-      buttons[(i + step + options.length) % options.length]?.focus();
-    }
-  };
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className="flex rounded-md border border-line-strong bg-sunken p-0.5"
-      onKeyDown={onKeyDown}
-    >
-      {options.map(([v, text]) => (
-        <button
-          key={v}
-          role="radio"
-          aria-checked={value === v}
-          tabIndex={value === v ? 0 : -1}
-          onClick={() => {
-            void onChange(v);
-          }}
-          className={`rounded px-2.5 py-0.5 font-medium whitespace-nowrap focus-ring transition-colors ${
-            value === v ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg"
-          }`}
-        >
-          {text}
-        </button>
-      ))}
     </div>
   );
 }
