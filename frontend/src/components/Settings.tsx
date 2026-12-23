@@ -43,6 +43,8 @@ import { UpdateMode } from "../../bindings/diskvis/internal/settings/models";
 import { kindLabel, percent, UpdateState, useUpdateStatus, whenText } from "../lib/updates";
 import { isWindows, trashName } from "../lib/platform";
 import { errorText } from "../lib/errors";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 export type SectionId =
   "scan" | "snapshots" | "display" | "cleanup" | "duplicates" | "files" | "elevation" | "integration" | "updates";
@@ -491,8 +493,11 @@ function CleanupSection({ s, update }: SectionProps) {
             <RefreshCw className="size-3.5" /> Reload
           </SmallButton>
           {info && (
-            <span className="min-w-0 truncate font-mono text-[11px] text-fg-subtle select-text" title={info.path}>
-              {info.path}
+            <span
+              className="min-w-0 truncate font-mono text-[11px] text-fg-subtle select-text"
+              title={displayName(info.path)}
+            >
+              <Name text={info.path} />
             </span>
           )}
         </div>
@@ -565,8 +570,8 @@ function CleanupSection({ s, update }: SectionProps) {
           <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
             {(c.ignored ?? []).map((p) => (
               <li key={p} className="flex h-9 items-center gap-2 pr-1.5 pl-3">
-                <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={p}>
-                  {p}
+                <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={displayName(p)}>
+                  <Name text={p} />
                 </span>
                 <SmallButton
                   onClick={() => {
@@ -1130,7 +1135,7 @@ function DriveThresholds({
         return (
           <div key={d.path} className="flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0">
             <span className="min-w-0 flex-1 truncate" title={`${formatBytes(d.free)} free of ${formatBytes(d.total)}`}>
-              {name}
+              <Name text={name} />
             </span>
             {own && mode === "custom" && (
               <span className="flex items-center gap-2">
@@ -1452,13 +1457,13 @@ function StringList({
         <ul className="mb-2 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
           {values.map((v) => (
             <li key={v} className="flex h-8 items-center gap-2 pr-1 pl-3">
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={v}>
-                {v}
+              <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={displayName(v)}>
+                <Name text={v} />
               </span>
               <button
                 className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle focus-ring hover:bg-hover hover:text-danger-text"
                 title="Remove"
-                aria-label={`Remove ${v}`}
+                aria-label={`Remove ${displayName(v)}`}
                 onClick={() => {
                   void onChange(values.filter((x) => x !== v));
                 }}

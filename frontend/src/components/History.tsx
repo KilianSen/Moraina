@@ -133,9 +133,11 @@ function FreeSpaceChart({ samples, days, now }: { samples: Sample[]; days: numbe
             <>
               <div className="text-fg-muted">{dayTime.format(new Date(s.t * 1000))}</div>
               <div className="tabular font-semibold">{formatBytes(s.free)} free</div>
-              <div className="tabular text-fg-muted">
-                {((s.free / s.total) * 100).toFixed(1)}% of {formatBytes(s.total)}
-              </div>
+              {s.total > 0 && (
+                <div className="tabular text-fg-muted">
+                  {((s.free / s.total) * 100).toFixed(1)}% of {formatBytes(s.total)}
+                </div>
+              )}
             </>
           )
         );
