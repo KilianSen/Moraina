@@ -1,0 +1,239 @@
+package diskmap
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math/bits"
+	"strings"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+const (
+	fsctlGetVolumeBitmap      = 0x0009006F
+	fsctlGetRetrievalPointers = 0x00090073
+	// bitmapChunk is how much of the volume bitmap one call returns: 8 Mi
+	// clusters, 32 GiB of a volume with 4 KiB clusters.
+	bitmapChunk = 1 << 20
+	// pointersChunk holds 4096 extents per call.
+	pointersChunk = 16 + 16*4096
+)
+
+var procGetDiskFreeSpace = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetDiskFreeSpaceW")
+
+func volumeGeometry(path string) (geometry, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return geometry{}, err
+	}
+	buf := make([]uint16, windows.MAX_PATH+1)
+	if err := windows.GetVolumePathName(p, &buf[0], uint32(len(buf))); err != nil {
+		return geometry{}, fmt.Errorf("volume of %s: %w", path, err)
+	}
+	root := windows.UTF16ToString(buf)
+	switch windows.GetDriveType(&buf[0]) {
+	case windows.DRIVE_REMOTE:
+		return geometry{}, fmt.Errorf("%w: %s is a network drive; the server does not tell where files are on its disks", ErrUnsupported, root)
+	case windows.DRIVE_CDROM:
+		return geometry{}, fmt.Errorf("%w: %s is an optical drive", ErrUnsupported, root)
+	}
+	fsName := make([]uint16, windows.MAX_PATH+1)
+	_ = windows.GetVolumeInformation(&buf[0], nil, 0, nil, nil, nil, &fsName[0], uint32(len(fsName)))
+	var spc, bps, free, total uint32
+	r, _, e := procGetDiskFreeSpace.Call(uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&spc)), uintptr(unsafe.Pointer(&bps)),
+		uintptr(unsafe.Pointer(&free)), uintptr(unsafe.Pointer(&total)))
+	if r == 0 {
+		return geometry{}, fmt.Errorf("size of %s: %w", root, e)
+	}
+	cluster := int64(spc) * int64(bps)
+	return geometry{root: root, fs: windows.UTF16ToString(fsName), total: int64(total) * cluster, clusterSize: cluster}, nil
+}
+
+// volumeHandle opens the volume itself for reading, which
+// FSCTL_GET_VOLUME_BITMAP needs: opened with fewer rights, NTFS answers
+// "incorrect function", and on a directory or file handle "access denied".
+// Opening a volume for reading takes administrator rights; without them the
+// map shows the scanned files only.
+func volumeHandle(root string) (windows.Handle, error) {
+	r, err := windows.UTF16PtrFromString(root)
+	if err != nil {
+		return 0, err
+	}
+	guid := make([]uint16, 64)
+	if err := windows.GetVolumeNameForVolumeMountPoint(r, &guid[0], uint32(len(guid))); err != nil {
+		return 0, err
+	}
+	dev, err := windows.UTF16PtrFromString(strings.TrimSuffix(windows.UTF16ToString(guid), `\`))
+	if err != nil {
+		return 0, err
+	}
+	return windows.CreateFile(dev, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, 0, 0)
+}
+
+// volumeBitmap reads which clusters are in use, counting them per fine
+// bucket as it goes: the bitmap itself (64 MiB for 2 TiB in 4 KiB
+// clusters) is never held whole.
+func volumeBitmap(ctx context.Context, geo geometry) (*bitmap, error) {
+	h, err := volumeHandle(geo.root)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errNoBitmap, err)
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+
+	out := make([]byte, 16+bitmapChunk)
+	var bm *bitmap
+	var cpb uint64 // clusters per bucket
+	var lcn int64
+	for ctx.Err() == nil {
+		var in [8]byte
+		binary.LittleEndian.PutUint64(in[:], uint64(lcn))
+		var n uint32
+		err := windows.DeviceIoControl(h, fsctlGetVolumeBitmap, &in[0], 8, &out[0], uint32(len(out)), &n, nil)
+		if err != nil && !errors.Is(err, windows.ERROR_MORE_DATA) {
+			if bm == nil {
+				return nil, fmt.Errorf("%w: %w", errNoBitmap, err)
+			}
+			return bm, nil
+		}
+		if n < 16 {
+			break
+		}
+		start := binary.LittleEndian.Uint64(out[0:])
+		size := binary.LittleEndian.Uint64(out[8:]) // clusters from start to the end
+		if bm == nil {
+			clusters := start + size
+			cpb = max((clusters+fineBuckets-1)/fineBuckets, 1)
+			buckets := (clusters + cpb - 1) / cpb
+			bm = &bitmap{
+				bucket: int64(cpb) * geo.clusterSize,
+				used:   make([]int64, buckets),
+				total:  int64(clusters) * geo.clusterSize,
+			}
+		}
+		have := min(uint64(n-16)*8, size)
+		countUsed(bm, out[16:], start, have, cpb, geo.clusterSize)
+		if err == nil || have == 0 {
+			break
+		}
+		lcn = int64(start + have)
+	}
+	if bm == nil {
+		return nil, errNoBitmap
+	}
+	return bm, nil
+}
+
+// countUsed adds the set bits of b (clusters start to start+n) to the
+// buckets they fall in.
+func countUsed(bm *bitmap, b []byte, start, n, cpb uint64, cluster int64) {
+	for off := uint64(0); off < n; {
+		c := start + off
+		bucket := c / cpb
+		end := min((bucket+1)*cpb-start, n)
+		if bucket < uint64(len(bm.used)) {
+			bm.used[bucket] += int64(countBits(b, off, end)) * cluster
+		}
+		off = end
+	}
+}
+
+// countBits counts the set bits of b from bit from (inclusive) to to.
+func countBits(b []byte, from, to uint64) uint64 {
+	var c uint64
+	for from < to && from%8 != 0 {
+		c += uint64(b[from/8] >> (from % 8) & 1)
+		from++
+	}
+	for from+64 <= to {
+		c += uint64(bits.OnesCount64(binary.LittleEndian.Uint64(b[from/8:])))
+		from += 64
+	}
+	for from+8 <= to {
+		c += uint64(bits.OnesCount8(b[from/8]))
+		from += 8
+	}
+	for from < to {
+		c += uint64(b[from/8] >> (from % 8) & 1)
+		from++
+	}
+	return c
+}
+
+// fileExtents asks where the file's clusters are. Opening for attributes
+// only works on files in use and without read access to the contents.
+func fileExtents(path string, geo geometry) ([]Extent, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	h, err := windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+
+	out := make([]byte, pointersChunk)
+	var ext []Extent
+	var vcn int64
+	for {
+		var in [8]byte
+		binary.LittleEndian.PutUint64(in[:], uint64(vcn))
+		var n uint32
+		err := windows.DeviceIoControl(h, fsctlGetRetrievalPointers, &in[0], 8, &out[0], uint32(len(out)), &n, nil)
+		switch {
+		case errors.Is(err, windows.ERROR_HANDLE_EOF):
+			if len(ext) == 0 {
+				return nil, errNoExtents // resident in the MFT, or empty
+			}
+			return ext, nil
+		case errors.Is(err, windows.ERROR_INVALID_FUNCTION), errors.Is(err, windows.ERROR_NOT_SUPPORTED):
+			return nil, fmt.Errorf("%w: the %s filesystem does not tell where files are", ErrUnsupported, geo.fs)
+		case err != nil && !errors.Is(err, windows.ERROR_MORE_DATA):
+			return nil, err
+		}
+		if n < 16 {
+			return ext, nil
+		}
+		count := binary.LittleEndian.Uint32(out[0:])
+		prev := int64(binary.LittleEndian.Uint64(out[8:]))
+		for i := range min(count, (n-16)/16) {
+			e := out[16+16*i:]
+			next := int64(binary.LittleEndian.Uint64(e[0:]))
+			lcn := int64(binary.LittleEndian.Uint64(e[8:]))
+			if lcn >= 0 && next > prev {
+				ext = append(ext, Extent{Offset: lcn * geo.clusterSize, Length: (next - prev) * geo.clusterSize})
+			}
+			prev = next
+		}
+		if err == nil {
+			return ext, nil
+		}
+		if prev <= vcn {
+			return ext, nil // no progress: stop rather than loop
+		}
+		vcn = prev
+	}
+}
+
+// extraMeta adds the NTFS master file table, which folder listings do not
+// show, when it can be opened (with administrator rights).
+func extraMeta(geo geometry) (File, bool) {
+	if !strings.EqualFold(geo.fs, "NTFS") {
+		return File{}, false
+	}
+	f := File{ID: NoNode, Path: geo.root + "$MFT", Meta: true}
+	if _, err := fileExtents(f.Path, geo); err != nil {
+		return File{}, false
+	}
+	return f, true
+}
+
+func samePath(a, b string) bool { return strings.EqualFold(a, b) }

@@ -1,0 +1,634 @@
+// Package diskmap draws where files lie on a volume, as UltraDefrag's
+// cluster map did, and measures how fragmented they are. It only reads:
+// nothing here moves data.
+//
+// The map is built from two things, each asked of the OS:
+//   - Where each file's data is: its extents, as byte ranges of the
+//     volume. Windows answers FSCTL_GET_RETRIEVAL_POINTERS for any file the
+//     user can open (no elevation needed for one's own files), Linux the
+//     FIEMAP ioctl (ext4, XFS, Btrfs, F2FS, …).
+//   - Which clusters are in use at all: the volume bitmap. Windows answers
+//     FSCTL_GET_VOLUME_BITMAP to administrators. Without it (not elevated,
+//     and always on Linux, which has no such call for an unprivileged
+//     program) the map knows only the files of the scan, and the rest of
+//     the volume is "unknown".
+//
+// macOS has neither: APFS keeps where blocks are to itself (and is copy on
+// write, on SSDs, where a physical map would mean little). Analyze returns
+// ErrUnsupported there, with a reason the UI shows.
+//
+// The files come from a scan, so a scan of one folder maps that folder's
+// files; everything else in use is drawn as used by other files (Windows)
+// or unknown (Linux).
+//
+// The volume is divided into fineBuckets equal ranges, and the bytes of
+// each kind (used, scanned, fragmented, shared, metadata) are summed per
+// range once. Cells re-groups them for however many cells the view has
+// room for. The extents themselves are kept, sorted by position, to tell
+// which files lie in a cell and which cells a folder's files cover.
+package diskmap
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"runtime"
+	"slices"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// ErrUnsupported is wrapped by Analyze when the OS or filesystem cannot
+// tell where files are.
+var ErrUnsupported = errors.New("the disk map is not available")
+
+// errNoBitmap marks a volume whose allocation bitmap cannot be read: the
+// map then shows only the scanned files.
+var errNoBitmap = errors.New("no volume bitmap")
+
+// errNoExtents marks a file with no data outside its metadata record
+// (small files resident in the NTFS MFT, inline data on ext4).
+var errNoExtents = errors.New("no extents")
+
+// NoNode is the ID of a mapped file that is not a node of the scan: the
+// NTFS master file table, which folder listings do not show.
+const NoNode = ^uint32(0)
+
+// fineBuckets is how many ranges the volume is summed in. Views draw at
+// most this many cells.
+const fineBuckets = 1 << 15
+
+// MaxCells is the most cells Cells returns.
+const MaxCells = fineBuckets
+
+// Extent is a contiguous range of a file's data on the volume.
+type Extent struct {
+	Offset int64 // byte offset from the start of the volume
+	Length int64
+	// Shared is set for an extent other files use too (Btrfs and XFS
+	// reflinks, snapshots).
+	Shared bool
+}
+
+// File is a file to map.
+type File struct {
+	ID   uint32 // the scan node, or NoNode
+	Path string
+	// Alloc is the space the scan found allocated, 0 if unknown. A file
+	// with less than a cluster allocated keeps its data in its metadata
+	// record (NTFS resident data, ext4 inline data) and is not asked.
+	Alloc int64
+	// Meta marks filesystem metadata ($MFT and the other NTFS metafiles).
+	Meta bool
+}
+
+// Class is what a cell shows, most important first when a cell holds
+// several kinds.
+type Class byte
+
+// The cell classes, as Cells returns them.
+const (
+	ClassFree       Class = iota // nothing allocated
+	ClassUnknown                 // no bitmap: free or used by files not scanned
+	ClassUsed                    // allocated, but not by a file of the scan
+	ClassFile                    // files of the scan, not fragmented
+	ClassShared                  // extents shared with other files
+	ClassFragmented              // a fragmented file of the scan
+	ClassMeta                    // filesystem metadata
+)
+
+// Input is what Analyze maps.
+type Input struct {
+	// Root is any path on the volume; the volume's root is found from it.
+	Root  string
+	Files []File
+	// Workers read extents in parallel; 0 picks a number from the CPUs.
+	Workers int
+	// Progress is called about every Interval while Analyze runs, and once
+	// at the end.
+	Progress func(Progress)
+	Interval time.Duration
+}
+
+// Progress tells how far Analyze is.
+type Progress struct {
+	Phase      string `json:"phase"` // "bitmap", "files" or "done"
+	FilesDone  int    `json:"filesDone"`
+	FilesTotal int    `json:"filesTotal"`
+}
+
+// Summary describes a finished (or stopped) analysis.
+type Summary struct {
+	// Root is the volume's root, FS its filesystem.
+	Root string `json:"root"`
+	FS   string `json:"fs"`
+	// Total is the size of the volume, Used what is allocated (0 without
+	// a bitmap), ClusterSize the allocation unit.
+	Total       int64 `json:"total"`
+	Used        int64 `json:"used"`
+	ClusterSize int64 `json:"clusterSize"`
+	HasBitmap   bool  `json:"hasBitmap"`
+	// Files mapped, and their bytes on the volume.
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+	// Fragmented files (in more than one piece), their bytes, and the
+	// pieces of all files together.
+	Fragmented      int   `json:"fragmented"`
+	FragmentedBytes int64 `json:"fragmentedBytes"`
+	Fragments       int64 `json:"fragments"`
+	// Percent is the share of the mapped bytes in fragmented files: the
+	// measure Windows' Optimize Drives and UltraDefrag report.
+	Percent float64 `json:"percent"`
+	// Files skipped: no data outside their record (resident, inline),
+	// could not be opened (in use, denied) or read.
+	Resident   int   `json:"resident"`
+	Unreadable int   `json:"unreadable"`
+	ElapsedMs  int64 `json:"elapsedMs"`
+	Cancelled  bool  `json:"cancelled"`
+}
+
+// FileFrags is a mapped file and how many pieces it is in.
+type FileFrags struct {
+	ID        uint32 `json:"id"`
+	Path      string `json:"path"`
+	Fragments int    `json:"fragments"`
+	Bytes     int64  `json:"bytes"`
+}
+
+// CellFile is a file with data in a cell.
+type CellFile struct {
+	FileFrags
+	// InCell is how many of its bytes are in the cell.
+	InCell int64 `json:"inCell"`
+}
+
+type fileRec struct {
+	id    uint32
+	path  string
+	meta  bool
+	frags int32
+	first int32 // index of its first extent in Map.extents
+	count int32
+	bytes int64
+}
+
+// Map is a finished analysis. It is safe for concurrent use.
+type Map struct {
+	summary Summary
+	files   []fileRec
+	extents []Extent
+	owner   []int32 // owner[i] is the index in files of extents[i]
+	byPos   []int32 // extent indices sorted by offset
+	byID    map[uint32][]int32
+
+	hasBitmap bool
+	bucket    int64 // bytes per fine bucket
+	n         int   // fine buckets in use
+	used      []int64
+	file      []int64
+	frag      []int64
+	shared    []int64
+	meta      []int64
+}
+
+// geometry is what the OS says about the volume.
+type geometry struct {
+	root        string // the volume's root
+	fs          string
+	total       int64
+	clusterSize int64
+}
+
+// bitmap is the volume's allocation: used clusters counted per fine
+// bucket, which is bucket bytes (a whole number of clusters) wide.
+type bitmap struct {
+	bucket int64
+	used   []int64 // used bytes per bucket
+	total  int64
+}
+
+// Analyze reads where the files are and builds the map. Stopped through
+// ctx, it returns what was read so far with Summary.Cancelled set and a nil
+// error. It fails with ErrUnsupported (wrapped, with the reason) when the
+// volume cannot be mapped.
+func Analyze(ctx context.Context, in Input) (*Map, error) {
+	start := time.Now()
+	geo, err := volumeGeometry(in.Root)
+	if err != nil {
+		return nil, err
+	}
+	report := in.Progress
+	if report == nil {
+		report = func(Progress) {}
+	}
+	report(Progress{Phase: "bitmap", FilesTotal: len(in.Files)})
+	bm, err := volumeBitmap(ctx, geo)
+	if err != nil && !errors.Is(err, errNoBitmap) {
+		return nil, err
+	}
+
+	files := in.Files
+	if f, ok := extraMeta(geo); ok && !slices.ContainsFunc(files, func(g File) bool { return samePath(g.Path, f.Path) }) {
+		files = append(slices.Clip(files), f)
+	}
+	recs, extents, sum, err := readAll(ctx, files, geo, in, report)
+	if err != nil {
+		return nil, err
+	}
+	m := build(geo, bm, recs, extents)
+	sum.Root, sum.FS = geo.root, geo.fs
+	sum.Total, sum.ClusterSize = m.summary.Total, geo.clusterSize
+	sum.HasBitmap, sum.Used = m.hasBitmap, m.summary.Used
+	sum.ElapsedMs = time.Since(start).Milliseconds()
+	sum.Cancelled = ctx.Err() != nil
+	m.summary = sum
+	report(Progress{Phase: "done", FilesDone: len(files), FilesTotal: len(files)})
+	return m, nil
+}
+
+// readResult is what reading one file's extents gave.
+type readResult struct {
+	ext  []Extent
+	err  error
+	read bool // false when the analysis was stopped before this file
+}
+
+// readAll reads the extents of the files and sums them up.
+func readAll(ctx context.Context, files []File, geo geometry, in Input, report func(Progress)) ([]fileRec, []Extent, Summary, error) {
+	results, err := readExtents(ctx, files, geo, in, report)
+	if err != nil {
+		return nil, nil, Summary{}, err
+	}
+	var sum Summary
+	recs := make([]fileRec, 0, len(files))
+	var extents []Extent
+	for i, r := range results {
+		switch {
+		case !r.read:
+			continue
+		case errors.Is(r.err, errNoExtents) || (r.err == nil && len(r.ext) == 0):
+			sum.Resident++
+			continue
+		case r.err != nil:
+			sum.Unreadable++
+			continue
+		}
+		rec := fileRec{
+			id: files[i].ID, path: files[i].Path, meta: files[i].Meta,
+			frags: int32(len(r.ext)), first: int32(len(extents)), count: int32(len(r.ext)),
+		}
+		for _, e := range r.ext {
+			rec.bytes += e.Length
+		}
+		extents = append(extents, r.ext...)
+		recs = append(recs, rec)
+		sum.Files++
+		sum.Bytes += rec.bytes
+		sum.Fragments += int64(rec.frags)
+		if rec.frags > 1 {
+			sum.Fragmented++
+			sum.FragmentedBytes += rec.bytes
+		}
+	}
+	if sum.Bytes > 0 {
+		sum.Percent = float64(sum.FragmentedBytes) * 100 / float64(sum.Bytes)
+	}
+	return recs, extents, sum, nil
+}
+
+// readExtents reads the extents of the files with a pool of workers,
+// reporting progress every interval. It fails with ErrUnsupported when no
+// file could be asked because the filesystem does not answer.
+func readExtents(ctx context.Context, files []File, geo geometry, in Input, report func(Progress)) ([]readResult, error) {
+	workers := in.Workers
+	if workers <= 0 {
+		workers = min(max(runtime.NumCPU(), 4), 16)
+	}
+	interval := in.Interval
+	if interval <= 0 {
+		interval = 250 * time.Millisecond
+	}
+	results := make([]readResult, len(files))
+	var next, done, unsupported atomic.Int64
+	var firstUnsupported atomic.Pointer[error]
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				i := int(next.Add(1) - 1)
+				if i >= len(files) {
+					return
+				}
+				f := files[i]
+				if f.Alloc > 0 && f.Alloc < geo.clusterSize {
+					results[i] = readResult{nil, errNoExtents, true}
+					done.Add(1)
+					continue
+				}
+				ext, err := fileExtents(f.Path, geo)
+				if errors.Is(err, ErrUnsupported) {
+					unsupported.Add(1)
+					firstUnsupported.CompareAndSwap(nil, &err)
+				}
+				results[i] = readResult{merge(ext), err, true}
+				done.Add(1)
+			}
+		})
+	}
+	stop := make(chan struct{})
+	var ticker sync.WaitGroup
+	ticker.Go(func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				report(Progress{Phase: "files", FilesDone: int(done.Load()), FilesTotal: len(files)})
+			}
+		}
+	})
+	wg.Wait()
+	close(stop)
+	ticker.Wait()
+	if n := unsupported.Load(); n > 0 && n == done.Load() {
+		return nil, *firstUnsupported.Load()
+	}
+	return results, nil
+}
+
+// merge joins extents that follow each other on the volume (filesystems
+// report long runs in pieces: ext4 at most 128 MiB per extent) and drops
+// empty ones. What remains are the file's fragments.
+func merge(ext []Extent) []Extent {
+	out := ext[:0]
+	for _, e := range ext {
+		if e.Length <= 0 {
+			continue
+		}
+		if k := len(out) - 1; k >= 0 && out[k].Offset+out[k].Length == e.Offset && out[k].Shared == e.Shared {
+			out[k].Length += e.Length
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// build sums the extents and the bitmap per fine bucket and indexes the
+// extents.
+func build(geo geometry, bm *bitmap, recs []fileRec, extents []Extent) *Map {
+	total := geo.total
+	if bm != nil {
+		total = bm.total
+	}
+	for _, e := range extents {
+		total = max(total, e.Offset+e.Length)
+	}
+	total = max(total, 1)
+	m := &Map{files: recs, extents: extents, byID: map[uint32][]int32{}}
+	if bm != nil {
+		m.bucket = bm.bucket
+	} else {
+		m.bucket = max((total+fineBuckets-1)/fineBuckets, 1)
+	}
+	m.n = int(min((total+m.bucket-1)/m.bucket, fineBuckets))
+	m.summary.Total = total
+	m.used = make([]int64, m.n)
+	m.file = make([]int64, m.n)
+	m.frag = make([]int64, m.n)
+	m.shared = make([]int64, m.n)
+	m.meta = make([]int64, m.n)
+	if bm != nil {
+		m.hasBitmap = true
+		copy(m.used, bm.used)
+		for _, u := range bm.used {
+			m.summary.Used += u
+		}
+	}
+
+	m.owner = make([]int32, len(extents))
+	for fi := range recs {
+		r := &recs[fi]
+		if r.id != NoNode {
+			m.byID[r.id] = append(m.byID[r.id], int32(fi))
+		}
+		for k := r.first; k < r.first+r.count; k++ {
+			m.owner[k] = int32(fi)
+			e := extents[k]
+			dst := m.file
+			switch {
+			case r.meta:
+				dst = m.meta
+			case e.Shared:
+				dst = m.shared
+			case r.frags > 1:
+				dst = m.frag
+			}
+			m.spread(dst, e.Offset, e.Length)
+		}
+	}
+	m.byPos = make([]int32, len(extents))
+	for i := range m.byPos {
+		m.byPos[i] = int32(i)
+	}
+	slices.SortFunc(m.byPos, func(a, b int32) int { return cmp.Compare(extents[a].Offset, extents[b].Offset) })
+	return m
+}
+
+// spread adds the bytes of [off, off+n) to the fine buckets they fall in.
+func (m *Map) spread(dst []int64, off, n int64) {
+	end := off + n
+	for off < end {
+		b := off / m.bucket
+		if b >= int64(m.n) {
+			return
+		}
+		next := min((b+1)*m.bucket, end)
+		dst[b] += next - off
+		off = next
+	}
+}
+
+// Summary returns the totals of the analysis.
+func (m *Map) Summary() Summary { return m.summary }
+
+// cellRange returns the fine buckets cell i of n covers (n <= m.n, so
+// every cell has at least one).
+func (m *Map) cellRange(i, n int) (int, int) {
+	return i * m.n / n, (i + 1) * m.n / n
+}
+
+func clampCells(n, fine int) int {
+	return min(max(n, 1), fine)
+}
+
+// Cells returns the class of each of n cells (at most MaxCells, and at
+// most one per fine bucket: a small volume may give fewer).
+func (m *Map) Cells(n int) []byte {
+	n = clampCells(n, m.n)
+	out := make([]byte, n)
+	for i := range out {
+		lo, hi := m.cellRange(i, n)
+		var used, file, frag, shared, meta int64
+		for b := lo; b < hi; b++ {
+			used += m.used[b]
+			file += m.file[b]
+			frag += m.frag[b]
+			shared += m.shared[b]
+			meta += m.meta[b]
+		}
+		switch {
+		case meta > 0:
+			out[i] = byte(ClassMeta)
+		case frag > 0:
+			out[i] = byte(ClassFragmented)
+		case shared > 0:
+			out[i] = byte(ClassShared)
+		case file > 0:
+			out[i] = byte(ClassFile)
+		case !m.hasBitmap:
+			out[i] = byte(ClassUnknown)
+		case used > 0:
+			out[i] = byte(ClassUsed)
+		default:
+			out[i] = byte(ClassFree)
+		}
+	}
+	return out
+}
+
+// CellCount returns how many cells Cells(n) returns.
+func (m *Map) CellCount(n int) int { return clampCells(n, m.n) }
+
+// CellBytes returns the byte range of the volume cell i of n covers.
+func (m *Map) CellBytes(i, n int) (int64, int64) {
+	n = clampCells(n, m.n)
+	lo, hi := m.cellRange(i, n)
+	return int64(lo) * m.bucket, min(int64(hi)*m.bucket, m.summary.Total)
+}
+
+// overlapping calls fn for each extent that overlaps [lo, hi), in order of
+// position.
+func (m *Map) overlapping(lo, hi int64, fn func(k int32, from, to int64)) {
+	// The first extent starting at or after lo, then back over those that
+	// start before lo and may reach into the range. Extents of different
+	// files do not overlap except shared ones, so a short look back is
+	// enough; shared extents further back are missed at worst.
+	i := sort.Search(len(m.byPos), func(j int) bool { return m.extents[m.byPos[j]].Offset >= lo })
+	for back := i - 1; back >= 0 && back >= i-64; back-- {
+		e := m.extents[m.byPos[back]]
+		if e.Offset+e.Length > lo {
+			fn(m.byPos[back], lo, min(e.Offset+e.Length, hi))
+		}
+	}
+	for ; i < len(m.byPos); i++ {
+		e := m.extents[m.byPos[i]]
+		if e.Offset >= hi {
+			return
+		}
+		fn(m.byPos[i], e.Offset, min(e.Offset+e.Length, hi))
+	}
+}
+
+// CellFiles returns the files with data in cell i of n, the most bytes in
+// the cell first, at most limit of them, and how many there are in all.
+func (m *Map) CellFiles(i, n, limit int) ([]CellFile, int) {
+	lo, hi := m.CellBytes(i, n)
+	in := map[int32]int64{}
+	m.overlapping(lo, hi, func(k int32, from, to int64) {
+		in[m.owner[k]] += to - from
+	})
+	out := make([]CellFile, 0, len(in))
+	for fi, b := range in {
+		out = append(out, CellFile{FileFrags: m.frags(fi), InCell: b})
+	}
+	slices.SortFunc(out, func(a, b CellFile) int {
+		if a.InCell != b.InCell {
+			return cmp.Compare(b.InCell, a.InCell)
+		}
+		return cmp.Compare(a.Path, b.Path)
+	})
+	total := len(out)
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, total
+}
+
+func (m *Map) frags(fi int32) FileFrags {
+	r := m.files[fi]
+	return FileFrags{ID: r.id, Path: r.path, Fragments: int(r.frags), Bytes: r.bytes}
+}
+
+// MostFragmented returns the files in the most pieces, at most limit.
+func (m *Map) MostFragmented(limit int) []FileFrags {
+	var idx []int32
+	for fi := range m.files {
+		if m.files[fi].frags > 1 {
+			idx = append(idx, int32(fi))
+		}
+	}
+	slices.SortFunc(idx, func(a, b int32) int {
+		fa, fb := m.files[a], m.files[b]
+		if fa.frags != fb.frags {
+			return cmp.Compare(fb.frags, fa.frags)
+		}
+		return cmp.Compare(fb.bytes, fa.bytes)
+	})
+	if limit > 0 && len(idx) > limit {
+		idx = idx[:limit]
+	}
+	out := make([]FileFrags, len(idx))
+	for i, fi := range idx {
+		out[i] = m.frags(fi)
+	}
+	return out
+}
+
+// Highlight returns, for each of n cells, 1 if a file with one of the IDs
+// has data in it, else 0.
+func (m *Map) Highlight(ids []uint32, n int) []byte {
+	n = clampCells(n, m.n)
+	out := make([]byte, n)
+	for _, id := range ids {
+		for _, fi := range m.byID[id] {
+			r := m.files[fi]
+			for k := r.first; k < r.first+r.count; k++ {
+				e := m.extents[k]
+				m.markCells(out, e.Offset, e.Offset+e.Length)
+			}
+		}
+	}
+	return out
+}
+
+// markCells sets the cells (of len(out)) that [lo, hi) touches.
+func (m *Map) markCells(out []byte, lo, hi int64) {
+	n := len(out)
+	bLo := int(min(lo/m.bucket, int64(m.n-1)))
+	bHi := int(min((hi-1)/m.bucket, int64(m.n-1)))
+	// Cell i covers fine buckets [i*m.n/n, (i+1)*m.n/n): the cell of
+	// bucket b is the largest i with i*m.n/n <= b.
+	cLo, cHi := cellOf(bLo, m.n, n), cellOf(bHi, m.n, n)
+	for c := cLo; c <= cHi && c < n; c++ {
+		out[c] = 1
+	}
+}
+
+func cellOf(b, fine, n int) int {
+	c := (b*n + n - 1) / fine
+	for c > 0 && c*fine/n > b {
+		c--
+	}
+	for c+1 < n && (c+1)*fine/n <= b {
+		c++
+	}
+	return c
+}
+
+// Mapped reports whether the file with the given ID was mapped.
+func (m *Map) Mapped(id uint32) bool { return len(m.byID[id]) > 0 }

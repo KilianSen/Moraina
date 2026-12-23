@@ -1,0 +1,163 @@
+package diskmap
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"unsafe"
+
+	"diskvis/internal/volumes"
+
+	"golang.org/x/sys/unix"
+)
+
+// FIEMAP, from linux/fiemap.h and linux/fs.h.
+const (
+	fsIocFiemap      = 0xC020660B
+	fiemapMaxOffset  = ^uint64(0)
+	fiemapExtentLast = 0x1
+	// Extents whose physical position is not a real place on the device:
+	// not yet allocated (delayed allocation), packed in metadata.
+	fiemapExtentUnknown  = 0x2
+	fiemapExtentDelalloc = 0x4
+	fiemapExtentInline   = 0x200
+	fiemapExtentTail     = 0x400
+	fiemapExtentShared   = 0x2000
+	fiemapHeader         = 32
+	fiemapExtentSize     = 56
+	fiemapBatch          = 256
+)
+
+func volumeGeometry(path string) (geometry, error) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(path, &st); err != nil {
+		return geometry{}, err
+	}
+	// The field types differ between architectures (int32 on 386 and
+	// arm, unsigned on some others), hence the conversions.
+	frsize := int64(st.Frsize) //nolint:unconvert // int32 on 386 and arm
+	if frsize <= 0 {
+		frsize = int64(st.Bsize) //nolint:unconvert // int32 on 386 and arm
+	}
+	total := int64(st.Blocks) * frsize
+	return geometry{
+		root: mountPoint(path), fs: fsNames[uint32(st.Type)],
+		total: total, clusterSize: int64(st.Bsize), //nolint:unconvert // int32 on 386 and arm
+	}, nil
+}
+
+// mountPoint returns the mount point of the filesystem path is on (the
+// longest mount point that contains it), or path when it cannot tell.
+func mountPoint(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = r
+	}
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return path
+	}
+	defer func() { _ = f.Close() }()
+	best := ""
+	for _, m := range volumes.ParseMountInfo(f) {
+		if (abs == m.Point || strings.HasPrefix(abs, strings.TrimSuffix(m.Point, "/")+"/")) && len(m.Point) > len(best) {
+			best = m.Point
+		}
+	}
+	if best == "" {
+		return path
+	}
+	return best
+}
+
+// fsNames names the filesystems by their statfs magic number.
+var fsNames = map[uint32]string{
+	0xEF53: "ext4", 0x58465342: "XFS", 0x9123683E: "Btrfs", 0xF2F52010: "F2FS",
+	0x2FC12FC1: "ZFS", 0x01021994: "tmpfs", 0x6969: "NFS", 0xFF534D42: "CIFS",
+	0x65735546: "FUSE", 0x794C7630: "overlayfs", 0x4D44: "FAT", 0x2011BAB0: "exFAT",
+	0x5346544E: "NTFS", 0x7366746E: "NTFS", 0x01021997: "9P",
+}
+
+// volumeBitmap: Linux has no unprivileged call for a filesystem's free
+// space map; the map shows the scanned files only.
+func volumeBitmap(context.Context, geometry) (*bitmap, error) {
+	return nil, errNoBitmap
+}
+
+// fileExtents asks the filesystem where the file's data is (FIEMAP). It
+// needs the file opened, so files the user cannot read are unreadable here.
+func fileExtents(path string, geo geometry) ([]Extent, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(fd) }()
+
+	buf := make([]byte, fiemapHeader+fiemapExtentSize*fiemapBatch)
+	var ext []Extent
+	var start uint64
+	for {
+		clear(buf)
+		le := binary.NativeEndian
+		le.PutUint64(buf[0:], start)
+		le.PutUint64(buf[8:], fiemapMaxOffset-start)
+		le.PutUint32(buf[24:], fiemapBatch)                                                                     // fm_extent_count
+		_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), fsIocFiemap, uintptr(unsafe.Pointer(&buf[0]))) //nolint:gosec // G103: buf is the fiemap header and its extent array, sized for fm_extent_count
+		if errno != 0 {
+			if errors.Is(errno, unix.EOPNOTSUPP) || errors.Is(errno, unix.ENOTTY) || errors.Is(errno, unix.EINVAL) {
+				return nil, fmt.Errorf("%w: %s does not tell where files are (no FIEMAP)", ErrUnsupported, fsLabel(geo.fs))
+			}
+			return nil, errno
+		}
+		mapped := le.Uint32(buf[20:])
+		if mapped == 0 {
+			break
+		}
+		// The next call starts after the last extent seen. Some
+		// filesystems leave FIEMAP_EXTENT_LAST off; they answer the next
+		// call with no extents, which ends the loop. A batch that does not
+		// move start forward (a zero length extent) would repeat forever,
+		// so it ends the loop too.
+		prev := start
+		last := false
+		for i := range min(mapped, fiemapBatch) {
+			e := buf[fiemapHeader+fiemapExtentSize*int(i):]
+			logical, physical, length := le.Uint64(e[0:]), le.Uint64(e[8:]), le.Uint64(e[16:])
+			flags := le.Uint32(e[40:])
+			start = max(start, logical+length)
+			last = flags&fiemapExtentLast != 0
+			if flags&(fiemapExtentUnknown|fiemapExtentDelalloc|fiemapExtentInline|fiemapExtentTail) != 0 {
+				continue
+			}
+			ext = append(ext, Extent{
+				Offset: int64(physical), Length: int64(length),
+				Shared: flags&fiemapExtentShared != 0,
+			})
+		}
+		if last || start <= prev {
+			break
+		}
+	}
+	if len(ext) == 0 {
+		return nil, errNoExtents
+	}
+	return ext, nil
+}
+
+func extraMeta(geometry) (File, bool) { return File{}, false }
+
+func samePath(a, b string) bool { return a == b }
+
+func fsLabel(fs string) string {
+	if fs == "" {
+		return "this filesystem"
+	}
+	return fs
+}
