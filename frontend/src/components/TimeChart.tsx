@@ -1,5 +1,6 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gapLimit } from "../lib/chart";
+import { chartTipLeft } from "../lib/placement";
 import { useSize } from "../lib/hooks";
 
 /** A point of a time chart: Unix seconds and a value. */
@@ -46,6 +47,7 @@ export function TimeChart({
   margin = DEFAULT_MARGIN,
   refLines = [],
   minGap,
+  area = false,
 }: {
   points: readonly ChartPoint[];
   /** The time range shown, Unix seconds. */
@@ -66,6 +68,11 @@ export function TimeChart({
   refLines?: readonly RefLine[];
   /** The shortest stretch between points drawn as a gap, in seconds. */
   minGap?: number;
+  /**
+   * A faint fill under the line, and dashed connectors across the gaps (so
+   * a gap reads as "not recorded", not as the end of the data).
+   */
+  area?: boolean;
 }) {
   const M = margin;
   const [ref, { width }] = useSize<HTMLDivElement>();
@@ -79,13 +86,25 @@ export function TimeChart({
 
   const gap = gapLimit(points, minGap);
   let d = "";
+  let fill = ""; // the area under each run of joined points
+  let gaps = ""; // dashed connectors across the gaps
+  const bottom = (M.top + plotH).toFixed(1);
   const dots: ChartPoint[] = []; // points with no neighbour within the gap limit
   points.forEach((p, i) => {
     const prev = points[i - 1];
     const next = points[i + 1];
     const joinsPrev = !!prev && p.t - prev.t <= gap;
     const joinsNext = !!next && next.t - p.t <= gap;
-    d += `${joinsPrev ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`;
+    const px = x(p.t).toFixed(1);
+    const py = y(p.v).toFixed(1);
+    d += `${joinsPrev ? "L" : "M"}${px},${py}`;
+    fill += joinsPrev ? `L${px},${py}` : `M${px},${bottom}L${px},${py}`;
+    if (!joinsNext) {
+      fill += `L${px},${bottom}Z`;
+    }
+    if (prev && !joinsPrev) {
+      gaps += `M${x(prev.t).toFixed(1)},${y(prev.v).toFixed(1)}L${px},${py}`;
+    }
     if (!joinsPrev && !joinsNext) {
       dots.push(p);
     }
@@ -97,6 +116,16 @@ export function TimeChart({
   }, [t0, t1, plotW]);
 
   const hovered = hover === null ? undefined : points[hover];
+  // The readout sits beside the hovered point, flipped to its left on the
+  // right third of the plot; placed by its measured width before it is painted.
+  const tipRef = useRef<HTMLDivElement>(null);
+  const tipX = hovered ? x(hovered.t) : 0;
+  useLayoutEffect(() => {
+    const el = tipRef.current;
+    if (el) {
+      el.style.left = `${chartTipLeft(tipX, w - M.right, M.left, el.offsetWidth)}px`;
+    }
+  }, [tipX, w, M.left, M.right, hover]);
   const onMove = (e: React.PointerEvent<SVGRectElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const t = t0 + ((e.clientX - rect.left) / rect.width) * (t1 - t0);
@@ -150,6 +179,17 @@ export function TimeChart({
             {xLabel(t)}
           </text>
         ))}
+        {area && <path d={fill} fill="var(--color-accent)" fillOpacity={0.08} stroke="none" />}
+        {area && gaps && (
+          <path
+            d={gaps}
+            fill="none"
+            stroke="var(--color-accent)"
+            strokeOpacity={0.55}
+            strokeWidth={1.25}
+            strokeDasharray="3 4"
+          />
+        )}
         <path
           d={d}
           fill="none"
@@ -195,10 +235,9 @@ export function TimeChart({
       </svg>
       {hovered && hover !== null && (
         <div
-          className="pointer-events-none absolute top-1 z-10 rounded-md border border-line bg-raised px-2.5 py-1.5 text-[12px] shadow-md"
-          style={{
-            left: Math.min(Math.max(x(hovered.t) + 12, M.left), w - TIP_WIDTH),
-          }}
+          ref={tipRef}
+          className="pointer-events-none absolute top-1 z-10 rounded-md border border-line bg-raised px-2.5 py-1.5 text-[12px] whitespace-nowrap shadow-md"
+          style={{ left: chartTipLeft(tipX, w - M.right, M.left, TIP_WIDTH) }}
         >
           {tip(hover)}
         </div>

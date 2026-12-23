@@ -86,9 +86,19 @@ function linePath(samples: Sample[], w: number, h: number, pad: number) {
     lo = Math.min(lo, s.free);
     hi = Math.max(hi, s.free);
   }
+  // A floor on the span keeps a few MB of churn from looking like a cliff:
+  // 1% of the drive (or of the free space when the size is unknown), at least 64 MiB.
+  const total = samples[samples.length - 1]?.total ?? 0;
+  const size = total > 0 ? total : hi;
+  const floor = Math.max(size * 0.01, 64 * 1024 * 1024);
+  if (hi - lo < floor) {
+    const mid = (hi + lo) / 2;
+    lo = mid - floor / 2;
+    hi = mid + floor / 2;
+  }
   const span = hi - lo || 1;
   const x = (t: number) => pad + ((t - t0) / (t1 - t0 || 1)) * (w - 2 * pad);
-  const y = (f: number) => (hi === lo ? h / 2 : pad + (1 - (f - lo) / span) * (h - 2 * pad));
+  const y = (f: number) => pad + (1 - (f - lo) / span) * (h - 2 * pad);
   const gap = gapLimit(samples);
   let d = "";
   let prev: Sample | undefined;
@@ -115,6 +125,7 @@ function FreeSpaceChart({ samples, days, now }: { samples: Sample[]; days: numbe
     return niceTicks(Math.max(0, min - pad), max + pad, 4);
   }, [samples]);
   const points = useMemo(() => samples.map((s) => ({ t: s.t, v: s.free })), [samples]);
+  const label = useMemo(() => chartLabel(samples, days), [samples, days]);
   return (
     <TimeChart
       points={points}
@@ -126,7 +137,8 @@ function FreeSpaceChart({ samples, days, now }: { samples: Sample[]; days: numbe
       ticks={ticks}
       formatY={formatBytes}
       xLabel={(t) => (days <= 1 ? time : day).format(new Date(t * 1000))}
-      label="Free space over time"
+      label={label}
+      area
       tip={(i) => {
         const s = samples[i];
         return (
@@ -144,6 +156,33 @@ function FreeSpaceChart({ samples, days, now }: { samples: Sample[]; days: numbe
         );
       }}
     />
+  );
+}
+
+/** The chart's accessible name: the range shown and what free space did in it. */
+function chartLabel(samples: Sample[], days: number) {
+  const range = RANGES.find(([d]) => d === days)?.[1] ?? `${days} days`;
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  if (!first || !last) {
+    return `Free space over the last ${range}: nothing recorded`;
+  }
+  let min = first;
+  let max = first;
+  for (const s of samples) {
+    if (s.free < min.free) {
+      min = s;
+    }
+    if (s.free > max.free) {
+      max = s;
+    }
+  }
+  const change = last.free - first.free;
+  const trend = Math.abs(change) < 1 ? "unchanged" : change > 0 ? "rising" : "falling";
+  return (
+    `Free space over the last ${range}, ${trend}: ${formatBytes(first.free)} on ${dayTime.format(new Date(first.t * 1000))}, ` +
+    `${formatBytes(last.free)} now (${formatChange(change)}). ` +
+    `Lowest ${formatBytes(min.free)}, highest ${formatBytes(max.free)}.`
   );
 }
 
@@ -296,8 +335,8 @@ export function HistorySheet({
           </div>
           {first && last ? (
             <>
-              <p className="mb-3 text-[13px]">
-                <span className="tabular font-semibold">{formatBytes(last.free)}</span>{" "}
+              <p className="tabular mb-3 text-[13px]">
+                <span className="font-semibold">{formatBytes(last.free)}</span>{" "}
                 <span className="text-fg-muted">
                   free of {formatBytes(last.total)} · {formatChange(last.free - first.free)} since{" "}
                   {dayTime.format(new Date(first.t * 1000))}
@@ -314,7 +353,7 @@ export function HistorySheet({
                 <span>Loading…</span>
               ) : (
                 <>
-                  <span>No free space recorded for this drive in this time.</span>
+                  <span>No free space recorded for this drive in this time range.</span>
                   {!recording && (
                     <>
                       <span className="max-w-md text-[12px]">
