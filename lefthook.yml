@@ -37,6 +37,8 @@ pre-commit:
 
 pre-push:
   parallel: true
+  # Cross-OS lint runs without cgo; the purego tag lets Wails type-check
+  # without it (otherwise the root package is silently skipped). CI does the same.
   jobs:
     - name: go test
       run: go test ./internal/... ./cmd/...
@@ -45,13 +47,15 @@ pre-push:
       env:
         GOOS: windows
     - name: go lint linux
-      run: golangci-lint run ./...
+      run: golangci-lint run --build-tags=purego ./...
       env:
         GOOS: linux
+        CGO_ENABLED: "0"
     - name: go lint darwin
-      run: golangci-lint run ./...
+      run: golangci-lint run --build-tags=purego ./...
       env:
         GOOS: darwin
+        CGO_ENABLED: "0"
     - name: frontend check
       root: frontend/
       run: npm run check
