@@ -18,11 +18,14 @@ func TestMapFiles(t *testing.T) {
 	got := tr.MapFiles(tr.Root.ID)
 	names := make([]string, 0, len(got))
 	for _, f := range got {
-		names = append(names, filepath.Base(f.Path))
+		names = append(names, f.Name)
 		if f.Alloc <= 0 {
-			t.Errorf("%s: alloc %d", f.Path, f.Alloc)
+			t.Errorf("%s: alloc %d", f.Name, f.Alloc)
 		}
-		if filepath.Base(f.Path) == "b" {
+		if p := tr.Path(f.ID); filepath.Base(p) != f.Name {
+			t.Errorf("path %s for %s", p, f.Name)
+		}
+		if f.Name == "b" {
 			b = tr.Get(f.ID)
 		}
 	}

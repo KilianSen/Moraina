@@ -32,9 +32,11 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -74,7 +76,11 @@ type Extent struct {
 
 // File is a file to map.
 type File struct {
-	ID   uint32 // the scan node, or NoNode
+	ID uint32 // the scan node, or NoNode
+	// Name is the base name. Path is the whole path; when empty,
+	// Input.PathOf gives it, as it is needed (paths of millions of files
+	// built at once would take gigabytes).
+	Name string
 	Path string
 	// Alloc is the space the scan found allocated, 0 if unknown. A file
 	// with less than a cluster allocated keeps its data in its metadata
@@ -104,6 +110,9 @@ type Input struct {
 	// Root is any path on the volume; the volume's root is found from it.
 	Root  string
 	Files []File
+	// PathOf returns the path of the file with the given ID, for files
+	// without a Path. It is called from several goroutines at once.
+	PathOf func(id uint32) string
 	// Workers read extents in parallel; 0 picks a number from the CPUs.
 	Workers int
 	// Progress is called about every Interval while Analyze runs, and once
@@ -166,7 +175,7 @@ type CellFile struct {
 
 type fileRec struct {
 	id    uint32
-	path  string
+	path  string // only for files without a node ($MFT); else pathOf(id)
 	meta  bool
 	frags int32
 	first int32 // index of its first extent in Map.extents
@@ -177,11 +186,12 @@ type fileRec struct {
 // Map is a finished analysis. It is safe for concurrent use.
 type Map struct {
 	summary Summary
+	pathOf  func(uint32) string
 	files   []fileRec
 	extents []Extent
 	owner   []int32 // owner[i] is the index in files of extents[i]
 	byPos   []int32 // extent indices sorted by offset
-	byID    map[uint32][]int32
+	byID    []int32 // indices of files with a node, sorted by ID
 
 	hasBitmap bool
 	bucket    int64 // bytes per fine bucket
@@ -229,8 +239,11 @@ func Analyze(ctx context.Context, in Input) (*Map, error) {
 		return nil, err
 	}
 
-	files := in.Files
-	if f, ok := extraMeta(geo); ok && !slices.ContainsFunc(files, func(g File) bool { return samePath(g.Path, f.Path) }) {
+	if in.PathOf == nil {
+		in.PathOf = func(uint32) string { return "" }
+	}
+	files := markMeta(in.Files, geo, in.PathOf)
+	if f, ok := extraMeta(geo); ok && !slices.ContainsFunc(files, func(g File) bool { return g.Meta && samePath(g.Name, "$MFT") }) {
 		files = append(slices.Clip(files), f)
 	}
 	recs, extents, sum, err := readAll(ctx, files, geo, in, report)
@@ -238,6 +251,7 @@ func Analyze(ctx context.Context, in Input) (*Map, error) {
 		return nil, err
 	}
 	m := build(geo, bm, recs, extents)
+	m.pathOf = in.PathOf
 	sum.Root, sum.FS = geo.root, geo.fs
 	sum.Total, sum.ClusterSize = m.summary.Total, geo.clusterSize
 	sum.HasBitmap, sum.Used = m.hasBitmap, m.summary.Used
@@ -327,7 +341,11 @@ func readExtents(ctx context.Context, files []File, geo geometry, in Input, repo
 					done.Add(1)
 					continue
 				}
-				ext, err := fileExtents(f.Path, geo)
+				path := f.Path
+				if path == "" {
+					path = in.PathOf(f.ID)
+				}
+				ext, err := fileExtents(path, geo)
 				if errors.Is(err, ErrUnsupported) {
 					unsupported.Add(1)
 					firstUnsupported.CompareAndSwap(nil, &err)
@@ -389,7 +407,7 @@ func build(geo geometry, bm *bitmap, recs []fileRec, extents []Extent) *Map {
 		total = max(total, e.Offset+e.Length)
 	}
 	total = max(total, 1)
-	m := &Map{files: recs, extents: extents, byID: map[uint32][]int32{}}
+	m := &Map{files: recs, extents: extents}
 	if bm != nil {
 		m.bucket = bm.bucket
 	} else {
@@ -414,7 +432,7 @@ func build(geo geometry, bm *bitmap, recs []fileRec, extents []Extent) *Map {
 	for fi := range recs {
 		r := &recs[fi]
 		if r.id != NoNode {
-			m.byID[r.id] = append(m.byID[r.id], int32(fi))
+			m.byID = append(m.byID, int32(fi))
 		}
 		for k := r.first; k < r.first+r.count; k++ {
 			m.owner[k] = int32(fi)
@@ -431,6 +449,7 @@ func build(geo geometry, bm *bitmap, recs []fileRec, extents []Extent) *Map {
 			m.spread(dst, e.Offset, e.Length)
 		}
 	}
+	slices.SortFunc(m.byID, func(a, b int32) int { return cmp.Compare(recs[a].id, recs[b].id) })
 	m.byPos = make([]int32, len(extents))
 	for i := range m.byPos {
 		m.byPos[i] = int32(i)
@@ -561,7 +580,11 @@ func (m *Map) CellFiles(i, n, limit int) ([]CellFile, int) {
 
 func (m *Map) frags(fi int32) FileFrags {
 	r := m.files[fi]
-	return FileFrags{ID: r.id, Path: r.path, Fragments: int(r.frags), Bytes: r.bytes}
+	path := r.path
+	if path == "" && m.pathOf != nil {
+		path = m.pathOf(r.id)
+	}
+	return FileFrags{ID: r.id, Path: path, Fragments: int(r.frags), Bytes: r.bytes}
 }
 
 // MostFragmented returns the files in the most pieces, at most limit.
@@ -595,7 +618,7 @@ func (m *Map) Highlight(ids []uint32, n int) []byte {
 	n = clampCells(n, m.n)
 	out := make([]byte, n)
 	for _, id := range ids {
-		for _, fi := range m.byID[id] {
+		for _, fi := range m.filesOf(id) {
 			r := m.files[fi]
 			for k := r.first; k < r.first+r.count; k++ {
 				e := m.extents[k]
@@ -631,4 +654,46 @@ func cellOf(b, fine, n int) int {
 }
 
 // Mapped reports whether the file with the given ID was mapped.
-func (m *Map) Mapped(id uint32) bool { return len(m.byID[id]) > 0 }
+func (m *Map) Mapped(id uint32) bool { return len(m.filesOf(id)) > 0 }
+
+// filesOf returns the indices of the mapped files with the given ID.
+func (m *Map) filesOf(id uint32) []int32 {
+	i := sort.Search(len(m.byID), func(j int) bool { return m.files[m.byID[j]].id >= id })
+	j := i
+	for j < len(m.byID) && m.files[m.byID[j]].id == id {
+		j++
+	}
+	return m.byID[i:j]
+}
+
+// markMeta marks the filesystem's own files among those of the scan: on
+// NTFS, the $ files in the volume's root and in $Extend (which an MFT scan
+// lists). Only names starting with $ are looked at, so few paths are
+// built. The files are copied only if one is marked.
+func markMeta(files []File, geo geometry, pathOf func(uint32) string) []File {
+	out := files
+	copied := false
+	for i, f := range files {
+		if f.Meta || len(f.Name) < 2 || f.Name[0] != '$' {
+			continue
+		}
+		path := f.Path
+		if path == "" {
+			path = pathOf(f.ID)
+		}
+		dir := filepath.Dir(path)
+		if !samePath(withSep(dir), withSep(geo.root)) && !samePath(filepath.Base(dir), "$Extend") {
+			continue
+		}
+		if !copied {
+			out = slices.Clone(files)
+			copied = true
+		}
+		out[i].Meta = true
+	}
+	return out
+}
+
+func withSep(p string) string {
+	return strings.TrimSuffix(p, string(filepath.Separator)) + string(filepath.Separator)
+}

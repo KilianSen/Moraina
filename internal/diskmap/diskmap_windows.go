@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/bits"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -21,6 +22,13 @@ const (
 	// pointersChunk holds 4096 extents per call.
 	pointersChunk = 16 + 16*4096
 )
+
+// pointersBuf reuses the FSCTL_GET_RETRIEVAL_POINTERS output buffers: one
+// per file would allocate gigabytes over a volume of millions of files.
+var pointersBuf = sync.Pool{New: func() any {
+	b := make([]byte, pointersChunk)
+	return &b
+}}
 
 var procGetDiskFreeSpace = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetDiskFreeSpaceW")
 
@@ -180,7 +188,9 @@ func fileExtents(path string, geo geometry) ([]Extent, error) {
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
 
-	out := make([]byte, pointersChunk)
+	bp := pointersBuf.Get().(*[]byte) //nolint:errcheck // the pool only holds *[]byte
+	defer pointersBuf.Put(bp)
+	out := *bp
 	var ext []Extent
 	var vcn int64
 	for {
@@ -229,7 +239,7 @@ func extraMeta(geo geometry) (File, bool) {
 	if !strings.EqualFold(geo.fs, "NTFS") {
 		return File{}, false
 	}
-	f := File{ID: NoNode, Path: geo.root + "$MFT", Meta: true}
+	f := File{ID: NoNode, Name: "$MFT", Path: geo.root + "$MFT", Meta: true}
 	if _, err := fileExtents(f.Path, geo); err != nil {
 		return File{}, false
 	}

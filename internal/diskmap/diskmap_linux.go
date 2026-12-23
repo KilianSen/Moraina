@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"diskvis/internal/volumes"
@@ -31,6 +32,13 @@ const (
 	fiemapExtentSize     = 56
 	fiemapBatch          = 256
 )
+
+// fiemapBuf reuses the FIEMAP buffers: one per file would allocate
+// gigabytes over a volume of millions of files.
+var fiemapBuf = sync.Pool{New: func() any {
+	b := make([]byte, fiemapHeader+fiemapExtentSize*fiemapBatch)
+	return &b
+}}
 
 func volumeGeometry(path string) (geometry, error) {
 	var st unix.Statfs_t
@@ -100,7 +108,9 @@ func fileExtents(path string, geo geometry) ([]Extent, error) {
 	}
 	defer func() { _ = unix.Close(fd) }()
 
-	buf := make([]byte, fiemapHeader+fiemapExtentSize*fiemapBatch)
+	bp := fiemapBuf.Get().(*[]byte) //nolint:errcheck // the pool only holds *[]byte
+	defer fiemapBuf.Put(bp)
+	buf := *bp
 	var ext []Extent
 	var start uint64
 	for {
