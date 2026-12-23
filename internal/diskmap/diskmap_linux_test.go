@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -100,6 +101,13 @@ func TestAnalyzeLinux(t *testing.T) {
 	}
 	if s.Bytes < 4<<20+64<<10+8<<10 {
 		t.Errorf("mapped bytes %d", s.Bytes)
+	}
+	// Every extent is on the map: FIEMAP gives places on the device, which
+	// is larger than statfs says (it leaves out ext4's own blocks).
+	for _, e := range m.extents {
+		if e.Offset+e.Length > s.Total {
+			t.Errorf("extent %+v past the end of the map at %d", e, s.Total)
+		}
 	}
 	for _, f := range m.MostFragmented(10, nil) {
 		t.Logf("fragmented: %+v", f)
@@ -198,6 +206,33 @@ func TestFileExtentsBatches(t *testing.T) {
 	// a larger block.
 	if len(ext) < pieces || total < pieces*4096 {
 		t.Errorf("%d extents, %d bytes; want %d pieces of 4096", len(ext), total, pieces)
+	}
+}
+
+// TestDeviceSize: the map spans the whole block device the filesystem is
+// on, not the smaller size statfs gives (ext4 leaves out its own blocks),
+// or files at the end of the device would fall off it.
+func TestDeviceSize(t *testing.T) {
+	dir := t.TempDir()
+	dev := deviceSize(dir)
+	if dev == 0 {
+		t.Skip("the temporary directory is on no block device")
+	}
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil {
+		t.Fatal(err)
+	}
+	statfs := int64(st.Blocks) * int64(st.Frsize) //nolint:unconvert // int32 on 386 and arm
+	geo, err := volumeGeometry(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("device %d, statfs %d, %s", dev, statfs, geo.fs)
+	if geo.total != max(dev, statfs) {
+		t.Errorf("total %d, want the device's %d", geo.total, dev)
+	}
+	if strings.HasPrefix(geo.fs, "ext") && dev <= statfs {
+		t.Errorf("ext: device %d not larger than statfs %d", dev, statfs)
 	}
 }
 
