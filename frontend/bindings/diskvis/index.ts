@@ -9,6 +9,12 @@ export {
 export type {
     CompareInfo,
     DeniedInfo,
+    DupFile,
+    DupGroup,
+    DupOptions,
+    DupPage,
+    DupProgress,
+    DupSummary,
     RecentScan,
     RulesInfo,
     ScanInfo,

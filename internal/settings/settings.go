@@ -31,6 +31,7 @@ type Settings struct {
 	FileActions FileActions `json:"fileActions"`
 	Elevation   Elevation   `json:"elevation"`
 	Snapshots   Snapshots   `json:"snapshots"`
+	Duplicates  Duplicates  `json:"duplicates"`
 }
 
 // Scan settings apply to the next scan started.
@@ -159,6 +160,13 @@ type Snapshots struct {
 	AutosaveKeep int `json:"autosaveKeep"`
 }
 
+// Duplicates settings: finding files with the same contents.
+type Duplicates struct {
+	// MinSize is the smallest file compared, in bytes; the Duplicates tab
+	// starts with it.
+	MinSize int64 `json:"minSize"`
+}
+
 // Limits on what is kept.
 const (
 	MaxWorkers     = 64
@@ -169,6 +177,9 @@ const (
 	// MaxAutosaveKeep caps Snapshots.AutosaveKeep.
 	MaxAutosaveKeep = 1000
 	defaultKeep     = 10
+	// DefaultDupMinSize and MaxDupMinSize bound Duplicates.MinSize.
+	DefaultDupMinSize = 1 << 20
+	MaxDupMinSize     = 1 << 40
 )
 
 // Defaults returns the settings of a fresh install.
@@ -195,8 +206,9 @@ func Defaults() Settings {
 			ConfirmSingleFile: true,
 			Protected:         []string{},
 		},
-		Elevation: Elevation{Offer: ElevationAsk},
-		Snapshots: Snapshots{Autosave: true, AutosaveKeep: defaultKeep},
+		Elevation:  Elevation{Offer: ElevationAsk},
+		Snapshots:  Snapshots{Autosave: true, AutosaveKeep: defaultKeep},
+		Duplicates: Duplicates{MinSize: DefaultDupMinSize},
 	}
 }
 
@@ -230,6 +242,11 @@ func Normalize(s Settings) Settings {
 	s.Elevation.Offer = oneOf(s.Elevation.Offer, d.Elevation.Offer, ElevationNever)
 
 	s.Snapshots.AutosaveKeep = min(max(s.Snapshots.AutosaveKeep, 1), MaxAutosaveKeep)
+
+	if s.Duplicates.MinSize <= 0 {
+		s.Duplicates.MinSize = d.Duplicates.MinSize
+	}
+	s.Duplicates.MinSize = min(s.Duplicates.MinSize, MaxDupMinSize)
 	return s
 }
 

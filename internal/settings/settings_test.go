@@ -263,3 +263,16 @@ func TestConfigDirOverride(t *testing.T) {
 		t.Fatalf("DefaultPath = %q, %v", p, err)
 	}
 }
+
+func TestDuplicatesMinSize(t *testing.T) {
+	if got := Defaults().Duplicates.MinSize; got != 1<<20 {
+		t.Errorf("default minSize = %d, want 1 MiB", got)
+	}
+	for in, want := range map[int64]int64{0: DefaultDupMinSize, -5: DefaultDupMinSize, 1: 1, 1 << 50: MaxDupMinSize} {
+		s := Defaults()
+		s.Duplicates.MinSize = in
+		if got := Normalize(s).Duplicates.MinSize; got != want {
+			t.Errorf("Normalize(minSize %d) = %d, want %d", in, got, want)
+		}
+	}
+}

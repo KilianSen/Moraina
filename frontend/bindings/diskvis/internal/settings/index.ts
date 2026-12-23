@@ -12,6 +12,7 @@ export {
 export type {
     Cleanup,
     Display,
+    Duplicates,
     Elevation,
     FileActions,
     Scan,

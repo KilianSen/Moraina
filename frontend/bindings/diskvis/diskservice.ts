@@ -50,6 +50,13 @@ export function Breadcrumbs(id: number): $CancellablePromise<scan$0.Crumb[] | nu
 }
 
 /**
+ * CancelDuplicates stops the running search for duplicates.
+ */
+export function CancelDuplicates(): $CancellablePromise<void> {
+    return $Call.ByID(3854478260);
+}
+
+/**
  * CancelScan stops the running scan, keeping what was read so far.
  */
 export function CancelScan(): $CancellablePromise<void> {
@@ -127,10 +134,30 @@ export function Denied(generation: number): $CancellablePromise<$models.DeniedIn
 }
 
 /**
+ * DuplicateGroups returns limit groups from offset of the last search's
+ * result, most wasted space first in mode ("size" or "alloc"). Copies
+ * moved to the trash since are left out, and so are groups left with one.
+ */
+export function DuplicateGroups(generation: number, offset: number, limit: number, mode: string): $CancellablePromise<$models.DupPage> {
+    return $Call.ByID(3804746693, generation, offset, limit, mode);
+}
+
+/**
  * Extensions groups the files under id by extension.
  */
 export function Extensions(id: number, mode: string): $CancellablePromise<scan$0.ExtStat[] | null> {
     return $Call.ByID(4154517270, id, mode);
+}
+
+/**
+ * FindDuplicates looks for files with the same contents below rootID in
+ * the scan of the given generation, emitting EventDuplicates as it goes,
+ * and keeps the result for DuplicateGroups. A search still running is
+ * stopped first. Stopped by CancelDuplicates (or a new search), it keeps
+ * the groups found so far and returns with Cancelled set.
+ */
+export function FindDuplicates(generation: number, rootID: number, opts: $models.DupOptions): $CancellablePromise<$models.DupSummary> {
+    return $Call.ByID(1973911993, generation, rootID, opts);
 }
 
 /**

@@ -1,0 +1,371 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"diskvis/internal/dupes"
+	"diskvis/internal/scan"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+// Duplicate files: FindDuplicates compares the contents of the files of
+// the current scan (internal/dupes) and keeps the result for
+// DuplicateGroups to page through. Nothing is ever deleted here: the
+// frontend selects copies, and the usual move-to-trash flow (PrepareTrash,
+// Trash) moves them, refusing to move every copy of a file.
+
+// EventDuplicates is emitted several times a second while FindDuplicates
+// runs, and once more when it ends.
+const EventDuplicates = "dupes:progress"
+
+func init() {
+	application.RegisterEvent[DupProgress](EventDuplicates)
+}
+
+// DupOptions tune FindDuplicates.
+type DupOptions struct {
+	// MinSize leaves out smaller files; 0 uses the setting.
+	MinSize int64 `json:"minSize"`
+}
+
+// DupProgress tells how far FindDuplicates is.
+type DupProgress struct {
+	Generation int    `json:"generation"`
+	RootID     uint32 `json:"rootId"`
+	// Candidates is how many files share their size with another one:
+	// only they are read.
+	Candidates int `json:"candidates"`
+	// FilesHashed reads are done of FilesQueued known so far (files still
+	// alike after the partial hash are read again, in full).
+	FilesHashed int   `json:"filesHashed"`
+	FilesQueued int   `json:"filesQueued"`
+	BytesRead   int64 `json:"bytesRead"`
+	// Groups found so far, and the space their extra copies take.
+	Groups int   `json:"groups"`
+	Wasted int64 `json:"wasted"`
+	Done   bool  `json:"done"`
+}
+
+// DupSummary describes a finished (or stopped) search for duplicates.
+type DupSummary struct {
+	Generation int    `json:"generation"`
+	RootID     uint32 `json:"rootId"`
+	MinSize    int64  `json:"minSize"`
+	Candidates int    `json:"candidates"`
+	Groups     int    `json:"groups"`
+	// Wasted is the space the extra copies take (logical size).
+	Wasted    int64 `json:"wasted"`
+	BytesRead int64 `json:"bytesRead"`
+	// Files skipped: changed since the scan, unreadable, cloud placeholders.
+	Changed    int `json:"changed"`
+	Unreadable int `json:"unreadable"`
+	Offline    int `json:"offline"`
+	// Links is how many hard links were folded into their file's entry.
+	Links     int   `json:"links"`
+	ElapsedMs int64 `json:"elapsedMs"`
+	// Cancelled: stopped before the end; the groups are those found so far.
+	Cancelled bool `json:"cancelled"`
+}
+
+// DupFile is one copy in a group.
+type DupFile struct {
+	ID    uint32 `json:"id"`
+	Path  string `json:"path"`
+	MTime int64  `json:"mtime"`
+	Alloc int64  `json:"alloc"`
+	// Links counts other names of this same file (hard links) in the scan.
+	Links int `json:"links,omitempty"`
+}
+
+// DupGroup is a set of files with the same contents.
+type DupGroup struct {
+	// Key identifies the group within one result.
+	Key   int   `json:"key"`
+	Size  int64 `json:"size"`
+	Count int   `json:"count"`
+	// Wasted is what removing all copies but one would free, in the
+	// requested mode.
+	Wasted int64     `json:"wasted"`
+	Files  []DupFile `json:"files"`
+}
+
+// DupPage is a page of the groups, most wasted space first.
+type DupPage struct {
+	Groups []DupGroup `json:"groups"`
+	// Total groups, files in them and wasted space, after removing what
+	// was moved to the trash since.
+	Total   int        `json:"total"`
+	Files   int        `json:"files"`
+	Wasted  int64      `json:"wasted"`
+	Summary DupSummary `json:"summary"`
+}
+
+// duplicates is the DiskService's state for finding duplicates.
+type duplicates struct {
+	mu     sync.Mutex
+	seq    uint64
+	cancel context.CancelFunc
+	cache  *dupes.Cache
+	result *dupResult
+}
+
+type dupResult struct {
+	summary DupSummary
+	groups  []dupes.Group
+}
+
+var (
+	errDupScanning = errors.New("wait for the scan to finish before looking for duplicates")
+	errNoDupes     = errors.New("no duplicates were looked for in this scan yet")
+	errDupStarted  = errors.New("another search for duplicates was started")
+)
+
+// FindDuplicates looks for files with the same contents below rootID in
+// the scan of the given generation, emitting EventDuplicates as it goes,
+// and keeps the result for DuplicateGroups. A search still running is
+// stopped first. Stopped by CancelDuplicates (or a new search), it keeps
+// the groups found so far and returns with Cancelled set.
+func (s *DiskService) FindDuplicates(ctx context.Context, generation int, rootID uint32, opts DupOptions) (DupSummary, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return DupSummary{}, err
+	}
+	if err := checkLocal(sc); err != nil {
+		return DupSummary{}, err
+	}
+	if !idle(sc) {
+		return DupSummary{}, errDupScanning
+	}
+	if !sc.Tree.Exists(rootID) {
+		return DupSummary{}, scan.ErrUnknownNode
+	}
+	minSize := opts.MinSize
+	if minSize <= 0 {
+		minSize = s.store().Get().Duplicates.MinSize
+	}
+
+	d := &s.dupes
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	d.mu.Lock()
+	if d.cancel != nil {
+		d.cancel()
+	}
+	d.seq++
+	my := d.seq
+	d.cancel = cancel
+	if d.cache == nil {
+		d.cache = dupes.NewCache()
+	}
+	cache := d.cache
+	d.mu.Unlock()
+
+	// A new scan makes the result useless: stop reading for it.
+	go func() {
+		tick := time.NewTicker(500 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if s.current() != sc {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	start := time.Now()
+	files := sc.Tree.DupCandidates(rootID, minSize)
+	app := application.Get()
+	emit := func(p dupes.Progress) {
+		if app != nil {
+			app.Event.Emit(EventDuplicates, DupProgress{
+				Generation: generation, RootID: rootID, Candidates: len(files),
+				FilesHashed: p.FilesHashed, FilesQueued: p.FilesQueued, BytesRead: p.BytesRead,
+				Groups: p.Groups, Wasted: p.Wasted, Done: p.Done,
+			})
+		}
+	}
+	res, err := dupes.Find(ctx, files, dupes.Options{Cache: cache, Progress: emit, Interval: 250 * time.Millisecond})
+	cancelled := err != nil
+	if cancelled && !errors.Is(err, context.Canceled) {
+		return DupSummary{}, err
+	}
+	sum := DupSummary{
+		Generation: generation, RootID: rootID, MinSize: minSize, Candidates: len(files),
+		Groups: len(res.Groups), Wasted: res.Progress.Wasted, BytesRead: res.Progress.BytesRead,
+		Changed: res.Changed, Unreadable: res.Unreadable, Offline: res.Offline, Links: res.Links,
+		ElapsedMs: time.Since(start).Milliseconds(), Cancelled: cancelled,
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.seq != my {
+		return sum, errDupStarted
+	}
+	d.cancel = nil
+	d.result = &dupResult{summary: sum, groups: res.Groups}
+	return sum, nil
+}
+
+// CancelDuplicates stops the running search for duplicates.
+func (s *DiskService) CancelDuplicates() {
+	d := &s.dupes
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.cancel != nil {
+		d.cancel()
+	}
+}
+
+// resultFor returns the last result if it belongs to the given generation.
+func (d *duplicates) resultFor(generation int) *dupResult {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.result == nil || d.result.summary.Generation != generation {
+		return nil
+	}
+	return d.result
+}
+
+// DuplicateGroups returns limit groups from offset of the last search's
+// result, most wasted space first in mode ("size" or "alloc"). Copies
+// moved to the trash since are left out, and so are groups left with one.
+func (s *DiskService) DuplicateGroups(generation, offset, limit int, mode string) (DupPage, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return DupPage{}, err
+	}
+	r := s.dupes.resultFor(generation)
+	if r == nil {
+		return DupPage{}, errNoDupes
+	}
+	groups := liveGroups(sc.Tree, r.groups, scan.ParseMode(mode))
+	page := DupPage{Groups: []DupGroup{}, Total: len(groups), Summary: r.summary}
+	for _, g := range groups {
+		page.Files += g.Count
+		page.Wasted += g.Wasted
+	}
+	offset = min(max(offset, 0), len(groups))
+	end := min(offset+min(max(limit, 1), 1000), len(groups))
+	page.Groups = append(page.Groups, groups[offset:end]...)
+	return page, nil
+}
+
+// liveGroups describes the groups as they are now in the tree.
+func liveGroups(t *scan.Tree, groups []dupes.Group, m scan.Mode) []DupGroup {
+	out := make([]DupGroup, 0, len(groups))
+	for key, g := range groups {
+		dg := DupGroup{Key: key, Size: g.Size}
+		var allocs, largest int64
+		for _, mem := range g.Files {
+			if !t.Exists(mem.File.ID) {
+				continue
+			}
+			f := DupFile{ID: mem.File.ID, Path: mem.File.Path, MTime: mem.File.MTime, Alloc: mem.File.Alloc}
+			for _, l := range mem.Links {
+				if t.Exists(l.ID) {
+					f.Links++
+					// The scanner counts a file's allocation at one of its names.
+					f.Alloc = max(f.Alloc, l.Alloc)
+				}
+			}
+			allocs += f.Alloc
+			largest = max(largest, f.Alloc)
+			dg.Files = append(dg.Files, f)
+		}
+		dg.Count = len(dg.Files)
+		if dg.Count < 2 {
+			continue
+		}
+		dg.Wasted = g.Size * int64(dg.Count-1)
+		if m == scan.ModeAlloc {
+			dg.Wasted = allocs - largest
+		}
+		slices.SortFunc(dg.Files, func(a, b DupFile) int { return strings.Compare(a.Path, b.Path) })
+		out = append(out, dg)
+	}
+	slices.SortStableFunc(out, func(a, b DupGroup) int {
+		if c := cmp.Compare(b.Wasted, a.Wasted); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.Size, a.Size)
+	})
+	return out
+}
+
+// allCopiesRefusal is why an item is not moved to the trash when the items
+// listed hold every copy of a file the last search for duplicates found.
+const allCopiesRefusal = "every copy of this file is chosen (found by Duplicates); keep at least one"
+
+// allCopies returns the listed IDs that would take every copy of a file
+// with them: of a group of the last duplicates result for sc, every copy
+// (and every hard link to one) is listed or inside a listed folder, and at
+// least one copy is listed itself. Moving a folder that happens to hold
+// all copies is not refused; choosing the copies one by one, as the
+// Duplicates tab does, is.
+func (s *DiskService) allCopies(sc *scan.Scan, ids []uint32) map[uint32]bool {
+	r := s.dupes.resultFor(sc.Generation)
+	if r == nil || len(ids) < 2 {
+		return nil
+	}
+	listed := make(map[uint32]bool, len(ids))
+	for _, id := range ids {
+		listed[id] = true
+	}
+	var out map[uint32]bool
+	for _, g := range r.groups {
+		if !takesAll(sc.Tree, g, listed) {
+			continue
+		}
+		for _, f := range namesOf(g) {
+			if listed[f.ID] {
+				if out == nil {
+					out = map[uint32]bool{}
+				}
+				out[f.ID] = true
+			}
+		}
+	}
+	return out
+}
+
+// namesOf returns every name of every copy in g: the copies and their
+// hard links.
+func namesOf(g dupes.Group) []scan.DupFile {
+	var out []scan.DupFile
+	for _, m := range g.Files {
+		out = append(append(out, m.File), m.Links...)
+	}
+	return out
+}
+
+// takesAll reports whether listed takes every copy of g still in the tree,
+// at least two, with at least one of them listed itself.
+func takesAll(t *scan.Tree, g dupes.Group, listed map[uint32]bool) bool {
+	covered := func(id uint32) bool {
+		return listed[id] || slices.ContainsFunc(t.Ancestors(id), func(a uint32) bool { return listed[a] })
+	}
+	direct, alive := false, 0
+	for _, f := range namesOf(g) {
+		if !t.Exists(f.ID) {
+			continue
+		}
+		if !covered(f.ID) {
+			return false
+		}
+		alive++
+		direct = direct || listed[f.ID]
+	}
+	return direct && alive >= 2
+}
