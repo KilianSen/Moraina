@@ -235,3 +235,20 @@ func TestKeep(t *testing.T) {
 		t.Errorf("most fragmented without b: %+v", got)
 	}
 }
+
+// TestBucketsMatchCellBytes: the ranges the view works out from Buckets
+// are those CellBytes gives, cells of uneven width included.
+func TestBucketsMatchCellBytes(t *testing.T) {
+	m := testMap(t, true)
+	buckets, bucket := m.Buckets()
+	for _, n := range []int{1, 3, 7, 10, 33, 100} {
+		for i := range n {
+			lo, hi := m.CellBytes(i, n)
+			wantLo := int64(i*buckets/n) * bucket
+			wantHi := min(int64((i+1)*buckets/n)*bucket, m.summary.Total)
+			if lo != wantLo || hi != wantHi {
+				t.Errorf("cell %d of %d: [%d,%d), from Buckets [%d,%d)", i, n, lo, hi, wantLo, wantHi)
+			}
+		}
+	}
+}

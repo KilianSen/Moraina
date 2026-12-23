@@ -75,8 +75,14 @@ type DiskMapStatus struct {
 type DiskMapCells struct {
 	Cells []byte `json:"cells"`
 	Count int    `json:"count"`
-	// BytesPerCell is how much of the volume one cell stands for.
+	// BytesPerCell is how much of the volume one cell stands for, on
+	// average: cell i covers the fine buckets i*Buckets/Count up to
+	// (i+1)*Buckets/Count (integer division), each BucketBytes wide, the
+	// last ending at Total.
 	BytesPerCell float64 `json:"bytesPerCell"`
+	Buckets      int     `json:"buckets"`
+	BucketBytes  int64   `json:"bucketBytes"`
+	Total        int64   `json:"total"`
 }
 
 // DiskMapCell is what lies in one cell.
@@ -393,7 +399,12 @@ func (s *DiskService) DiskMapCells(generation, cells int) (DiskMapCells, error) 
 		return DiskMapCells{}, err
 	}
 	c := m.Cells(cells)
-	return DiskMapCells{Cells: c, Count: len(c), BytesPerCell: float64(m.Summary().Total) / float64(len(c))}, nil
+	buckets, bucket := m.Buckets()
+	total := m.Summary().Total
+	return DiskMapCells{
+		Cells: c, Count: len(c), BytesPerCell: float64(total) / float64(len(c)),
+		Buckets: buckets, BucketBytes: bucket, Total: total,
+	}, nil
 }
 
 // DiskMapCell lists the files with data in cell of cells, the most bytes in

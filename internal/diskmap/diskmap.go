@@ -693,6 +693,12 @@ func (m *Map) Cells(n int) []byte {
 	return out
 }
 
+// Buckets returns how many fine buckets the volume is summed in and how
+// many bytes each is wide: cell i of n covers buckets i*buckets/n up to
+// (i+1)*buckets/n (integer division), so cells differ by a bucket in
+// width. CellBytes gives the same ranges.
+func (m *Map) Buckets() (int, int64) { return m.n, m.bucket }
+
 // CellCount returns how many cells Cells(n) returns.
 func (m *Map) CellCount(n int) int { return clampCells(n, m.n) }
 
