@@ -9,25 +9,34 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
 
 ## Features
 
-- Parallel scanner with live results: the tree, treemap and lists fill in
-  while the scan runs, and you can stop at any time.
-- **Size** vs. **On disk** toggle: logical size, or space actually allocated
-  (cloud-only OneDrive/iCloud files, compression, sparse files and hard links
-  are accounted for).
-- Tree view with size bars, percent of parent, file counts and dates; full
-  keyboard navigation.
-- Treemap: click to select, double-click to open a folder, breadcrumbs to go
-  back up.
-- Largest files and file types, for whichever folder is selected.
-- **Cleanup insights**: recognizes dependency folders, build output, package
-  and ML caches, VM disks, temp folders and more, each labeled *safe*,
-  *rebuildable* or *review*, with the proper cleanup command where one exists.
-- File actions: show in Explorer/Finder/Files, open, copy path, and move to
-  the Recycle Bin / Trash (always confirmed, refused where the item could not
-  be restored).
-- Network drives are marked and never freeze the drive list; symlinks and
-  junctions are never followed; on Linux/macOS the scan stays on one
-  filesystem.
+- Parallel scanner with live results; on Windows, run as administrator, it
+  reads the NTFS master file table directly for much faster full-drive scans.
+- **Size** vs. **On disk** toggle (cloud-only files, compression, sparse files
+  and hard links accounted for).
+- Tree view with size bars, percent of parent, counts and dates; treemap
+  coloured by folder, file type or age; largest files; file types; age view.
+- Several scans side by side in tabs; optional session restore.
+- **Cleanup insights**: rules for dependency folders, build output, caches,
+  VM disks, temp folders and more (*safe*, *rebuildable*, *review*), plus
+  patterns: duplicated folders, archives beside their extracted folder,
+  version folders, large logs, stale projects, tiny-file hotspots.
+- **Duplicate finder** (size, then partial and full SHA-256; hard links and
+  cloud files handled).
+- **Search** with a query syntax (`*.iso size>1GB age>1y rule:node-modules`)
+  and multi-select everywhere.
+- **Saved scans**: autosave, open instantly, compare with an earlier scan
+  ("what grew"), open scans made on other machines with `diskvis-cli`.
+- **Live refresh** after a scan from file-system notifications.
+- File actions: show in Explorer/Finder/Files, open, copy paths, move to the
+  Recycle Bin / Trash (always checked against the disk and confirmed).
+- Export as HTML (with treemap), Excel, CSV or text.
+- "Rescan as administrator" when folders were denied (Full Disk Access hint
+  on macOS, `sudo` command on Linux).
+- Settings: excludes, following links, crossing mounts, hidden files, units,
+  theme, cleanup rules (including your own), protected paths, and more.
+- Optional tray icon, free-space history, low-space alerts, start with the
+  system and "Scan with DiskVis" in the file manager's context menu.
+- Custom title bar with Mica on Windows 11; remembers its size and position.
 
 ## Development
 
