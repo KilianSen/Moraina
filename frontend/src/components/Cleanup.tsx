@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import { Check, ChevronRight, Copy, EyeOff, File, Folder, SearchCheck, Terminal, Trash2 } from "lucide-react";
-import { type CleanupGroup, type Mode, sizeOf } from "../lib/api";
+import { type CleanupGroup, type InsightsInfo, type Mode, sizeOf } from "../lib/api";
 import { formatAge, formatAgo, formatBytes, formatCount } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
+import { InsightGroups } from "./Insights";
 import type { MenuItem } from "./ContextMenu";
 
 const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
@@ -28,17 +29,36 @@ interface Actions {
 
 interface Props extends Actions {
   groups: CleanupGroup[] | undefined;
+  /** The patterns found beyond the rules (Insights.tsx), shown below the rule groups. */
+  insights?: InsightsInfo;
   mode: Mode;
   rootPath: string;
   sel: Selection;
 }
 
 /** Recognized kinds of space under the focused folder, grouped by rule. */
-export function Cleanup({ groups, mode, rootPath, sel, ...actions }: Props) {
+export function Cleanup({ groups, insights, mode, rootPath, sel, ...actions }: Props) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
 
   if (!groups) {
     return null;
+  }
+  const patterns = (
+    <InsightGroups
+      info={insights}
+      mode={mode}
+      rootPath={rootPath}
+      scanning={actions.scanning}
+      onSelect={actions.onSelect}
+      onContextMenu={actions.onContextMenu}
+      onTrash={actions.onTrash}
+      onError={actions.onError}
+      onIgnore={actions.onIgnore}
+    />
+  );
+  const anyPatterns = !!insights && (insights.pending || (insights.result?.groups?.length ?? 0) > 0);
+  if (groups.length === 0 && anyPatterns) {
+    return <div className="h-full overflow-auto bg-canvas pt-3">{patterns}</div>;
   }
   if (groups.length === 0) {
     return (
@@ -92,6 +112,7 @@ export function Cleanup({ groups, mode, rootPath, sel, ...actions }: Props) {
           />
         ))}
       </div>
+      {patterns}
     </div>
   );
 }

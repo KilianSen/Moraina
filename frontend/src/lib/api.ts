@@ -1,6 +1,8 @@
 export { DiskService as Disk } from "../../bindings/diskvis";
 export type { ScanInfo, StartupInfo, DeniedInfo } from "../../bindings/diskvis/models";
 export type { CompareInfo, RecentScan } from "../../bindings/diskvis/models";
+export type { ExportOptions, InsightsInfo } from "../../bindings/diskvis/models";
+export type { Insight, InsightGroup, InsightItem } from "../../bindings/diskvis/internal/scan/models";
 export { Kind as Elevation } from "../../bindings/diskvis/internal/elevate/models";
 export type { Item, TMNode, FileItem, ExtStat, Progress, Crumb } from "../../bindings/diskvis/internal/scan/models";
 export type { CleanupGroup, CleanupItem } from "../../bindings/diskvis/internal/scan/models";
