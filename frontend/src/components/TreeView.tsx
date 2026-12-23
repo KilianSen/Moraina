@@ -390,7 +390,7 @@ function Row({
         </button>
         <Icon className={`size-4 shrink-0 ${iconColor} ${row.hidden ? "opacity-55" : ""}`} strokeWidth={1.75} />
         <span
-          className={`truncate ${(row.link && !row.followed) || row.mount || row.excluded || removed ? "text-fg-subtle" : ""} ${
+          className={`min-w-12 truncate ${(row.link && !row.followed) || row.mount || row.excluded || removed ? "text-fg-subtle" : ""} ${
             removed ? "line-through decoration-fg-subtle/60" : ""
           } ${row.hidden ? "opacity-70" : ""}`}
           title={row.linkTarget ? `${row.name} → ${row.linkTarget}` : row.name}
@@ -414,7 +414,7 @@ function Row({
         )}
         {rule && (
           <span
-            className={`shrink-0 truncate rounded px-1.5 text-[11px] leading-4 ${SAFETY[rule.safety].chip}`}
+            className={`max-w-[40%] min-w-0 truncate rounded px-1.5 text-[11px] leading-4 ${SAFETY[rule.safety].chip}`}
             title={`${rule.description}\n${SAFETY[rule.safety].label}: ${SAFETY[rule.safety].hint}`}
           >
             {rule.name}
