@@ -106,6 +106,10 @@ type Scan struct {
 	// pseudo holds the mount points of kernel filesystems (proc, sysfs, …)
 	// that are never descended into, even when crossing filesystems.
 	pseudo map[string]bool
+	// binds holds the mount points of bind mounts (Linux), which show a
+	// part of a filesystem mounted elsewhere: never descended into, so
+	// nothing is counted twice.
+	binds map[string]bool
 
 	linkMu sync.Mutex
 	links  map[[2]uint64]struct{} // hard links already counted (dev, ino)
@@ -186,6 +190,7 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 	if !opts.OneFileSystem {
 		s.pseudo = pseudoMounts()
 	}
+	s.binds = bindMounts()
 	s.q = newQueue(item{node: s.Tree.Root, path: abs, dev: s.rootDev})
 
 	if ok, err := s.startMFT(abs, testLister); err != nil {
@@ -517,11 +522,12 @@ func (s *Scan) addEntry(d *dirResult, it item, covered bool, n *Node, e *entry) 
 
 // stopAt reports whether the scan stops at the directory path on dev, in a
 // directory on parentDev: at mount points with OneFileSystem, and at kernel
-// filesystems such as /proc (whose kcore claims 128 TiB) always; and at a
+// filesystems such as /proc (whose kcore claims 128 TiB) and bind mounts
+// (Linux) always; and at a
 // folder inside a followed link's target that is counted where another
 // link to it was followed (see follower).
 func (s *Scan) stopAt(parentDev, dev uint64, path string) bool {
-	if s.follower.counted(path) {
+	if s.binds[path] || s.follower.counted(path) {
 		return true
 	}
 	if s.opts.OneFileSystem {

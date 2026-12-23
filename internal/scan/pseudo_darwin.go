@@ -25,3 +25,6 @@ func pseudoMounts() map[string]bool {
 	}
 	return out
 }
+
+// bindMounts returns nil: macOS has no bind mounts.
+func bindMounts() map[string]bool { return nil }
