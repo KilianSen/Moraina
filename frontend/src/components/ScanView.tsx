@@ -72,6 +72,7 @@ import { Sparkline } from "./History";
 import { displayName } from "../lib/display";
 import { errorText } from "../lib/errors";
 import { Name } from "./Name";
+import { isMenuKey, openMenuAtRow } from "../lib/keyboardMenu";
 
 type Tab = "map" | "files" | "types" | "age" | "cleanup" | "patterns" | "dupes" | "diskmap" | "search" | "grew";
 
@@ -267,6 +268,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     at: 0,
   });
   const scanning = !!scan && !progress?.done;
+  const hasScan = !!scan;
   const activeCompare = compare && compare.generation === scan?.generation ? compare : null;
   const tab: Tab = storedTab === "grew" && !activeCompare ? "map" : storedTab;
   const baseTabs = activeCompare ? [...TABS, GREW_TAB] : TABS;
@@ -912,6 +914,64 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
       handlers.current.trashFrom(item.id);
     }
   }, []);
+  // Keyboard use of the items of every view (tree, lists, results, treemap):
+  // the ContextMenu key or Shift+F10 opens the item menu at the item, Ctrl+C
+  // copies the selection's paths, Ctrl+O opens the item, Alt+Up (Cmd+Up)
+  // goes up a folder, and Escape leaves a multi-selection.
+  const keyActions = useRef({ sel, fileActions, parent: 0, openDir });
+  useEffect(() => {
+    keyActions.current = { sel, fileActions, parent: parentCrumbId, openDir };
+  });
+  useEffect(() => {
+    if (!active || !hasScan) {
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('[aria-modal="true"], [role="menu"]')) {
+        return;
+      }
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      const panel = document.getElementById(`scan-panel-${tabKey}`);
+      if (!target || !(panel?.contains(target) || target === document.body)) {
+        return;
+      }
+      if (target.closest("input, textarea, select, [contenteditable='true']")) {
+        return; // typing: the keys are the field's
+      }
+      const { sel: s, fileActions: fa, parent, openDir: up } = keyActions.current;
+      const key = e.key.toLowerCase();
+      const ctrl = modsOf(e).toggle;
+      // The keys that act on items need the focus on a list of them.
+      const inItems = !!target.closest("[role='tree'], [role='listbox'], [role='list'], [data-treemap]");
+      if (isMenuKey(e)) {
+        if (openMenuAtRow(target)) {
+          e.preventDefault();
+        }
+      } else if (e.key === "Escape" && s.multi) {
+        e.preventDefault();
+        s.clear();
+      } else if (ctrl && !e.shiftKey && !e.altKey && key === "c" && inItems) {
+        if (window.getSelection()?.toString()) {
+          return; // copying selected text
+        }
+        e.preventDefault();
+        fa.copyPaths(s.multi ? s.list() : [s.cursor]);
+      } else if (ctrl && !e.shiftKey && !e.altKey && key === "o" && inItems) {
+        e.preventDefault();
+        fa.open(s.cursor);
+      } else if (e.key === "ArrowUp" && (isMac ? e.metaKey && !e.altKey : e.altKey && !e.ctrlKey) && !e.shiftKey) {
+        if (parent) {
+          e.preventDefault();
+          up(parent);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [active, hasScan, tabKey]);
+
   const selectionInfo = useLive(
     () => (scan && sel.multi ? Disk.Selection(gen, sel.list()) : null),
     [gen, sel.ids],
@@ -971,7 +1031,6 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   useEffect(() => {
     ctrlF.current = goSearch;
   });
-  const hasScan = !!scan;
   useEffect(() => {
     if (!active || !hasScan) {
       return;
@@ -1057,6 +1116,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   };
 
   const parentCrumb = crumbs && crumbs.length > 1 ? crumbs[crumbs.length - 2] : null;
+  const parentCrumbId = parentCrumb?.id ?? 0;
   // Search and Duplicates can look beyond the folder the breadcrumbs show.
   const scopeSwitch =
     tab === "search"
@@ -1390,6 +1450,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                 <Treemap
                   data={treemapData}
                   selectedId={selectedId}
+                  selection={sel.ids}
                   onSelect={reveal}
                   onOpen={openDir}
                   onContextMenu={openMenu}

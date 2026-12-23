@@ -26,6 +26,7 @@ import { useDarkMode, useDevicePixelRatio, useSize, useThrottled } from "../lib/
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
 import { Segmented } from "./Segmented";
+import { isMenuKey } from "../lib/keyboardMenu";
 
 type Rect = HierarchyRectangularNode<TMNode>;
 
@@ -135,6 +136,8 @@ function tooltipPosition(x: number, y: number, width: number, height: number) {
 interface Props {
   data: TMNode | undefined;
   selectedId: number;
+  /** The whole selection (selectedId is its cursor): outlined too, and kept by a right-click on it. */
+  selection?: ReadonlySet<number>;
   onSelect: (id: number) => void;
   onOpen: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, id: number) => void;
@@ -150,6 +153,7 @@ interface Props {
 export const Treemap = memo(function Treemap({
   data,
   selectedId,
+  selection,
   onSelect,
   onOpen,
   onContextMenu,
@@ -403,6 +407,15 @@ export const Treemap = memo(function Treemap({
     if (!ctx || !root) {
       return;
     }
+    // The rest of a multi-selection: a thinner outline than the cursor's.
+    if (selection && selection.size > 1) {
+      for (const id of selection) {
+        const n = id !== selectedId ? byId.get(id) : undefined;
+        if (n && n !== root) {
+          outline(ctx, n, dark ? "#60cdff" : "#0067c0", 1.5);
+        }
+      }
+    }
     if (selected) {
       outline(ctx, selected, dark ? "#ffffff" : "#000000", 3);
       outline(ctx, selected, dark ? "#60cdff" : "#0067c0", 2);
@@ -410,7 +423,7 @@ export const Treemap = memo(function Treemap({
     if (hoverNode) {
       outline(ctx, hoverNode, dark ? "rgba(255,255,255,0.9)" : "rgba(0,0,0,0.75)", 1);
     }
-  }, [root, hoverNode, selected, width, height, dark, dpr]);
+  }, [root, byId, hoverNode, selected, selectedId, selection, width, height, dark, dpr]);
 
   const hit = (e: React.MouseEvent): Rect | null => {
     if (!root) {
@@ -428,7 +441,16 @@ export const Treemap = memo(function Treemap({
         </div>
         <canvas
           ref={overlayRef}
-          className="absolute inset-0"
+          data-treemap=""
+          tabIndex={0}
+          role="img"
+          aria-roledescription="treemap"
+          aria-label={
+            selected
+              ? `Treemap. Selected: ${displayName(selected.data.name)}, ${formatBytes(selected.data.v)}. Enter opens a folder, Shift+F10 the item menu.`
+              : "Treemap of the folder shown. Select an item in the tree to act on it here."
+          }
+          className={`absolute inset-0 focus-ring ${hover ? "cursor-pointer" : ""}`}
           onMouseMove={(e) => {
             const found = hit(e);
             const node = found && found.depth > 0 ? found : null;
@@ -481,8 +503,32 @@ export const Treemap = memo(function Treemap({
             if (!node || node.data.other || node.depth === 0) {
               return;
             }
-            onSelect(node.data.id);
+            // On a tile of a multi-selection, the menu acts on all of it.
+            if (!(selection && selection.size > 1 && selection.has(node.data.id))) {
+              onSelect(node.data.id);
+            }
             onContextMenu(e, node.data.id);
+          }}
+          onKeyDown={(e) => {
+            // The keyboard acts on the selected tile: its menu, or opening it.
+            if (!selected || selected.data.other) {
+              return;
+            }
+            const box = e.currentTarget.getBoundingClientRect();
+            if (isMenuKey(e)) {
+              e.preventDefault();
+              onContextMenu(
+                {
+                  clientX: box.left + (selected.x0 + selected.x1) / 2,
+                  clientY: box.top + (selected.y0 + selected.y1) / 2,
+                  preventDefault: () => undefined,
+                } as React.MouseEvent,
+                selected.data.id,
+              );
+            } else if (e.key === "Enter" && selected.data.dir) {
+              e.preventDefault();
+              onOpen(selected.data.id);
+            }
           }}
         />
         {!root && data && data.v <= 0 && (

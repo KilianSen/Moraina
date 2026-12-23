@@ -88,6 +88,8 @@ export interface FileActions {
   copyPaths: (ids: number[]) => void;
   /** Shows the node in Explorer, Finder or the file manager. */
   reveal: (id: number) => void;
+  /** Opens the node with its app (Ctrl+O); not for a saved scan of another computer. */
+  open: (id: number) => void;
   /** True while the backend prepares a confirmation: a busy state, not a second request. */
   preparing: boolean;
   /** The menu and dialog, to render once. */
@@ -314,6 +316,18 @@ export function useFileActions({
       });
     },
     [generation, onError],
+  );
+  const open = useCallback(
+    (id: number) => {
+      if (remote) {
+        onError(REMOTE);
+        return;
+      }
+      Disk.Open(generation, id).catch((e: unknown) => {
+        onError(errorText(e));
+      });
+    },
+    [generation, remote, onError],
   );
 
   const menuItems = (id: number, ids: number[], gen: number): MenuItem[] => {
@@ -551,5 +565,5 @@ export function useFileActions({
     </>
   );
 
-  return { openMenu, trash, copyPaths, reveal, preparing, element };
+  return { openMenu, trash, copyPaths, reveal, open, preparing, element };
 }

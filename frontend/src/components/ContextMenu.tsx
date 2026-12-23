@@ -94,6 +94,8 @@ export function ContextMenu({
         buttons[(i - 1 + buttons.length) % buttons.length]?.focus();
         break;
       case "Tab":
+        // As native menus do: the menu goes, focus goes back to where it was.
+        onClose();
         break;
       default:
         return;
@@ -120,7 +122,7 @@ export function ContextMenu({
             role="menuitem"
             disabled={disabled}
             title={hint}
-            className={`flex h-8 w-full items-center gap-3 rounded-md px-2.5 text-left outline-none focus:bg-hover active:bg-pressed disabled:opacity-40 disabled:focus:bg-transparent ${
+            className={`flex h-8 w-full items-center gap-3 rounded-md px-2.5 text-left outline-none focus:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)] active:bg-pressed disabled:opacity-40 disabled:focus:bg-transparent ${
               danger ? "text-danger-text" : ""
             }`}
             onMouseEnter={(e) => {
