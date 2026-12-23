@@ -519,3 +519,59 @@ func TestFileSizesCloud(t *testing.T) {
 		t.Errorf("WOF file: alloc %d, want 135168 (without Zone.Identifier)", alloc)
 	}
 }
+
+// TestMFTDamagedFolders: in a damaged MFT a folder can have names in two
+// folders or lie inside itself; it is read once, not twice or forever.
+func TestMFTDamagedFolders(t *testing.T) {
+	vol, err := ntfs.Open(bytes.NewReader(mftImage(t, "c4k")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab, err := vol.ReadTable(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := indexFolders(tab)
+	deep, err := findRecord(tab, idx, []string{"deep"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	links, err := findRecord(tab, idx, []string{"links"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// deep holds the root (a loop) and links holds deep (a second name).
+	extra := map[uint32][]kid{deep: {{"loop", ntfs.RootRecord}}, links: {{"deep2", deep}}}
+	var kids []kid
+	start := make([]uint32, len(idx.start))
+	for rec := range len(idx.start) - 1 {
+		start[rec] = uint32(len(kids))
+		kids = append(kids, idx.of(uint32(rec))...)
+		kids = append(kids, extra[uint32(rec)]...)
+	}
+	start[len(start)-1] = uint32(len(kids))
+	damaged := &folders{start: start, kids: kids}
+
+	s := scanImage(t, "c4k") // the undamaged tree, for its totals
+	want := s.Tree.Root.files.Load()
+	s2 := &Scan{Tree: newTree(t.TempDir()), ctx: t.Context()}
+	done := make(chan error, 1)
+	go func() { done <- s2.buildMFT(tab, damaged, ntfs.RootRecord) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("building a looping tree does not end")
+	}
+	checkTotals(t, s2.Tree.Root)
+	if got := s2.Tree.Root.files.Load(); got != want {
+		t.Errorf("%d files, want %d (each once)", got, want)
+	}
+	for _, path := range []string{"deep/loop", "links/deep2"} {
+		if n := nodeAt(t, s2.Tree, path); !n.has(flagErr) || len(n.children) != 0 {
+			t.Errorf("%s: flags %#x, %d children", path, n.flags.Load(), len(n.children))
+		}
+	}
+}

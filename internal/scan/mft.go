@@ -330,10 +330,14 @@ type mftBuilder struct {
 	tab     *ntfs.Table
 	idx     *folders
 	counted []uint64 // a bit per record: hard links already counted
-	stack   []mftItem
-	order   []*Node // folders in the order expanded, the root first
-	links   []linkTarget
-	list    kidList
+	// queued has a bit per folder record already queued: in a damaged MFT
+	// a folder can have names in two folders, or be inside itself, and
+	// would be read twice or forever.
+	queued []uint64
+	stack  []mftItem
+	order  []*Node // folders in the order expanded, the root first
+	links  []linkTarget
+	list   kidList
 	// The root is visible to queries: its children and totals are kept
 	// aside until the whole tree is published.
 	rootKids   []*Node
@@ -343,8 +347,10 @@ type mftBuilder struct {
 // buildMFT builds the subtree of record root below the scan root and
 // publishes it.
 func (s *Scan) buildMFT(tab *ntfs.Table, idx *folders, root uint32) error {
-	b := &mftBuilder{s: s, tab: tab, idx: idx, counted: make([]uint64, (len(tab.Files)+63)/64)}
+	words := (len(tab.Files) + 63) / 64
+	b := &mftBuilder{s: s, tab: tab, idx: idx, counted: make([]uint64, words), queued: make([]uint64, words)}
 	tr := s.Tree
+	b.queue(root)
 	b.stack = []mftItem{{node: tr.Root, rec: root, path: tr.RootPath}}
 	for len(b.stack) > 0 {
 		if s.ctx.Err() != nil {
@@ -445,6 +451,11 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 	case f.IsDir() && f.Attrs&ntfs.AttrRecallOnOpen != 0:
 		n.setFlag(flagDir | flagCloud)
 		t[3]++
+	case f.IsDir() && !b.queue(rec):
+		// Already read under another name: damaged. Shown as a folder
+		// that could not be read, not read again.
+		n.setFlag(flagDir | flagErr | flagListed)
+		t[3]++
 	case f.IsDir():
 		n.setFlag(flagDir)
 		t[3]++
@@ -468,6 +479,17 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 		t[1] += alloc
 		t[2]++
 	}
+}
+
+// queue marks the folder record rec queued and reports whether it was not
+// yet.
+func (b *mftBuilder) queue(rec uint32) bool {
+	word, bit := rec/64, uint64(1)<<(rec%64)
+	if b.queued[word]&bit != 0 {
+		return false
+	}
+	b.queued[word] |= bit
+	return true
 }
 
 // matchMFT runs the cleanup rules on a folder, like Scan.match.
