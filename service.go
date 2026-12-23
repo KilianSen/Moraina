@@ -69,20 +69,37 @@ func (s *DiskService) PickFolder() (string, error) {
 		PromptForSingleSelection()
 }
 
-// StartScan cancels any running scan and starts scanning path.
+// errSuperseded is returned by a StartScan overtaken by a later one.
+var errSuperseded = errors.New("another scan was started")
+
+// StartScan starts scanning path and then cancels the scan it replaces. If
+// path cannot be scanned, the running scan goes on. The path is checked
+// without holding s.mu: on a dead network share that can take a minute,
+// and every other call would wait for it.
 func (s *DiskService) StartScan(path string) (ScanInfo, error) {
 	s.mu.Lock()
-	if s.scan != nil {
-		s.scan.Cancel()
-	}
 	s.generation++
-	sc, err := scan.Start(path, s.generation, scan.Options{OneFileSystem: true})
+	gen := s.generation
+	s.mu.Unlock()
+
+	sc, err := scan.Start(path, gen, scan.Options{OneFileSystem: true})
 	if err != nil {
-		s.mu.Unlock()
 		return ScanInfo{}, err
 	}
+	s.mu.Lock()
+	if s.scan != nil && s.scan.Generation > gen {
+		// A later StartScan finished first. (One that failed does not
+		// count: this scan then still replaces the running one.)
+		s.mu.Unlock()
+		sc.Cancel()
+		return ScanInfo{}, errSuperseded
+	}
+	old := s.scan
 	s.scan = sc
 	s.mu.Unlock()
+	if old != nil {
+		old.Cancel()
+	}
 
 	go s.reportProgress(sc)
 	return ScanInfo{Generation: sc.Generation, RootID: sc.Tree.Root.ID, RootPath: sc.Tree.RootPath}, nil

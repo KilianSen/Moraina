@@ -18,12 +18,15 @@ func mountVolume(path, fsType string, network bool) Volume {
 
 // statVolume asks for the size of a mount. On a hard NFS mount whose server
 // is gone this may never return; the caller times it out.
+//
+// Free is what an unprivileged user can still write (f_bavail), as df's
+// "Avail" and as on Windows; the blocks reserved for root count as used.
 func statVolume(v Volume) (Volume, error) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(v.Path, &st); err != nil {
 		return v, err
 	}
-	bs := uint64(st.Bsize)
+	bs := blockSize(&st)
 	v.Total = int64(uint64(st.Blocks) * bs)
 	v.Free = int64(uint64(st.Bavail) * bs)
 	return v, nil

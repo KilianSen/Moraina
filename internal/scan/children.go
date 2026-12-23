@@ -5,10 +5,11 @@ package scan
 // an expansion state, which suits callers that walk the tree themselves
 // (the command-line report).
 func (t *Tree) SortedChildren(id uint32, m Mode) []Item {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	if int(id) >= len(t.nodes) {
+	r := t.rlock()
+	defer r.unlock()
+	n := t.lookup(id)
+	if n == nil {
 		return nil
 	}
-	return t.sortedChildren(t.nodes[id], m)
+	return t.sortedChildren(r, n, m)
 }
