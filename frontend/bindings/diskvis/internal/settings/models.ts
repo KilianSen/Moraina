@@ -170,6 +170,13 @@ export interface Integration {
      * Drives overrides the threshold of single drives.
      */
     "drives": DriveAlert[] | null;
+
+    /**
+     * HealthAlerts shows a notification when a drive's health gets worse:
+     * it reports failing, its spare blocks run out, more bad sectors, wear
+     * crossing 80, 90 or 100% of its rating. Each change is told once.
+     */
+    "healthAlerts": boolean;
 }
 
 /**

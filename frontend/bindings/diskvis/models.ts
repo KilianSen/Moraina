@@ -12,6 +12,9 @@ import * as drive$0 from "./internal/drive/models.js";
 import * as elevate$0 from "./internal/elevate/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as health$0 from "./internal/health/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as integrate$0 from "./internal/integrate/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -320,6 +323,55 @@ export interface ExportOptions {
      * Mode is the size measured: "size" or "alloc".
      */
     "mode": string;
+}
+
+/**
+ * HealthReport is the health of one physical drive.
+ */
+export interface HealthReport {
+    /**
+     * ID identifies the drive across restarts (a hash of model and
+     * serial); HealthHistory takes it.
+     */
+    "id": string;
+
+    /**
+     * Device is the OS device: \\.\PhysicalDrive0, /dev/nvme0n1, disk0.
+     */
+    "device": string;
+
+    /**
+     * Volumes are the drives or mount points on it.
+     */
+    "volumes": string[] | null;
+    "drive": drive$0.Info;
+    "health": health$0.Health;
+    "advice": diskmap$0.Advice[] | null;
+
+    /**
+     * Summary is what the history says: write rate, wear rate, estimate.
+     */
+    "summary": health$0.Summary;
+
+    /**
+     * Recent are the latest history samples, oldest first.
+     */
+    "recent": health$0.Sample[] | null;
+
+    /**
+     * Elevated: running as administrator (root).
+     */
+    "elevated": boolean;
+
+    /**
+     * HistoryOn: the history is recorded (the disk history setting).
+     */
+    "historyOn": boolean;
+
+    /**
+     * ReadAt is when the drive was read, Unix seconds.
+     */
+    "readAt": number;
 }
 
 /**
