@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	"diskvis/internal/configdir"
-	"diskvis/internal/elevate"
 	"diskvis/internal/settings"
 	"diskvis/internal/update"
 )
@@ -46,6 +45,16 @@ func TestParseArgsWaitPID(t *testing.T) {
 	}
 }
 
+// setElevated makes DiskVis see itself run as administrator or not for
+// the rest of the test, whatever the test runs as (CI runners run
+// elevated).
+func setElevated(t *testing.T, elevated bool) {
+	t.Helper()
+	old := updatesElevated
+	updatesElevated = func() bool { return elevated }
+	t.Cleanup(func() { updatesElevated = old })
+}
+
 func TestUpdatesDisabled(t *testing.T) {
 	if updatesDisabled("o/r", "dev", nil) == "" || updatesDisabled("o/r", "dev-1a2b3c4", nil) == "" {
 		t.Error("a development build updates")
@@ -53,9 +62,11 @@ func TestUpdatesDisabled(t *testing.T) {
 	if updatesDisabled("", "2026.12.0", nil) == "" {
 		t.Error("a build without a repository updates")
 	}
-	if elevate.IsElevated() {
-		return // the test runs as administrator: updates are off
+	setElevated(t, true)
+	if r := updatesDisabled("o/r", "2026.12.0", nil); !strings.Contains(r, "administrator") {
+		t.Errorf("elevated: %q", r)
 	}
+	setElevated(t, false)
 	if r := updatesDisabled("o/r", "2026.12.0", nil); r != "" {
 		t.Errorf("a release build does not update: %s", r)
 	}
@@ -142,6 +153,7 @@ func TestUpdateServiceEndToEnd(t *testing.T) {
 	defer srv.Close()
 	t.Setenv(update.EnvURL, srv.URL)
 
+	setElevated(t, false)
 	cfg := updateConfig("o/r", "2026.11.0")
 	if cfg.Disabled != "" || cfg.API != srv.URL || cfg.Dir != filepath.Join(cfgDir, "updates") {
 		t.Fatalf("config: %+v", cfg)
