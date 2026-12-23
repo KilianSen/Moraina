@@ -31,12 +31,45 @@ body {
   color-scheme: light dark;
 }
 
-/* Wails: the toolbar drags the window (macOS hides the title bar). */
+/*
+ * The toolbar is the title bar (TitleBar.tsx, window.go). Empty toolbar space
+ * drags the window: on Windows through WebView2's app-region, which makes it
+ * a real caption (double-click maximises, right-click opens the window menu),
+ * elsewhere through the Wails runtime. Menus and dialogs that open over the
+ * toolbar must stay clickable.
+ */
 .drag {
   --wails-draggable: drag;
+  -webkit-app-region: drag;
+  app-region: drag;
 }
-.no-drag {
+.no-drag,
+[role="menu"],
+[role="dialog"],
+[role="alertdialog"] {
   --wails-draggable: no-drag;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* The toolbar's own background, unless Mica shows through it (Windows 11). */
+.titlebar {
+  @apply bg-white/80 dark:bg-zinc-900;
+}
+[data-backdrop="mica"] {
+  & body {
+    /* Mica behind the title bar only: the content stays opaque. */
+    background: linear-gradient(to bottom, transparent var(--titlebar-height), var(--color-zinc-50) 0);
+    @variant dark {
+      background: linear-gradient(to bottom, transparent var(--titlebar-height), var(--color-zinc-900) 0);
+    }
+  }
+  & .titlebar {
+    @apply bg-white/25 dark:bg-black/10;
+  }
+}
+:root {
+  --titlebar-height: 2.75rem;
 }
 
 .tabular {

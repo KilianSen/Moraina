@@ -37,19 +37,8 @@ func main() {
 		},
 	})
 
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:     "DiskVis",
-		Width:     1400,
-		Height:    860,
-		MinWidth:  900,
-		MinHeight: 560,
-		Mac: application.MacWindow{
-			Backdrop: application.MacBackdropTranslucent,
-			TitleBar: application.MacTitleBarHiddenInset,
-		},
-		BackgroundColour: application.NewRGB(113, 113, 122),
-		URL:              "/",
-	})
+	// The window options and the remembered size and position: window.go.
+	openMainWindow(app)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

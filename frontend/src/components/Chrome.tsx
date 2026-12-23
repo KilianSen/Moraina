@@ -10,8 +10,10 @@ import {
   Square,
   TriangleAlert,
 } from "lucide-react";
-import { type Mode, type Progress, type Volume, isMac } from "../lib/api";
+import { type Mode, type Progress, type Volume } from "../lib/api";
 import { formatBytes, formatCount, formatDuration, middleEllipsis } from "../lib/format";
+import { customWindowButtons, titleBarInset, useWindowTitle } from "../lib/window";
+import { AppMark, WindowButtons } from "./TitleBar";
 
 export function Button({
   children,
@@ -209,20 +211,18 @@ interface ToolbarProps {
   onStop: () => void;
 }
 
+/** The toolbar is also the window's title bar (see TitleBar.tsx). */
 export function Toolbar(p: ToolbarProps) {
   const { rootPath } = p;
+  useWindowTitle(rootPath);
   return (
     <header
-      className={`drag flex h-11 shrink-0 items-center gap-2 border-b border-zinc-200 bg-white/80 pr-3 dark:border-zinc-800 dark:bg-zinc-900 ${
-        isMac ? "pl-20" : "pl-3"
+      className={`drag titlebar flex h-(--titlebar-height) shrink-0 items-center gap-2 border-b border-zinc-200 dark:border-zinc-800 ${titleBarInset} ${
+        customWindowButtons ? "" : "pr-3"
       }`}
     >
       <div className="mr-1 flex items-center gap-1.5 font-semibold tracking-tight">
-        <span className="grid size-5 grid-cols-2 gap-px overflow-hidden rounded">
-          <span className="row-span-2 bg-sky-500" />
-          <span className="bg-amber-400" />
-          <span className="bg-emerald-500" />
-        </span>
+        <AppMark />
         DiskVis
       </div>
       <VolumeMenu volumes={p.volumes} onRefresh={p.onRefreshVolumes} onScan={p.onScan} />
@@ -253,8 +253,9 @@ export function Toolbar(p: ToolbarProps) {
           {p.rootPath}
         </span>
       )}
-      <div className="flex-1" />
-      <div className="no-drag flex rounded-md border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
+      {/* Always some empty space to drag the window by. */}
+      <div className="min-w-8 flex-1" />
+      <div className="no-drag flex shrink-0 rounded-md border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
         {(["size", "alloc"] as const).map((m) => (
           <button
             key={m}
@@ -262,7 +263,7 @@ export function Toolbar(p: ToolbarProps) {
               p.onMode(m);
             }}
             title={m === "size" ? "Logical file size" : "Space actually allocated on disk"}
-            className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
+            className={`rounded px-2.5 py-0.5 font-medium whitespace-nowrap transition-colors ${
               p.mode === m
                 ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-600 dark:text-white"
                 : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
@@ -272,6 +273,7 @@ export function Toolbar(p: ToolbarProps) {
           </button>
         ))}
       </div>
+      <WindowButtons />
     </header>
   );
 }
