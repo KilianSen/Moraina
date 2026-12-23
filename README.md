@@ -154,11 +154,12 @@ paths), `--follow-links`, `--read-cloud`, `--quiet`. Run
 
 ## CI and releases
 
-- **CI** (`.github/workflows/ci.yml`, on pushes to master and staging and on
-  PRs into them): golangci-lint for Windows, Linux and macOS; frontend check
-  and build; `go test` on all three OSes plus a CLI smoke test; `wails3
-  build` per OS, failing if `frontend/bindings` or `go.mod`/`go.sum` are out
-  of date.
+- **CI** (`.github/workflows/ci.yml`) runs on pull requests only, to save
+  billed minutes (pushes are checked by the lefthook pre-push hook). PRs into
+  staging: golangci-lint for Windows, Linux and macOS, the frontend check and
+  build, `go test` on Linux. The release PR into master adds `go test` on
+  Windows and macOS (with `-race`), a CLI smoke test and `wails3 build` per
+  OS, failing if `frontend/bindings` or `go.mod`/`go.sum` are out of date.
 - Actions are pinned by commit SHA; Dependabot updates actions, Go modules
   and npm weekly.
 

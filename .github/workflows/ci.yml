@@ -1,8 +1,12 @@
 name: CI
 
+# CI minutes are billed for this private repository (macOS counts 10x,
+# Windows 2x), so CI runs on pull requests only: pushes are checked by the
+# lefthook pre-push hook (lint for all three OSes, Go tests, frontend).
+# Pull requests into staging get the cheap jobs (lint, frontend, Linux
+# tests); the release pull request into master, whose checks are required,
+# gets everything: tests on all three OSes and the builds.
 on:
-  push:
-    branches: [master, staging]
   pull_request:
     branches: [master, staging]
   workflow_dispatch:
@@ -71,14 +75,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The root package (the Wails app) needs cgo with GTK/WebKitGTK
-          # headers on Linux; the purego tag builds Wails without them, and
-          # cgo stays on for -race.
-          - os: ubuntu-24.04
-            tags: -tags=purego
-          - os: windows-latest
-          - os: macos-latest
+        # The root package (the Wails app) needs cgo with GTK/WebKitGTK
+        # headers on Linux; the purego tag builds Wails without them, and
+        # cgo stays on for -race. Windows and macOS only for master.
+        include: >-
+          ${{ fromJSON(github.base_ref == 'staging'
+            && '[{"os":"ubuntu-24.04","tags":"-tags=purego"}]'
+            || '[{"os":"ubuntu-24.04","tags":"-tags=purego"},{"os":"windows-latest"},{"os":"macos-latest"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -107,6 +110,8 @@ jobs:
   build:
     name: Build (${{ matrix.os }})
     needs: [lint, frontend, test]
+    # The release pull request and manual runs only.
+    if: github.base_ref != 'staging'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
