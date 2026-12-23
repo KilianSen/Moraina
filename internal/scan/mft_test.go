@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -391,7 +392,13 @@ func TestMFTExclude(t *testing.T) {
 	var small string
 	s := scanImageWith(t, func(root string) Options {
 		small = filepath.Join(root, "small")
-		return Options{Exclude: NewExcluder([]string{"DEEP", "*.txt", small})}
+		// Names match case-insensitively where the platform does
+		// (NewExcluder folds on Windows and macOS only).
+		deep := "deep"
+		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+			deep = "DEEP"
+		}
+		return Options{Exclude: NewExcluder([]string{deep, "*.txt", small})}
 	}, "c4k")
 	if p := s.Progress(); p.Method != "mft" {
 		t.Fatalf("method %q, fallback %q", p.Method, s.MFTFallback())
