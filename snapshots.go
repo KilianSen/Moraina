@@ -544,9 +544,9 @@ func (s *DiskService) CompareWithScan(generation, baseline int) (CompareInfo, er
 		baseOS, host = o.OS, o.Host
 	}
 	// The baseline's records come straight from its tree, in the order a
-	// saved scan holds them. Both trees are read-locked meanwhile; one such
-	// comparison at a time, so two tabs compared with each other at once
-	// cannot wait for each other's write lock.
+	// saved scan holds them (Export lets writers in now and then); writers
+	// to the compared tree wait until NewDiff is done. One such comparison
+	// at a time.
 	s.crossCompare.Lock()
 	defer s.crossCompare.Unlock()
 	next, stop := iter.Pull(func(yield func(scan.Record) bool) {

@@ -489,7 +489,7 @@ func (s *Scan) matchMFT(it mftItem, l *kidList) (tags []patterns.Tag, covered bo
 func (s *Scan) publishMFT(order, rootKids []*Node, totals [4]int64, links []linkTarget) {
 	t := s.Tree
 	root := t.Root
-	t.mu.Lock()
+	t.lockW()
 	for _, d := range order {
 		kids := d.children
 		if d == root {
@@ -513,7 +513,7 @@ func (s *Scan) publishMFT(order, rootKids []*Node, totals [4]int64, links []link
 	root.files.Add(totals[2])
 	root.dirs.Add(totals[3])
 	root.setFlag(flagListed)
-	t.mu.Unlock()
+	t.unlockW()
 
 	s.bytes.Store(totals[0])
 	s.alloc.Store(totals[1])

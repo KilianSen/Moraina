@@ -318,20 +318,20 @@ func (r *refresher) dir(n *Node) []*Node {
 		t.mu.RUnlock()
 		tags, cov := s.match(item{node: n, path: path, dev: dev, covered: covered}, entries)
 
-		t.mu.Lock()
+		t.lockW()
 		if t.lookup(n.ID) == nil {
-			t.mu.Unlock()
+			t.unlockW()
 			return nil
 		}
 		// Remove ran since the listing: what it removed may still be in
 		// the listing (moved to the trash a moment later) and would come
 		// back as new. List again.
 		if t.removals.Load() != seq && attempt < 3 {
-			t.mu.Unlock()
+			t.unlockW()
 			continue
 		}
 		subs, kept = r.apply(n, item{node: n, path: path, dev: dev, covered: cov}, entries, err, tags)
-		t.mu.Unlock()
+		t.unlockW()
 		break
 	}
 	r.scanNew(subs)

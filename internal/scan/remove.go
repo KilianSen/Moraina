@@ -44,8 +44,8 @@ func (s *Scan) Remove(id uint32) error {
 }
 
 func (t *Tree) remove(id uint32) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.lockW()
+	defer t.unlockW()
 	n := t.lookup(id)
 	switch {
 	case n == nil:
@@ -94,8 +94,8 @@ func (t *Tree) remove(id uint32) error {
 // ancestors too large). Remove waits for Idle, so this should not happen;
 // the check is a second line of defence.
 func (t *Tree) addUp(dir *Node, size, alloc, files, dirs int64) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.lockW()
+	defer t.unlockW()
 	dir.setFlag(flagListed)
 	for p := dir; p != nil; p = p.Parent {
 		if p.has(flagRemoved) {

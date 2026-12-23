@@ -93,11 +93,17 @@ func (t *Tree) record(n *Node, rec *Record) {
 
 // Export calls fn for every node of the tree in pre-order, children sorted
 // by NameOrder, without holding more than one path of the tree in memory.
-// Removed nodes are left out. fn must not keep rec. The tree is read-locked
-// throughout: a Remove waits until Export returns. ctx stops it early.
+// Removed nodes are left out. fn must not keep rec. ctx stops it early.
+//
+// The tree is read-locked, but the lock is let go every yieldEvery nodes so
+// that a writer (a live refresh, Remove) does not wait for the whole tree,
+// with every reader queued behind it. Each folder's children are copied
+// when the folder is written, so the records always describe a tree: a
+// change made meanwhile shows in what is written after it, a folder
+// already written keeps the children it had.
 func (t *Tree) Export(ctx context.Context, fn func(rec *Record) error) error {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
+	r := t.rlock()
+	defer r.unlock()
 	type frame struct {
 		kids []*Node
 		next int
@@ -141,6 +147,7 @@ func (t *Tree) Export(ctx context.Context, fn func(rec *Record) error) error {
 		if err := visit(n); err != nil {
 			return err
 		}
+		r.visited(1)
 	}
 	return nil
 }
