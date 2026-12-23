@@ -164,7 +164,7 @@ jobs:
         run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
       - name: Stamp the version into the build assets
         run: |
-          build/set-version.sh "$PKG_VERSION"
+          bash build/set-version.sh "$PKG_VERSION"
           git status --short
 
       - name: Fetch a pinned linuxdeploy for the AppImage
