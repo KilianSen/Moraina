@@ -85,9 +85,14 @@ are up to date.
 | `cmd/diskvis-cli` | Command-line scanner and benchmark |
 
 ```sh
-go test ./internal/... ./cmd/...
+mkdir -p frontend/dist && touch frontend/dist/.keep   # once, if the frontend was never built
+go test ./internal/... ./cmd/... ./tools/... .        # "." is the app itself (it embeds frontend/dist)
 (cd frontend && npm run check)      # typecheck, lint, format, unit tests
 ```
+
+On Linux without the GTK 4/WebKitGTK development packages, add
+`-tags=purego` (Wails then loads GTK at run time instead of linking it), as
+CI does.
 
 ### Lint, format and git hooks
 

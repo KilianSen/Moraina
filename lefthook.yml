@@ -47,7 +47,7 @@ pre-push:
   # without it (otherwise the root package is silently skipped). CI does the same.
   jobs:
     - name: go test
-      run: go test ./internal/... ./cmd/...
+      run: mkdir -p frontend/dist && touch frontend/dist/.keep && go test ./internal/... ./cmd/... ./tools/... .
     - name: go lint windows
       run: mkdir -p frontend/dist && touch frontend/dist/.keep && golangci-lint run --allow-parallel-runners ./...
       env:

@@ -72,19 +72,30 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The root package (the Wails app) needs cgo with GTK/WebKitGTK
+          # headers on Linux; the purego tag builds Wails without them, and
+          # cgo stays on for -race.
           - os: ubuntu-24.04
-            race: -race
+            tags: -tags=purego
           - os: windows-latest
-            race: "" # -race needs cgo and a C compiler
           - os: macos-latest
-            race: -race
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Placeholder for the embedded frontend
+        # main.go embeds frontend/dist, which only exists after a frontend
+        # build; the root package's tests do not need its contents.
+        shell: bash
+        run: mkdir -p frontend/dist && touch frontend/dist/.keep
       - name: go test
-        run: go test ${{ matrix.race }} ./internal/... ./cmd/... ./tools/...
+        # -race needs cgo and a C compiler on every OS: the Windows runner
+        # has MinGW-w64 gcc on PATH, but Go only turns cgo on by itself
+        # where it finds the default compiler, so it is set explicitly.
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ${{ matrix.tags }} ./internal/... ./cmd/... ./tools/... .
       - name: CLI smoke test
         shell: bash
         run: |
