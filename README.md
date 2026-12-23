@@ -21,6 +21,14 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   VM disks, temp folders and more (*safe*, *rebuildable*, *review*), plus
   patterns: duplicated folders, archives beside their extracted folder,
   version folders, large logs, stale projects, tiny-file hotspots.
+- **Disk map**: where the scanned files lie on the volume, cell by cell as
+  UltraDefrag drew it, with fragmented files, the NTFS master file table
+  and (run as administrator) free space marked; click a cell for its files,
+  select a folder to see where its data is. Shows how fragmented the files
+  are, the drive's type (SSD or hard disk, bus, TRIM) and what the
+  platform's own tools advise (`defrag`, `e4defrag`, `xfs_fsr`, TRIM
+  settings). DiskVis never moves data itself. Windows and Linux; macOS has
+  no way to ask where files are (APFS).
 - **Duplicate finder** (size, then partial and full SHA-256; hard links and
   cloud files handled).
 - **Search** with a query syntax (`*.iso size>1GB age>1y rule:node-modules`)
@@ -67,6 +75,8 @@ are up to date.
 | `internal/scan` | Scanner, in-memory tree and the queries the UI runs |
 | `internal/scan/list_*.go` | Per-OS directory listing (native `GetFileInformationByHandleEx` on Windows) |
 | `internal/patterns` | Cleanup rule engine and its rules (`rules.json`) |
+| `internal/diskmap` | Disk map: file extents and the volume bitmap per OS, fragmentation, advice |
+| `internal/drive` | Drive type (SSD/HDD), bus, model and TRIM per OS |
 | `internal/fileops` | Reveal, open and move to trash, per OS |
 | `internal/volumes` | Lists drives / mount points per OS, with timeouts |
 | `service.go` | The API the frontend calls, and the `scan:progress` event |

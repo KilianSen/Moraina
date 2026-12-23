@@ -346,7 +346,7 @@ function ItemRow({
 }
 
 /** A command to copy, possibly several lines (diskpart). Never run by DiskVis. */
-function CommandBlock({ command, onError }: { command: string; onError: (message: string) => void }) {
+export function CommandBlock({ command, onError }: { command: string; onError: (message: string) => void }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     navigator.clipboard.writeText(command).then(

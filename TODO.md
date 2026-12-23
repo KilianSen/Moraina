@@ -7,6 +7,8 @@ Known issues and planned work, most important first within each section.
 Implemented, but only compiled and linted, run in Docker/WSL, or tested in a
 mocked UI so far:
 
+- [ ] **Disk map elevated on Windows**: the volume bitmap (free space and other files' space) and the `$MFT` entry need administrator rights; only the unelevated path was run. Also FAT32/exFAT and ReFS volumes, a USB hard disk, Storage Spaces.
+- [ ] **Disk map on Linux hardware**: run in WSL 2 on ext4 only; Btrfs (shared extents, the anonymous device), XFS, LVM/LUKS and md stacks, NVMe and SATA sysfs layouts are covered by fake-sysfs tests only.
 - [ ] **MFT fast scan on a real volume**: run elevated in the repo:
   `go run ./cmd/diskvis-cli bench --compare-mft C:\Users` (tested on ntfs-3g images only).
 - [ ] **Rescan as administrator**: the UAC prompt and the elevated relaunch.
@@ -34,6 +36,9 @@ mocked UI so far:
 
 ## Features
 
+- [ ] Disk map: SMART / NVMe health and wear (percentage used, data written, spare, temperature), with history next to the free-space history and alerts on changes; smartctl as the fallback for SATA and USB.
+- [ ] Disk map: optional defragmentation of selected files on Windows hard disks (FSCTL_MOVE_FILE), behind the advice.
+
 - [ ] More columns: owner, attributes, folder count, average file size, compression savings.
 - [ ] Search from the File types tab (click an extension → `ext:x`).
 - [ ] Keep all tabs across "Rescan as administrator".
@@ -46,6 +51,8 @@ mocked UI so far:
 - [ ] Frontend component tests beyond the pure helpers.
 
 ## Performance ideas
+
+- Disk map: read extents from the MFT runlists when elevated (internal/ntfs already decodes them) instead of one FSCTL_GET_RETRIEVAL_POINTERS per file, which tops out at about 13k files/s however many workers.
 
 - [ ] macOS: `getattrlistbulk` for faster directory listing.
 - [ ] Windows: live refresh from the USN journal when elevated (no buffer overflows).
