@@ -168,13 +168,17 @@ func fileStatus(app App, paths []string) Status {
 }
 
 // desktopQuote quotes an argument for the Exec key of a desktop entry:
-// in double quotes, with ", `, $ and \ escaped, and % doubled.
+// in double quotes, with ", `, $ and \ escaped, line breaks and tabs as
+// string escapes, and % doubled.
 func desktopQuote(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`)
 	q := `"` + r.Replace(s) + `"`
 	// The Exec value is itself a string value, whose \ escapes are
 	// resolved first: escape the backslashes once more.
 	q = strings.ReplaceAll(q, `\`, `\\`)
+	// A line break or tab would end the key (or start a new one): the
+	// string escapes \n, \r and \t stand for them.
+	q = strings.NewReplacer("\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(q)
 	return strings.ReplaceAll(q, "%", "%%")
 }
 

@@ -1,12 +1,14 @@
 package main
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"diskvis/internal/configdir"
+	"diskvis/internal/elevate"
 	"diskvis/internal/settings"
 	"diskvis/internal/volumes"
 
@@ -104,5 +106,21 @@ func TestTrayLabels(t *testing.T) {
 func TestAppleScriptString(t *testing.T) {
 	if got := appleScriptString(`a "b" \c`); got != `"a \"b\" \\c"` {
 		t.Errorf("got %s", got)
+	}
+}
+
+// As administrator (or root) the entries would be made for the wrong
+// account: refused on every OS. Runs where the tests run elevated (CI's
+// Windows runners); elsewhere it would change the real entries.
+func TestIntegrationRefusedElevated(t *testing.T) {
+	if !elevate.IsElevated() {
+		t.Skip("needs an elevated test run")
+	}
+	s := &IntegrationService{}
+	if _, err := s.SetAutostart(true); !errors.Is(err, errElevatedIntegration) {
+		t.Errorf("SetAutostart: %v", err)
+	}
+	if _, err := s.SetContextMenu(true); !errors.Is(err, errElevatedIntegration) {
+		t.Errorf("SetContextMenu: %v", err)
 	}
 }

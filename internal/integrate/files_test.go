@@ -101,9 +101,10 @@ func TestDesktopQuote(t *testing.T) {
 		`/back\slash`:         `"/back\\\\slash"`,
 		"/tick`s":             "\"/tick\\\\`s\"",
 		"/opt/Disk Vis/app x": `"/opt/Disk Vis/app x"`,
+		"/a\nExec=evil\r\tb":  `"/a\nExec=evil\r\tb"`,
 	}
 	for in, want := range cases {
-		if got := desktopQuote(in); got != want {
+		if got := desktopQuote(in); got != want || strings.ContainsAny(got, "\n\r\t") {
 			t.Errorf("desktopQuote(%q) = %s, want %s", in, got, want)
 		}
 	}
