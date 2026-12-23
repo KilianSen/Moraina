@@ -4,6 +4,7 @@ package scan
 
 import (
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -186,7 +187,10 @@ func (t *Tree) Retag(m *patterns.Matcher, saved []string) {
 		return
 	}
 	const low = 1<<tagShift - 1
-	for _, n := range t.nodes {
+	for i, n := range t.nodes {
+		if n.ID != uint32(i) {
+			continue // a removed node's ID, leading to the node removed (forget)
+		}
 		f := n.flags.Load()
 		var tag patterns.Tag
 		if old := int(f >> tagShift); old < len(to) {
@@ -244,6 +248,29 @@ func (t *Tree) Get(id uint32) *Node {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return t.lookup(id)
+}
+
+// forget lets go of the nodes below the node n, which was just removed
+// (Remove, a live refresh), so that their memory can be freed: their IDs
+// now lead to n, which keeps them unknown (lookup finds n removed) and
+// leads Nearest to the folder above n. Caller holds t.mu for writing.
+func (t *Tree) forget(n *Node) {
+	stack := slices.Clone(n.children)
+	n.children = nil
+	for len(stack) > 0 {
+		c := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if int(c.ID) < len(t.nodes) && t.nodes[c.ID] == c {
+			t.nodes[c.ID] = n
+		}
+		if c.has(flagLink) {
+			delete(t.linkTargets, c.ID)
+		}
+		stack = append(stack, c.children...)
+	}
+	if n.has(flagLink) {
+		delete(t.linkTargets, n.ID)
+	}
 }
 
 // lookup returns the node with the given ID, or nil if the ID is unknown or

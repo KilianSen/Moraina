@@ -482,6 +482,7 @@ func (r *refresher) commit(n *Node, l *listing) {
 func (r *refresher) drop(p *patch, c *Node) {
 	p.drop(c)
 	c.setFlag(flagRemoved)
+	r.s.Tree.forget(c)
 	if len(r.removed) < maxRefreshIDs {
 		r.removed = append(r.removed, c.ID)
 	}

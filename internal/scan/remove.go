@@ -65,6 +65,7 @@ func (t *Tree) remove(id uint32) error {
 	n.Parent.children = kids
 	n.setFlag(flagRemoved)
 	t.removals.Add(1)
+	defer t.forget(n) // after the totals, which do not need the children
 
 	// Undo what the scanner added for n: a file counts as one file, a
 	// directory it descended into as one directory plus its subtree. Links,
