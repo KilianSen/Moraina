@@ -165,6 +165,17 @@ func TestUnknownKeysAreKept(t *testing.T) {
 	}
 }
 
+func TestByteOrderMark(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := os.WriteFile(path, []byte("\xef\xbb\xbf{\"display\": {\"theme\": \"light\"}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil || s.Get().Display.Theme != ThemeLight {
+		t.Fatalf("theme %q, %v", s.Get().Display.Theme, err)
+	}
+}
+
 func TestBrokenFileIsBackedUp(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
 	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {

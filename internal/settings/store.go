@@ -73,6 +73,8 @@ func Open(path string) (*Store, error) {
 // the file as a generic map and the version the file claims.
 func Decode(data []byte) (s Settings, raw map[string]any, version int, err error) {
 	s = Defaults()
+	// Notepad and PowerShell may save UTF-8 with a byte order mark.
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return s, nil, 0, err
 	}
