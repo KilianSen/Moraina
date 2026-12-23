@@ -23,7 +23,7 @@ func TestSudoCommand(t *testing.T) {
 		t.Errorf("with cli: %s, want %s", got, want)
 	}
 	if got, want := sudoCommand("/my dir", ""),
-		"sudo du -xh --max-depth=2 -- '/my dir' | sort -h | tail -n 40"; got != want {
+		"sudo du -x -h -d 2 -- '/my dir' | sort -h | tail -n 40"; got != want {
 		t.Errorf("without cli: %s, want %s", got, want)
 	}
 }

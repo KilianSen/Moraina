@@ -131,31 +131,38 @@ func (lw *linuxWatch) addWatch(path string) error {
 }
 
 // addTree watches a folder created (or moved in) after Start, and the
-// folders inside it, on the same filesystem and not skipped.
-func (lw *linuxWatch) addTree(path string) {
+// folders inside it, on the same filesystem and not skipped. It reports
+// whether the watch must stop: the watch limit was reached, so the tree
+// is no longer fully watched. The caller stops and closes the
+// descriptor; until then lw.fd stays valid (closing it here would let
+// a later InotifyRmWatch hit a descriptor reused by something else).
+func (lw *linuxWatch) addTree(path string) (stop bool) {
 	if lw.skip != nil && lw.skip(path) {
-		return
+		return false
 	}
 	var st unix.Stat_t
 	if unix.Lstat(path, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || uint64(st.Dev) != lw.dev { //nolint:unconvert // Dev is uint32 on some architectures
-		return
+		return false
 	}
 	if err := lw.addWatch(path); err != nil {
 		if errors.Is(err, unix.ENOSPC) {
 			lw.w.fail(errors.New(tooMany(len(lw.wds)+1, lw.limit)))
-			_ = lw.file.Close()
+			return true
 		}
-		return
+		return false
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return
+		return false
 	}
 	for _, e := range entries {
 		if e.Type()&fs.ModeType == fs.ModeDir {
-			lw.addTree(filepath.Join(path, e.Name()))
+			if lw.addTree(filepath.Join(path, e.Name())) {
+				return true
+			}
 		}
 	}
+	return false
 }
 
 // dropTree forgets the watches of a folder moved away and of the folders
@@ -191,7 +198,7 @@ func (lw *linuxWatch) loop() {
 }
 
 // parse handles one read of inotify events and reports whether the watch
-// must stop (the root went away).
+// must stop (the root went away, or the watch limit was reached).
 func (lw *linuxWatch) parse(buf []byte) bool {
 	w := lw.w
 	const hdr = unix.SizeofInotifyEvent
@@ -237,7 +244,9 @@ func (lw *linuxWatch) parse(buf []byte) bool {
 		if mask&unix.IN_ISDIR != 0 {
 			switch {
 			case mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0:
-				lw.addTree(path)
+				if lw.addTree(path) {
+					return true
+				}
 			case mask&unix.IN_MOVED_FROM != 0:
 				lw.dropTree(path)
 			}
