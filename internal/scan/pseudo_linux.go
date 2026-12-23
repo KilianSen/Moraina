@@ -1,0 +1,24 @@
+package scan
+
+import (
+	"os"
+
+	"diskvis/internal/volumes"
+)
+
+// pseudoMounts returns the mount points of kernel filesystems, read from
+// the mount table, which unlike statfs never touches a mount (an autofs
+// trigger or a dead network share).
+func pseudoMounts() map[string]bool {
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	out := map[string]bool{}
+	for _, m := range volumes.ParseMountInfo(f) {
+		// A later mount on the same point hides the earlier one.
+		out[m.Point] = volumes.PseudoFS[m.FSType]
+	}
+	return out
+}
