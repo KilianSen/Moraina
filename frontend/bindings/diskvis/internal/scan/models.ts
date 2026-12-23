@@ -136,6 +136,13 @@ export interface Progress {
     "bytes": number;
     "alloc": number;
     "errors": number;
+
+    /**
+     * Denied counts the folders of Errors that could not be read for lack
+     * of permission (access denied), as opposed to I/O errors or folders
+     * that vanished during the scan.
+     */
+    "denied": number;
     "elapsedMs": number;
     "done": boolean;
     "cancelled": boolean;

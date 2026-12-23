@@ -4,7 +4,9 @@ package main
 import (
 	"embed"
 	"log"
+	"os"
 
+	"diskvis/internal/elevate"
 	"diskvis/internal/scan"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -23,11 +25,12 @@ func init() {
 }
 
 func main() {
+	launch := parseArgs(os.Args[1:])
 	app := application.New(application.Options{
 		Name:        "DiskVis",
 		Description: "See what takes up space on your disks (version " + version + ")",
 		Services: []application.Service{
-			application.NewService(&DiskService{}),
+			application.NewService(&DiskService{startPath: launch.scanPath}),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -35,6 +38,8 @@ func main() {
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
+		// An elevated instance gets a WebView2 data folder of its own.
+		Windows: application.WindowsOptions{WebviewUserDataPath: elevate.WebviewDataPath()},
 	})
 
 	app.Window.NewWithOptions(application.WebviewWindowOptions{

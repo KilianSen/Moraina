@@ -3,7 +3,34 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as elevate$0 from "./internal/elevate/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as scan$0 from "./internal/scan/models.js";
+
+/**
+ * DeniedInfo describes the folders a scan could not read for lack of
+ * permission.
+ */
+export interface DeniedInfo {
+    "count": number;
+
+    /**
+     * Paths lists the first few of them.
+     */
+    "paths": string[] | null;
+
+    /**
+     * Protected (macOS): some of them are guarded by privacy protection,
+     * which Full Disk Access lifts.
+     */
+    "protected": boolean;
+
+    /**
+     * Command (Linux and other Unix) scans the folder as root in a terminal.
+     */
+    "command"?: string;
+}
 
 /**
  * ScanInfo identifies a started scan. Node IDs belong to one generation.
@@ -12,6 +39,40 @@ export interface ScanInfo {
     "generation": number;
     "rootId": number;
     "rootPath": string;
+}
+
+/**
+ * StartupInfo is what the frontend needs to know once, when it loads.
+ */
+export interface StartupInfo {
+    /**
+     * ScanPath is the folder given on the command line to scan at once,
+     * "" for the welcome screen.
+     */
+    "scanPath": string;
+
+    /**
+     * Elevated: running as administrator (Windows) or root.
+     */
+    "elevated": boolean;
+
+    /**
+     * Elevation is the help offered for folders a scan was denied: "admin"
+     * (relaunch as administrator), "fullDiskAccess" (macOS setting),
+     * "sudo" (a command to run as root) or "" for none.
+     */
+    "elevation": elevate$0.Kind;
+
+    /**
+     * AdminUser: on Windows, UAC only asks the user to confirm; otherwise
+     * it asks for an administrator's password.
+     */
+    "adminUser": boolean;
+
+    /**
+     * Platform is runtime.GOOS.
+     */
+    "platform": string;
 }
 
 /**

@@ -1,0 +1,101 @@
+package main
+
+import (
+	"errors"
+	"runtime"
+	"slices"
+
+	"diskvis/internal/elevate"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+// StartupInfo is what the frontend needs to know once, when it loads.
+type StartupInfo struct {
+	// ScanPath is the folder given on the command line to scan at once,
+	// "" for the welcome screen.
+	ScanPath string `json:"scanPath"`
+	// Elevated: running as administrator (Windows) or root.
+	Elevated bool `json:"elevated"`
+	// Elevation is the help offered for folders a scan was denied: "admin"
+	// (relaunch as administrator), "fullDiskAccess" (macOS setting),
+	// "sudo" (a command to run as root) or "" for none.
+	Elevation elevate.Kind `json:"elevation"`
+	// AdminUser: on Windows, UAC only asks the user to confirm; otherwise
+	// it asks for an administrator's password.
+	AdminUser bool `json:"adminUser"`
+	// Platform is runtime.GOOS.
+	Platform string `json:"platform"`
+}
+
+// Startup describes how the app was started.
+func (s *DiskService) Startup() StartupInfo {
+	return StartupInfo{
+		ScanPath:  s.startPath,
+		Elevated:  elevate.IsElevated(),
+		Elevation: elevate.Offered(),
+		AdminUser: elevate.AdminUser(),
+		Platform:  runtime.GOOS,
+	}
+}
+
+// deniedListed caps how many denied folders Denied lists.
+const deniedListed = 10
+
+// DeniedInfo describes the folders a scan could not read for lack of
+// permission.
+type DeniedInfo struct {
+	Count int64 `json:"count"`
+	// Paths lists the first few of them.
+	Paths []string `json:"paths"`
+	// Protected (macOS): some of them are guarded by privacy protection,
+	// which Full Disk Access lifts.
+	Protected bool `json:"protected"`
+	// Command (Linux and other Unix) scans the folder as root in a terminal.
+	Command string `json:"command,omitempty"`
+}
+
+// Denied describes the folders the given scan could not read for lack of
+// permission.
+func (s *DiskService) Denied(generation int) (DeniedInfo, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return DeniedInfo{}, err
+	}
+	info := DeniedInfo{Count: sc.Progress().Denied, Paths: sc.DeniedPaths(deniedListed)}
+	info.Protected = slices.ContainsFunc(sc.DeniedPaths(100), elevate.Protected)
+	if info.Count > 0 {
+		info.Command = elevate.Command(sc.Tree.RootPath)
+	}
+	return info, nil
+}
+
+// RescanElevated starts DiskVis again as administrator to scan path, and
+// quits this instance once the new one has started. If the user declines
+// the UAC prompt, the error says so and this instance goes on. Windows
+// only.
+func (s *DiskService) RescanElevated(path string) error {
+	if elevate.Offered() != elevate.KindAdmin {
+		return errors.New("rescanning as administrator is only available on Windows")
+	}
+	if elevate.IsElevated() {
+		return errors.New("DiskVis already runs as administrator")
+	}
+	if err := elevate.Relaunch([]string{"--scan", path}, ownerWindow()); err != nil {
+		if errors.Is(err, elevate.ErrCancelled) {
+			return errors.New("elevation was cancelled")
+		}
+		return err
+	}
+	// The elevated instance uses its own WebView2 data folder (see
+	// elevate.WebviewDataPath), so it does not wait for this one; quit
+	// right away anyway, after this call has returned to the frontend.
+	go application.Get().Quit()
+	return nil
+}
+
+// OpenFullDiskAccess opens the macOS setting that lets DiskVis read
+// folders guarded by privacy protection.
+func (s *DiskService) OpenFullDiskAccess() error {
+	return elevate.OpenFullDiskAccess()
+}

@@ -71,6 +71,14 @@ export function CopyPath(generation: number, id: number): $CancellablePromise<vo
 }
 
 /**
+ * Denied describes the folders the given scan could not read for lack of
+ * permission.
+ */
+export function Denied(generation: number): $CancellablePromise<$models.DeniedInfo> {
+    return $Call.ByID(131635543, generation);
+}
+
+/**
  * Extensions groups the files under id by extension.
  */
 export function Extensions(id: number, mode: string): $CancellablePromise<scan$0.ExtStat[] | null> {
@@ -89,6 +97,14 @@ export function Node(id: number): $CancellablePromise<scan$0.Item> {
  */
 export function Open(generation: number, id: number): $CancellablePromise<void> {
     return $Call.ByID(3903097052, generation, id);
+}
+
+/**
+ * OpenFullDiskAccess opens the macOS setting that lets DiskVis read
+ * folders guarded by privacy protection.
+ */
+export function OpenFullDiskAccess(): $CancellablePromise<void> {
+    return $Call.ByID(2125834986);
 }
 
 /**
@@ -121,6 +137,16 @@ export function Progress(): $CancellablePromise<scan$0.Progress> {
 }
 
 /**
+ * RescanElevated starts DiskVis again as administrator to scan path, and
+ * quits this instance once the new one has started. If the user declines
+ * the UAC prompt, the error says so and this instance goes on. Windows
+ * only.
+ */
+export function RescanElevated(path: string): $CancellablePromise<void> {
+    return $Call.ByID(4181526498, path);
+}
+
+/**
  * Reveal shows the node selected in Explorer, Finder or the file manager.
  */
 export function Reveal(generation: number, id: number): $CancellablePromise<void> {
@@ -150,6 +176,13 @@ export function Rules(): $CancellablePromise<patterns$0.Rule[] | null> {
  */
 export function StartScan(path: string): $CancellablePromise<$models.ScanInfo> {
     return $Call.ByID(4185623049, path);
+}
+
+/**
+ * Startup describes how the app was started.
+ */
+export function Startup(): $CancellablePromise<$models.StartupInfo> {
+    return $Call.ByID(1992260125);
 }
 
 /**

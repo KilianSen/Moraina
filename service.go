@@ -27,6 +27,8 @@ type DiskService struct {
 	mu         sync.Mutex
 	scan       *scan.Scan
 	generation int
+	// startPath is the folder to scan at startup (the command line's).
+	startPath string
 }
 
 // ScanInfo identifies a started scan. Node IDs belong to one generation.

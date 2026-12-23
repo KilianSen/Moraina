@@ -7,7 +7,9 @@ export {
 };
 
 export type {
+    DeniedInfo,
     ScanInfo,
+    StartupInfo,
     TrashCandidate,
     TrashResult
 } from "./models.js";
