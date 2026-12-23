@@ -124,7 +124,10 @@ export function Rules(): $CancellablePromise<patterns$0.Rule[] | null> {
 }
 
 /**
- * StartScan cancels any running scan and starts scanning path.
+ * StartScan starts scanning path and then cancels the scan it replaces. If
+ * path cannot be scanned, the running scan goes on. The path is checked
+ * without holding s.mu: on a dead network share that can take a minute,
+ * and every other call would wait for it.
  */
 export function StartScan(path: string): $CancellablePromise<$models.ScanInfo> {
     return $Call.ByID(4185623049, path);

@@ -101,6 +101,13 @@ export interface Item {
      */
     "linkTarget": string;
     "mount": boolean;
+
+    /**
+     * Cloud marks a cloud placeholder (OneDrive and the like): a file whose
+     * data is not on this disk, or a directory that was not read so as not
+     * to download it.
+     */
+    "cloud"?: boolean;
     "hasChildren": boolean;
 
     /**
