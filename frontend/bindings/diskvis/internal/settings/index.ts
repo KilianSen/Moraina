@@ -12,8 +12,10 @@ export {
 export type {
     Cleanup,
     Display,
+    DriveAlert,
     Elevation,
     FileActions,
+    Integration,
     Scan,
     Settings,
     Snapshots

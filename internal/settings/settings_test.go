@@ -131,7 +131,7 @@ func TestNormalizeLists(t *testing.T) {
 
 func TestUnknownKeysAreKept(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
-	data := `{"version": 3, "integration": {"tray": true}, "display": {"theme": "dark", "future": 1}}`
+	data := `{"version": 3, "treemap": {"colours": "age"}, "integration": {"tray": true, "future": 2}, "display": {"theme": "dark", "future": 1}}`
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -156,8 +156,11 @@ func TestUnknownKeysAreKept(t *testing.T) {
 	if m["version"] != float64(3) {
 		t.Errorf("version = %v, want the newer file's 3 kept", m["version"])
 	}
-	if tray, _ := m["integration"].(map[string]any); tray["tray"] != true {
-		t.Errorf("unknown section lost: %v", m["integration"])
+	if tm, _ := m["treemap"].(map[string]any); tm["colours"] != "age" {
+		t.Errorf("unknown section lost: %v", m["treemap"])
+	}
+	if in, _ := m["integration"].(map[string]any); in["tray"] != true || in["future"] != float64(2) {
+		t.Errorf("integration = %v", m["integration"])
 	}
 	disp, _ := m["display"].(map[string]any)
 	if disp["future"] != float64(1) || disp["units"] != "decimal" || disp["theme"] != "dark" {
@@ -261,5 +264,46 @@ func TestConfigDirOverride(t *testing.T) {
 	p, err := DefaultPath()
 	if err != nil || p != filepath.Join(dir, FileName) {
 		t.Fatalf("DefaultPath = %q, %v", p, err)
+	}
+}
+
+func TestNormalizeIntegration(t *testing.T) {
+	in := Defaults()
+	if in.Integration.Tray || in.Integration.Alerts || in.Integration.HistoryMinutes != 0 ||
+		in.Integration.AlertPercent != 10 || in.Integration.AlertGB != 10 {
+		t.Fatalf("defaults: %+v", in.Integration)
+	}
+	in.Integration = Integration{
+		CloseToTray:    true, // without the tray
+		HistoryMinutes: 30,
+		AlertPercent:   500,
+		AlertGB:        -1,
+		Drives: []DriveAlert{
+			{Path: abs(t, "data"), Percent: 0, GB: 5},
+			{Path: abs(t, "data"), Off: true}, // duplicate
+			{Path: "relative"},
+			{Path: abs(t), Off: true, Percent: 3},
+		},
+	}
+	got := Normalize(in).Integration
+	if got.CloseToTray {
+		t.Error("close to tray kept without the tray")
+	}
+	if got.HistoryMinutes != 60 {
+		t.Errorf("interval %d, want 60", got.HistoryMinutes)
+	}
+	if got.AlertPercent != MaxAlertPercent || got.AlertGB != 0 {
+		t.Errorf("thresholds %d%% %d GB", got.AlertPercent, got.AlertGB)
+	}
+	want := []DriveAlert{
+		{Path: abs(t, "data"), Percent: MaxAlertPercent, GB: 5},
+		{Path: abs(t), Off: true, Percent: 3},
+	}
+	if !reflect.DeepEqual(got.Drives, want) {
+		t.Errorf("drives %+v, want %+v", got.Drives, want)
+	}
+	in.Integration = Integration{Tray: true, CloseToTray: true, HistoryMinutes: 15}
+	if got := Normalize(in).Integration; !got.CloseToTray || got.HistoryMinutes != 15 || got.Drives == nil {
+		t.Errorf("valid values changed: %+v", got)
 	}
 }

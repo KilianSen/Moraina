@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -63,4 +64,27 @@ func mustAbs(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return a
+}
+
+func TestParseArgsTrayAndDir(t *testing.T) {
+	if !parseArgs([]string{"--tray"}).tray || parseArgs([]string{"x"}).tray {
+		t.Fatal("--tray not read")
+	}
+	dir := t.TempDir()
+	if got, want := parseArgsIn([]string{"--scan", "sub"}, dir).scanPath, filepath.Join(dir, "sub"); got != want {
+		t.Fatalf("relative to %s: %q, want %q", dir, got, want)
+	}
+	if got := parseArgsIn([]string{"--scan", dir}, "/elsewhere").scanPath; got != dir {
+		t.Fatalf("absolute path changed: %q", got)
+	}
+}
+
+func TestParseArgsQuotedDrive(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows command lines only")
+	}
+	// Explorer's "%V" for a drive: "C:\" reaches the program as C:".
+	if got := parseArgs([]string{"--scan", `C:"`}).scanPath; got != `C:\` {
+		t.Fatalf("got %q", got)
+	}
 }

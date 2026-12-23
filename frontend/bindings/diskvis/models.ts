@@ -6,6 +6,9 @@
 import * as elevate$0 from "./internal/elevate/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as integrate$0 from "./internal/integrate/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as patterns$0 from "./internal/patterns/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -67,6 +70,52 @@ export interface DeniedInfo {
      * Command (Linux and other Unix) scans the folder as root in a terminal.
      */
     "command"?: string;
+}
+
+/**
+ * IntegrationStatus describes the system integration for the settings.
+ */
+export interface IntegrationStatus {
+    /**
+     * Autostart: DiskVis starts when the user logs in.
+     */
+    "autostart": integrate$0.Status;
+
+    /**
+     * ContextMenu: "Scan with DiskVis" in the file manager.
+     */
+    "contextMenu": integrate$0.Status;
+
+    /**
+     * Tray: this platform can show a tray (menu bar) icon.
+     */
+    "tray": boolean;
+
+    /**
+     * Elevated: running as administrator, when the per-user entries of
+     * another account could be changed; they are not changed then.
+     */
+    "elevated": boolean;
+
+    /**
+     * HistoryPath is the history file.
+     */
+    "historyPath": string;
+}
+
+/**
+ * LaunchRequest is what EventLaunch carries.
+ */
+export interface LaunchRequest {
+    /**
+     * ScanPath is a folder to scan.
+     */
+    "scanPath"?: string;
+
+    /**
+     * OpenPath is a saved scan to open.
+     */
+    "openPath"?: string;
 }
 
 /**

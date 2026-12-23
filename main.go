@@ -29,12 +29,17 @@ func init() {
 func main() {
 	launch := parseArgs(os.Args[1:])
 	prefs := openSettings()
+	// The tray icon, disk history, alerts and second launches: integration.go.
+	integration := newIntegrationService(prefs, launch)
 	app := application.New(application.Options{
 		Name:        "DiskVis",
 		Description: "See what takes up space on your disks (version " + version + ")",
 		Services: []application.Service{
 			application.NewService(&DiskService{startPath: launch.scanPath, openPath: launch.openPath, prefs: prefs}),
+			application.NewService(integration),
 		},
+		// A second launch hands its folder to this instance.
+		SingleInstance: integration.singleInstance(),
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
@@ -46,7 +51,10 @@ func main() {
 	})
 
 	// The window options and the remembered size and position: window.go.
-	openMainWindow(app, prefs.Get().Display.Theme)
+	hidden, minimised := integration.windowStart()
+	openMainWindow(app, prefs.Get().Display.Theme, windowStart{
+		Hidden: hidden, Minimised: minimised, Created: integration.attachWindow,
+	})
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

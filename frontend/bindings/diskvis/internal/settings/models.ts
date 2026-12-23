@@ -60,6 +60,19 @@ export interface Display {
 }
 
 /**
+ * DriveAlert is the low-space threshold of one drive.
+ */
+export interface DriveAlert {
+    /**
+     * Path is the drive or mount point as listed (C:\ or /home).
+     */
+    "path": string;
+    "off": boolean;
+    "percent": number;
+    "gb": number;
+}
+
+/**
  * Elevation settings.
  */
 export interface Elevation {
@@ -103,6 +116,49 @@ export interface FileActions {
      * nor is anything that contains them.
      */
     "protected": string[] | null;
+}
+
+/**
+ * Integration settings: the tray icon, disk history and low-space alerts.
+ * Starting with the system and the context menu entry are not settings:
+ * the OS registration itself is the truth (see internal/integrate).
+ */
+export interface Integration {
+    /**
+     * Tray shows an icon in the notification area (menu bar on macOS)
+     * with the drives and their free space.
+     */
+    "tray": boolean;
+
+    /**
+     * CloseToTray keeps DiskVis running in the tray when its window is
+     * closed. Only with Tray.
+     */
+    "closeToTray": boolean;
+
+    /**
+     * HistoryMinutes is how often the free space of every drive is
+     * recorded while DiskVis runs: 0 (off), 15 or 60.
+     */
+    "historyMinutes": number;
+
+    /**
+     * Alerts shows a notification when a drive runs low on space.
+     */
+    "alerts": boolean;
+
+    /**
+     * AlertPercent and AlertGB: a drive is low when its free space is
+     * below AlertPercent of its size and below AlertGB gigabytes (0: no
+     * such limit), that is, below the smaller of the two.
+     */
+    "alertPercent": number;
+    "alertGB": number;
+
+    /**
+     * Drives overrides the threshold of single drives.
+     */
+    "drives": DriveAlert[] | null;
 }
 
 /**
@@ -157,9 +213,8 @@ export interface Scan {
 
 /**
  * Settings is everything the user can set. Sections that later versions
- * add (integration: context menu, tray, start with the system; treemap
- * colouring) go next to the others; until then their keys are kept in the
- * file untouched.
+ * add (treemap colouring) go next to the others; until then their keys are
+ * kept in the file untouched.
  */
 export interface Settings {
     /**
@@ -172,6 +227,7 @@ export interface Settings {
     "fileActions": FileActions;
     "elevation": Elevation;
     "snapshots": Snapshots;
+    "integration": Integration;
 }
 
 /**

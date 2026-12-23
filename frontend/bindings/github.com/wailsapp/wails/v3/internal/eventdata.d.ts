@@ -7,6 +7,9 @@ import type { Events } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import type * as main$0 from "../../../../../diskvis/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import type * as scan$0 from "../../../../../diskvis/internal/scan/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -15,6 +18,7 @@ import type * as settings$0 from "../../../../../diskvis/internal/settings/model
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "app:launch": main$0.LaunchRequest;
             "scan:progress": scan$0.Progress;
             "settings:changed": settings$0.Settings;
             "snapshots:changed": string;

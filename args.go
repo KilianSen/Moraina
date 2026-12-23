@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -11,6 +12,9 @@ type launchArgs struct {
 	scanPath string
 	// openPath is a saved scan (.diskvis) to open at startup.
 	openPath string
+	// tray starts DiskVis minimised to the tray (as the autostart entry
+	// does).
+	tray bool
 }
 
 // parseArgs reads the command line (without the program name):
@@ -19,11 +23,19 @@ type launchArgs struct {
 //	diskvis <path>            the same, as "Open with" and context menus pass it
 //	diskvis --open <file>     open a saved scan (also --open=<file>, -open)
 //	diskvis <file>.diskvis    the same, as a file association passes it
+//	diskvis --tray            start minimised to the tray (autostart)
 //
 // Anything else is ignored rather than refused, so the arguments the OS
 // or the toolkit add (macOS's -psn_…, WebView flags) do no harm. It does
 // not use the flag package, which would exit on an unknown flag.
 func parseArgs(args []string) launchArgs {
+	return parseArgsIn(args, "")
+}
+
+// parseArgsIn is parseArgs with relative paths resolved against dir ("" for
+// the current folder): a second instance's arguments are relative to where
+// that instance was started.
+func parseArgsIn(args []string, dir string) launchArgs {
 	var out launchArgs
 	var bare string
 	for i := 0; i < len(args); i++ {
@@ -48,6 +60,8 @@ func parseArgs(args []string) launchArgs {
 			}
 		case strings.HasPrefix(a, "--open=") || strings.HasPrefix(a, "-open="):
 			out.openPath = a[strings.IndexByte(a, '=')+1:]
+		case a == "--tray" || a == "-tray":
+			out.tray = true
 		case strings.HasPrefix(a, "-") && len(a) > 1:
 			// Not ours. A path never starts with "-" here: an absolute
 			// path starts with "/", a drive or "\\".
@@ -55,6 +69,12 @@ func parseArgs(args []string) launchArgs {
 			bare = a
 		}
 	}
+	return out.resolve(bare, dir)
+}
+
+// resolve makes a bare path the saved scan to open or the folder to scan,
+// and the paths absolute (relative to dir if given).
+func (out launchArgs) resolve(bare, dir string) launchArgs {
 	if out.openPath == "" && strings.EqualFold(filepath.Ext(bare), snapshotExt) {
 		out.openPath, bare = bare, ""
 	}
@@ -62,6 +82,10 @@ func parseArgs(args []string) launchArgs {
 		out.scanPath = bare
 	}
 	for _, p := range []*string{&out.scanPath, &out.openPath} {
+		*p = fixQuotedRoot(*p)
+		if *p != "" && dir != "" && !filepath.IsAbs(*p) {
+			*p = filepath.Join(dir, *p)
+		}
 		if *p != "" {
 			if abs, err := filepath.Abs(*p); err == nil {
 				*p = abs
@@ -69,4 +93,17 @@ func parseArgs(args []string) launchArgs {
 		}
 	}
 	return out
+}
+
+// fixQuotedRoot undoes a quirk of Windows command lines: "C:\" (as
+// Explorer passes a drive for "%V") reads as C:" because a backslash
+// escapes the closing quote. A quote cannot be part of a Windows path, so a
+// trailing one stands for the backslash.
+func fixQuotedRoot(p string) string {
+	if runtime.GOOS == "windows" {
+		if trimmed, ok := strings.CutSuffix(p, `"`); ok {
+			return trimmed + `\`
+		}
+	}
+	return p
 }
