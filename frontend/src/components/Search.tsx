@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { File, Folder, LoaderCircle, Search as SearchIcon, SearchX, TriangleAlert, X } from "lucide-react";
 import { Disk, type Mode, type Rule, isMac, sizeOf } from "../lib/api";
@@ -562,7 +562,7 @@ function Results({
     estimateSize: () => ROW_HEIGHT,
     overscan: 10,
   });
-  const order = items.map((f) => f.id);
+  const order = useMemo(() => items.map((f) => f.id), [items]);
   const cursorIndex = order.indexOf(sel.cursor);
 
   const go = (e: React.KeyboardEvent, index: number) => {

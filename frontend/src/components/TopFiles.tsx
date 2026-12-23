@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { File, FileSearch } from "lucide-react";
 import { type FileItem, type Mode, sizeOf } from "../lib/api";
@@ -31,6 +31,8 @@ export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, 
   const uid = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const list = files ?? [];
+  // The files in order, for range selection: once per list, not per render.
+  const order = useMemo(() => (files ?? []).map((f) => f.id), [files]);
   const rowHeight = dense ? ROW_HEIGHT_COMPACT : ROW_HEIGHT;
   const virtualizer = useVirtualizer({
     count: list.length,
@@ -48,7 +50,6 @@ export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, 
   }
 
   const selectedIndex = list.findIndex((f) => f.id === selectedId);
-  const order = list.map((f) => f.id);
   const select = (index: number, key?: React.KeyboardEvent) => {
     const i = Math.max(0, Math.min(list.length - 1, index));
     const f = list[i];
