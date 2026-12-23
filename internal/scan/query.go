@@ -3,7 +3,6 @@ package scan
 import (
 	"cmp"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -14,20 +13,24 @@ import (
 // their depth and whether they are expanded; a row with More > 0 stands for
 // the smaller siblings that were left out.
 type Item struct {
-	ID          uint32 `json:"id"`
-	Parent      uint32 `json:"parent"` // the root is its own parent
-	Name        string `json:"name"`
-	IsDir       bool   `json:"isDir"`
-	Size        int64  `json:"size"`
-	Alloc       int64  `json:"alloc"`
-	Files       int64  `json:"files"`
-	Dirs        int64  `json:"dirs"`
-	MTime       int64  `json:"mtime"`
-	Error       bool   `json:"error"`
-	Link        bool   `json:"link"`
-	LinkTarget  string `json:"linkTarget"` // where a link points, if known
-	Mount       bool   `json:"mount"`
-	HasChildren bool   `json:"hasChildren"`
+	ID         uint32 `json:"id"`
+	Parent     uint32 `json:"parent"` // the root is its own parent
+	Name       string `json:"name"`
+	IsDir      bool   `json:"isDir"`
+	Size       int64  `json:"size"`
+	Alloc      int64  `json:"alloc"`
+	Files      int64  `json:"files"`
+	Dirs       int64  `json:"dirs"`
+	MTime      int64  `json:"mtime"`
+	Error      bool   `json:"error"`
+	Link       bool   `json:"link"`
+	LinkTarget string `json:"linkTarget"` // where a link points, if known
+	Mount      bool   `json:"mount"`
+	// Cloud marks a cloud placeholder (OneDrive and the like): a file whose
+	// data is not on this disk, or a directory that was not read so as not
+	// to download it.
+	Cloud       bool `json:"cloud,omitempty"`
+	HasChildren bool `json:"hasChildren"`
 	// Tag is the cleanup rule that matched the node (see patterns.Rule.Tag),
 	// or 0. It sits in the padding after the flags, so rows do not grow.
 	Tag        patterns.Tag `json:"tag,omitempty"`
@@ -57,6 +60,7 @@ func (t *Tree) item(n *Node) Item {
 		Link:        n.has(flagLink),
 		LinkTarget:  t.linkTargets[n.ID],
 		Mount:       n.has(flagMount),
+		Cloud:       n.has(flagCloud),
 		HasChildren: len(n.children) > 0,
 		Tag:         n.tag(),
 	}
@@ -69,18 +73,14 @@ func (it *Item) sizeBy(m Mode) int64 {
 	return it.Size
 }
 
-// sortedChildren snapshots the children of n, largest first. Caller holds t.mu.
-func (t *Tree) sortedChildren(n *Node, m Mode) []Item {
-	items := make([]Item, len(n.children))
-	for i, c := range n.children {
-		items[i] = t.item(c)
+// sortedChildren returns the children of n in compareRanked order. Caller
+// holds r.
+func (t *Tree) sortedChildren(r *reader, n *Node, m Mode) []Item {
+	top, _ := topChildren(r, n, m, len(n.children), nil)
+	items := make([]Item, len(top))
+	for i, k := range top {
+		items[i] = t.item(k.n)
 	}
-	slices.SortFunc(items, func(a, b Item) int {
-		if c := cmp.Compare(b.sizeBy(m), a.sizeBy(m)); c != 0 {
-			return c
-		}
-		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
-	})
 	return items
 }
 
@@ -99,36 +99,40 @@ func (t *Tree) Node(id uint32) (Item, bool) {
 // children of every expanded directory, largest first. At most limit
 // children are listed per directory; the rest become one "More" row.
 func (t *Tree) Rows(expanded map[uint32]bool, m Mode, limit int) []Item {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
+	r := t.rlock()
+	defer r.unlock()
 	root := t.item(t.Root)
 	root.Expanded = expanded[root.ID]
 	root.ParentSize = root.sizeBy(m)
 	rows := []Item{root}
 	var walk func(n *Node, depth int)
 	walk = func(n *Node, depth int) {
-		parentSize := n.sizeBy(m)
-		kids := t.sortedChildren(n, m)
-		for i := range kids {
-			if i == limit {
-				rest := Item{ID: n.ID, Name: fmt.Sprintf("%d more items", len(kids)-limit), Depth: depth, ParentSize: parentSize, More: len(kids) - limit}
-				for j := range kids[limit:] {
-					r := &kids[limit+j]
-					rest.Size += r.Size
-					rest.Alloc += r.Alloc
-					rest.Files += r.Files
-				}
-				rows = append(rows, rest)
-				break
+		top, rest := topChildren(r, n, m, limit, nil)
+		// The parent is read after its children: the scanner adds to a
+		// directory before its ancestors, so read the other way round a
+		// child could exceed its parent. Clamping to the children's sum
+		// covers what was added in between.
+		parentSize := rest.sizeInMode
+		for _, k := range top {
+			parentSize += k.size
+		}
+		parentSize = max(parentSize, n.sizeBy(m))
+		for _, k := range top {
+			it := t.item(k.n)
+			it.Depth = depth
+			it.ParentSize = parentSize
+			it.Expanded = it.HasChildren && expanded[it.ID]
+			rows = append(rows, it)
+			if it.Expanded {
+				walk(k.n, depth+1)
 			}
-			k := &kids[i]
-			k.Depth = depth
-			k.ParentSize = parentSize
-			k.Expanded = k.HasChildren && expanded[k.ID]
-			rows = append(rows, *k)
-			if k.Expanded {
-				walk(t.nodes[k.ID], depth+1)
-			}
+		}
+		if rest.count > 0 {
+			rows = append(rows, Item{
+				ID: n.ID, Parent: n.ID, Name: fmt.Sprintf("%d more items", rest.count),
+				Size: rest.size, Alloc: rest.alloc, Files: rest.files, Dirs: rest.dirs,
+				Depth: depth, ParentSize: parentSize, More: rest.count,
+			})
 		}
 	}
 	if root.Expanded {
@@ -183,22 +187,26 @@ type TMNode struct {
 // Treemap returns the subtree under id for drawing. Directories are
 // expanded largest first, so the detail budget (maxNodes) is spread evenly
 // instead of being used up by the first branches. Items smaller than
-// rootSize/minFraction are merged into one "small items" node per directory.
+// rootSize/minFraction, and those left over once the budget is used up,
+// are merged into one node per directory.
 func (t *Tree) Treemap(id uint32, m Mode) *TMNode {
+	return t.treemap(id, m, 12000)
+}
+
+func (t *Tree) treemap(id uint32, m Mode, maxNodes int) *TMNode {
 	const (
 		minFraction = 40000
 		maxDepth    = 24
-		maxNodes    = 12000
 	)
-	t.mu.RLock()
-	defer t.mu.RUnlock()
+	r := t.rlock()
+	defer r.unlock()
 	root := t.lookup(id)
 	if root == nil {
 		return nil
 	}
-	rootItem := t.item(root)
-	minSize := max(rootItem.sizeBy(m)/minFraction, 1)
-	out := &TMNode{ID: rootItem.ID, Name: rootItem.Name, V: rootItem.sizeBy(m), Dir: rootItem.IsDir}
+	rootSize := root.sizeBy(m)
+	minSize := max(rootSize/minFraction, 1)
+	out := &TMNode{ID: root.ID, Name: root.Name, V: rootSize, Dir: root.IsDir()}
 
 	q := newPQueue(func(a, b tmPending) bool { return a.tm.V > b.tm.V })
 	q.push(tmPending{out, root, 0})
@@ -208,29 +216,36 @@ func (t *Tree) Treemap(id uint32, m Mode) *TMNode {
 		if p.depth >= maxDepth || len(p.n.children) == 0 {
 			continue
 		}
-		var restSize int64
-		var restCount int
-		kids := t.sortedChildren(p.n, m)
-		for i := range kids {
-			k := &kids[i]
-			s := k.sizeBy(m)
-			if s <= 0 {
-				continue
+		// Small items are merged without being sorted. Of the others, as
+		// many as the budget allows are drawn, keeping one node for the
+		// rest.
+		var small totals
+		keep := func(x ranked) bool {
+			switch {
+			case x.size <= 0:
+				return false
+			case x.size < minSize:
+				small.add(x.n, x.size)
+				return false
 			}
-			if s < minSize || count >= maxNodes {
-				restSize += s
-				restCount++
-				continue
-			}
-			c := &TMNode{ID: k.ID, Name: k.Name, V: s, Dir: k.IsDir}
+			return true
+		}
+		top, rest := topChildren(r, p.n, m, maxNodes-count-1, keep)
+		for _, k := range top {
+			c := &TMNode{ID: k.n.ID, Name: k.n.Name, V: k.size, Dir: k.n.IsDir()}
 			p.tm.C = append(p.tm.C, c)
 			count++
-			if k.IsDir && k.HasChildren {
-				q.push(tmPending{c, t.nodes[k.ID], p.depth + 1})
+			if c.Dir && len(k.n.children) > 0 {
+				q.push(tmPending{c, k.n, p.depth + 1})
 			}
 		}
-		if restCount > 0 {
-			p.tm.C = append(p.tm.C, &TMNode{ID: p.n.ID, Name: fmt.Sprintf("%d small items", restCount), V: restSize, Other: restCount})
+		if n := small.count + rest.count; n > 0 {
+			label := "%d small items"
+			if rest.count > 0 {
+				label = "%d other items" // includes items too large to call small
+			}
+			p.tm.C = append(p.tm.C, &TMNode{ID: p.n.ID, Name: fmt.Sprintf(label, n), V: small.sizeInMode + rest.sizeInMode, Other: n})
+			count++
 		}
 	}
 	return out
@@ -252,12 +267,13 @@ type FileItem struct {
 	MTime int64  `json:"mtime"`
 }
 
-// walkFiles calls fn for every file below n. Caller holds t.mu.
-func walkFiles(n *Node, fn func(*Node)) {
+// walkFiles calls fn for every file below n. Caller holds r.
+func walkFiles(r *reader, n *Node, fn func(*Node)) {
 	stack := []*Node{n}
 	for len(stack) > 0 {
 		d := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		r.visited(len(d.children))
 		for _, c := range d.children {
 			switch {
 			case c.IsDir():
@@ -269,28 +285,34 @@ func walkFiles(n *Node, fn func(*Node)) {
 	}
 }
 
-// TopFiles returns the largest n files below id.
+// TopFiles returns the largest limit files below id, largest first.
 func (t *Tree) TopFiles(id uint32, limit int, m Mode) []FileItem {
-	t.mu.RLock()
-	n := t.lookup(id)
-	if n == nil {
-		t.mu.RUnlock()
+	if limit <= 0 {
 		return nil
 	}
-	// A min-heap of the largest files so far: the smallest is on top.
-	h := newPQueue(func(a, b *Node) bool { return a.sizeBy(m) < b.sizeBy(m) })
-	walkFiles(n, func(f *Node) {
+	r := t.rlock()
+	n := t.lookup(id)
+	if n == nil {
+		r.unlock()
+		return nil
+	}
+	// A heap of the largest files so far, with the smallest on top.
+	h := newPQueue(func(a, b ranked) bool { return compareRanked(a, b) > 0 })
+	walkFiles(r, n, func(f *Node) {
+		x := ranked{f, f.sizeBy(m)}
 		if h.len() < limit {
-			h.push(f)
-		} else if f.sizeBy(m) > h.top().sizeBy(m) {
-			h.replaceTop(f)
+			h.push(x)
+		} else if x.size >= h.top().size && compareRanked(x, h.top()) < 0 {
+			h.replaceTop(x)
 		}
 	})
-	t.mu.RUnlock()
+	r.unlock()
 
-	out := make([]FileItem, h.len())
-	for i := len(out) - 1; i >= 0; i-- {
-		f := h.pop()
+	files := h.items
+	slices.SortFunc(files, compareRanked)
+	out := make([]FileItem, len(files))
+	for i, x := range files {
+		f := x.n
 		out[i] = FileItem{ID: f.ID, Name: f.Name, Dir: t.path(f.Parent), Size: f.Size(), Alloc: f.Alloc(), MTime: f.MTime}
 	}
 	return out
@@ -304,40 +326,65 @@ type ExtStat struct {
 	Count int64  `json:"count"`
 }
 
+// maxExtLen is the longest extension grouped by itself; longer ones are
+// more likely parts of a name ("report.final-version-2") and go to "".
+const maxExtLen = 16
+
+// extOf returns the lowercase extension of a file name in buf, or nil if
+// it has none: dotfiles such as ".bashrc" or ".DS_Store", names ending in
+// a dot, and overly long extensions have none.
+func extOf(name string, buf *[maxExtLen]byte) []byte {
+	i := strings.LastIndexByte(name, '.')
+	if i <= 0 || i == len(name)-1 || len(name)-i > maxExtLen {
+		return nil
+	}
+	ext := buf[:len(name)-i]
+	for j := range ext {
+		c := name[i+j]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		ext[j] = c
+	}
+	return ext
+}
+
 // Extensions groups the files below id by extension, largest first.
 func (t *Tree) Extensions(id uint32, m Mode) []ExtStat {
-	t.mu.RLock()
+	r := t.rlock()
 	n := t.lookup(id)
 	if n == nil {
-		t.mu.RUnlock()
+		r.unlock()
 		return nil
 	}
 	stats := map[string]*ExtStat{}
-	walkFiles(n, func(f *Node) {
-		ext := strings.ToLower(filepath.Ext(f.Name))
-		if ext == "" || ext == f.Name || len(ext) > 16 {
-			ext = ""
-		}
-		s := stats[ext]
+	var buf [maxExtLen]byte
+	walkFiles(r, n, func(f *Node) {
+		ext := extOf(f.Name, &buf)
+		s := stats[string(ext)] // does not allocate
 		if s == nil {
-			s = &ExtStat{Ext: ext}
-			stats[ext] = s
+			s = &ExtStat{Ext: string(ext)}
+			stats[s.Ext] = s
 		}
 		s.Size += f.Size()
 		s.Alloc += f.Alloc()
 		s.Count++
 	})
-	t.mu.RUnlock()
+	r.unlock()
 
 	out := make([]ExtStat, 0, len(stats))
 	for _, s := range stats {
 		out = append(out, *s)
 	}
 	slices.SortFunc(out, func(a, b ExtStat) int {
+		c := cmp.Compare(b.Size, a.Size)
 		if m == ModeAlloc {
-			return cmp.Compare(b.Alloc, a.Alloc)
+			c = cmp.Compare(b.Alloc, a.Alloc)
 		}
-		return cmp.Compare(b.Size, a.Size)
+		if c != 0 {
+			return c
+		}
+		return strings.Compare(a.Ext, b.Ext)
 	})
 	return out
 }

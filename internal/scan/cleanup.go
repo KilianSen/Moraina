@@ -70,30 +70,44 @@ type CleanupGroup struct {
 
 // Cleanup groups the cleanup-rule matches below id (including id itself)
 // by rule. Groups and their items are sorted largest first; now decides
-// which matches are stale.
+// which matches are stale. Inside a match, where nothing is matched again,
+// it reports the enclosing match.
 func (t *Tree) Cleanup(id uint32, m Mode, now time.Time) []CleanupGroup {
-	t.mu.RLock()
-	if int(id) >= len(t.nodes) {
-		t.mu.RUnlock()
+	r := t.rlock()
+	start := t.lookup(id)
+	if start == nil {
+		r.unlock()
 		return nil
 	}
+	for p := start.Parent; p != nil; p = p.Parent {
+		if p.tag() != 0 {
+			start = p
+			break
+		}
+	}
 	byTag := map[patterns.Tag][]CleanupItem{}
-	stack := []*Node{t.nodes[id]}
+	stack := []*Node{start}
 	for len(stack) > 0 {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		r.visited(1)
 		if tag := n.tag(); tag != 0 {
 			byTag[tag] = append(byTag[tag], CleanupItem{
-				ID: n.ID, IsDir: n.IsDir(), Size: n.Size(), Alloc: n.Alloc(), Newest: newest(n),
+				ID: n.ID, IsDir: n.IsDir(), Size: n.Size(), Alloc: n.Alloc(), Newest: newest(r, n),
 			})
 			continue
 		}
 		stack = append(stack, n.children...)
 	}
-	t.mu.RUnlock()
+	r.unlock()
 
 	staleBefore := now.Add(-StaleAfter).Unix()
-	bySize := func(a, b CleanupItem) int { return cmp.Compare(b.sizeBy(m), a.sizeBy(m)) }
+	bySize := func(a, b CleanupItem) int {
+		if c := cmp.Compare(b.sizeBy(m), a.sizeBy(m)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	}
 	groups := make([]CleanupGroup, 0, len(byTag))
 	for tag, items := range byTag {
 		rule, _ := t.rules.Rule(tag)
@@ -116,10 +130,14 @@ func (t *Tree) Cleanup(id uint32, m Mode, now time.Time) []CleanupGroup {
 		groups = append(groups, g)
 	}
 	slices.SortFunc(groups, func(a, b CleanupGroup) int {
+		c := cmp.Compare(b.Size, a.Size)
 		if m == ModeAlloc {
-			return cmp.Compare(b.Alloc, a.Alloc)
+			c = cmp.Compare(b.Alloc, a.Alloc)
 		}
-		return cmp.Compare(b.Size, a.Size)
+		if c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Rule.Tag, b.Rule.Tag)
 	})
 	return groups
 }
@@ -132,15 +150,16 @@ func (it *CleanupItem) sizeBy(m Mode) int64 {
 }
 
 // newest returns the latest modification time in the subtree of n. Caller
-// holds t.mu. Directory times count too: package managers often keep the
+// holds r. Directory times count too: package managers often keep the
 // original times of the files they extract, so a freshly installed
 // node_modules can be full of decades-old files.
-func newest(n *Node) int64 {
+func newest(r *reader, n *Node) int64 {
 	latest := n.MTime
 	stack := []*Node{n}
 	for len(stack) > 0 {
 		d := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		r.visited(len(d.children))
 		for _, c := range d.children {
 			latest = max(latest, c.MTime)
 			if len(c.children) > 0 {

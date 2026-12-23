@@ -16,6 +16,10 @@ const (
 	flagLink           // a symlink, junction or other reparse point (never followed)
 	flagMount          // a directory on another filesystem (not descended into)
 	flagRemoved        // detached from the tree by Remove (moved to the trash)
+	// flagCloud marks a cloud placeholder (OneDrive and the like): a file
+	// whose data is not on this disk, or a directory whose listing is not,
+	// which is not descended into so that scanning does not download it.
+	flagCloud
 )
 
 // tagShift is where a node's patterns.Tag lives in its flags, so that the
