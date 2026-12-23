@@ -105,4 +105,54 @@ describe("SettingsSheet", () => {
     await settle();
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
+
+  it("shows an out-of-range number as an error instead of correcting it", () => {
+    const { state } = sheet({}, "cleanup");
+    const input = screen.getByRole("spinbutton", { name: "Months" });
+    fireEvent.change(input, { target: { value: "500" } });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    const error = document.getElementById(input.getAttribute("aria-describedby") ?? "");
+    expect(error?.textContent).toMatch(/from 1 to 120; 6 is used meanwhile/);
+    fireEvent.blur(input);
+    expect((input as HTMLInputElement).value).toBe("500"); // not silently put back
+    expect(state.update).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "12" } });
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(input.getAttribute("aria-describedby")).toBeNull();
+    expect(state.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("describes switches by their description", () => {
+    sheet();
+    const sw = screen.getByRole("switch", { name: "Skip cloud-only folders" });
+    expect(document.getElementById(sw.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/OneDrive/);
+    const group = screen.getByRole("group", { name: "Folders read in parallel" });
+    expect(document.getElementById(group.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/Automatic/);
+  });
+
+  it("adds a folder chosen with Browse… to the exclusions", async () => {
+    Disk.PickFolder.mockResolvedValue("C:\\Temp");
+    const { state } = sheet();
+    fireEvent.click(screen.getByRole("button", { name: /Browse/ }));
+    await settle();
+    expect(state.update).toHaveBeenCalledTimes(1);
+    const change = vi.mocked(state.update).mock.calls[0]?.[0] as (v: Settings) => Settings;
+    expect(change(settings()).scan.exclude).toEqual(["C:\\Temp"]);
+  });
+
+  it("has disk history and alerts in a section of their own", async () => {
+    sheet({}, "history");
+    await settle();
+    expect(screen.getByRole("tab", { name: /Disk history & alerts/, selected: true })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Record the free space" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Notify me when a drive runs low on space" })).toBeTruthy();
+  });
+
+  it("keeps the integration section for the tray, startup and context menu", async () => {
+    sheet({}, "integration");
+    await settle();
+    expect(screen.getByRole("tab", { name: /Integration/, selected: true })).toBeTruthy();
+    expect(screen.queryByRole("radiogroup", { name: "Record the free space" })).toBeNull();
+  });
 });
