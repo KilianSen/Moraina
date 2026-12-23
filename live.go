@@ -258,11 +258,12 @@ func (s *DiskService) StopWatching(generation int) error {
 	l := &t.live
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.started {
-		return nil
+	// Only while watching (or trying to): a saved or stopped scan has
+	// nothing to let go of.
+	if st := l.status.State; l.started && (st == LiveOn || st == LiveStarting || st == LiveUnavailable) {
+		stopLiveLocked(t)
+		setLive(t, LiveStatus{State: LiveStopped, Version: t.sc.Version()})
 	}
-	stopLiveLocked(t)
-	setLive(t, LiveStatus{State: LiveStopped, Version: t.sc.Version()})
 	return nil
 }
 
