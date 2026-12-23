@@ -9,9 +9,12 @@ type MapFile struct {
 
 // MapFiles returns the files below id that take space on the volume, in
 // no particular order: hidden ones too (their space is as real), but not
-// links (not followed), cloud placeholders (no local data) or files with
-// nothing allocated. nil if id is unknown. Paths are not built here: on a
-// volume of millions of files they would take gigabytes at once.
+// links (not followed), cloud placeholders (no local data) or empty files.
+// Files with data but nothing allocated are included: they are mostly
+// further hard links of a file whose space the scan counted at its first
+// link, and the disk map shows their data as theirs too (it maps it once).
+// nil if id is unknown. Paths are not built here: on a volume of millions
+// of files they would take gigabytes at once.
 func (t *Tree) MapFiles(id uint32) []MapFile {
 	r := t.rlock()
 	n := t.lookup(id)
@@ -30,7 +33,7 @@ func (t *Tree) MapFiles(id uint32) []MapFile {
 	r.unlock()
 	out := make([]MapFile, 0, len(files))
 	for _, f := range files {
-		if f.has(flagCloud|flagRemoved) || f.Alloc() <= 0 {
+		if f.has(flagCloud|flagRemoved) || (f.Alloc() <= 0 && f.Size() <= 0) {
 			continue
 		}
 		out = append(out, MapFile{ID: f.ID, Name: f.Name, Alloc: f.Alloc()})
@@ -54,4 +57,16 @@ func (t *Tree) FileIDs(id uint32) []uint32 {
 	var out []uint32
 	walkFiles(r, n, false, func(f *Node) { out = append(out, f.ID) })
 	return out
+}
+
+// Parent returns the folder that holds the node id and id's base name,
+// for the disk map to find files on the volume folder by folder. ok is
+// false for the root and for unknown IDs. Names and parents never change
+// once a node is in the tree.
+func (t *Tree) Parent(id uint32) (parent uint32, name string, ok bool) {
+	n := t.Get(id)
+	if n == nil || n.Parent == nil {
+		return 0, "", false
+	}
+	return n.Parent.ID, n.Name, true
 }

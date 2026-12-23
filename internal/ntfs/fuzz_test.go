@@ -40,6 +40,7 @@ func FuzzParseRecord(f *testing.F) {
 		}
 		var tab Table
 		tab.Files = make([]File, 16)
+		tab.segHead = make([]uint32, 16) // keep the runlists, as ReadTableRuns does
 		for i := range tab.Files {
 			tab.Files[i].first = -1
 		}
@@ -47,6 +48,14 @@ func FuzzParseRecord(f *testing.F) {
 			t.Fatal(err)
 		}
 		tab.Names(7, func(NameRef) {})
+		for rec := range uint32(16) {
+			runs, _ := tab.Extents(rec, true, nil)
+			for _, x := range runs {
+				if x.LCN < 0 || x.Length <= 0 {
+					t.Fatalf("record %d: run %+v", rec, x)
+				}
+			}
+		}
 	})
 }
 

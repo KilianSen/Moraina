@@ -21,8 +21,9 @@ import (
 // fragmented they are, and what the platform's own tools advise
 // (internal/diskmap). DiskVis only reads here; it never moves data.
 //
-// AnalyzeDiskMap reads the extents of every file of the scan and keeps the
-// map with the scan; the other calls draw it at the size the view needs
+// AnalyzeDiskMap reads the extents of every file of the scan (from the NTFS
+// master file table when run as administrator, else file by file) and
+// keeps the map with the scan; the other calls draw it at the size the view needs
 // and answer questions about it (which files are in a cell, where a
 // folder's files are).
 
@@ -232,6 +233,8 @@ func (s *DiskService) AnalyzeDiskMap(ctx context.Context, generation int) (DiskM
 		Root:     sc.Tree.RootPath,
 		Files:    files,
 		PathOf:   sc.Tree.Path,
+		Parent:   sc.Tree.Parent,
+		RootID:   sc.Tree.Root.ID,
 		Interval: 250 * time.Millisecond,
 		Progress: func(p diskmap.Progress) {
 			if app != nil {

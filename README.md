@@ -27,8 +27,9 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   select a folder to see where its data is. Shows how fragmented the files
   are, the drive's type (SSD or hard disk, bus, TRIM) and what the
   platform's own tools advise (`defrag`, `e4defrag`, `xfs_fsr`, TRIM
-  settings). DiskVis never moves data itself. Windows and Linux; macOS has
-  no way to ask where files are (APFS).
+  settings). Run as administrator on NTFS, the map is read from the master
+  file table in seconds. DiskVis never moves data itself. Windows and
+  Linux; macOS has no way to ask where files are (APFS).
 - **Drive health**: what each physical drive says about itself (SMART for
   SATA, the NVMe health log): temperature, power-on hours, data written,
   wear (percentage of rated endurance used), spare blocks, bad sectors and

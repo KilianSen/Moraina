@@ -46,7 +46,7 @@ func testMap(t *testing.T, withBitmap bool) *Map {
 			}
 		}
 	}
-	m := build(geometry{total: 1000, clusterSize: 10}, bm, recs, extents)
+	m := build(geometry{total: 1000, clusterSize: 10}, bm, recs, extents, nil)
 	if m.n != 100 && withBitmap {
 		t.Fatalf("buckets: %d", m.n)
 	}

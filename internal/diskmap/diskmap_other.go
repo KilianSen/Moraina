@@ -5,6 +5,7 @@ package diskmap
 import (
 	"context"
 	"fmt"
+	"io"
 	"runtime"
 )
 
@@ -29,3 +30,5 @@ func fileExtents(string, geometry) ([]Extent, error) {
 func extraMeta(geometry) (File, bool) { return File{}, false }
 
 func samePath(a, b string) bool { return a == b }
+
+func openVolume(geometry) (io.ReaderAt, func(), error) { return nil, nil, errNoMFT }

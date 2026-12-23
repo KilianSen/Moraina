@@ -430,7 +430,9 @@ function Chip({
 
 function ProgressLine({ progress: p }: { progress: DiskMapProgress["progress"] | null }) {
   const files = p?.phase === "files" || p?.phase === "done";
-  const frac = p && files && p.filesTotal > 0 ? p.filesDone / p.filesTotal : 0;
+  const mft = p?.phase === "mft";
+  const counted = files || (mft && p.filesTotal > 0);
+  const frac = p && counted && p.filesTotal > 0 ? p.filesDone / p.filesTotal : 0;
   return (
     <div aria-live="polite">
       <div
@@ -441,7 +443,7 @@ function ProgressLine({ progress: p }: { progress: DiskMapProgress["progress"] |
         aria-valuemax={100}
         aria-valuenow={Math.round(frac * 100)}
       >
-        {files ? (
+        {counted ? (
           <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${frac * 100}%` }} />
         ) : (
           <div className="h-full w-1/3 animate-indeterminate rounded-full bg-accent" />
@@ -450,9 +452,11 @@ function ProgressLine({ progress: p }: { progress: DiskMapProgress["progress"] |
       <div className="tabular mt-1.5 text-[12px] text-fg-muted">
         {p && files
           ? `Files ${formatCount(p.filesDone)} of ${formatCount(p.filesTotal)}`
-          : p?.phase === "bitmap"
-            ? "Reading volume bitmap…"
-            : "Starting…"}
+          : p && mft
+            ? `Reading the master file table: ${formatCount(p.filesDone)} of ${formatCount(p.filesTotal)} records`
+            : p?.phase === "bitmap"
+              ? "Reading volume bitmap…"
+              : "Starting…"}
       </div>
     </div>
   );
@@ -539,7 +543,8 @@ function SummaryBlock({
         <div>
           {formatBytes(s.bytes)} of files mapped on a {formatBytes(s.total)} volume
           {s.hasBitmap && s.used > 0 && ` (${formatBytes(s.used)} in use)`}
-          {s.clusterSize > 0 && ` · ${formatBytes(s.clusterSize)} clusters`} · in {formatDuration(s.elapsedMs)}.
+          {s.clusterSize > 0 && ` · ${formatBytes(s.clusterSize)} clusters`} · in {formatDuration(s.elapsedMs)}
+          {s.method === "mft" && " from the master file table"}.
           {s.fragmentedBytes > 0 && ` ${formatBytes(s.fragmentedBytes)} are in fragmented files.`}
         </div>
         {skipped.length > 0 && <div>Skipped: {skipped.join(", ")}.</div>}

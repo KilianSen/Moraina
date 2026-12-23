@@ -47,7 +47,8 @@ export interface FileFrags {
  */
 export interface Progress {
     /**
-     * "bitmap", "files" or "done"
+     * Phase is "bitmap", "mft", "files" or "done". In "mft" (reading
+     * the master file table) the counts are of MFT records.
      */
     "phase": string;
     "filesDone": number;
@@ -99,6 +100,13 @@ export interface Summary {
      */
     "resident": number;
     "unreadable": number;
+
+    /**
+     * Method is how the extents were read: "mft" from the NTFS master
+     * file table (files not found in it asked one by one), "files" one
+     * file at a time.
+     */
+    "method": string;
     "elapsedMs": number;
     "cancelled": boolean;
 }

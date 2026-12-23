@@ -21,6 +21,16 @@
 // files; everything else in use is drawn as used by other files (Windows)
 // or unknown (Linux).
 //
+// Asking one file at a time tops out at some ten thousand files a second
+// on Windows, minutes for a system drive. Run as administrator on a local
+// NTFS volume, Analyze reads the extents of all files from the master file
+// table instead, in seconds (mft.go), and asks per file only for those it
+// cannot find there.
+//
+// A file with several hard links is one set of extents: it is mapped once,
+// at the first of its links among the files, and the others are aliases
+// of it (highlighted with it, not counted again).
+//
 // The volume is divided into fineBuckets equal ranges, and the bytes of
 // each kind (used, scanned, fragmented, shared, metadata) are summed per
 // range once. Cells re-groups them for however many cells the view has
@@ -32,6 +42,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -82,7 +93,8 @@ type File struct {
 	// built at once would take gigabytes).
 	Name string
 	Path string
-	// Alloc is the space the scan found allocated, 0 if unknown. A file
+	// Alloc is the space the scan found allocated, 0 if unknown or
+	// counted at another hard link of the file (see hardLinks). A file
 	// with less than a cluster allocated keeps its data in its metadata
 	// record (NTFS resident data, ext4 inline data) and is not asked.
 	Alloc int64
@@ -113,6 +125,12 @@ type Input struct {
 	// PathOf returns the path of the file with the given ID, for files
 	// without a Path. It is called from several goroutines at once.
 	PathOf func(id uint32) string
+	// Parent returns the folder holding the scan node id and id's base
+	// name, ok false for RootID (the node of Root). With it, Analyze can
+	// find the files in the NTFS master file table folder by folder (see
+	// mft.go); nil means asking per file only.
+	Parent func(id uint32) (parent uint32, name string, ok bool)
+	RootID uint32
 	// Workers read extents in parallel; 0 picks a number from the CPUs.
 	Workers int
 	// Progress is called about every Interval while Analyze runs, and once
@@ -123,7 +141,9 @@ type Input struct {
 
 // Progress tells how far Analyze is.
 type Progress struct {
-	Phase      string `json:"phase"` // "bitmap", "files" or "done"
+	// Phase is "bitmap", "mft", "files" or "done". In "mft" (reading
+	// the master file table) the counts are of MFT records.
+	Phase      string `json:"phase"`
 	FilesDone  int    `json:"filesDone"`
 	FilesTotal int    `json:"filesTotal"`
 }
@@ -152,10 +172,14 @@ type Summary struct {
 	Percent float64 `json:"percent"`
 	// Files skipped: no data outside their record (resident, inline),
 	// could not be opened (in use, denied) or read.
-	Resident   int   `json:"resident"`
-	Unreadable int   `json:"unreadable"`
-	ElapsedMs  int64 `json:"elapsedMs"`
-	Cancelled  bool  `json:"cancelled"`
+	Resident   int `json:"resident"`
+	Unreadable int `json:"unreadable"`
+	// Method is how the extents were read: "mft" from the NTFS master
+	// file table (files not found in it asked one by one), "files" one
+	// file at a time.
+	Method    string `json:"method"`
+	ElapsedMs int64  `json:"elapsedMs"`
+	Cancelled bool   `json:"cancelled"`
 }
 
 // FileFrags is a mapped file and how many pieces it is in.
@@ -191,7 +215,7 @@ type Map struct {
 	extents []Extent
 	owner   []int32 // owner[i] is the index in files of extents[i]
 	byPos   []int32 // extent indices sorted by offset
-	byID    []int32 // indices of files with a node, sorted by ID
+	byID    []idRef // the nodes of the mapped files and their aliases, by ID
 
 	hasBitmap bool
 	bucket    int64 // bytes per fine bucket
@@ -201,6 +225,13 @@ type Map struct {
 	frag      []int64
 	shared    []int64
 	meta      []int64
+}
+
+// idRef ties a scan node to the mapped file whose data it is: its own, or
+// that of another hard link of it.
+type idRef struct {
+	id uint32
+	fi int32 // index in Map.files
 }
 
 // geometry is what the OS says about the volume.
@@ -243,14 +274,29 @@ func Analyze(ctx context.Context, in Input) (*Map, error) {
 		in.PathOf = func(uint32) string { return "" }
 	}
 	files := markMeta(in.Files, geo, in.PathOf)
-	if f, ok := extraMeta(geo); ok && !slices.ContainsFunc(files, func(g File) bool { return g.Meta && samePath(g.Name, "$MFT") }) {
-		files = append(slices.Clip(files), f)
+	method := "files"
+	extra, results, err := readMFT(ctx, files, geo, in, report)
+	if err == nil {
+		// The NTFS metafiles came with the MFT; files not found in it are
+		// asked one by one below.
+		method = "mft"
+		files = append(slices.Clip(files), extra...)
+	} else {
+		if ctx.Err() == nil && !errors.Is(err, errNoMFT) {
+			log.Printf("diskmap: reading the MFT of %s failed, asking file by file: %v", geo.root, err)
+		}
+		if f, ok := extraMeta(geo); ok && !slices.ContainsFunc(files, func(g File) bool { return g.Meta && samePath(g.Name, "$MFT") }) {
+			files = append(slices.Clip(files), f)
+		}
+		results = nil
 	}
-	recs, extents, sum, err := readAll(ctx, files, geo, in, report)
+	read, err := readRest(ctx, files, results, geo, in, report)
 	if err != nil {
 		return nil, err
 	}
-	m := build(geo, bm, recs, extents)
+	recs, extents, aliases, sum := summarize(files, read)
+	sum.Method = method
+	m := build(geo, bm, recs, extents, aliases)
 	m.pathOf = in.PathOf
 	sum.Root, sum.FS = geo.root, geo.fs
 	sum.Total, sum.ClusterSize = m.summary.Total, geo.clusterSize
@@ -269,15 +315,47 @@ type readResult struct {
 	read bool // false when the analysis was stopped before this file
 }
 
-// readAll reads the extents of the files and sums them up.
-func readAll(ctx context.Context, files []File, geo geometry, in Input, report func(Progress)) ([]fileRec, []Extent, Summary, error) {
-	results, err := readExtents(ctx, files, geo, in, report)
-	if err != nil {
-		return nil, nil, Summary{}, err
+// readRest reads the extents of the files results has none for (all of
+// them when results is nil) one file at a time, and returns the results
+// of all files.
+func readRest(ctx context.Context, files []File, results []readResult, geo geometry, in Input, report func(Progress)) ([]readResult, error) {
+	if results == nil {
+		return readExtents(ctx, files, geo, in, report)
 	}
+	var rest []File
+	var at []int
+	for i, r := range results {
+		if !r.read {
+			rest = append(rest, files[i])
+			at = append(at, i)
+		}
+	}
+	if len(rest) == 0 {
+		return results, nil
+	}
+	more, err := readExtents(ctx, rest, geo, in, report)
+	if err != nil {
+		// Nothing more can be read file by file: keep what the MFT gave.
+		return results, nil //nolint:nilerr // the files stay unread
+	}
+	for k, i := range at {
+		results[i] = more[k]
+	}
+	return results, nil
+}
+
+// summarize sums up the extents read. A file whose data another file has
+// too (a further hard link) becomes an alias of it: mapped and counted
+// once.
+func summarize(files []File, results []readResult) ([]fileRec, []Extent, []idRef, Summary) {
 	var sum Summary
 	recs := make([]fileRec, 0, len(files))
 	var extents []Extent
+	alias := hardLinks(files, results)
+	recOf := map[int]int32{} // file index → rec, for the files with aliases
+	for _, p := range alias {
+		recOf[p] = -1
+	}
 	for i, r := range results {
 		switch {
 		case !r.read:
@@ -288,6 +366,12 @@ func readAll(ctx context.Context, files []File, geo geometry, in Input, report f
 		case r.err != nil:
 			sum.Unreadable++
 			continue
+		}
+		if _, ok := alias[i]; ok {
+			continue
+		}
+		if _, ok := recOf[i]; ok {
+			recOf[i] = int32(len(recs))
 		}
 		rec := fileRec{
 			id: files[i].ID, path: files[i].Path, meta: files[i].Meta,
@@ -309,7 +393,59 @@ func readAll(ctx context.Context, files []File, geo geometry, in Input, report f
 	if sum.Bytes > 0 {
 		sum.Percent = float64(sum.FragmentedBytes) * 100 / float64(sum.Bytes)
 	}
-	return recs, extents, sum, nil
+	var aliases []idRef
+	for i, p := range alias {
+		if fi := recOf[p]; fi >= 0 && files[i].ID != NoNode {
+			aliases = append(aliases, idRef{files[i].ID, fi})
+		}
+	}
+	return recs, extents, aliases, sum
+}
+
+// hardLinks finds further hard links among the files: files whose data
+// another file has too. The scan lists those with nothing allocated, as
+// it counts the space at the first link, so only files with nothing
+// allocated are looked for, by where their data starts (the data of two
+// files never starts at the same place unless it is shared; reflinks are
+// marked so and left alone). A map of every file would take hundreds of
+// megabytes on a volume of millions. It returns, for each such file, the
+// file to map in its place: the one the scan counted the space of if it
+// is among the files, else the first link. That file is not in the map.
+func hardLinks(files []File, results []readResult) map[int]int {
+	first := func(i int) (int64, bool) {
+		r := results[i]
+		if !r.read || r.err != nil || len(r.ext) == 0 || r.ext[0].Shared {
+			return 0, false
+		}
+		return r.ext[0].Offset, true
+	}
+	starts := map[int64]int{} // where the data starts → the file to map
+	for i, f := range files {
+		if off, ok := first(i); ok && f.Alloc == 0 {
+			if _, seen := starts[off]; !seen {
+				starts[off] = i
+			}
+		}
+	}
+	if len(starts) == 0 {
+		return nil
+	}
+	for i, f := range files {
+		if off, ok := first(i); ok && f.Alloc != 0 {
+			if p, found := starts[off]; found && files[p].Alloc == 0 {
+				starts[off] = i
+			}
+		}
+	}
+	alias := map[int]int{}
+	for i, f := range files {
+		if off, ok := first(i); ok && f.Alloc == 0 {
+			if p := starts[off]; p != i {
+				alias[i] = p
+			}
+		}
+	}
+	return alias
 }
 
 // readExtents reads the extents of the files with a pool of workers,
@@ -398,7 +534,7 @@ func merge(ext []Extent) []Extent {
 
 // build sums the extents and the bitmap per fine bucket and indexes the
 // extents.
-func build(geo geometry, bm *bitmap, recs []fileRec, extents []Extent) *Map {
+func build(geo geometry, bm *bitmap, recs []fileRec, extents []Extent, aliases []idRef) *Map {
 	total := geo.total
 	if bm != nil {
 		total = bm.total
@@ -432,7 +568,7 @@ func build(geo geometry, bm *bitmap, recs []fileRec, extents []Extent) *Map {
 	for fi := range recs {
 		r := &recs[fi]
 		if r.id != NoNode {
-			m.byID = append(m.byID, int32(fi))
+			m.byID = append(m.byID, idRef{r.id, int32(fi)})
 		}
 		for k := r.first; k < r.first+r.count; k++ {
 			m.owner[k] = int32(fi)
@@ -449,7 +585,8 @@ func build(geo geometry, bm *bitmap, recs []fileRec, extents []Extent) *Map {
 			m.spread(dst, e.Offset, e.Length)
 		}
 	}
-	slices.SortFunc(m.byID, func(a, b int32) int { return cmp.Compare(recs[a].id, recs[b].id) })
+	m.byID = append(m.byID, aliases...)
+	slices.SortFunc(m.byID, func(a, b idRef) int { return cmp.Compare(a.id, b.id) })
 	m.byPos = make([]int32, len(extents))
 	for i := range m.byPos {
 		m.byPos[i] = int32(i)
@@ -618,8 +755,8 @@ func (m *Map) Highlight(ids []uint32, n int) []byte {
 	n = clampCells(n, m.n)
 	out := make([]byte, n)
 	for _, id := range ids {
-		for _, fi := range m.filesOf(id) {
-			r := m.files[fi]
+		for _, ref := range m.filesOf(id) {
+			r := m.files[ref.fi]
 			for k := r.first; k < r.first+r.count; k++ {
 				e := m.extents[k]
 				m.markCells(out, e.Offset, e.Offset+e.Length)
@@ -653,14 +790,16 @@ func cellOf(b, fine, n int) int {
 	return c
 }
 
-// Mapped reports whether the file with the given ID was mapped.
+// Mapped reports whether the data of the file with the given ID was
+// mapped (with it, or with another hard link of it).
 func (m *Map) Mapped(id uint32) bool { return len(m.filesOf(id)) > 0 }
 
-// filesOf returns the indices of the mapped files with the given ID.
-func (m *Map) filesOf(id uint32) []int32 {
-	i := sort.Search(len(m.byID), func(j int) bool { return m.files[m.byID[j]].id >= id })
+// filesOf returns the mapped files whose data is that of the node id:
+// the node's own, or another hard link's.
+func (m *Map) filesOf(id uint32) []idRef {
+	i := sort.Search(len(m.byID), func(j int) bool { return m.byID[j].id >= id })
 	j := i
-	for j < len(m.byID) && m.files[m.byID[j]].id == id {
+	for j < len(m.byID) && m.byID[j].id == id {
 		j++
 	}
 	return m.byID[i:j]
