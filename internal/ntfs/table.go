@@ -79,6 +79,12 @@ type Table struct {
 	Skipped int
 	// Records is the number of MFT records read.
 	Records uint64
+
+	// The runlists of the data streams, kept only by ReadTableRuns (see
+	// extents.go): segHead[r] is 1 + the offset in runs of record r's
+	// last segment added, 0 for none.
+	runs    []byte
+	segHead []uint32
 }
 
 // RootRecord is the record number of the root folder.
@@ -106,6 +112,14 @@ type NameRef struct {
 // folder, and names whose parent is not a live folder (stale entries)
 // are dropped.
 func (t *Table) Names(rec uint32, fn func(NameRef)) {
+	t.eachName(rec, func(i int32) {
+		n := &t.names[i]
+		fn(NameRef{n.name, n.parent})
+	})
+}
+
+// eachName calls fn with the index in t.names of each name Names reports.
+func (t *Table) eachName(rec uint32, fn func(i int32)) {
 	if int(rec) >= len(t.Files) {
 		return
 	}
@@ -117,7 +131,7 @@ func (t *Table) Names(rec uint32, fn func(NameRef)) {
 		if n.space == NamespaceDOS && t.hasLongName(rec, n.parent) {
 			continue
 		}
-		fn(NameRef{n.name, n.parent})
+		fn(i)
 	}
 }
 
@@ -144,13 +158,28 @@ type Progress func(done, total uint64)
 // ReadTable reads every record of the MFT into a Table. progress, if not
 // nil, is called after each chunk from the calling goroutine.
 func (v *Volume) ReadTable(ctx context.Context, progress Progress) (*Table, error) {
+	return v.readTable(ctx, progress, false)
+}
+
+// ReadTableRuns reads the table like ReadTable and also keeps the
+// runlists of every file's data streams, for Extents: where the data is
+// on the volume. That costs about 4 bytes per record plus 12 per file
+// with data outside its record (see extents.go).
+func (v *Volume) ReadTableRuns(ctx context.Context, progress Progress) (*Table, error) {
+	return v.readTable(ctx, progress, true)
+}
+
+func (v *Volume) readTable(ctx context.Context, progress Progress, keepRuns bool) (*Table, error) {
 	total := v.Records()
 	t := &Table{Files: make([]File, total)}
 	for i := range t.Files {
 		t.Files[i].first = -1
 	}
+	if keepRuns {
+		t.segHead = make([]uint32, total)
+	}
 	workers := min(max(runtime.NumCPU()/2, 1), 4)
-	err := v.ReadRecords(ctx, workers, func(b *Batch) error {
+	err := v.readRecords(ctx, workers, keepRuns, func(b *Batch) error {
 		t.Skipped += b.Skipped
 		t.Records += b.Count
 		for i := range b.Records {
@@ -210,6 +239,9 @@ func (t *Table) add(r *Record) error {
 		if r.Data.Resident {
 			f.flags |= fileResident
 		}
+	}
+	if err := t.addSegments(uint32(target), r.Segments); err != nil {
+		return err
 	}
 	f.Streams += r.Streams
 	if r.Wof > 0 {
