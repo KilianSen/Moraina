@@ -19,8 +19,7 @@ import (
 const CurrentVersion = 1
 
 // Settings is everything the user can set. Sections that later versions
-// add (integration: context menu, tray, start with the system; treemap
-// colouring) go next to the others; until then their keys are kept in the
+// add (integration: context menu, tray, start with the system) go next to the others; until then their keys are kept in the
 // file untouched.
 type Settings struct {
 	// Version is the format version; see CurrentVersion.
@@ -31,6 +30,7 @@ type Settings struct {
 	FileActions FileActions `json:"fileActions"`
 	Elevation   Elevation   `json:"elevation"`
 	Snapshots   Snapshots   `json:"snapshots"`
+	Treemap     Treemap     `json:"treemap"`
 }
 
 // Scan settings apply to the next scan started.
@@ -159,6 +159,26 @@ type Snapshots struct {
 	AutosaveKeep int `json:"autosaveKeep"`
 }
 
+// TreemapColoring is what the treemap's colors show.
+type TreemapColoring string
+
+// The treemap colorings.
+const (
+	// ColorByFolder gives each subfolder its own hue.
+	ColorByFolder TreemapColoring = "folder"
+	// ColorByType colors files by kind (video, image, archive, …).
+	ColorByType TreemapColoring = "type"
+	// ColorByAge colors by modification time, from new to old.
+	ColorByAge TreemapColoring = "age"
+)
+
+// Treemap settings.
+type Treemap struct {
+	// Coloring is what the colors show; the chooser under the treemap
+	// changes it. While scans are compared the map shows growth instead.
+	Coloring TreemapColoring `json:"coloring"`
+}
+
 // Limits on what is kept.
 const (
 	MaxWorkers     = 64
@@ -197,6 +217,7 @@ func Defaults() Settings {
 		},
 		Elevation: Elevation{Offer: ElevationAsk},
 		Snapshots: Snapshots{Autosave: true, AutosaveKeep: defaultKeep},
+		Treemap:   Treemap{Coloring: ColorByFolder},
 	}
 }
 
@@ -230,6 +251,8 @@ func Normalize(s Settings) Settings {
 	s.Elevation.Offer = oneOf(s.Elevation.Offer, d.Elevation.Offer, ElevationNever)
 
 	s.Snapshots.AutosaveKeep = min(max(s.Snapshots.AutosaveKeep, 1), MaxAutosaveKeep)
+
+	s.Treemap.Coloring = oneOf(s.Treemap.Coloring, d.Treemap.Coloring, ColorByType, ColorByAge)
 	return s
 }
 

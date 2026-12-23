@@ -26,6 +26,7 @@ import {
   type SettingsUpdate,
   SizeMode,
   Theme,
+  TreemapColoring,
   Units,
 } from "../lib/settings";
 import { formatBytes } from "../lib/format";
@@ -37,9 +38,9 @@ type SectionId = "scan" | "snapshots" | "display" | "cleanup" | "files" | "eleva
 
 /**
  * The sections, in order. To add one (next: "Integration" for the context
- * menu, tray and start with the system, after "Permissions"; treemap
- * colouring as a group in "Display", or a "Treemap" section after it if it
- * grows):
+ * menu, tray and start with the system, after "Permissions"; the
+ * treemap's group in "Display" could become a "Treemap" section after it
+ * if it grows):
  *  1. a struct in internal/settings.Settings with its defaults in
  *     Defaults() and its clamping in Normalize() (the store already keeps
  *     unknown keys, so older builds leave them alone), then regenerate the
@@ -424,6 +425,23 @@ function DisplaySection({ s, update }: SectionProps) {
           checked={d.showHidden}
           onChange={(showHidden) => set({ showHidden })}
         />
+      </Group>
+      <Group title="Treemap">
+        <Row
+          label="Color tiles by"
+          description="Folder: one color per subfolder. Type: video, images, archives and so on. Age: when files were last modified. The chooser under the treemap changes this too; while comparing scans, tiles show growth."
+        >
+          <Segmented
+            label="Color tiles by"
+            value={s.treemap.coloring}
+            options={[
+              [TreemapColoring.ColorByFolder, "Folder"],
+              [TreemapColoring.ColorByType, "Type"],
+              [TreemapColoring.ColorByAge, "Age"],
+            ]}
+            onChange={(coloring) => update((v) => ({ ...v, treemap: { ...v.treemap, coloring } }))}
+          />
+        </Row>
       </Group>
     </>
   );

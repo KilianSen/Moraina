@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
-import { ArrowUp, ChartPie, Files, LayoutGrid, Search as SearchIcon, Sparkles, TrendingUp } from "lucide-react";
+import {
+  ArrowUp,
+  CalendarClock,
+  ChartPie,
+  Files,
+  LayoutGrid,
+  Search as SearchIcon,
+  Sparkles,
+  TrendingUp,
+} from "lucide-react";
 import {
   type Change,
   type CompareInfo,
@@ -28,13 +37,15 @@ import { TreeView } from "./components/TreeView";
 import { Treemap } from "./components/Treemap";
 import { TopFiles } from "./components/TopFiles";
 import { FileTypes } from "./components/FileTypes";
+import { Age } from "./components/Age";
+import type { Coloring } from "./lib/treemapColors";
 import { Cleanup } from "./components/Cleanup";
 import { ElevationBanner } from "./components/ElevationBanner";
 import { SEARCH_INPUT_ID, SEARCH_RESULTS_ID, Search, SearchBox } from "./components/Search";
 import { SelectionBar } from "./components/SelectionBar";
 import { modsOf, useSelection } from "./lib/selection";
 import { SettingsSheet } from "./components/Settings";
-import { Density, ElevationOffer, SizeMode, modeOf, useSettingsState } from "./lib/settings";
+import { Density, ElevationOffer, SizeMode, TreemapColoring, modeOf, useSettingsState } from "./lib/settings";
 
 import { ScanMenu } from "./components/ScanMenu";
 import { RecentScansSection } from "./components/RecentScans";
@@ -42,18 +53,26 @@ import { CompareBar, SnapshotBanner } from "./components/CompareBar";
 import { GrewMost } from "./components/GrewMost";
 import { isSnapshotPath, useRecentScans } from "./lib/snapshots";
 
-type Tab = "map" | "files" | "types" | "cleanup" | "search" | "grew";
+type Tab = "map" | "files" | "types" | "age" | "cleanup" | "search" | "grew";
 
 const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "map", label: "Treemap", icon: LayoutGrid },
   { id: "files", label: "Largest files", icon: Files },
   { id: "types", label: "File types", icon: ChartPie },
+  { id: "age", label: "Age", icon: CalendarClock },
   { id: "cleanup", label: "Cleanup", icon: Sparkles },
   { id: "search", label: "Search", icon: SearchIcon },
 ];
 /** Shown while comparing with a baseline. */
 const GREW_TAB = { id: "grew" as const, label: "Grew most", icon: TrendingUp };
 const TAB_IDS = [...TABS.map((t) => t.id), GREW_TAB.id];
+
+/** The treemap coloring chosen under the map, as the setting stores it. */
+const COLORING_SETTING: Record<Coloring, TreemapColoring> = {
+  folder: TreemapColoring.ColorByFolder,
+  type: TreemapColoring.ColorByType,
+  age: TreemapColoring.ColorByAge,
+};
 
 /** The split between the tree and the right-hand panel. */
 const MIN_LEFT = 420;
@@ -132,6 +151,12 @@ export default function App() {
     [updateSettings],
   );
   const dense = settings?.display.density === Density.DensityCompact;
+  const setColoring = useCallback(
+    (c: Coloring) => {
+      void updateSettings((s) => ({ ...s, treemap: { ...s.treemap, coloring: COLORING_SETTING[c] } }));
+    },
+    [updateSettings],
+  );
 
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   // The selection: one or more nodes; its cursor (selectedId) is highlighted
@@ -444,9 +469,15 @@ export default function App() {
     0,
     gen,
   );
+  // Colored by age, the tiles need their times (not while colored by change).
+  const coloring = (settings?.treemap.coloring ?? "folder") as Coloring;
+  const treemapAges = coloring === "age" && !(activeCompare && treemapByChange);
   const treemapData = useLive(
-    () => (scan && tab === "map" ? Disk.Treemap(focusId, mode).then((t) => t ?? undefined) : null),
-    [gen, focusId, mode, tab, showHidden],
+    () =>
+      scan && tab === "map"
+        ? (treemapAges ? Disk.TreemapAges(focusId, mode) : Disk.Treemap(focusId, mode)).then((t) => t ?? undefined)
+        : null,
+    [gen, focusId, mode, tab, showHidden, treemapAges],
     tick,
     1500,
     gen,
@@ -512,6 +543,13 @@ export default function App() {
   const cleanupKey = confirmed
     ? `${confirmed.cleanup.staleMonths}|${(confirmed.cleanup.ignored ?? []).join("\n")}`
     : "";
+  const age = useLive(
+    () => (scan && tab === "age" ? Disk.Age(focusId, mode) : null),
+    [gen, focusId, mode, tab, showHidden, confirmed?.cleanup.staleMonths],
+    tick,
+    2000,
+    gen,
+  );
   const cleanup = useLive(
     () => (scan && tab === "cleanup" ? Disk.Cleanup(focusId, mode).then((g) => g ?? []) : null),
     [gen, focusId, mode, tab, cleanupKey],
@@ -954,6 +992,8 @@ export default function App() {
                   onContextMenu={openMenu}
                   changes={activeCompare && treemapByChange ? treemapChanges : null}
                   mode={mode}
+                  coloring={coloring}
+                  onColoring={setColoring}
                 />
               )}
               {tab === "files" && (
@@ -969,6 +1009,18 @@ export default function App() {
                 />
               )}
               {tab === "types" && <FileTypes stats={fileTypes} mode={mode} />}
+              {tab === "age" && (
+                <Age
+                  report={age ?? undefined}
+                  mode={mode}
+                  rootPath={scan.rootPath}
+                  selectedId={selectedId}
+                  staleMonths={settings?.cleanup.staleMonths ?? 6}
+                  onSearch={onQuery}
+                  onSelect={reveal}
+                  onContextMenu={openMenu}
+                />
+              )}
               {tab === "search" && (
                 <Search
                   generation={gen}

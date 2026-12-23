@@ -6,6 +6,7 @@ export {
     ElevationOffer,
     SizeMode,
     Theme,
+    TreemapColoring,
     Units
 } from "./models.js";
 
@@ -16,5 +17,6 @@ export type {
     FileActions,
     Scan,
     Settings,
-    Snapshots
+    Snapshots,
+    Treemap
 } from "./models.js";

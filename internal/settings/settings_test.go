@@ -45,6 +45,7 @@ func TestRoundTrip(t *testing.T) {
 	want.Cleanup.StaleMonths = 12
 	want.Cleanup.DisabledRules = []string{"node-modules"}
 	want.FileActions.Protected = []string{abs(t, "keep")}
+	want.Treemap.Coloring = ColorByAge
 	got, err := s.Set(want)
 	if err != nil {
 		t.Fatal(err)
@@ -261,5 +262,20 @@ func TestConfigDirOverride(t *testing.T) {
 	p, err := DefaultPath()
 	if err != nil || p != filepath.Join(dir, FileName) {
 		t.Fatalf("DefaultPath = %q, %v", p, err)
+	}
+}
+
+func TestTreemapColoring(t *testing.T) {
+	if Defaults().Treemap.Coloring != ColorByFolder {
+		t.Fatal("default coloring")
+	}
+	for in, want := range map[TreemapColoring]TreemapColoring{
+		ColorByAge: ColorByAge, ColorByType: ColorByType, "rainbow": ColorByFolder, "": ColorByFolder,
+	} {
+		s := Defaults()
+		s.Treemap.Coloring = in
+		if got := Normalize(s).Treemap.Coloring; got != want {
+			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
