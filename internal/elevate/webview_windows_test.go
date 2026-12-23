@@ -12,8 +12,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The tests run without elevation, so the current user stands in for the
-// Administrators: the folder may be written by SYSTEM and the user only.
+// The current user stands in for the Administrators: the folder may be
+// written by SYSTEM and the user only. When the tests run elevated (CI
+// runners), new folders are owned by the Administrators group, which is
+// trusted as owner just as in production.
 func userTrust(t *testing.T) (sddl string, trusted []*windows.SID) {
 	t.Helper()
 	u, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -24,8 +26,16 @@ func userTrust(t *testing.T) (sddl string, trusted []*windows.SID) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		t.Fatal(err)
+	}
 	user := u.User.Sid.String()
-	return "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + user + ")", []*windows.SID{system, u.User.Sid}
+	trusted = []*windows.SID{system, u.User.Sid}
+	if windows.GetCurrentProcessToken().IsElevated() {
+		trusted = append(trusted, admins)
+	}
+	return "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + user + ")", trusted
 }
 
 func makeDir(t *testing.T, dir, sddl string) {
