@@ -22,6 +22,12 @@ type StartupInfo struct {
 	// Session lists the saved scans of the last session's tabs to reopen
 	// (Snapshots.RestoreTabs), when nothing was given on the command line.
 	Session []string `json:"session"`
+	// Tabs lists the tabs to open when the command line gave several (an
+	// elevated instance gets all the tabs of the one it replaced); then
+	// ScanPath, OpenPath and Session are left empty. ActiveTab is the
+	// index of the one to show.
+	Tabs      []LaunchTab `json:"tabs,omitempty"`
+	ActiveTab int         `json:"activeTab"`
 	// Elevated: running as administrator (Windows) or root.
 	Elevated bool `json:"elevated"`
 	// Elevation is the help offered for folders a scan was denied: "admin"
@@ -37,6 +43,9 @@ type StartupInfo struct {
 
 // Startup describes how the app was started.
 func (s *DiskService) Startup() StartupInfo {
+	if len(s.startTabs) > 1 {
+		return s.startupTabs()
+	}
 	session := []string{}
 	if s.startPath == "" && s.openPath == "" && s.store().Get().Snapshots.RestoreTabs {
 		session = lastSession()
@@ -92,6 +101,12 @@ func (s *DiskService) Denied(generation int) (DeniedInfo, error) {
 // the UAC prompt, the error says so and this instance goes on. Windows
 // only.
 func (s *DiskService) RescanElevated(path string) error {
+	return s.relaunchElevated([]string{"--scan", path})
+}
+
+// relaunchElevated starts DiskVis again as administrator with args, and
+// quits this instance once the new one has started.
+func (s *DiskService) relaunchElevated(args []string) error {
 	if elevate.Offered() != elevate.KindAdmin {
 		return errors.New("rescanning as administrator is only available on Windows")
 	}
@@ -101,7 +116,7 @@ func (s *DiskService) RescanElevated(path string) error {
 	if s.store().Get().Elevation.Offer == settings.ElevationNever {
 		return errors.New("rescanning as administrator is turned off in Settings")
 	}
-	if err := elevate.Relaunch([]string{"--scan", path}, ownerWindow()); err != nil {
+	if err := elevate.Relaunch(args, ownerWindow()); err != nil {
 		if errors.Is(err, elevate.ErrCancelled) {
 			return errors.New("elevation was cancelled")
 		}

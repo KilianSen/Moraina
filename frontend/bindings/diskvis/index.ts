@@ -25,6 +25,7 @@ export type {
     InsightsInfo,
     IntegrationStatus,
     LaunchRequest,
+    LaunchTab,
     LiveChange,
     LiveStatus,
     OpenScanInfo,

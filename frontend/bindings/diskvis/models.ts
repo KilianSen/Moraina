@@ -296,6 +296,18 @@ export interface LaunchRequest {
 }
 
 /**
+ * LaunchTab is a tab to open at startup: a folder to scan or a saved scan to
+ * open.
+ */
+export interface LaunchTab {
+    /**
+     * Kind is "scan" or "open".
+     */
+    "kind": string;
+    "path": string;
+}
+
+/**
  * LiveChange describes a live refresh that changed the tree.
  */
 export interface LiveChange {
@@ -493,6 +505,15 @@ export interface StartupInfo {
      * (Snapshots.RestoreTabs), when nothing was given on the command line.
      */
     "session": string[] | null;
+
+    /**
+     * Tabs lists the tabs to open when the command line gave several (an
+     * elevated instance gets all the tabs of the one it replaced); then
+     * ScanPath, OpenPath and Session are left empty. ActiveTab is the
+     * index of the one to show.
+     */
+    "tabs"?: LaunchTab[] | null;
+    "activeTab": number;
 
     /**
      * Elevated: running as administrator (Windows) or root.

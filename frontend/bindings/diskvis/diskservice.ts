@@ -359,6 +359,18 @@ export function RescanElevated(path: string): $CancellablePromise<void> {
 }
 
 /**
+ * RescanElevatedTabs starts DiskVis again as administrator to scan the
+ * folder of the scan of generation again, and quits this instance once the
+ * new one has started, like RescanElevated. The other tabs go along, in
+ * their order: each one that has a saved scan (opened from one, or
+ * autosaved) reopens from it, the others are scanned again; the rescanned
+ * tab is shown.
+ */
+export function RescanElevatedTabs(generation: number): $CancellablePromise<void> {
+    return $Call.ByID(3613026262, generation);
+}
+
+/**
  * ResetSettings restores the default settings.
  */
 export function ResetSettings(): $CancellablePromise<settings$0.Settings> {

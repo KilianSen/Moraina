@@ -35,7 +35,10 @@ func main() {
 		Name:        "DiskVis",
 		Description: "See what takes up space on your disks (version " + version + ")",
 		Services: []application.Service{
-			application.NewService(&DiskService{startPath: launch.scanPath, openPath: launch.openPath, prefs: prefs}),
+			application.NewService(&DiskService{
+				startPath: launch.scanPath, openPath: launch.openPath,
+				startTabs: launch.tabs, activeTab: launch.active, prefs: prefs,
+			}),
 			application.NewService(integration),
 		},
 		// A second launch hands its folder to this instance.
