@@ -15,6 +15,8 @@ const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Tra
 interface Actions {
   /** True while a scan runs: nothing can be moved to the trash yet. */
   scanning: boolean;
+  /** Why nothing can be moved to the trash at all (another account's elevated window): the buttons go. */
+  trashOff?: string;
   onSelect: (id: number) => void;
   /** Opens the item menu (for the selection, if the item is part of it); extra items go at its end. */
   onContextMenu: (e: React.MouseEvent, id: number, extra?: MenuItem[]) => void;
@@ -51,6 +53,7 @@ export function Cleanup({ groups, insights, mode, rootPath, sel, ...actions }: P
       mode={mode}
       rootPath={rootPath}
       scanning={actions.scanning}
+      trashOff={actions.trashOff}
       onSelect={actions.onSelect}
       onContextMenu={actions.onContextMenu}
       onTrash={actions.onTrash}
@@ -147,6 +150,7 @@ function Group({
   pathOf,
   onToggle,
   scanning,
+  trashOff,
   onSelect,
   onContextMenu,
   onTrash,
@@ -220,7 +224,7 @@ function Group({
           )}
         </p>
         {g.rule.command && <CommandLine command={g.rule.command} onError={onError} />}
-        {items.length > 0 && (
+        {items.length > 0 && !trashOff && (
           <button
             className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-fg focus-ring hover:border-danger/40 hover:bg-danger/8 hover:text-danger-text active:bg-danger/12 disabled:pointer-events-none disabled:opacity-45"
             disabled={scanning}
@@ -345,24 +349,26 @@ function Group({
                 >
                   <EyeOff className="size-3.5" />
                 </button>
-                <button
-                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent disabled:hover:text-fg-subtle"
-                  tabIndex={-1}
-                  disabled={scanning}
-                  title={
-                    scanning
-                      ? SCAN_HINT
-                      : contentsOnly && it.isDir
-                        ? `Move the contents to the ${trashName}…`
-                        : `Move to the ${trashName}…`
-                  }
-                  aria-label={`Move ${contentsOnly && it.isDir ? "the contents of " : ""}${it.path} to the ${trashName}`}
-                  onClick={() => {
-                    remove([it.id]);
-                  }}
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
+                {!trashOff && (
+                  <button
+                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent disabled:hover:text-fg-subtle"
+                    tabIndex={-1}
+                    disabled={scanning}
+                    title={
+                      scanning
+                        ? SCAN_HINT
+                        : contentsOnly && it.isDir
+                          ? `Move the contents to the ${trashName}…`
+                          : `Move to the ${trashName}…`
+                    }
+                    aria-label={`Move ${contentsOnly && it.isDir ? "the contents of " : ""}${it.path} to the ${trashName}`}
+                    onClick={() => {
+                      remove([it.id]);
+                    }}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                )}
               </div>
             );
           })}

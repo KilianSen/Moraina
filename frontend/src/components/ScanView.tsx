@@ -11,6 +11,7 @@ import {
   LineChart,
   RefreshCw,
   Search as SearchIcon,
+  ShieldAlert,
   Sparkles,
   Square,
   TrendingUp,
@@ -83,6 +84,9 @@ const COLORING_SETTING: Record<Coloring, TreemapColoring> = {
   type: TreemapColoring.ColorByType,
   age: TreemapColoring.ColorByAge,
 };
+
+const TRASH_NAME = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
+const FOREIGN_TRASH = `DiskVis runs as another administrator account: moving to the ${TRASH_NAME} is off in this window.`;
 
 /** About how wide a view's tab is with its label. */
 const VIEW_TAB_WIDTH = 104;
@@ -827,6 +831,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     [crumbs, rows, focusId, sel],
   );
   const origin = progress?.snapshot ?? scan?.snapshot ?? null;
+  // Elevated with another administrator's account: the backend refuses the
+  // trash (it would be that account's), so the trash actions go.
+  const trashOff = startup?.foreignUser ? FOREIGN_TRASH : undefined;
   const fileActions = useFileActions({
     confirmSingleFile: settings?.fileActions.confirmSingleFile ?? true,
     generation: gen,
@@ -834,6 +841,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     rootPath: scan?.rootPath ?? "",
     scanning,
     remote: !!origin?.remote,
+    trashOff,
     mode,
     onTrashed,
     onError: setError,
@@ -1102,6 +1110,18 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           onStop={stopCompare}
         />
       )}
+      {startup?.foreignUser && (
+        <div
+          role="status"
+          className="flex shrink-0 items-center gap-2 border-b border-warn/40 bg-warn/10 px-3 py-1.5 text-[12px] text-fg"
+        >
+          <ShieldAlert className="size-4 shrink-0 text-warn-text" />
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">Running as another administrator account: Move to {TRASH_NAME} is off.</span>{" "}
+            <span className="opacity-80">Items would go to that account&apos;s {TRASH_NAME}, not yours.</span>
+          </span>
+        </div>
+      )}
       <ElevationBanner
         key={scan?.generation ?? 0}
         startup={startup}
@@ -1330,6 +1350,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   rootPath={scan.rootPath}
                   sel={sel}
                   scanning={scanning}
+                  trashOff={trashOff}
                   onSelect={reveal}
                   onContextMenu={openMenu}
                   onTrash={trash}
@@ -1349,6 +1370,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           info={selectionInfo ?? undefined}
           mode={mode}
           scanning={scanning}
+          trashOff={trashOff}
           onTrash={() => {
             trash(sel.list());
           }}

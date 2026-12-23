@@ -47,6 +47,8 @@ interface Options {
   scanning: boolean;
   /** A saved scan made on another computer: only copying paths works. */
   remote?: boolean;
+  /** Why nothing can be moved to the trash in this window at all, if so. */
+  trashOff?: string;
   mode: Mode;
   /** Called with the items that were moved to the trash. */
   onTrashed: (items: Item[]) => void;
@@ -86,6 +88,7 @@ export function useFileActions({
   rootPath,
   scanning,
   remote = false,
+  trashOff,
   mode,
   onTrashed,
   onError,
@@ -170,6 +173,10 @@ export function useFileActions({
         return; // a confirmation is open: never replace it behind the user's back
       }
       const wanted = ids.filter((id) => id !== rootId);
+      if (trashOff) {
+        onError(trashOff);
+        return;
+      }
       if (remote) {
         onError(REMOTE);
         return;
@@ -215,7 +222,7 @@ export function useFileActions({
           onError(errorText(e));
         });
     },
-    [pending, generation, rootId, scanning, remote, onError, confirmSingleFile, moveToTrash],
+    [pending, generation, rootId, scanning, remote, trashOff, onError, confirmSingleFile, moveToTrash],
   );
 
   const report = (p: Promise<void>) => {
@@ -249,7 +256,7 @@ export function useFileActions({
 
   const menuItems = (id: number, ids: number[], gen: number): MenuItem[] => {
     if (ids.length > 1) {
-      const blocked = gen !== generation ? STALE : scanning ? SCAN_BLOCKED : undefined;
+      const blocked = trashOff ?? (gen !== generation ? STALE : scanning ? SCAN_BLOCKED : undefined);
       return [
         {
           label: revealLabel,
@@ -279,7 +286,16 @@ export function useFileActions({
       ];
     }
     const trashBlocked =
-      gen !== generation ? STALE : remote ? REMOTE : id === rootId ? ROOT_BLOCKED : scanning ? SCAN_BLOCKED : undefined;
+      trashOff ??
+      (gen !== generation
+        ? STALE
+        : remote
+          ? REMOTE
+          : id === rootId
+            ? ROOT_BLOCKED
+            : scanning
+              ? SCAN_BLOCKED
+              : undefined);
     return [
       {
         label: revealLabel,
