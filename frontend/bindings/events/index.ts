@@ -49,6 +49,11 @@ export const SettingsChanged = "settings:changed";
 export const SnapshotsChanged = "snapshots:changed";
 
 /**
+ * Name of the custom event "update:status".
+ */
+export const UpdateStatus = "update:status";
+
+/**
  * Name of the custom event "window:files-dropped".
  */
 export const WindowFilesDropped = "window:files-dropped";

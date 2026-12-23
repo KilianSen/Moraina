@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"diskvis/internal/elevate"
@@ -52,6 +53,10 @@ type DiskService struct {
 	rules     ruleCache
 	// settingsMu serializes applying changed settings.
 	settingsMu sync.Mutex
+
+	// trashing counts the Trash calls running: DiskVis does not restart
+	// to update meanwhile (busyReason).
+	trashing atomic.Int32
 
 	// crossCompare serializes comparisons between two open scans, which
 	// read-lock both trees (snapshots.go).
@@ -387,6 +392,8 @@ func idle(sc *scan.Scan) bool {
 // the list shares that one's result. Refused while a scan is running or
 // stopping, and for IDs of another scan generation.
 func (s *DiskService) Trash(generation int, ids []uint32) []TrashResult {
+	s.trashing.Add(1)
+	defer s.trashing.Add(-1)
 	results := make([]TrashResult, len(ids))
 	fail := func(err error) []TrashResult {
 		for i, id := range ids {

@@ -14,6 +14,9 @@ import type * as scan$0 from "../../../../../diskvis/internal/scan/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import type * as settings$0 from "../../../../../diskvis/internal/settings/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import type * as update$0 from "../../../../../diskvis/internal/update/models.js";
 
 declare module "@wailsio/runtime" {
     namespace Events {
@@ -26,6 +29,7 @@ declare module "@wailsio/runtime" {
             "scan:progress": scan$0.Progress;
             "settings:changed": settings$0.Settings;
             "snapshots:changed": string;
+            "update:status": update$0.Status;
             "window:files-dropped": string[] | null;
         }
     }

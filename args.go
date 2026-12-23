@@ -5,6 +5,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"diskvis/internal/update"
 )
 
 // LaunchTab is a tab to open at startup: a folder to scan or a saved scan to
@@ -35,6 +37,9 @@ type launchArgs struct {
 	// notifications (COM passes -Embedding to a toast activator that is
 	// not running); the notifications service must start to receive it.
 	embedding bool
+	// waitPID is the process to wait for before starting: the DiskVis
+	// that restarted to update (update.WaitFlag); 0 for none.
+	waitPID int
 }
 
 // parseArgs reads the command line (without the program name):
@@ -74,6 +79,8 @@ func parseArgsIn(args []string, dir string) launchArgs {
 		case name == "--scan" || name == "-scan" || name == "--open" || name == "-open" ||
 			name == "--active" || name == "-active":
 			out.tabFlag(strings.TrimLeft(name, "-"), args, &i)
+		case name == update.WaitFlag:
+			out.waitPID = waitValue(args, &i)
 		case a == "--tray" || a == "-tray":
 			out.tray = true
 		case strings.EqualFold(a, "-Embedding") || strings.EqualFold(a, "/Embedding"):
@@ -91,6 +98,21 @@ func parseArgsIn(args []string, dir string) launchArgs {
 		bare = ""
 	}
 	return out.resolve(bare, dir)
+}
+
+// waitValue reads the process ID of --wait-pid at args[*i], given after
+// "=" or as the next argument (then skipped); 0 if it is not a number.
+func waitValue(args []string, i *int) int {
+	_, v, found := strings.Cut(args[*i], "=")
+	if !found && *i+1 < len(args) {
+		*i++
+		v = args[*i]
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
 }
 
 // tabFlag reads --scan, --open or --active (name without dashes) at

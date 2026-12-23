@@ -3,9 +3,11 @@
 
 import * as DiskService from "./diskservice.js";
 import * as IntegrationService from "./integrationservice.js";
+import * as UpdateService from "./updateservice.js";
 export {
     DiskService,
-    IntegrationService
+    IntegrationService,
+    UpdateService
 };
 
 export {

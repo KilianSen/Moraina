@@ -247,6 +247,7 @@ export interface Settings {
     "treemap": Treemap;
     "integration": Integration;
     "duplicates": Duplicates;
+    "updates": Updates;
 }
 
 /**
@@ -363,3 +364,39 @@ export enum Units {
      */
     UnitsDecimal = "decimal",
 };
+
+/**
+ * UpdateMode is what DiskVis does about new releases.
+ */
+export enum UpdateMode {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The update modes.
+     *
+     * UpdatesAuto downloads a new release in the background; it is
+     * installed when DiskVis restarts (or at once with "Restart now").
+     */
+    UpdatesAuto = "auto",
+
+    /**
+     * UpdatesNotify only says that a new release is out.
+     */
+    UpdatesNotify = "notify",
+
+    /**
+     * UpdatesOff never checks on its own ("Check now" still does).
+     */
+    UpdatesOff = "off",
+};
+
+/**
+ * Updates settings. When GitHub was last asked and the version the user
+ * skipped are kept by the updater, not here.
+ */
+export interface Updates {
+    "mode": UpdateMode;
+}

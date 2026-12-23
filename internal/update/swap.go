@@ -1,0 +1,199 @@
+package update
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Command-line flags of the updated DiskVis and of the installer helper.
+const (
+	// WaitFlag (--wait-pid=<pid>) makes DiskVis wait for the process that
+	// started it to exit before it starts: the old instance holds the
+	// single instance lock (and, for the installer, the exe) until then.
+	WaitFlag = "--wait-pid"
+	// HelperFlag, as the first argument, runs DiskVis as the installer
+	// helper (RunHelper) instead of the app.
+	HelperFlag = "--update-helper"
+)
+
+// replaceFile replaces the file at target (a portable exe or an AppImage)
+// with staged, then calls start. The new file is first copied next to
+// target (staged may be on another volume) and verified there; target is
+// renamed aside (a running exe can be renamed, but not overwritten, on
+// Windows) and the new one renamed into its place, so that target is
+// always either the old or the new file. If start fails the old file goes
+// back. It returns the old file, to be removed at the next start.
+func replaceFile(target, staged string, want [32]byte, start func() error) ([]string, error) {
+	fi, err := os.Stat(target)
+	if err != nil {
+		return nil, err
+	}
+	next := target + ".new"
+	old := target + ".old"
+	_ = os.Remove(next)
+	if err := copyFile(staged, next, fi.Mode().Perm()|0o500); err != nil {
+		_ = os.Remove(next)
+		return nil, err
+	}
+	if err := VerifyFile(next, want); err != nil {
+		_ = os.Remove(next)
+		return nil, err
+	}
+	_ = os.Remove(old) // left over from an earlier update
+	if err := os.Rename(target, old); err != nil {
+		_ = os.Remove(next)
+		return nil, err
+	}
+	if err := os.Rename(next, target); err != nil {
+		_ = os.Rename(old, target)
+		_ = os.Remove(next)
+		return nil, err
+	}
+	if err := start(); err != nil {
+		// Put the old file back: this instance goes on running.
+		_ = os.Rename(target, next)
+		_ = os.Rename(old, target)
+		_ = os.Remove(next)
+		return nil, err
+	}
+	return []string{old}, nil
+}
+
+// replaceBundle replaces the macOS app bundle at bundle with the .app in
+// the verified zip, then calls start with it. The zip is unpacked with
+// ditto (which keeps the bundle's symbolic links, modes and extended
+// attributes) into a folder beside the bundle, so that the bundle can be
+// renamed into place on the same volume. The quarantine attribute is
+// cleared on the new bundle only, which was verified. It returns the old
+// bundle, to be removed at the next start.
+func replaceBundle(bundle, zipPath string, start func(bundle string) error) ([]string, error) {
+	parent := filepath.Dir(bundle)
+	tmp, err := os.MkdirTemp(parent, ".diskvis-update-*")
+	if err != nil {
+		return nil, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.RemoveAll(tmp)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	//nolint:gosec // a fixed program; the paths are ours and passed as arguments
+	if out, err := exec.CommandContext(ctx, "/usr/bin/ditto", "-x", "-k", zipPath, tmp).CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("unpacking the update: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	fresh, err := findApp(tmp)
+	if err != nil {
+		return nil, err
+	}
+	//nolint:gosec // a fixed program; the path is the verified bundle we just unpacked
+	_ = exec.CommandContext(ctx, "/usr/bin/xattr", "-dr", "com.apple.quarantine", fresh).Run()
+	old := fmt.Sprintf("%s.old-%d", bundle, time.Now().UnixNano())
+	if err := os.Rename(bundle, old); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(fresh, bundle); err != nil {
+		_ = os.Rename(old, bundle)
+		return nil, err
+	}
+	if err := start(bundle); err != nil {
+		_ = os.Rename(bundle, fresh)
+		_ = os.Rename(old, bundle)
+		return nil, err
+	}
+	ok = true
+	return []string{old, tmp}, nil
+}
+
+// findApp returns the one .app bundle at the top of dir.
+func findApp(dir string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	var apps []string
+	for _, e := range entries {
+		if e.IsDir() && strings.HasSuffix(e.Name(), ".app") {
+			apps = append(apps, filepath.Join(dir, e.Name()))
+		}
+	}
+	if len(apps) != 1 {
+		return "", errors.New("the update does not hold exactly one app bundle")
+	}
+	return apps[0], nil
+}
+
+// copyFile copies src to dst (replacing it) with mode perm.
+func copyFile(src, dst string, perm os.FileMode) error {
+	in, err := os.Open(src) //nolint:gosec // our own downloaded or running file
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm) //nolint:gosec // a path we chose
+	if err != nil {
+		return err
+	}
+	_, cerr := io.Copy(out, in)
+	serr := out.Sync()
+	if err := errors.Join(cerr, serr, out.Close()); err != nil {
+		return err
+	}
+	return os.Chmod(dst, perm)
+}
+
+// writeAtomic writes data to path through a temporary file and a rename.
+func writeAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(data)
+	if err := errors.Join(werr, tmp.Close()); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}
+
+// startProcess starts path with args and does not wait for it.
+func startProcess(path string, args []string) error {
+	cmd := exec.CommandContext(context.Background(), path, args...) //nolint:gosec // our own exe, or open(1)
+	cmd.Dir = filepath.Dir(path)
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}
+
+// writable reports why a new file cannot be created in dir, nil if it can.
+func writable(dir string) error {
+	f, err := os.CreateTemp(dir, ".diskvis-write-test-*")
+	if err != nil {
+		if pe, ok := errors.AsType[*os.PathError](err); ok {
+			return pe.Err
+		}
+		return err
+	}
+	name := f.Name()
+	_ = f.Close()
+	return os.Remove(name)
+}
