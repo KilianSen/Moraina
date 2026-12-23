@@ -87,7 +87,7 @@ func (t *Tree) record(n *Node, rec *Record) {
 	if f&flagDir == 0 {
 		rec.Size, rec.Alloc = n.size.Load(), n.alloc.Load()
 	}
-	if f&flagLink != 0 {
+	if f&(flagLink|flagFollowed) != 0 {
 		rec.LinkTarget = t.linkTargets[n.ID]
 	}
 }
@@ -292,7 +292,7 @@ func BuildWith(rootPath string, opts BuildOptions, next func(rec *Record) error)
 	stack := []frame{{n: root, left: rec.Children}}
 	root.children = make([]*Node, 0, min(rec.Children, 1<<10))
 	addLink := func(n *Node, target string) {
-		if target == "" || n.flags.Load()&flagLink == 0 {
+		if target == "" || n.flags.Load()&(flagLink|flagFollowed) == 0 {
 			return
 		}
 		if t.linkTargets == nil {

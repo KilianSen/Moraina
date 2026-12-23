@@ -162,6 +162,14 @@ func TestAddUpSkipsRemoved(t *testing.T) {
 	if s, f, d := tr.Root.Size(), tr.Root.files.Load(), tr.Root.dirs.Load(); s != 0 || f != 0 || d != 0 {
 		t.Fatalf("root after remove = size %d, files %d, dirs %d, want all 0", s, f, d)
 	}
+	// Nor are its children: their nodes would never be let go.
+	nodes := len(tr.nodes)
+	if tr.attach(sub, []*Node{{Name: "late", Parent: sub}}) {
+		t.Error("attached children to a removed folder")
+	}
+	if len(tr.nodes) != nodes || len(sub.children) != 0 {
+		t.Errorf("nodes %d -> %d, children %d after attaching to a removed folder", nodes, len(tr.nodes), len(sub.children))
+	}
 }
 
 func TestSubtree(t *testing.T) {

@@ -451,3 +451,55 @@ func TestRefreshMTimeRace(t *testing.T) {
 		t.Fatalf("newest file at %d after the refreshes, want %d", newest.MTime, last.Load())
 	}
 }
+
+// A followed link that points elsewhere after a refresh shows the new
+// target's contents, and its target survives a snapshot round trip.
+func TestRefreshFollowedRetarget(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	one, two := filepath.Join(base, "one"), filepath.Join(base, "two")
+	write(t, filepath.Join(root, "r.bin"), 10)
+	write(t, filepath.Join(one, "a.bin"), 1_000)
+	write(t, filepath.Join(two, "b.bin"), 3_000)
+	link := filepath.Join(root, "l")
+	mklink(t, one, link)
+	opts := Options{FollowLinks: true}
+	s := scanDone(t, root, opts)
+	if got := s.Tree.Root.Size(); got != 1_010 {
+		t.Fatalf("before: root %d, want 1010", got)
+	}
+	id, _ := s.Tree.Lookup(link)
+	before := s.Tree.linkTargets[id]
+	if before == "" {
+		t.Fatal("no target recorded for the followed link")
+	}
+	var recs []Record
+	if err := s.Tree.Export(t.Context(), func(rec *Record) error { recs = append(recs, *rec); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(recs, func(r Record) bool { return r.Name == "l" && r.LinkTarget == before }) {
+		t.Errorf("the export dropped the followed link's target")
+	}
+
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	mklink(t, two, link)
+	if _, err := s.Refresh([]Dirty{{Path: root}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Tree.Root.Size(); got != 3_010 {
+		t.Errorf("after retargeting: root %d, want 3010", got)
+	}
+	if _, ok := s.Tree.Lookup(filepath.Join(link, "b.bin")); !ok {
+		t.Error("the new target's file is not shown")
+	}
+	if _, ok := s.Tree.Lookup(filepath.Join(link, "a.bin")); ok {
+		t.Error("the old target's file is still shown")
+	}
+	s.Tree.mu.RLock()
+	defer s.Tree.mu.RUnlock()
+	if _, ok := s.Tree.linkTargets[id]; ok {
+		t.Error("the replaced link's target is still recorded")
+	}
+}

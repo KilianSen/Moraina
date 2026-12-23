@@ -118,6 +118,16 @@ type refresher struct {
 	removed []uint32
 	listed  atomic.Int64
 	more    []target // parents of folders that turned out to be gone
+	// nlinks holds the link counts of changed files in the folder being
+	// patched that need one, asked before the tree is locked (prepare).
+	nlinks map[string]uint32
+}
+
+// followed is what Scan.follow decided for a link.
+type followed struct {
+	target string
+	dev    uint64
+	ok     bool
 }
 
 // Refresh lists the dirty folders again and patches the tree to match the
@@ -303,6 +313,7 @@ func (r *refresher) dir(n *Node) []*Node {
 	}
 	var subs []item
 	var kept []*Node
+	var follows map[string]followed
 	for attempt := 0; ; attempt++ {
 		seq := t.removals.Load()
 		entries, err := r.list(path, r.vol)
@@ -317,6 +328,7 @@ func (r *refresher) dir(n *Node) []*Node {
 		covered := coveredAbove(n)
 		t.mu.RUnlock()
 		tags, cov := s.match(item{node: n, path: path, dev: dev, covered: covered}, entries)
+		follows = r.prepare(n, item{node: n, path: path, dev: dev, covered: cov}, entries, follows)
 
 		t.lockW()
 		if t.lookup(n.ID) == nil {
@@ -330,12 +342,69 @@ func (r *refresher) dir(n *Node) []*Node {
 			t.unlockW()
 			continue
 		}
-		subs, kept = r.apply(n, item{node: n, path: path, dev: dev, covered: cov}, entries, err, tags)
+		subs, kept = r.apply(n, item{node: n, path: path, dev: dev, covered: cov}, entries, err, tags, follows)
 		t.unlockW()
 		break
 	}
 	r.scanNew(subs)
 	return kept
+}
+
+// prepare makes the system calls that patching the folder n with its
+// listing entries may need, before the tree is locked for writing (a slow
+// file system would stall every view meanwhile): the link counts of
+// changed files (r.nlinks) and where new links lead with FollowLinks
+// (returned, by name; those in follows, from an earlier attempt, are kept:
+// following registers the target, so asking again would refuse it). What
+// it finds out is a hint for apply: if the folder changed meanwhile,
+// apply asks again for what it lacks.
+func (r *refresher) prepare(n *Node, it item, entries []entry, follows map[string]followed) map[string]followed {
+	s, t := r.s, r.s.Tree
+	type old struct {
+		size, mtime int64
+		target      string
+		flags       uint32
+	}
+	var olds map[string]old
+	t.mu.RLock()
+	for _, c := range n.children {
+		f := c.flags.Load()
+		if f&(flagLink|flagFollowed) != 0 || f&flagDir == 0 && c.alloc.Load() == 0 {
+			if olds == nil {
+				olds = map[string]old{}
+			}
+			olds[c.Name] = old{c.size.Load(), c.MTime(), t.linkTargets[c.ID], f}
+		}
+	}
+	t.mu.RUnlock()
+	var exHere map[string]bool
+	if s.opts.Exclude != nil {
+		exHere = s.opts.Exclude.inDir(it.path)
+	}
+	r.nlinks = nil
+	for i := range entries {
+		e := &entries[i]
+		o, had := olds[e.name]
+		switch {
+		case !e.dir && !e.link && had && o.flags&(flagDir|flagLink|flagFollowed) == 0 &&
+			e.nlink == 0 && !e.cloud && (e.size != o.size || e.mtime != o.mtime):
+			if r.nlinks == nil {
+				r.nlinks = map[string]uint32{}
+			}
+			r.nlinks[e.name] = linkCount(filepath.Join(it.path, e.name))
+		case e.link && s.opts.FollowLinks && (!had || o.flags&flagFollowed != 0 && o.target != e.target) &&
+			(s.opts.Exclude == nil || !s.opts.Exclude.match(exHere, e.name)):
+			if _, asked := follows[e.name]; asked {
+				continue
+			}
+			if follows == nil {
+				follows = map[string]followed{}
+			}
+			target, dev, ok := s.follow(it, e.name)
+			follows[e.name] = followed{target, dev, ok}
+		}
+	}
+	return follows
 }
 
 // gone reports whether a listing failed because the folder is not there
@@ -375,8 +444,9 @@ type listing struct {
 // listErr is the listing's error: after one, children missing from the
 // listing are kept, as it may be incomplete. It returns the new folders
 // to scan and the existing folders it kept. Caller holds t.mu for writing.
-func (r *refresher) apply(n *Node, it item, entries []entry, listErr error, tags []patterns.Tag) (subs []item, kept []*Node) {
+func (r *refresher) apply(n *Node, it item, entries []entry, listErr error, tags []patterns.Tag, follows map[string]followed) (subs []item, kept []*Node) {
 	l := &listing{it: it, tags: tags, byName: make(map[string]*Node, len(n.children)), kids: make([]*Node, 0, len(entries))}
+	l.d.follows = follows
 	for _, c := range n.children {
 		l.byName[c.Name] = c
 	}
@@ -536,10 +606,14 @@ func (r *refresher) update(p *patch, c *Node, e *entry, it item, excluded bool) 
 }
 
 // updateLink brings the link c up to date with e, or reports false if e
-// is no link (and no firmlinked folder) any more.
+// is no link (and no firmlinked folder) any more, or is a followed link
+// that points elsewhere now: its subtree is the old target's.
 func (r *refresher) updateLink(c *Node, e *entry, it item) bool {
 	t := r.s.Tree
 	if _, firm := r.s.firmlinks[filepath.Join(it.path, e.name)]; !e.link && !firm {
+		return false
+	}
+	if c.has(flagFollowed) && e.target != t.linkTargets[c.ID] {
 		return false
 	}
 	if e.link && e.target != "" && t.linkTargets[c.ID] != e.target {
@@ -587,7 +661,7 @@ func (r *refresher) updateFile(p *patch, c *Node, e *entry, dir string) {
 		// Unchanged: keep what the scan counted, which knows about hard
 		// links (counted once) and may come from the MFT.
 		alloc = oldAlloc
-	case oldAlloc == 0 && (e.nlink > 1 || e.nlink == 0 && !e.cloud && linkCount(filepath.Join(dir, e.name)) > 1):
+	case oldAlloc == 0 && (e.nlink > 1 || e.nlink == 0 && !e.cloud && r.linkCount(dir, e.name) > 1):
 		// A hard link whose data is counted elsewhere. The Windows
 		// listing has no link count: the file is asked, only for files
 		// that were counted as such a link (or as allocating nothing).
@@ -610,6 +684,15 @@ func (r *refresher) updateFile(p *patch, c *Node, e *entry, dir string) {
 	p.size += size - oldSize
 	p.alloc += alloc - oldAlloc
 	r.mark(c)
+}
+
+// linkCount returns the link count of the file name in dir, as prepare
+// found it out, or else from the file.
+func (r *refresher) linkCount(dir, name string) uint32 {
+	if n, ok := r.nlinks[name]; ok {
+		return n
+	}
+	return linkCount(filepath.Join(dir, name))
 }
 
 // scanNew scans new folders in full, several at a time, the way the scan
