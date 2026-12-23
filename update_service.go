@@ -62,6 +62,11 @@ type UpdateService struct {
 	cancel context.CancelFunc
 }
 
+// updatesElevated reports whether DiskVis runs as administrator, which
+// leaves updates off. Tests that run elevated (CI runners do) replace it
+// to go through the update itself.
+var updatesElevated = elevate.IsElevated
+
 // updateConfig sets up updates for a build of version from repo ("" for
 // none): kept in the config folder, verified with the built-in key.
 func updateConfig(repo, version string) update.Config {
@@ -106,7 +111,7 @@ func updatesDisabled(repo, version string, dirErr error) string {
 		return "This is a development build: it does not look for updates."
 	case repo == "":
 		return "This build was not made by DiskVis's release workflow: it does not look for updates."
-	case elevate.IsElevated():
+	case updatesElevated():
 		return "DiskVis runs as administrator: updates are left to DiskVis started normally."
 	case dirErr != nil:
 		return "DiskVis has no folder to keep updates in: " + dirErr.Error()
@@ -217,7 +222,7 @@ func (s *UpdateService) SkipVersion(version string) update.Status {
 // the trash runs. On Windows, an installer that installs for all users
 // asks for administrator rights once.
 func (s *UpdateService) RestartToUpdate(active int) error {
-	if elevate.IsElevated() {
+	if updatesElevated() {
 		return errors.New("DiskVis runs as administrator: start it normally to update")
 	}
 	if reason := s.disk.busyReason(); reason != "" {

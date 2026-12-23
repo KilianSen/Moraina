@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"unsafe"
@@ -52,12 +53,37 @@ func volumeGeometry(path string) (geometry, error) {
 	if frsize <= 0 {
 		frsize = int64(st.Bsize) //nolint:unconvert // int32 on 386 and arm
 	}
-	total := int64(st.Blocks) * frsize
+	// statfs leaves out what the filesystem keeps for itself (ext4: the
+	// inode tables, bitmaps and journal, a percent or two), but FIEMAP
+	// gives places on the whole device: with the statfs size, files at the
+	// end of the volume would fall off the map. The device's size is the
+	// map's extent when the filesystem is on one.
+	total := max(int64(st.Blocks)*frsize, deviceSize(path))
 	root, fsType := mountPoint(path)
 	return geometry{
 		root: root, fs: fsName(uint32(st.Type), fsType),
 		total: total, clusterSize: int64(st.Bsize), //nolint:unconvert // int32 on 386 and arm
 	}, nil
+}
+
+// deviceSize returns the size of the block device the filesystem of path
+// is on, from sysfs (readable by anyone), or 0 when it is on none (tmpfs,
+// network filesystems, Btrfs with its anonymous device numbers).
+func deviceSize(path string) int64 {
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil {
+		return 0
+	}
+	dev := uint64(st.Dev) //nolint:unconvert // uint32 on some architectures
+	b, err := os.ReadFile(fmt.Sprintf("/sys/dev/block/%d:%d/size", unix.Major(dev), unix.Minor(dev)))
+	if err != nil {
+		return 0
+	}
+	sectors, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil || sectors <= 0 {
+		return 0
+	}
+	return sectors * 512 // sysfs counts 512-byte sectors whatever the device's
 }
 
 // fsName names the filesystem by its statfs magic number. ext2, ext3 and
