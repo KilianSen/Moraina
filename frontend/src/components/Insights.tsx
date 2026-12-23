@@ -76,6 +76,15 @@ export function InsightGroups({ info, mode, rootPath, ...actions }: Props) {
           Worked out from names, sizes and dates; no file was read.
           {info.result?.partial && " The search stopped early on this large folder: some may be missing."}
         </span>
+        {info.stale && (
+          <span
+            className="ml-auto flex shrink-0 items-center gap-1 text-[11px] text-fg-subtle"
+            title="The folder changed since these were worked out; updated results follow shortly."
+          >
+            <LoaderCircle className="size-3 animate-spin" aria-hidden />
+            updating…
+          </span>
+        )}
       </div>
       <div className="space-y-2">
         {groups.map((g) => (

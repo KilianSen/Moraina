@@ -27,6 +27,7 @@ import {
   type RecentScan,
   type Rule,
   type ScanInfo,
+  ScanInsights,
   ScanProgress,
   type StartupInfo,
   type TMNode,
@@ -721,10 +722,22 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     gen,
     paused,
   );
-  // Patterns beyond the rules, worked out once the scan has finished.
+  // Patterns beyond the rules, worked out once the scan has finished. A
+  // stale result is served while the backend works them out again; it
+  // tells with scan:insights when the new one is ready.
+  const [insightsReady, setInsightsReady] = useState(0);
+  useEffect(
+    () =>
+      Events.On(ScanInsights, (ev) => {
+        if (ev.data === gen) {
+          setInsightsReady((n) => n + 1);
+        }
+      }),
+    [gen],
+  );
   const insights = useLive(
     () => (scan && tab === "cleanup" ? Disk.Insights(gen, focusId, mode) : null),
-    [gen, focusId, mode, tab, cleanupKey, scanning, showHidden],
+    [gen, focusId, mode, tab, cleanupKey, scanning, showHidden, insightsReady],
     tick,
     2000,
     gen,

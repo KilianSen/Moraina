@@ -16,6 +16,7 @@ export type { Volume };
 export {
   AppLaunch,
   ScanChanged,
+  ScanInsights,
   ScanLive,
   ScanProgress,
   SnapshotsChanged,
