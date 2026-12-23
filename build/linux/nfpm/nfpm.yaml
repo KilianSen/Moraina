@@ -17,13 +17,35 @@ vendor: "KilianSen"
 license: "MIT"
 release: "1"
 
+# Packages install into /usr (/usr/local belongs to the local administrator).
+# The icons are the sizes the hicolor theme lists, generated from
+# build/appicon.png (build/linux/icons), plus the SVG. Modes are explicit so
+# that packages built from a Windows checkout come out the same.
 contents:
   - src: "./bin/diskvis"
-    dst: "/usr/local/bin/diskvis"
-  - src: "./build/appicon.png"
+    dst: "/usr/bin/diskvis"
+    file_info:
+      mode: 0755
+  - src: "./build/appicon.svg"
+    dst: "/usr/share/icons/hicolor/scalable/apps/diskvis.svg"
+    file_info:
+      mode: 0644
+  - src: "./build/linux/icons/512.png"
+    dst: "/usr/share/icons/hicolor/512x512/apps/diskvis.png"
+    file_info:
+      mode: 0644
+  - src: "./build/linux/icons/256.png"
+    dst: "/usr/share/icons/hicolor/256x256/apps/diskvis.png"
+    file_info:
+      mode: 0644
+  - src: "./build/linux/icons/128.png"
     dst: "/usr/share/icons/hicolor/128x128/apps/diskvis.png"
+    file_info:
+      mode: 0644
   - src: "./build/linux/diskvis.desktop"
     dst: "/usr/share/applications/diskvis.desktop"
+    file_info:
+      mode: 0644
 
 # Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
 depends:

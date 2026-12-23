@@ -137,7 +137,9 @@ jobs:
           mkdir -p dist
           ditto -c -k --keepParent bin/diskvis.app "dist/diskvis-$VERSION-macos-universal.zip"
       # Signing: import APPLE_CERTIFICATE into a temporary keychain, codesign
-      # with --options runtime, then notarize and staple the .app.
+      # with --options runtime --entitlements build/darwin/DiskVis.entitlements
+      # (Move to Trash sends Apple Events to Finder; `wails3 task darwin:sign`
+      # passes it), then notarize and staple the .app.
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

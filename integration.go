@@ -7,7 +7,6 @@ import (
 	"hash/fnv"
 	"log"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -108,13 +107,8 @@ func newIntegrationService(prefs *settings.Store, launch launchArgs) *Integratio
 // integrator returns the platform integration for this executable.
 func (s *IntegrationService) integrator() *integrate.Integrator {
 	s.integOnce.Do(func() {
-		exe, err := os.Executable()
-		if err == nil {
-			if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
-				exe = resolved
-			}
-		}
-		s.integ = integrate.New(integrate.App{Exe: exe, Name: "DiskVis", ID: appID})
+		// The AppImage, not its temporary mount: integration_platform.go.
+		s.integ = integrate.New(integrate.App{Exe: integrationExe(), Name: "DiskVis", ID: appID})
 	})
 	return s.integ
 }
@@ -123,7 +117,8 @@ func (s *IntegrationService) integrator() *integrate.Integrator {
 // elevated instance has a lock of its own: it starts while the instance
 // that relaunched it is still running (see RescanElevated), and Windows
 // would not let a normal instance pass it arguments anyway. A test run
-// with its own config folder does not talk to the user's DiskVis.
+// with its own config folder does not talk to the user's DiskVis; its
+// element starts with a letter, as D-Bus requires on Linux.
 func singleInstanceID() string {
 	id := appID
 	if elevate.IsElevated() {
@@ -132,14 +127,17 @@ func singleInstanceID() string {
 	if d := os.Getenv(configdir.EnvOverride); d != "" {
 		h := fnv.New64a()
 		_, _ = h.Write([]byte(d))
-		id += fmt.Sprintf(".%x", h.Sum64())
+		id += fmt.Sprintf(".c%x", h.Sum64())
 	}
 	return id
 }
 
 // singleInstance makes a second launch hand its arguments to this
-// instance and exit.
+// instance and exit. nil (no lock) where the lock cannot work.
 func (s *IntegrationService) singleInstance() *application.SingleInstanceOptions {
+	if !singleInstanceUsable() {
+		return nil
+	}
 	return &application.SingleInstanceOptions{
 		UniqueID:               singleInstanceID(),
 		OnSecondInstanceLaunch: s.secondInstance,
@@ -179,12 +177,13 @@ func (s *IntegrationService) emitLaunch(r LaunchRequest) {
 }
 
 // windowStart says how the main window opens: hidden when started for the
-// tray (--tray) with the tray icon on, minimised with --tray otherwise.
+// tray (--tray) with the tray icon on and shown, minimised with --tray
+// otherwise.
 func (s *IntegrationService) windowStart() (hidden, minimised bool) {
 	if !s.launch.tray || s.launch.scanPath != "" || s.launch.openPath != "" {
 		return false, false
 	}
-	if s.prefs.Get().Integration.Tray {
+	if s.prefs.Get().Integration.Tray && trayUsable() {
 		return true, false
 	}
 	return false, true
@@ -202,7 +201,7 @@ func (s *IntegrationService) attachWindow(w *application.WebviewWindow, maximise
 			return
 		}
 		v := s.prefs.Get().Integration
-		if v.Tray && v.CloseToTray {
+		if v.Tray && v.CloseToTray && trayUsable() {
 			e.Cancel()
 			w.Hide()
 		}
@@ -265,6 +264,7 @@ func (s *IntegrationService) ServiceStartup(ctx context.Context, _ application.S
 	})
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		s.apply(s.prefs.Get())
+		s.startToastActivator()
 	})
 	go s.sampler(ctx)
 	return nil
@@ -473,6 +473,12 @@ type IntegrationStatus struct {
 	ContextMenu integrate.Status `json:"contextMenu"`
 	// Tray: this platform can show a tray (menu bar) icon.
 	Tray bool `json:"tray"`
+	// TrayAvailable: the desktop shows tray icons now (Linux needs a
+	// StatusNotifierItem host); without, closing to the tray and starting
+	// hidden in it are not honoured.
+	TrayAvailable bool `json:"trayAvailable"`
+	// TrayNote explains why the tray is not available.
+	TrayNote string `json:"trayNote,omitempty"`
 	// Elevated: running as administrator, when the per-user entries of
 	// another account could be changed; they are not changed then.
 	Elevated bool `json:"elevated"`
@@ -487,6 +493,9 @@ var errElevatedIntegration = errors.New("DiskVis runs as administrator: start it
 // Status reports the state of the system integration.
 func (s *IntegrationService) Status() IntegrationStatus {
 	st := IntegrationStatus{Tray: runtime.GOOS != "android" && runtime.GOOS != "ios", Elevated: elevate.IsElevated()}
+	if st.TrayAvailable = st.Tray && trayUsable(); st.Tray && !st.TrayAvailable {
+		st.TrayNote = trayUnavailableNote()
+	}
 	var err error
 	if st.Autostart, err = s.integrator().Autostart(); err != nil {
 		log.Printf("autostart: %v", err)

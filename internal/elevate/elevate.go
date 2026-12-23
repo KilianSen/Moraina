@@ -48,7 +48,8 @@ func sudoCommand(path, cli string) string {
 	if cli != "" {
 		return "sudo " + shellQuote(cli) + " scan --depth 2 " + shellQuote(path)
 	}
-	return "sudo du -xh --max-depth=2 -- " + shellQuote(path) + " | sort -h | tail -n 40"
+	// -d is the depth option of both GNU and BSD du (--max-depth is GNU only).
+	return "sudo du -x -h -d 2 -- " + shellQuote(path) + " | sort -h | tail -n 40"
 }
 
 // protectedDirs are the folders, relative to the home folder or (with a

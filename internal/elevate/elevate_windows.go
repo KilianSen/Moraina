@@ -2,6 +2,7 @@ package elevate
 
 import (
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -134,7 +135,11 @@ func Relaunch(args []string, owner uintptr) error {
 // keeps its data in, or "" to use the default. An elevated and a normal
 // instance cannot share one WebView2 user data folder while both run (the
 // browser processes run at different integrity levels), and files the
-// elevated one created there would belong to the administrators.
+// elevated one created there would belong to the administrators. The
+// folder is in the user's profile, where any program the user runs could
+// create it first and plant data for the elevated WebView2: it is made
+// writable by SYSTEM and the Administrators only, and a folder found
+// otherwise is moved aside (see secureDir).
 func WebviewDataPath() string {
 	if !IsElevated() {
 		return ""
@@ -143,8 +148,17 @@ func WebviewDataPath() string {
 	if err != nil {
 		return ""
 	}
-	dir := filepath.Join(base, "DiskVis", "WebView2-Administrator")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	parent := filepath.Join(base, "DiskVis")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return ""
+	}
+	dir := filepath.Join(parent, "WebView2-Administrator")
+	trusted, err := adminSIDs()
+	if err == nil {
+		err = secureDir(dir, adminOnlySDDL, trusted)
+	}
+	if err != nil {
+		log.Printf("WebView2 data folder: %v", err)
 		return ""
 	}
 	return dir

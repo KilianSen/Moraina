@@ -15,6 +15,10 @@ type launchArgs struct {
 	// tray starts DiskVis minimised to the tray (as the autostart entry
 	// does).
 	tray bool
+	// embedding: Windows started DiskVis to deliver a click on one of its
+	// notifications (COM passes -Embedding to a toast activator that is
+	// not running); the notifications service must start to receive it.
+	embedding bool
 }
 
 // parseArgs reads the command line (without the program name):
@@ -24,6 +28,7 @@ type launchArgs struct {
 //	diskvis --open <file>     open a saved scan (also --open=<file>, -open)
 //	diskvis <file>.diskvis    the same, as a file association passes it
 //	diskvis --tray            start minimised to the tray (autostart)
+//	diskvis -Embedding        a notification was clicked (Windows, COM)
 //
 // Anything else is ignored rather than refused, so the arguments the OS
 // or the toolkit add (macOS's -psn_…, WebView flags) do no harm. It does
@@ -62,12 +67,19 @@ func parseArgsIn(args []string, dir string) launchArgs {
 			out.openPath = a[strings.IndexByte(a, '=')+1:]
 		case a == "--tray" || a == "-tray":
 			out.tray = true
+		case strings.EqualFold(a, "-Embedding") || strings.EqualFold(a, "/Embedding"):
+			out.embedding = true
 		case strings.HasPrefix(a, "-") && len(a) > 1:
 			// Not ours. A path never starts with "-" here: an absolute
 			// path starts with "/", a drive or "\\".
 		case bare == "":
 			bare = a
 		}
+	}
+	// The toast activator's command line, as Wails registers it, is
+	// "diskvis.exe" %1: COM does not fill in the %1.
+	if out.embedding && bare == "%1" {
+		bare = ""
 	}
 	return out.resolve(bare, dir)
 }

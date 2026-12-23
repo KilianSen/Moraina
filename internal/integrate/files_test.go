@@ -153,6 +153,32 @@ func TestMacAutostartAndQuickAction(t *testing.T) {
 	}
 }
 
+func TestMacRefusesTranslocatedApp(t *testing.T) {
+	home := t.TempDir()
+	app := App{
+		Exe:  "/private/var/folders/xy/abc/T/AppTranslocation/0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0/d/DiskVis.app/Contents/MacOS/diskvis",
+		Name: "DiskVis", ID: "com.kiliansen.diskvis",
+	}
+	in := NewWith(app, Options{GOOS: "darwin", Home: home})
+	if err := in.SetAutostart(true); !errors.Is(err, errTranslocated) {
+		t.Fatalf("autostart: %v", err)
+	}
+	if err := in.SetContextMenu(true); !errors.Is(err, errTranslocated) {
+		t.Fatalf("context menu: %v", err)
+	}
+	if exists(filepath.Join(home, "Library")) {
+		t.Fatal("wrote entries for a translocated copy")
+	}
+	st, _ := in.Autostart()
+	if !strings.Contains(st.Note, "Applications") {
+		t.Fatalf("note %q", st.Note)
+	}
+	// Turning off still works.
+	if err := errors.Join(in.SetAutostart(false), in.SetContextMenu(false)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUnsupported(t *testing.T) {
 	in := NewWith(unixApp, Options{GOOS: "plan9"})
 	if st, _ := in.Autostart(); st.Supported {
