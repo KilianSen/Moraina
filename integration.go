@@ -491,7 +491,9 @@ type IntegrationStatus struct {
 }
 
 // errElevatedIntegration refuses to change registrations as administrator.
-var errElevatedIntegration = errors.New("DiskVis runs as administrator: start it normally to change this, " +
+// On Linux and macOS too: as root the entries would go to root's account,
+// or (sudo keeping $HOME) be files owned by root in the user's.
+var errElevatedIntegration = errors.New("DiskVis runs as administrator (root): start it normally to change this, " +
 	"so that the entry is made for your account")
 
 // Status reports the state of the system integration.
@@ -514,7 +516,7 @@ func (s *IntegrationService) Status() IntegrationStatus {
 // SetAutostart adds or removes the entry that starts DiskVis, minimised to
 // the tray, when the user logs in. It returns the new status.
 func (s *IntegrationService) SetAutostart(on bool) (IntegrationStatus, error) {
-	if elevate.IsElevated() && runtime.GOOS == "windows" {
+	if elevate.IsElevated() {
 		return s.Status(), errElevatedIntegration
 	}
 	err := s.integrator().SetAutostart(on)
@@ -524,7 +526,7 @@ func (s *IntegrationService) SetAutostart(on bool) (IntegrationStatus, error) {
 // SetContextMenu adds or removes "Scan with DiskVis" in the file manager's
 // context menu. It returns the new status.
 func (s *IntegrationService) SetContextMenu(on bool) (IntegrationStatus, error) {
-	if elevate.IsElevated() && runtime.GOOS == "windows" {
+	if elevate.IsElevated() {
 		return s.Status(), errElevatedIntegration
 	}
 	err := s.integrator().SetContextMenu(on)

@@ -41,7 +41,6 @@ mocked UI so far:
 - [ ] Drive health as root on macOS: smartctl from Homebrew (`/opt/homebrew`, owned by the user) is not used, by design (only root-owned folders); MacPorts' `/opt/local/sbin` is.
 - [ ] Drive health: a stuck reading (a drive or smartctl that does not return) is abandoned after its deadline, but its goroutine (and smartctl process) stays until the OS lets go; finding the drives (`drive.Of`) is not guarded per device.
 - [ ] macOS: native notifications need a signed bundle (falls back to osascript, not clickable).
-- [ ] `build/linux/appimage/build.sh` still downloads linuxdeploy "continuous"; nothing calls it. Delete it or pin it.
 
 ## Features
 

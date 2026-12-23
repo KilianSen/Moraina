@@ -96,9 +96,14 @@ are up to date.
 | `cmd/diskvis-cli` | Command-line scanner and benchmark |
 
 ```sh
-go test ./internal/... ./cmd/...
+mkdir -p frontend/dist && touch frontend/dist/.keep   # once, if the frontend was never built
+go test ./internal/... ./cmd/... ./tools/... .        # "." is the app itself (it embeds frontend/dist)
 (cd frontend && npm run check)      # typecheck, lint, format, unit tests
 ```
+
+On Linux without the GTK 4/WebKitGTK development packages, add
+`-tags=purego` (Wails then loads GTK at run time instead of linking it), as
+CI does.
 
 ### Lint, format and git hooks
 
@@ -135,7 +140,9 @@ diskvis-cli version
 
 Flags: `--depth N` (-1 = everything), `--top N` per folder, `--min-size 100MB`,
 `--files N` largest files, `--mode size|alloc`, `--one-file-system=false`,
-`--quiet`. Run `diskvis-cli scan -h` for all.
+`--exclude node_modules` (repeatable; names, `*.tmp` patterns or absolute
+paths), `--follow-links`, `--read-cloud`, `--quiet`. Run
+`diskvis-cli scan -h` for all.
 
 - Output is streamed, so `--depth -1` works on very large trees.
 - In CSV, names and paths starting with `= + - @`, tab or CR get a leading

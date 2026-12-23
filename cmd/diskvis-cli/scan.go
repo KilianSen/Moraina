@@ -33,7 +33,7 @@ type scanFlags struct {
 }
 
 func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	cmd := newCommand("scan", "scan [flags] [path]", stderr)
+	cmd := newCommand("scan", "scan [flags] [path]", stdout)
 	fs := cmd.fs
 	var f scanFlags
 	fs.IntVar(&f.report.Depth, "depth", 1, "levels below the root to print (-1 = all)")
@@ -123,6 +123,14 @@ func addScanOptionFlags(fs *flag.FlagSet, o *scan.Options) {
 	fs.IntVar(&o.Workers, "workers", 0, "folders read in parallel (0 = 2 per CPU, 8 to 64)")
 	fs.BoolVar(&o.OneFileSystem, "one-file-system", true, "stay on the filesystem of the path; -one-file-system=false crosses mount points")
 	fs.BoolVar(&o.StdLister, "std-lister", false, "use the portable standard-library lister instead of the native one")
+	fs.BoolVar(&o.FollowLinks, "follow-links", false, "descend into symbolic links and junctions to folders outside the scanned folder")
+	fs.BoolVar(&o.ReadCloud, "read-cloud", false, "read folders whose listing is only in the cloud (OneDrive, iCloud), which downloads it")
+	var exclude []string
+	fs.Func("exclude", "skip files and folders by `NAME`, pattern (*.tmp) or absolute path; repeat for more", func(s string) error {
+		exclude = append(exclude, s)
+		o.Exclude = scan.NewExcluder(exclude)
+		return nil
+	})
 	fs.Func("method", "how to read the tree: `auto` (the NTFS master file table when run as administrator on the root of a local NTFS volume, else listing), mft or listing", func(s string) error {
 		m, err := scan.ParseMethod(s)
 		o.Method = m

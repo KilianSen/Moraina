@@ -9,18 +9,27 @@ import (
 // inside one, or contains one: moving it to the trash would take the
 // protected item along. Paths are compared ignoring case where the file
 // system usually does.
+//
+// Both sides are compared as given and as the file system sees them
+// (realPath; a protected link also protects its target), so that a link
+// or an 8.3 short name in a folder does not get around a protected path.
 func CheckProtected(path string, protected []string) error {
-	p := filepath.Clean(path)
+	paths := uniq(path, realPath(path))
 	for _, prot := range protected {
 		if prot == "" {
 			continue
 		}
 		q := filepath.Clean(prot)
-		switch {
-		case within(p, q):
-			return fmt.Errorf("%s is protected (Settings > File actions)", q)
-		case within(q, p):
-			return fmt.Errorf("it contains %s, which is protected (Settings > File actions)", q)
+		for _, qq := range append(uniq(q, realPath(q)), realTarget(q)) {
+			for _, p := range paths {
+				p = filepath.Clean(p)
+				switch {
+				case within(p, qq):
+					return fmt.Errorf("%s is protected (Settings > File actions)", q)
+				case within(qq, p):
+					return fmt.Errorf("it contains %s, which is protected (Settings > File actions)", q)
+				}
+			}
 		}
 	}
 	return nil

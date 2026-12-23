@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -80,9 +81,15 @@ func TestVerify(t *testing.T) {
 	if err := os.Mkdir(file, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := Trash(file, fileWant, 0); !errors.Is(err, ErrChanged) && runtime.GOOS != "windows" {
-		// On Windows the temp dir may not be on a fixed drive; any refusal is fine there.
+	// CanTrash (no move, so no Recycle Bin is touched) checks what Trash
+	// checks. On Windows a temporary folder that is not on a local fixed
+	// drive is refused before the comparison: still a refusal.
+	if err := CanTrash(file, fileWant); !errors.Is(err, ErrChanged) &&
+		(runtime.GOOS != "windows" || err == nil || !strings.Contains(err.Error(), "Recycle Bin")) {
 		t.Fatalf("Trash(replaced) = %v, want ErrChanged", err)
+	}
+	if err := Trash(file, fileWant, 0); err == nil {
+		t.Fatal("Trash(replaced) moved it")
 	}
 	if fi, err := os.Stat(file); err != nil || !fi.IsDir() {
 		t.Fatalf("replaced item was touched: %v", err)

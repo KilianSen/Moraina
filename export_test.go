@@ -144,7 +144,10 @@ func TestInsightsStale(t *testing.T) {
 	if info := get(); !info.Stale || len(info.Result.Groups) != 1 {
 		t.Fatalf("after a small change: %+v", info)
 	}
-	if tab.insights.running {
+	tab.insights.mu.Lock()
+	rerun := tab.insights.running
+	tab.insights.mu.Unlock()
+	if rerun {
 		t.Fatal("worked out again for a small change")
 	}
 	// A minute later they are worked out again.

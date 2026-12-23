@@ -203,13 +203,45 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"scan", root, root}, exitUsage, "expected one path"},
 		{[]string{"scan", filepath.Join(root, "missing")}, exitError, "diskvis-cli:"},
 		{[]string{"scan", filepath.Join(root, "top.log")}, exitError, "is not a directory"},
-		{[]string{"scan", "-h"}, exitOK, "Usage: diskvis-cli scan"},
+		{[]string{"bench", "--compare-mft", "--diffs", "-1", root}, exitUsage, "cannot be negative"},
 	}
 	for _, c := range cases {
 		_, errOut, code := runCLI(t, c.args...)
 		if code != c.code || !strings.Contains(errOut, c.err) {
 			t.Errorf("%v: exit %d, stderr %q; want exit %d with %q", c.args, code, errOut, c.code, c.err)
 		}
+	}
+	// Help asked for goes to stdout, as "diskvis-cli -h" does.
+	for _, args := range [][]string{{"scan", "-h"}, {"bench", "-h"}, {"-h"}} {
+		out, errOut, code := runCLI(t, args...)
+		if code != exitOK || !strings.Contains(out, "Usage:") || errOut != "" {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out, errOut)
+		}
+	}
+}
+
+// After "--" every argument is the path, even one starting with "-".
+func TestDoubleDash(t *testing.T) {
+	root := makeTree(t)
+	dash := filepath.Join(root, "-dir")
+	if err := os.Mkdir(dash, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	out, errOut, code := runCLI(t, "scan", "--quiet", "--", "-dir")
+	if code != exitOK || !strings.Contains(out, "-dir") {
+		t.Fatalf("scan -- -dir: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if _, errOut, code := runCLI(t, "scan", "--", "a", "b"); code != exitUsage || !strings.Contains(errOut, "expected one path") {
+		t.Errorf("two paths after --: exit %d, %q", code, errOut)
+	}
+}
+
+func TestExcludeFlag(t *testing.T) {
+	root := makeTree(t)
+	out := mustRun(t, "scan", "--quiet", "--files", "10", "--exclude", "big.bin", "--exclude", "*.log", root)
+	if strings.Contains(out, "big.bin") || strings.Contains(out, "top.log") {
+		t.Fatalf("excluded files listed:\n%s", out)
 	}
 }
 

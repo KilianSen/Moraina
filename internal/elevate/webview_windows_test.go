@@ -161,3 +161,81 @@ func releaseHeld(t *testing.T) {
 	}
 	heldDirs.handles = nil
 }
+
+// junction makes link a junction to target (no privilege needed).
+func junction(t *testing.T, link, target string) {
+	t.Helper()
+	if out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Skipf("no junction: %v %s", err, out)
+	}
+}
+
+// %LOCALAPPDATA%\DiskVis replaced by a junction: the elevated instance
+// must not create or remove anything through it.
+func TestRealDirRefusesJunction(t *testing.T) {
+	parent := t.TempDir()
+	t.Cleanup(func() { releaseHeld(t) }) // before TempDir's cleanup
+	target := filepath.Join(parent, "elsewhere")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(parent, "DiskVis")
+	junction(t, link, target)
+	if err := realDir(link); !errors.Is(err, errUntrusted) {
+		t.Errorf("a junction passed: %v", err)
+	}
+	plain := filepath.Join(parent, "real", "DiskVis")
+	if err := realDir(plain); err != nil {
+		t.Fatal(err)
+	}
+	// Held: it cannot be swapped for a junction now.
+	if err := os.Rename(plain, plain+"-moved"); err == nil {
+		t.Error("a held folder could be renamed")
+	}
+}
+
+func TestRemoveTrustedDir(t *testing.T) {
+	sddl, trusted := userTrust(t)
+	parent := t.TempDir()
+
+	// The folder 2026.12.0 made (here: trusted accounts only) goes, with
+	// its content.
+	old := filepath.Join(parent, "WebView2-Administrator")
+	makeDir(t, old, sddl)
+	if err := os.MkdirAll(filepath.Join(old, "EBWebView", "Default"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "EBWebView", "Local State"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeTrustedDir(old, trusted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("not removed: %v", err)
+	}
+
+	// A junction is left alone, and so is what it points to.
+	victim := filepath.Join(parent, "victim")
+	makeDir(t, victim, sddl)
+	if err := os.WriteFile(filepath.Join(victim, "precious"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	junction(t, old, victim)
+	if err := removeTrustedDir(old, trusted); !errors.Is(err, errUntrusted) {
+		t.Errorf("junction: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(victim, "precious")); err != nil {
+		t.Errorf("removed through a junction: %v", err)
+	}
+	_ = os.Remove(old)
+
+	// A folder others may change (inherited from the temporary folder)
+	// is left alone: links could be put into it while it is emptied.
+	if err := os.Mkdir(old, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeTrustedDir(old, trusted); !errors.Is(err, errUntrusted) && !windows.GetCurrentProcessToken().IsElevated() {
+		t.Errorf("untrusted folder: %v", err)
+	}
+}

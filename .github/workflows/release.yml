@@ -21,8 +21,16 @@ name: Release
 # SHA256SUMS.sig, its ed25519 signature made with the repository secret
 # UPDATE_SIGNING_KEY. DiskVis installs an update only if the signature
 # matches the public key committed in internal/update/pubkey.go (see
-# `go run ./tools/updatekey generate`). Without the secret the release is
-# published unsigned, and DiskVis only announces it.
+# `go run ./tools/updatekey generate`). A secret that does not match that
+# key fails the release. Without the secret an automatic release (from
+# auto-release.yml) fails too; a draft from a tag pushed by hand is left
+# unsigned, with a warning, and DiskVis would only announce it.
+#
+# The package and cli jobs upload into the draft, so they need
+# contents: write; their checkouts do not keep the token
+# (persist-credentials: false), so build tools and npm packages do not get
+# it, and only the upload steps are given it (GH_TOKEN). The frontend's
+# packages are installed with npm ci (build/Taskfile.yml, CI is set).
 #
 # The binaries themselves are not code-signed yet. To add that, create these
 # repository secrets and the steps marked "Signing:" below:
@@ -140,6 +148,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.version.outputs.ref }}
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -157,8 +166,14 @@ jobs:
       - name: Install NSIS
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          # Used if the runner image has no NSIS (it usually ships one).
+          NSIS_VERSION: "3.11"
         run: |
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis --version=$env:NSIS_VERSION -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Install the Wails CLI (version from go.mod)
         run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
@@ -243,6 +258,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.version.outputs.ref }}
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -285,6 +301,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.version.outputs.ref }}
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -296,13 +313,19 @@ jobs:
       - name: Checksums and update signature
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          PUBLISH: ${{ inputs.version != '' }}
         run: |
           rm -f dist/SHA256SUMS dist/SHA256SUMS.sig # a re-run signs afresh
           (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            # Fails if the key does not match internal/update/pubkey.go.
             go run ./tools/updatekey sign dist/SHA256SUMS > dist/SHA256SUMS.sig
+            go run ./tools/updatekey verify dist/SHA256SUMS dist/SHA256SUMS.sig
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::UPDATE_SIGNING_KEY is not set: an automatic release would be published unsigned, and DiskVis could not install it."
+            exit 1
           else
-            echo "::warning::UPDATE_SIGNING_KEY is not set: the release is not signed, and DiskVis only announces it instead of installing it."
+            echo "::warning::UPDATE_SIGNING_KEY is not set: the draft is not signed, and DiskVis only announces it instead of installing it."
           fi
       - name: Upload the checksums and publish
         env:

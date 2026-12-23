@@ -45,5 +45,8 @@ func appImage(exe string, getenv func(string) string) string {
 	return filepath.Clean(img)
 }
 
+// installDirOK: the installer helper is only used on Windows.
+func installDirOK(string) bool { return false }
+
 // runInstaller is only used on Windows.
 func runInstaller(string, string) error { return ErrNotReady }

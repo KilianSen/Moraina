@@ -137,9 +137,19 @@ func Relaunch(args []string, owner uintptr) error {
 // browser processes run at different integrity levels), and files the
 // elevated one created there would belong to the administrators. The
 // folder is in the user's profile, where any program the user runs could
-// create it first: it must be a real folder (no link) with no other
-// accounts than SYSTEM, the Administrators and the user, else it is moved
-// aside (see secureDir and dataDirSDDL).
+// create it first: %LOCALAPPDATA%\DiskVis must be a real folder (no link)
+// and is held open, and the data folder in it must be a real folder with
+// no other accounts than SYSTEM, the Administrators and the user, else it
+// is moved aside (see secureDir and dataDirSDDL).
+//
+// If that fails, it returns "" and WebView2 uses its default folder
+// (%APPDATA%\diskvis.exe, the normal instance's), rather than refusing
+// to start: Wails cannot show the window without a data folder, and the
+// default folder is no more open to the user's programs than the
+// elevated one, which WebView2 needs the user's account to have full
+// control of anyway. It only means the elevated window may fail to open
+// while a normal instance runs. Nothing is created or removed through a
+// link meanwhile.
 func WebviewDataPath() string {
 	if !IsElevated() {
 		return ""
@@ -149,19 +159,24 @@ func WebviewDataPath() string {
 		return ""
 	}
 	parent := filepath.Join(base, "DiskVis")
-	if err := os.MkdirAll(parent, 0o700); err != nil {
+	if err := realDir(parent); err != nil {
+		log.Printf("WebView2 data folder: %v", err)
+		return ""
+	}
+	trusted, user, err := dataDirSIDs()
+	if err != nil {
+		log.Printf("WebView2 data folder: %v", err)
 		return ""
 	}
 	// Version 2026.12.0 made "WebView2-Administrator" for the
 	// Administrators only, which WebView2 cannot use; only an elevated
-	// process can remove it.
-	_ = os.RemoveAll(filepath.Join(parent, "WebView2-Administrator"))
-	dir := filepath.Join(parent, "WebView2-Elevated")
-	trusted, user, err := dataDirSIDs()
-	if err == nil {
-		err = secureDir(dir, dataDirSDDL(user), trusted)
+	// process can remove it. Only that folder is removed: not a link, not
+	// a folder the user's programs could have put links into.
+	if admins, err := adminSIDs(); err == nil {
+		_ = removeTrustedDir(filepath.Join(parent, "WebView2-Administrator"), admins)
 	}
-	if err != nil {
+	dir := filepath.Join(parent, "WebView2-Elevated")
+	if err := secureDir(dir, dataDirSDDL(user), trusted); err != nil {
 		log.Printf("WebView2 data folder: %v", err)
 		return ""
 	}
