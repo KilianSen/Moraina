@@ -10,7 +10,8 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
 ## Features
 
 - Parallel scanner with live results; on Windows, run as administrator, it
-  reads the NTFS master file table directly for much faster full-drive scans.
+  reads the NTFS master file table directly for much faster full-drive scans
+  (whole drives only; folders are listed, which is faster for them).
 - **Size** vs. **On disk** toggle (cloud-only files, compression, sparse files
   and hard links accounted for).
 - Tree view with size bars, percent of parent, counts and dates; treemap

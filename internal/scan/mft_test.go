@@ -51,11 +51,12 @@ func mftImage(t testing.TB, name string) []byte {
 // rel below the image's root, until the test ends.
 func useImage(t *testing.T, r io.ReaderAt, rel ...string) {
 	t.Helper()
-	old := openMFTHook
+	old, oldRoot := openMFTHook, autoMFTRoot
 	openMFTHook = func(string) (*mftSource, error) {
 		return &mftSource{r: r, close: func() {}, device: "image", rel: rel}, nil
 	}
-	t.Cleanup(func() { openMFTHook = old })
+	autoMFTRoot = func(string) bool { return true }
+	t.Cleanup(func() { openMFTHook, autoMFTRoot = old, oldRoot })
 }
 
 // scanImage scans an image to the end and returns the scan.
@@ -343,11 +344,12 @@ func TestMFTCancel(t *testing.T) {
 
 func BenchmarkMFTScan(b *testing.B) {
 	img := mftImage(b, "c4k")
-	old := openMFTHook
-	defer func() { openMFTHook = old }()
+	old, oldRoot := openMFTHook, autoMFTRoot
+	defer func() { openMFTHook, autoMFTRoot = old, oldRoot }()
 	openMFTHook = func(string) (*mftSource, error) {
 		return &mftSource{r: bytes.NewReader(img), close: func() {}, device: "image"}, nil
 	}
+	autoMFTRoot = func(string) bool { return true }
 	root := b.TempDir()
 	b.ReportAllocs()
 	for b.Loop() {
