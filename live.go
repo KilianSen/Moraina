@@ -222,7 +222,11 @@ func liveStopped(t *openScan, epoch int, err error) {
 		setLive(t, LiveStatus{State: LiveNone}) // the scan was closed
 		return
 	}
-	setLive(t, LiveStatus{State: LiveUnavailable, Reason: "Watching stopped: " + err.Error(), Version: t.sc.Version()})
+	reason := "Watching stopped: " + err.Error()
+	if errors.Is(err, watch.ErrDriveRemoved) {
+		reason = "The drive was removed"
+	}
+	setLive(t, LiveStatus{State: LiveUnavailable, Reason: reason, Version: t.sc.Version()})
 }
 
 // stopLiveLocked stops live refresh of t, in the background: Stop waits

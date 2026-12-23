@@ -43,6 +43,10 @@ type UnavailableError struct{ Reason string }
 
 func (e *UnavailableError) Error() string { return "live refresh unavailable: " + e.Reason }
 
+// ErrDriveRemoved is why a watch stopped when its drive was removed
+// (Windows: the device notifications of an eject).
+var ErrDriveRemoved = errors.New("the drive was removed")
+
 // unavailable returns an UnavailableError.
 func unavailable(reason string) error { return &UnavailableError{Reason: reason} }
 
