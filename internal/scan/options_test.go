@@ -47,7 +47,7 @@ func TestExclude(t *testing.T) {
 	write(t, filepath.Join(root, "keep.txt"), 100)
 	write(t, filepath.Join(root, "node_modules", "pkg", "index.js"), 5_000)
 	write(t, filepath.Join(root, "a.tmp"), 7_000)
-	write(t, filepath.Join(root, "sub", "B.tmp"), 9_000)
+	write(t, filepath.Join(root, "sub", "B.TMP"), 9_000)
 	write(t, filepath.Join(root, "sub", "skipme", "x.bin"), 11_000)
 	write(t, filepath.Join(root, "sub", "skipme.txt"), 13)
 
@@ -56,7 +56,7 @@ func TestExclude(t *testing.T) {
 	p := s.Progress()
 	wantBytes := int64(100 + 13)
 	if runtime.GOOS == "linux" {
-		wantBytes += 9_000 // B.tmp: names are case-sensitive on Linux
+		wantBytes += 9_000 // B.TMP: names are case-sensitive on Linux
 	}
 	if p.Bytes != wantBytes {
 		t.Fatalf("bytes = %d, want %d", p.Bytes, wantBytes)
