@@ -53,6 +53,17 @@ export function Cleanup(id: number, mode: string): $CancellablePromise<scan$0.Cl
 }
 
 /**
+ * Contents returns what "empty this folder" moves to the trash: the
+ * children of each directory in ids, and files as themselves. The frontend
+ * passes the result to PrepareTrash for rules whose folder must stay
+ * (temp folders, the Recycle Bin), so every child still gets the usual
+ * checks and confirmation.
+ */
+export function Contents(generation: number, ids: number[] | null): $CancellablePromise<number[] | null> {
+    return $Call.ByID(2977611342, generation, ids);
+}
+
+/**
  * CopyPath puts the node's absolute path on the clipboard.
  */
 export function CopyPath(generation: number, id: number): $CancellablePromise<void> {

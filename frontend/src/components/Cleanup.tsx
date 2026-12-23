@@ -13,6 +13,8 @@ interface Actions {
   onContextMenu: (e: React.MouseEvent, id: number) => void;
   /** Asks for confirmation, then moves the nodes to the trash. */
   onTrash: (ids: number[]) => void;
+  /** Like onTrash, but for folders that must stay: moves what is inside them. */
+  onEmpty: (ids: number[]) => void;
   onError: (message: string) => void;
 }
 
@@ -104,10 +106,14 @@ function Group({
   onSelect,
   onContextMenu,
   onTrash,
+  onEmpty,
   onError,
 }: GroupProps) {
   const safety = SAFETY[g.rule.safety];
   const items = g.items ?? [];
+  // Temp folders, the Recycle Bin and the like are emptied, never removed.
+  const contentsOnly = g.rule.contentsOnly;
+  const remove = contentsOnly ? onEmpty : onTrash;
   const staleSize = mode === "alloc" ? g.staleAlloc : g.staleSize;
 
   return (
@@ -154,15 +160,17 @@ function Group({
             disabled={scanning}
             title={scanning ? SCAN_HINT : `Asks for confirmation first`}
             onClick={() => {
-              onTrash(items.map((it) => it.id));
+              remove(items.map((it) => it.id));
             }}
           >
             <Trash2 className="size-3.5" />
-            {items.length === 1
-              ? `Move it to the ${trashName}…`
-              : g.count > items.length
-                ? `Move the ${formatCount(items.length)} largest to the ${trashName}…`
-                : `Move all ${formatCount(items.length)} to the ${trashName}…`}
+            {contentsOnly
+              ? `Move the contents to the ${trashName}…`
+              : items.length === 1
+                ? `Move it to the ${trashName}…`
+                : g.count > items.length
+                  ? `Move the ${formatCount(items.length)} largest to the ${trashName}…`
+                  : `Move all ${formatCount(items.length)} to the ${trashName}…`}
           </button>
         )}
       </div>
@@ -193,7 +201,7 @@ function Group({
                     focusSibling(e.currentTarget, e.key === "ArrowDown");
                   } else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) {
                     e.preventDefault();
-                    onTrash([it.id]);
+                    remove([it.id]);
                   }
                 }}
               >
@@ -212,10 +220,16 @@ function Group({
                   className="flex size-6 shrink-0 items-center justify-center rounded text-zinc-500 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-rose-500/15 hover:text-rose-700 focus-visible:opacity-100 disabled:hover:bg-transparent disabled:hover:text-zinc-500 dark:hover:text-rose-300"
                   tabIndex={-1}
                   disabled={scanning}
-                  title={scanning ? SCAN_HINT : `Move to the ${trashName}…`}
-                  aria-label={`Move ${it.path} to the ${trashName}`}
+                  title={
+                    scanning
+                      ? SCAN_HINT
+                      : contentsOnly && it.isDir
+                        ? `Move the contents to the ${trashName}…`
+                        : `Move to the ${trashName}…`
+                  }
+                  aria-label={`Move ${contentsOnly && it.isDir ? "the contents of " : ""}${it.path} to the ${trashName}`}
                   onClick={() => {
-                    onTrash([it.id]);
+                    remove([it.id]);
                   }}
                 >
                   <Trash2 className="size-3.5" />

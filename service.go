@@ -317,6 +317,23 @@ func (s *DiskService) PrepareTrash(generation int, ids []uint32) ([]TrashCandida
 	return out, nil
 }
 
+// Contents returns what "empty this folder" moves to the trash: the
+// children of each directory in ids, and files as themselves. The frontend
+// passes the result to PrepareTrash for rules whose folder must stay
+// (temp folders, the Recycle Bin), so every child still gets the usual
+// checks and confirmation.
+func (s *DiskService) Contents(generation int, ids []uint32) ([]uint32, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return nil, err
+	}
+	out, ok := sc.Tree.Contents(ids)
+	if !ok {
+		return nil, scan.ErrUnknownNode
+	}
+	return out, nil
+}
+
 // TrashResult tells what happened to one of the items passed to Trash.
 type TrashResult struct {
 	ID    uint32 `json:"id"`

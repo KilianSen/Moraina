@@ -351,6 +351,27 @@ export default function App() {
   });
   /** Moves nodes to the trash after asking for confirmation. */
   const trash = fileActions.trash;
+  /**
+   * Empties folders that must themselves stay (temp folders, the Recycle
+   * Bin): their children go through the same confirmation as any trash.
+   */
+  const emptyContents = useCallback(
+    (ids: number[]) => {
+      Disk.Contents(gen, ids).then(
+        (kids) => {
+          if (!kids || kids.length === 0) {
+            setError("Nothing to move: already empty.");
+            return;
+          }
+          trash(kids);
+        },
+        (e: unknown) => {
+          setError(errorText(e));
+        },
+      );
+    },
+    [gen, trash],
+  );
 
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -532,6 +553,7 @@ export default function App() {
                   onSelect={reveal}
                   onContextMenu={fileActions.openMenu}
                   onTrash={trash}
+                  onEmpty={emptyContents}
                   onError={setError}
                 />
               )}
