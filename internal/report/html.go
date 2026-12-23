@@ -2,6 +2,7 @@ package report
 
 import (
 	_ "embed"
+	"errors"
 	"html/template"
 	"io"
 	"path/filepath"
@@ -107,7 +108,9 @@ func WriteHTML(w io.Writer, r *Report, x Extras) error {
 			case len(stack) == 0:
 				p.Tree = n
 			case p.Entries >= maxHTMLEntries:
+				// Enough for a page: stop walking a huge tree.
 				p.Truncated = true
+				return errEnough
 			default:
 				parent := stack[len(stack)-1]
 				parent.Kids = append(parent.Kids, n)
@@ -121,7 +124,7 @@ func WriteHTML(w io.Writer, r *Report, x Extras) error {
 			return nil
 		},
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, errEnough) {
 		return err
 	}
 	p.Treemap = layoutTreemap(x.Treemap, r.Root, x.Units)

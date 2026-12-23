@@ -857,7 +857,7 @@ func (w *insightWalk) vmDiskInsight(c *Node, kind string) {
 	if kind == "docker" {
 		steps = append(steps,
 			Command{Label: "Free space inside Docker first (removes stopped containers, unused networks, dangling images and build cache)", Command: "docker system prune"},
-			Command{Label: "Quit Docker Desktop (tray icon > Quit), then stop WSL"},
+			Command{Label: "Quit Docker Desktop (its tray icon > Quit)"},
 		)
 	} else {
 		steps = append(steps, Command{Label: "Free space inside the distribution first, then let it hand the free blocks back (run inside WSL)", Command: "sudo fstrim -av"})
@@ -922,9 +922,8 @@ func (w *insightWalk) finishDuplicates() {
 		size, alloc := members[0].Size(), members[0].Alloc()
 		in := Insight{
 			Title: members[0].Name,
-			Note: fmt.Sprintf("%d folders with the same structure, names and file sizes. They look like copies of each other; "+
-				"the files themselves were not compared, so check before deleting one.", len(members)),
-			Size: size * int64(len(members)-1), Alloc: alloc * int64(len(members)-1),
+			Note:  fmt.Sprintf("%d folders with the same names and sizes inside. Keep one; the files were not compared byte by byte.", len(members)),
+			Size:  size * int64(len(members)-1), Alloc: alloc * int64(len(members)-1),
 			Total: w.sizeOf(members[0]) * int64(len(members)),
 			Count: len(members),
 		}

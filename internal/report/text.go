@@ -2,6 +2,7 @@ package report
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -68,14 +69,23 @@ func FormatSize(n int64, u Units) string {
 	return strconv.FormatFloat(v, 'f', decimals(round(v)), 64) + " " + names[i]
 }
 
+// errEnough stops WriteText at its line limit.
+var errEnough = errors.New("enough lines")
+
 // WriteText writes the report tree as indented text, one entry per line
 // with its size and share of its folder: what "Copy tree as text" puts on
 // the clipboard. Names are escaped with EscapeControl, so a name cannot
-// break the lines or reorder them with bidirectional overrides.
-func WriteText(w io.Writer, r *Report, u Units) error {
+// break the lines or reorder them with bidirectional overrides. With
+// maxLines > 0 it stops after that many entries and says so.
+func WriteText(w io.Writer, r *Report, u Units, maxLines int) error {
 	bw := bufio.NewWriter(w)
 	var werr error
+	lines := 0
 	err := r.Walk(Visitor{Enter: func(e *Entry) error {
+		if maxLines > 0 && lines >= maxLines {
+			return errEnough
+		}
+		lines++
 		name := EscapeControl(e.Name)
 		switch e.Type {
 		case "dir":
@@ -103,6 +113,9 @@ func WriteText(w io.Writer, r *Report, u Units) error {
 		_, werr = bw.WriteString(line + "\n")
 		return werr
 	}})
+	if errors.Is(err, errEnough) {
+		_, err = fmt.Fprintf(bw, "… cut off after %s lines\n", Thousands(int64(maxLines)))
+	}
 	if err != nil {
 		return err
 	}

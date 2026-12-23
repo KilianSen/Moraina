@@ -134,6 +134,10 @@ func (s *DiskService) exportScan(generation int, id uint32) (*scan.Scan, error) 
 	return sc, nil
 }
 
+// maxTextLines caps "Copy tree as text": a clipboard of a whole drive
+// would help nobody.
+const maxTextLines = 5000
+
 // maxExportFiles caps the largest files a report lists.
 const maxExportFiles = 10000
 
@@ -160,7 +164,7 @@ func (s *DiskService) writeReport(w *bytes.Buffer, sc *scan.Scan, id uint32, opt
 	case FormatCSV:
 		return report.WriteCSV(w, r, true)
 	case FormatText:
-		return report.WriteText(w, r, units)
+		return report.WriteText(w, r, units, maxTextLines)
 	}
 	x := report.Extras{
 		Units:      units,

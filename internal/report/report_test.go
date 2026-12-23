@@ -158,7 +158,7 @@ func TestText(t *testing.T) {
 	s := evilScan(t)
 	r := BuildAt(s, s.Tree.Root.ID, "test", Options{Depth: 1, Mode: scan.ModeSize})
 	var buf bytes.Buffer
-	if err := WriteText(&buf, r, Decimal); err != nil {
+	if err := WriteText(&buf, r, Decimal, 0); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
@@ -310,5 +310,18 @@ func TestTreemapBounded(t *testing.T) {
 		if r.X < 0 || r.Y < 0 || r.X+r.W > tmWidth+0.01 || r.Y+r.H > tmHeight+0.01 {
 			t.Fatalf("rect outside: %+v", r)
 		}
+	}
+}
+
+func TestTextLimit(t *testing.T) {
+	s := evilScan(t)
+	r := BuildAt(s, s.Tree.Root.ID, "test", Options{Depth: -1})
+	var buf bytes.Buffer
+	if err := WriteText(&buf, r, Binary, 3); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	if len(lines) != 4 || lines[3] != "… cut off after 3 lines" {
+		t.Fatalf("lines = %q", lines)
 	}
 }
