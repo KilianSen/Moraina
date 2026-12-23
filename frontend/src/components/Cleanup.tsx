@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Check, ChevronRight, Copy, File, Folder, SearchCheck, Terminal, Trash2 } from "lucide-react";
 import { type CleanupGroup, type Mode, sizeOf } from "../lib/api";
 import { formatAge, formatAgo, formatBytes, formatCount } from "../lib/format";
 import { SAFETY } from "../lib/safety";
+import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
 
 const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
@@ -23,11 +24,11 @@ interface Props extends Actions {
   groups: CleanupGroup[] | undefined;
   mode: Mode;
   rootPath: string;
-  selectedId: number;
+  sel: Selection;
 }
 
 /** Recognized kinds of space under the focused folder, grouped by rule. */
-export function Cleanup({ groups, mode, rootPath, selectedId, ...actions }: Props) {
+export function Cleanup({ groups, mode, rootPath, sel, ...actions }: Props) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
 
   if (!groups) {
@@ -74,7 +75,7 @@ export function Cleanup({ groups, mode, rootPath, selectedId, ...actions }: Prop
             mode={mode}
             rootPath={rootPath}
             open={open.has(g.rule.id)}
-            selectedId={selectedId}
+            sel={sel}
             onToggle={() => {
               toggle(g.rule.id);
             }}
@@ -91,18 +92,16 @@ interface GroupProps extends Actions {
   mode: Mode;
   rootPath: string;
   open: boolean;
-  selectedId: number;
+  sel: Selection;
   onToggle: () => void;
 }
 
 const SCAN_HINT = `Wait for the scan to finish before moving items to the ${trashName}.`;
 
-/** Moves keyboard focus to the previous or next item row. */
-function focusSibling(el: HTMLElement, forward: boolean) {
+/** The previous or next item row, if there is one. */
+function sibling(el: HTMLElement, forward: boolean): HTMLElement | null {
   const next = forward ? el.nextElementSibling : el.previousElementSibling;
-  if (next instanceof HTMLElement && next.dataset.item !== undefined) {
-    next.focus();
-  }
+  return next instanceof HTMLElement && next.dataset.item !== undefined ? next : null;
 }
 
 function Group({
@@ -110,7 +109,7 @@ function Group({
   mode,
   rootPath,
   open,
-  selectedId,
+  sel,
   onToggle,
   scanning,
   onSelect,
@@ -125,6 +124,25 @@ function Group({
   const contentsOnly = g.rule.contentsOnly;
   const remove = contentsOnly ? onEmpty : onTrash;
   const staleSize = mode === "alloc" ? g.staleAlloc : g.staleSize;
+  const order = items.map((it) => it.id);
+  // Focus that comes with a Ctrl/Shift selection must not select the item alone.
+  const quietFocus = useRef(false);
+  const focusQuietly = (el: HTMLElement) => {
+    quietFocus.current = true;
+    el.focus();
+    quietFocus.current = false;
+  };
+  /** Delete on an item: the whole selection if the item is part of it. */
+  const removeFrom = (id: number) => {
+    if (!sel.multi || !sel.ids.has(id)) {
+      remove([id]);
+    } else if (contentsOnly) {
+      // Only this group's folders are emptied rather than removed.
+      remove(sel.list().filter((x) => order.includes(x)));
+    } else {
+      onTrash(sel.list());
+    }
+  };
 
   return (
     <div className="rounded-lg border border-line bg-raised">
@@ -186,31 +204,68 @@ function Group({
         )}
       </div>
       {open && (
-        <div className="border-t border-line py-1">
+        <div role="listbox" aria-multiselectable="true" aria-label={g.rule.name} className="border-t border-line py-1">
           {items.map((it) => {
             const Icon = it.isDir ? Folder : File;
+            const selected = sel.ids.has(it.id);
             const rel = it.path.startsWith(rootPath) ? it.path.slice(rootPath.length).replace(/^[\\/]/, "") : it.path;
             return (
               <div
                 key={it.id}
+                data-id={it.id}
                 data-item=""
                 tabIndex={0}
+                role="option"
+                aria-selected={selected}
                 className={`group flex h-8 cursor-default items-center gap-2 pr-2 pl-9 outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)] ${
-                  it.id === selectedId ? "bg-select" : "hover:bg-hover"
+                  selected ? "bg-select" : "hover:bg-hover"
                 }`}
                 onFocus={() => {
-                  onSelect(it.id);
+                  if (!quietFocus.current && !(sel.multi && selected)) {
+                    onSelect(it.id);
+                  }
+                }}
+                onMouseDown={(e) => {
+                  if (e.button === 2 && selected) {
+                    e.preventDefault(); // right-click on the selection: the menu acts on all of it
+                    return;
+                  }
+                  const mods = modsOf(e);
+                  if (mods.toggle || mods.range) {
+                    e.preventDefault();
+                    focusQuietly(e.currentTarget);
+                    sel.click(order, it.id, mods);
+                  } else if (sel.multi && selected) {
+                    onSelect(it.id); // a plain click on the selection selects the item alone
+                  }
                 }}
                 onContextMenu={(e) => {
                   onContextMenu(e, it.id);
                 }}
                 onKeyDown={(e) => {
+                  if (handleSelectionKey(e, sel, order, it.id)) {
+                    return;
+                  }
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                     e.preventDefault();
-                    focusSibling(e.currentTarget, e.key === "ArrowDown");
+                    const next = sibling(e.currentTarget, e.key === "ArrowDown");
+                    const id = Number(next?.dataset.id);
+                    const mods = modsOf(e);
+                    if (!next) {
+                      return;
+                    }
+                    if (mods.range) {
+                      focusQuietly(next);
+                      sel.extend(order, id);
+                    } else if (mods.toggle) {
+                      focusQuietly(next);
+                      sel.moveCursor(id);
+                    } else {
+                      next.focus();
+                    }
                   } else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) {
                     e.preventDefault();
-                    remove([it.id]);
+                    removeFrom(it.id);
                   }
                 }}
               >

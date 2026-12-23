@@ -32,10 +32,17 @@ interface Options {
 }
 
 export interface FileActions {
-  /** Opens the context menu for a node at the mouse position. */
-  openMenu: (e: React.MouseEvent, id: number) => void;
+  /**
+   * Opens the context menu for a node at the mouse position. With `ids`
+   * (the selection the node is part of), the menu acts on all of them.
+   */
+  openMenu: (e: React.MouseEvent, id: number, ids?: number[]) => void;
   /** Asks for confirmation, then moves the nodes to the trash. */
   trash: (ids: number[]) => void;
+  /** Puts the nodes' paths on the clipboard, one per line. */
+  copyPaths: (ids: number[]) => void;
+  /** Shows the node in Explorer, Finder or the file manager. */
+  reveal: (id: number) => void;
   /** The menu and dialog, to render once. */
   element: ReactNode;
 }
@@ -43,7 +50,9 @@ export interface FileActions {
 /** The right-click menu and the move-to-trash flow, shared by all views. */
 export function useFileActions({ generation, rootId, scanning, mode, onTrashed, onError }: Options): FileActions {
   // Both remember the generation their IDs came from: IDs are reused by every scan.
-  const [menu, setMenu] = useState<{ x: number; y: number; id: number; generation: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; id: number; ids: number[]; generation: number } | null>(
+    null,
+  );
   const [confirm, setConfirm] = useState<{ generation: number; candidates: TrashCandidate[] } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -52,9 +61,9 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
   }, []);
 
   const openMenu = useCallback(
-    (e: React.MouseEvent, id: number) => {
+    (e: React.MouseEvent, id: number, ids?: number[]) => {
       e.preventDefault();
-      setMenu({ x: e.clientX, y: e.clientY, id, generation });
+      setMenu({ x: e.clientX, y: e.clientY, id, ids: ids && ids.length > 1 ? ids : [id], generation });
     },
     [generation],
   );
@@ -74,7 +83,14 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
         onError(SCAN_BLOCKED);
         return;
       }
-      Disk.PrepareTrash(generation, wanted)
+      // Items inside other chosen items go with them: leave them out, so
+      // that neither the list nor the total counts them twice.
+      const top =
+        wanted.length > 1
+          ? Disk.Selection(generation, wanted).then((info) => (info.topIds ?? []).filter((id) => id !== rootId))
+          : Promise.resolve(wanted);
+      top
+        .then((ids) => Disk.PrepareTrash(generation, ids))
         .then((all) => {
           const candidates = (all ?? []).filter((c) => !c.refused);
           const refused = (all ?? []).filter((c) => c.refused);
@@ -143,7 +159,54 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
       });
   };
 
-  const menuItems = (id: number, gen: number): MenuItem[] => {
+  const copyPaths = useCallback(
+    (ids: number[]) => {
+      Disk.CopyPaths(generation, ids).catch((e: unknown) => {
+        onError(errorText(e));
+      });
+    },
+    [generation, onError],
+  );
+  const reveal = useCallback(
+    (id: number) => {
+      Disk.Reveal(generation, id).catch((e: unknown) => {
+        onError(errorText(e));
+      });
+    },
+    [generation, onError],
+  );
+
+  const menuItems = (id: number, ids: number[], gen: number): MenuItem[] => {
+    if (ids.length > 1) {
+      const blocked = gen !== generation ? STALE : scanning ? SCAN_BLOCKED : undefined;
+      return [
+        {
+          label: revealLabel,
+          icon: FolderSearch,
+          onSelect: () => {
+            report(Disk.Reveal(gen, id));
+          },
+        },
+        {
+          label: `Copy ${formatCount(ids.length)} paths`,
+          icon: Clipboard,
+          onSelect: () => {
+            report(Disk.CopyPaths(gen, ids));
+          },
+        },
+        {
+          label: `Move ${formatCount(ids.length)} items to ${trashName}`,
+          icon: Trash2,
+          danger: true,
+          separatorBefore: true,
+          disabled: !!blocked,
+          hint: blocked,
+          onSelect: () => {
+            trash(ids);
+          },
+        },
+      ];
+    }
     const trashBlocked =
       gen !== generation ? STALE : id === rootId ? ROOT_BLOCKED : scanning ? SCAN_BLOCKED : undefined;
     return [
@@ -189,7 +252,9 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
   const path = confirm?.candidates.length === 1 ? (confirm.candidates[0]?.path ?? "") : "";
   const element = (
     <>
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.id, menu.generation)} onClose={closeMenu} />}
+      {menu && (
+        <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.id, menu.ids, menu.generation)} onClose={closeMenu} />
+      )}
       {confirm && (
         <ConfirmDialog
           title={
@@ -253,5 +318,5 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
     </>
   );
 
-  return { openMenu, trash, element };
+  return { openMenu, trash, copyPaths, reveal, element };
 }
