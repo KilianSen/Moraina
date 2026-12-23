@@ -18,6 +18,74 @@ function focusables(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest("[inert]"));
 }
 
+/** How many recently focused elements are remembered. */
+const HISTORY = 8;
+/** Recently focused elements, newest last (see `rememberFocus`). */
+const focusHistory: HTMLElement[] = [];
+let tracking = false;
+
+/**
+ * The button that opened the menu el is in, if it is in one: the menu's
+ * trigger (aria-haspopup) near it. Menus here are a trigger and a
+ * role="menu" list in one wrapper.
+ */
+function menuOpener(el: HTMLElement): HTMLElement | null {
+  const menu = el.closest<HTMLElement>("[role='menu']");
+  let box = menu?.parentElement;
+  // A few levels up at most: further out, a button is another menu's.
+  for (let up = 0; up < 3 && box && box !== document.body; up++, box = box.parentElement) {
+    const trigger = [...box.querySelectorAll<HTMLElement>("[aria-haspopup]")].find((t) => !menu?.contains(t));
+    if (trigger) {
+      return trigger;
+    }
+  }
+  return null;
+}
+
+/**
+ * Keeps track of where focus has been, so a dialog opened from a menu item
+ * (which is gone by the time the dialog closes) can give focus back to the
+ * menu's button. Installed once, by the first modal.
+ */
+function rememberFocus() {
+  if (tracking) {
+    return;
+  }
+  tracking = true;
+  document.addEventListener(
+    "focusin",
+    (e) => {
+      if (!(e.target instanceof HTMLElement)) {
+        return;
+      }
+      for (const el of [menuOpener(e.target), e.target]) {
+        if (!el) {
+          continue;
+        }
+        const i = focusHistory.indexOf(el);
+        if (i >= 0) {
+          focusHistory.splice(i, 1);
+        }
+        focusHistory.push(el);
+      }
+      focusHistory.splice(0, focusHistory.length - HISTORY);
+    },
+    true,
+  );
+}
+
+/** Whether focus can go back to el: still on the page, usable, not inert. */
+function canRefocus(el: HTMLElement | null | undefined, overlay: HTMLElement | null): el is HTMLElement {
+  return (
+    !!el &&
+    el !== document.body &&
+    el.isConnected &&
+    !el.closest("[inert]") &&
+    !(overlay?.contains(el) ?? false) &&
+    !(el as HTMLButtonElement).disabled
+  );
+}
+
 /**
  * Makes everything but the overlay and the elements marked MODAL_KEEP inert;
  * returns the elements it changed (those that were not inert already), to
@@ -47,7 +115,9 @@ function inertAllBut(overlay: HTMLElement): HTMLElement[] {
  * What every modal dialog needs: the rest of the app inert while it is open
  * (except the window's caption buttons), Tab kept inside it, Escape to
  * close, the first control (or `initialFocus`) focused, and focus back where
- * it was once it closes. Put `ref` and `onKeyDown` on the overlay.
+ * it was once it closes (or, if that is gone, to what had focus before it,
+ * such as the button of the menu that opened the dialog). Put `ref` and
+ * `onKeyDown` on the overlay.
  */
 export function useModal({
   onClose,
@@ -68,7 +138,12 @@ export function useModal({
 
   useLayoutEffect(() => {
     // Remember the focus first: making its container inert drops it.
+    rememberFocus();
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Where focus was before, newest first: the fallbacks if `previous` is gone
+    // by then (a menu item that closed its menu, the body when a click on it
+    // took no focus), such as the menu's button.
+    const earlier = [...focusHistory].reverse();
     const overlay = ref.current;
     if (!overlay) {
       return;
@@ -83,9 +158,8 @@ export function useModal({
       for (const el of changed) {
         el.inert = false;
       }
-      if (previous?.isConnected && !previous.closest("[inert]")) {
-        previous.focus();
-      }
+      const back = [previous, ...earlier].find((el) => canRefocus(el, overlay));
+      back?.focus();
     };
     // Once, when the dialog opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps

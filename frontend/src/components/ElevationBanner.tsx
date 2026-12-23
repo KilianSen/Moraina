@@ -155,7 +155,6 @@ export function ElevationBanner({
         <button
           className="flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 focus-ring hover:bg-hover"
           aria-expanded={open}
-          title={paths.map(displayName).join("\n")}
           onClick={() => {
             setOpen((o) => !o);
           }}
