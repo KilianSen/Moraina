@@ -7,7 +7,9 @@ import (
 	"os"
 	"time"
 
+	"diskvis/internal/configdir"
 	"diskvis/internal/elevate"
+	"diskvis/internal/logfile"
 	"diskvis/internal/scan"
 	"diskvis/internal/settings"
 	"diskvis/internal/update"
@@ -33,6 +35,10 @@ func init() {
 const updateWait = time.Minute
 
 func main() {
+	// A Windows GUI program has no console: log to the config folder.
+	if dir, err := configdir.Dir(); err == nil {
+		logfile.Start(dir)
+	}
 	// Installing an update on Windows: DiskVis runs as the installer
 	// helper, from a copy outside the install folder (internal/update).
 	if len(os.Args) > 1 && os.Args[1] == update.HelperFlag {
