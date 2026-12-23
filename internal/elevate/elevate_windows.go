@@ -1,0 +1,160 @@
+package elevate
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// Offered returns what this platform offers.
+func Offered() Kind { return KindAdmin }
+
+// IsElevated reports whether the process runs with an elevated token
+// (as administrator, past UAC).
+func IsElevated() bool {
+	return windows.GetCurrentProcessToken().IsElevated()
+}
+
+// TOKEN_ELEVATION_TYPE values.
+const (
+	// 1, TokenElevationTypeDefault: no split token, a standard user or UAC off.
+	tokenElevationTypeFull    = 2 // elevated
+	tokenElevationTypeLimited = 3 // an administrator's filtered token
+)
+
+// AdminUser reports whether the user is an administrator, so that UAC
+// only asks for consent; otherwise it asks for an administrator's
+// credentials.
+func AdminUser() bool {
+	var t, n uint32
+	err := windows.GetTokenInformation(windows.GetCurrentProcessToken(), windows.TokenElevationType,
+		(*byte)(unsafe.Pointer(&t)), uint32(unsafe.Sizeof(t)), &n)
+	if err != nil {
+		return false
+	}
+	return t == tokenElevationTypeLimited || t == tokenElevationTypeFull
+}
+
+// shellExecuteInfo is SHELLEXECUTEINFOW.
+type shellExecuteInfo struct {
+	cbSize      uint32
+	fMask       uint32
+	hwnd        uintptr
+	verb        *uint16
+	file        *uint16
+	parameters  *uint16
+	directory   *uint16
+	show        int32
+	instApp     uintptr
+	idList      uintptr
+	class       *uint16
+	keyClass    uintptr
+	hotKey      uint32
+	iconMonitor uintptr
+	process     windows.Handle
+}
+
+const seeMaskNoAsync = 0x100 // SEE_MASK_NOASYNC: return once the process is started
+
+var procShellExecuteEx = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
+
+// shellExecute calls ShellExecuteExW; tests replace it so as not to prompt.
+var shellExecute = func(info *shellExecuteInfo) error {
+	ok, _, err := procShellExecuteEx.Call(uintptr(unsafe.Pointer(info)))
+	if ok == 0 {
+		return err
+	}
+	return nil
+}
+
+// Relaunch starts this executable again as administrator with args,
+// which shows the UAC prompt, owned by the window owner (0 for none). It
+// returns once the new process has started, or ErrCancelled if the user
+// declined. The caller then quits.
+func Relaunch(args []string, owner uintptr) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = syscall.EscapeArg(a)
+	}
+	verb, err := windows.UTF16PtrFromString("runas")
+	if err != nil {
+		return err
+	}
+	file, err := windows.UTF16PtrFromString(exe)
+	if err != nil {
+		return err
+	}
+	params, err := windows.UTF16PtrFromString(strings.Join(quoted, " "))
+	if err != nil {
+		return err
+	}
+	dir, err := windows.UTF16PtrFromString(filepath.Dir(exe))
+	if err != nil {
+		return err
+	}
+	info := shellExecuteInfo{
+		fMask:      seeMaskNoAsync,
+		hwnd:       owner,
+		verb:       verb,
+		file:       file,
+		parameters: params,
+		directory:  dir,
+		show:       windows.SW_SHOWNORMAL,
+	}
+	info.cbSize = uint32(unsafe.Sizeof(info))
+
+	// ShellExecuteEx may use COM; run it on a locked, initialized thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	cerr := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE)
+	if cerr == nil || errors.Is(cerr, syscall.Errno(windows.S_FALSE)) {
+		defer windows.CoUninitialize()
+	}
+	err = shellExecute(&info)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, windows.ERROR_CANCELLED):
+		return ErrCancelled
+	}
+	return err
+}
+
+// WebviewDataPath returns the folder the WebView2 of an elevated instance
+// keeps its data in, or "" to use the default. An elevated and a normal
+// instance cannot share one WebView2 user data folder while both run (the
+// browser processes run at different integrity levels), and files the
+// elevated one created there would belong to the administrators.
+func WebviewDataPath() string {
+	if !IsElevated() {
+		return ""
+	}
+	base, err := os.UserCacheDir() // %LOCALAPPDATA%
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Join(base, "DiskVis", "WebView2-Administrator")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	return dir
+}
+
+// OpenFullDiskAccess is only offered on macOS.
+func OpenFullDiskAccess() error { return ErrUnsupported }
+
+// Protected is only meaningful on macOS.
+func Protected(string) bool { return false }
+
+// Command is only offered on Linux and other Unix systems.
+func Command(string) string { return "" }
