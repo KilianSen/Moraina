@@ -101,7 +101,7 @@ func TestAnalyzeLinux(t *testing.T) {
 	if s.Bytes < 4<<20+64<<10+8<<10 {
 		t.Errorf("mapped bytes %d", s.Bytes)
 	}
-	for _, f := range m.MostFragmented(10) {
+	for _, f := range m.MostFragmented(10, nil) {
 		t.Logf("fragmented: %+v", f)
 	}
 

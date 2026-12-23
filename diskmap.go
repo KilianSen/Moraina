@@ -61,6 +61,10 @@ type DiskMapStatus struct {
 	// the map cannot tell free space from other files' space.
 	Elevated bool `json:"elevated"`
 	Running  bool `json:"running"`
+	// Stale is set when the tree changed since the analysis (live
+	// refresh, items moved to the trash): the map shows the files as they
+	// were then.
+	Stale bool `json:"stale"`
 	// Summary is the analysis, nil before AnalyzeDiskMap.
 	Summary *diskmap.Summary `json:"summary"`
 	Advice  []diskmap.Advice `json:"advice"`
@@ -91,9 +95,79 @@ type diskMapState struct {
 	seq     uint64
 	cancel  context.CancelFunc
 	m       *diskmap.Map
-	reason  string // why the last analysis could not map the volume
+	tree    treeState // the tree m was made from
+	reason  string    // why the last analysis could not map the volume
 	running bool
+
+	// The volume and drive of the scan, looked up once: the view asks
+	// for the status every few seconds while an analysis runs.
+	factsOnce sync.Once
+	facts     volumeFacts
 }
+
+// volumeFacts is what is known about the volume and drive of a scan.
+type volumeFacts struct {
+	vol      volumes.Volume
+	found    bool
+	drive    drive.Info
+	driveErr string
+}
+
+// driveTimeout bounds asking about the drive (an unresponsive USB disk,
+// a hung device): the status answers without it after that. A variable
+// for the tests.
+var driveTimeout = 5 * time.Second
+
+// driveOf and listVolumes are drive.Of and volumes.List; tests replace
+// them.
+var (
+	driveOf     = drive.Of
+	listVolumes = volumes.List
+)
+
+// factsOf looks up the volume and drive of root, once per scan.
+func (d *diskMapState) factsOf(root string) volumeFacts {
+	d.factsOnce.Do(func() {
+		f := volumeFacts{}
+		f.vol, f.found = volumeOf(root)
+		if f.found && f.vol.Network {
+			// The server's disks are not this computer's to ask about.
+			f.drive, f.driveErr = drive.Info{Kind: drive.KindUnknown}, "This is a network drive."
+		} else {
+			info, err := driveWithin(root, driveTimeout)
+			f.drive = info
+			if err != nil {
+				f.driveErr = err.Error()
+			}
+		}
+		d.facts = f
+	})
+	return d.facts
+}
+
+// driveWithin asks driveOf, giving up after timeout (the call is left to
+// finish in the background).
+func driveWithin(path string, timeout time.Duration) (drive.Info, error) {
+	type result struct {
+		info drive.Info
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		info, err := driveOf(path)
+		ch <- result{info, err}
+	}()
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case r := <-ch:
+		return r.info, r.err
+	case <-t.C:
+		return drive.Info{Kind: drive.KindUnknown}, errDriveTimeout
+	}
+}
+
+var errDriveTimeout = errors.New("the drive did not answer in time")
 
 var (
 	errMapScanning = errors.New("wait for the scan to finish before mapping the disk")
@@ -116,14 +190,12 @@ func (s *DiskService) DiskMapStatus(generation int) (DiskMapStatus, error) {
 func diskMapStatus(t *openScan) DiskMapStatus {
 	root := t.sc.Tree.RootPath
 	st := DiskMapStatus{Generation: t.sc.Generation, Supported: true, Elevated: elevate.IsElevated()}
-	if v, ok := volumeOf(root); ok {
-		st.Volume, st.FS, st.Network = v.Path, v.FS, v.Network
+	d := &t.dmap
+	facts := d.factsOf(root)
+	if facts.found {
+		st.Volume, st.FS, st.Network = facts.vol.Path, facts.vol.FS, facts.vol.Network
 	}
-	info, err := drive.Of(root)
-	if err != nil {
-		st.DriveError = err.Error()
-	}
-	st.Drive = info
+	st.Drive, st.DriveError = facts.drive, facts.driveErr
 	if st.Drive.Kind == "" {
 		st.Drive.Kind = drive.KindUnknown
 	}
@@ -139,11 +211,11 @@ func diskMapStatus(t *openScan) DiskMapStatus {
 		st.Reason = "This scan was made on another computer."
 	}
 
-	d := &t.dmap
 	d.mu.Lock()
-	m, reason, running := d.m, d.reason, d.running
+	m, reason, running, made := d.m, d.reason, d.running, d.tree
 	d.mu.Unlock()
 	st.Running = running
+	st.Stale = m != nil && stateOf(t.sc) != made
 	if reason != "" {
 		st.Supported, st.Reason = false, reason
 	}
@@ -171,7 +243,7 @@ func diskMapStatus(t *openScan) DiskMapStatus {
 func volumeOf(path string) (volumes.Volume, bool) {
 	var best volumes.Volume
 	found := false
-	for _, v := range volumes.List() {
+	for _, v := range listVolumes() {
 		if within(path, v.Path) && (!found || len(v.Path) > len(best.Path)) {
 			best, found = v, true
 		}
@@ -223,6 +295,9 @@ func (s *DiskService) AnalyzeDiskMap(ctx context.Context, generation int) (DiskM
 	stop := context.AfterFunc(t.ctx, cancel)
 	defer stop()
 
+	// The tree as it is now, before its files are listed: a change after
+	// this makes the map stale.
+	made := stateOf(sc)
 	src := sc.Tree.MapFiles(sc.Tree.Root.ID)
 	files := make([]diskmap.File, len(src))
 	for i, f := range src {
@@ -248,8 +323,11 @@ func (s *DiskService) AnalyzeDiskMap(ctx context.Context, generation int) (DiskM
 		d.running = false
 		d.cancel = nil
 		switch {
+		case t.closed():
+			// Closed meanwhile: closeScan let go of the map; keep it so.
+			d.m = nil
 		case err == nil:
-			d.m, d.reason = m, ""
+			d.m, d.reason, d.tree = m, "", made
 		case errors.Is(err, diskmap.ErrUnsupported):
 			d.m, d.reason = nil, unsupportedReason(err)
 		}
@@ -321,7 +399,7 @@ func (s *DiskService) DiskMapCells(generation, cells int) (DiskMapCells, error) 
 // DiskMapCell lists the files with data in cell of cells, the most bytes in
 // the cell first.
 func (s *DiskService) DiskMapCell(generation, cell, cells int) (DiskMapCell, error) {
-	_, m, err := s.diskMap(generation)
+	t, m, err := s.diskMap(generation)
 	if err != nil {
 		return DiskMapCell{}, err
 	}
@@ -330,8 +408,15 @@ func (s *DiskService) DiskMapCell(generation, cell, cells int) (DiskMapCell, err
 		return DiskMapCell{}, errors.New("no such cell")
 	}
 	from, to := m.CellBytes(cell, n)
-	files, total := m.CellFiles(cell, n, cellFilesLimit)
+	files, total := m.CellFiles(cell, n, cellFilesLimit, inTree(t))
 	return DiskMapCell{From: from, To: to, Files: files, Total: total}, nil
+}
+
+// inTree keeps the mapped files still in the tree: not moved to the trash
+// or deleted (live refresh) since the analysis. Files without a node
+// (NTFS metafiles) stay.
+func inTree(t *openScan) func(id uint32) bool {
+	return func(id uint32) bool { return id == diskmap.NoNode || t.sc.Tree.Exists(id) }
 }
 
 // DiskMapHighlight returns, per cell, 1 where the data of the given nodes
@@ -350,9 +435,9 @@ func (s *DiskService) DiskMapHighlight(generation int, ids []uint32, cells int) 
 
 // DiskMapFragmented returns the files in the most pieces, at most limit.
 func (s *DiskService) DiskMapFragmented(generation, limit int) ([]diskmap.FileFrags, error) {
-	_, m, err := s.diskMap(generation)
+	t, m, err := s.diskMap(generation)
 	if err != nil {
 		return nil, err
 	}
-	return m.MostFragmented(min(max(limit, 1), 1000)), nil
+	return m.MostFragmented(min(max(limit, 1), 1000), inTree(t)), nil
 }

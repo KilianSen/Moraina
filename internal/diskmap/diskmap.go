@@ -728,7 +728,9 @@ func (m *Map) overlapping(lo, hi int64, fn func(k int32, from, to int64)) {
 
 // CellFiles returns the files with data in cell i of n, the most bytes in
 // the cell first, at most limit of them, and how many there are in all.
-func (m *Map) CellFiles(i, n, limit int) ([]CellFile, int) {
+// keep, if not nil, says which files (by ID) to list: those still in the
+// scan's tree.
+func (m *Map) CellFiles(i, n, limit int, keep func(id uint32) bool) ([]CellFile, int) {
 	lo, hi := m.CellBytes(i, n)
 	in := map[int32]int64{}
 	m.overlapping(lo, hi, func(k int32, from, to int64) {
@@ -736,6 +738,9 @@ func (m *Map) CellFiles(i, n, limit int) ([]CellFile, int) {
 	})
 	out := make([]CellFile, 0, len(in))
 	for fi, b := range in {
+		if keep != nil && !keep(m.files[fi].id) {
+			continue
+		}
 		out = append(out, CellFile{FileFrags: m.frags(fi), InCell: b})
 	}
 	slices.SortFunc(out, func(a, b CellFile) int {
@@ -761,10 +766,11 @@ func (m *Map) frags(fi int32) FileFrags {
 }
 
 // MostFragmented returns the files in the most pieces, at most limit.
-func (m *Map) MostFragmented(limit int) []FileFrags {
+// keep, if not nil, says which files (by ID) to list.
+func (m *Map) MostFragmented(limit int, keep func(id uint32) bool) []FileFrags {
 	var idx []int32
 	for fi := range m.files {
-		if m.files[fi].frags > 1 {
+		if m.files[fi].frags > 1 && (keep == nil || keep(m.files[fi].id)) {
 			idx = append(idx, int32(fi))
 		}
 	}

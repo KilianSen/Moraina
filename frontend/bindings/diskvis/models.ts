@@ -161,6 +161,13 @@ export interface DiskMapStatus {
     "running": boolean;
 
     /**
+     * Stale is set when the tree changed since the analysis (live
+     * refresh, items moved to the trash): the map shows the files as they
+     * were then.
+     */
+    "stale": boolean;
+
+    /**
      * Summary is the analysis, nil before AnalyzeDiskMap.
      */
     "summary": diskmap$0.Summary | null;

@@ -171,6 +171,11 @@ func (s *DiskService) closeScan(t *openScan) {
 	t.cmp.mu.Lock()
 	t.cmp.diff = nil
 	t.cmp.mu.Unlock()
+	// The disk map holds the extents of every file: hundreds of MB for a
+	// system drive. (t.cancel stopped an analysis that still runs.)
+	t.dmap.mu.Lock()
+	t.dmap.m = nil
+	t.dmap.mu.Unlock()
 	if p := t.sc.Progress(); p.Files+p.Dirs >= freeAfter {
 		sc := t.sc
 		go func() {

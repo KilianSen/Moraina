@@ -295,7 +295,7 @@ func TestMFTExtents(t *testing.T) {
 				t.Errorf("%d unreadable", sum.Unreadable)
 			}
 			if name == "c4k" {
-				ff := m.MostFragmented(10)
+				ff := m.MostFragmented(10, nil)
 				i := slices.IndexFunc(ff, func(f FileFrags) bool { return f.Path == "frag/a.bin" })
 				if i < 0 || ff[i].Fragments < 100 {
 					t.Errorf("most fragmented: %+v", ff)

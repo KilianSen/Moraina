@@ -95,16 +95,16 @@ func TestCellsClamped(t *testing.T) {
 
 func TestCellFiles(t *testing.T) {
 	m := testMap(t, true)
-	files, total := m.CellFiles(2, 10, 10)
+	files, total := m.CellFiles(2, 10, 10, nil)
 	if total != 1 || files[0].ID != 2 || files[0].InCell != 50 || files[0].Fragments != 2 {
 		t.Errorf("cell 2: %+v (%d)", files, total)
 	}
 	// A cell spanning everything: biggest share first.
-	files, total = m.CellFiles(0, 1, 2)
+	files, total = m.CellFiles(0, 1, 2, nil)
 	if total != 3 || len(files) != 2 || files[0].ID != 1 || files[1].ID != 2 {
 		t.Errorf("whole volume: %+v (%d)", files, total)
 	}
-	if files, total := m.CellFiles(4, 10, 10); total != 0 || len(files) != 0 {
+	if files, total := m.CellFiles(4, 10, 10, nil); total != 0 || len(files) != 0 {
 		t.Errorf("empty cell: %+v", files)
 	}
 }
@@ -113,7 +113,7 @@ func TestCellFilesExtentStartsBefore(t *testing.T) {
 	m := testMap(t, true)
 	// Cell 41 of 100 is bytes 410-420; none. Cell 5 (50-60) lies inside
 	// file a's extent 0-100, which starts before it.
-	files, _ := m.CellFiles(5, 100, 10)
+	files, _ := m.CellFiles(5, 100, 10, nil)
 	if len(files) != 1 || files[0].ID != 1 || files[0].InCell != 10 {
 		t.Errorf("got %+v", files)
 	}
@@ -150,7 +150,7 @@ func TestCellOf(t *testing.T) {
 
 func TestMostFragmented(t *testing.T) {
 	m := testMap(t, true)
-	got := m.MostFragmented(10)
+	got := m.MostFragmented(10, nil)
 	if len(got) != 1 || got[0].ID != 2 || got[0].Fragments != 2 || got[0].Path != "b" {
 		t.Errorf("got %+v", got)
 	}
@@ -219,5 +219,19 @@ func TestNoMapReason(t *testing.T) {
 		if got := noMapReason(fs) != ""; got != want {
 			t.Errorf("%s: %v, want %v", fs, got, want)
 		}
+	}
+}
+
+// TestKeep: files left out by keep (gone from the tree since the
+// analysis) are not listed, nor counted.
+func TestKeep(t *testing.T) {
+	m := testMap(t, true)
+	notB := func(id uint32) bool { return id != 2 }
+	files, total := m.CellFiles(0, 1, 10, notB)
+	if total != 2 || len(files) != 2 || slices.ContainsFunc(files, func(f CellFile) bool { return f.ID == 2 }) {
+		t.Errorf("cell files without b: %+v (%d)", files, total)
+	}
+	if got := m.MostFragmented(10, notB); len(got) != 0 {
+		t.Errorf("most fragmented without b: %+v", got)
 	}
 }
