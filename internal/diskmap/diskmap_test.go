@@ -187,3 +187,37 @@ func TestNoDataNotAsked(t *testing.T) {
 		t.Errorf("hard link: %+v, want asked (and failing: no such file)", r)
 	}
 }
+
+// TestExtentsPastTheEnd: an extent beyond the volume's size (Btrfs
+// logical addresses, a damaged record) does not stretch the map; it is
+// left off it.
+func TestExtentsPastTheEnd(t *testing.T) {
+	recs := []fileRec{
+		{id: 1, frags: 1, first: 0, count: 1, bytes: 100},
+		{id: 2, frags: 1, first: 1, count: 1, bytes: 100},
+	}
+	extents := []Extent{{Offset: 0, Length: 100}, {Offset: 1 << 40, Length: 100}}
+	m := build(geometry{total: 1000, clusterSize: 10}, nil, recs, extents, nil)
+	if m.summary.Total != 1000 {
+		t.Errorf("total %d, want the volume's 1000", m.summary.Total)
+	}
+	if c := Class(m.Cells(10)[0]); c != ClassFile {
+		t.Errorf("cell 0: %d", c)
+	}
+	hl := m.Highlight([]uint32{2}, 10)
+	if slices.Contains(hl, 1) {
+		t.Errorf("the extent past the end lit %v", hl)
+	}
+	// Without a known size, the extents tell how far the map goes.
+	if m := build(geometry{clusterSize: 10}, nil, recs[:1], extents[:1], nil); m.summary.Total != 100 {
+		t.Errorf("unknown size: total %d", m.summary.Total)
+	}
+}
+
+func TestNoMapReason(t *testing.T) {
+	for fs, want := range map[string]bool{"Btrfs": true, "btrfs": true, "ext4": false, "NTFS": false, "XFS": false} {
+		if got := noMapReason(fs) != ""; got != want {
+			t.Errorf("%s: %v, want %v", fs, got, want)
+		}
+	}
+}

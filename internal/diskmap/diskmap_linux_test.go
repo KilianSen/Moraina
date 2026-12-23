@@ -200,3 +200,22 @@ func TestFileExtentsBatches(t *testing.T) {
 		t.Errorf("%d extents, %d bytes; want %d pieces of 4096", len(ext), total, pieces)
 	}
 }
+
+func TestFSName(t *testing.T) {
+	for _, tc := range []struct {
+		magic     uint32
+		mountType string
+		want      string
+	}{
+		{extMagic, "ext4", "ext4"},
+		{extMagic, "ext3", "ext3"},
+		{extMagic, "ext2", "ext2"},
+		{extMagic, "", "ext2/3/4"},
+		{0x9123683E, "btrfs", "Btrfs"},
+		{0x58465342, "xfs", "XFS"},
+	} {
+		if got := fsName(tc.magic, tc.mountType); got != tc.want {
+			t.Errorf("%#x %q: %q, want %q", tc.magic, tc.mountType, got, tc.want)
+		}
+	}
+}

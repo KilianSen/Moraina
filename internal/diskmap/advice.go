@@ -96,6 +96,13 @@ func Advise(in AdviceInput) []Advice {
 
 func trimAdvice(in AdviceInput) []Advice {
 	d := in.Drive
+	if d.TrimLayer != "" {
+		return []Advice{{
+			Level: LevelWarn, Title: "TRIM does not reach the drive",
+			Text: "The drive takes TRIM, but " + d.TrimLayer + " between the filesystem and the drive does not pass it on (discards are off). " +
+				"For LUKS, open it with discards allowed (the discard option in /etc/crypttab, or cryptsetup refresh --allow-discards); for LVM, check issue_discards in lvm.conf. Encrypted volumes reveal which blocks are free when they pass TRIM: that is why it is off by default.",
+		}}
+	}
 	if d.TrimSupported != nil && !*d.TrimSupported {
 		return []Advice{{
 			Level: LevelInfo, Title: "The drive reports no TRIM support",
@@ -108,7 +115,7 @@ func trimAdvice(in AdviceInput) []Advice {
 			return []Advice{{
 				Level: LevelWarn, Title: "TRIM is turned off",
 				Text:    "Windows does not tell the SSD which blocks are free (DisableDeleteNotify is set). Turn it back on:",
-				Command: "fsutil behavior set DisableDeleteNotify 0", Admin: true,
+				Command: trimCommand(in.FS), Admin: true,
 			}}
 		}
 		return []Advice{{
@@ -124,10 +131,20 @@ func trimAdvice(in AdviceInput) []Advice {
 	case "darwin":
 		return []Advice{{
 			Level: LevelOK, Title: "TRIM",
-			Text: "macOS trims Apple SSDs by itself. For a third-party SSD, sudo trimforce enable turns it on.",
+			Text: "macOS trims Apple SSDs by itself. For a third-party SSD, sudo trimforce enable turns TRIM on, with Apple's warning: it is meant for third-party SSDs only, and a drive that does not handle TRIM correctly can lose or corrupt data. Back up first, and the Mac restarts when it is done.",
 		}}
 	}
 	return nil
+}
+
+// trimCommand turns TRIM back on for the filesystem. Windows keeps the
+// setting per filesystem: NTFS (which the command assumes when none is
+// named, and which FAT and exFAT follow) and ReFS.
+func trimCommand(fs string) string {
+	if strings.EqualFold(fs, "ReFS") {
+		return "fsutil behavior set DisableDeleteNotify ReFS 0"
+	}
+	return "fsutil behavior set DisableDeleteNotify NTFS 0"
 }
 
 func hddAdvice(in AdviceInput, fs string) []Advice {
@@ -156,6 +173,9 @@ func hddAdvice(in AdviceInput, fs string) []Advice {
 	return out
 }
 
+// fragmentationAdvice judges the fragmentation of the files mapped: those
+// of the scan, which may be one folder of the volume, hence "of the
+// scanned files".
 func fragmentationAdvice(in AdviceInput, fs string, s *Summary) Advice {
 	pct := fmt.Sprintf("%.1f%%", s.Percent)
 	switch {
@@ -164,21 +184,21 @@ func fragmentationAdvice(in AdviceInput, fs string, s *Summary) Advice {
 		if in.OS == "windows" {
 			text += " Windows optimizes hard disks weekly on its own (Optimize Drives)."
 		}
-		return Advice{Level: LevelOK, Title: pct + " fragmented", Text: text}
+		return Advice{Level: LevelOK, Title: pct + " fragmented", Text: "Of the scanned files. " + text}
 	case s.Percent < fragHigh:
 		return Advice{
 			Level: LevelInfo, Title: pct + " fragmented",
-			Text: "Some, but below the 10% at which defragmenting usually pays off. " + scheduleNote(in.OS),
+			Text: "Of the scanned files: some, but below the 10% at which defragmenting usually pays off. " + scheduleNote(in.OS),
 		}
 	}
 	a := Advice{
 		Level: LevelWarn, Title: pct + " fragmented",
-		Text: fmt.Sprintf("%d of %d files are in pieces. Defragmenting with the system's own tool will make them faster to read.", s.Fragmented, s.Files),
+		Text: fmt.Sprintf("%d of the %d scanned files are in pieces. Defragmenting with the system's own tool will make them faster to read.", s.Fragmented, s.Files),
 	}
 	a.Command, a.Admin = defragCommand(in.OS, fs, in.Mount)
 	if a.Command == "" {
 		a.Level = LevelInfo
-		a.Text = fmt.Sprintf("%d of %d files are in pieces, but %s has no safe defragmenter on this system. ", s.Fragmented, s.Files, in.FS) + noToolNote(fs)
+		a.Text = fmt.Sprintf("%d of the %d scanned files are in pieces, but %s has no safe defragmenter on this system. ", s.Fragmented, s.Files, in.FS) + noToolNote(fs)
 	}
 	return a
 }
@@ -189,11 +209,11 @@ func defragCommand(goos, fs, mount string) (string, bool) {
 	case "windows":
 		switch fs {
 		case "ntfs", "refs", "fat", "fat32", "exfat":
-			return "defrag " + strings.TrimSuffix(mount, `\`) + " /O /U /V", true
+			return "defrag " + cmdQuote(strings.TrimSuffix(mount, `\`)) + " /O /U /V", true
 		}
 	case "linux":
 		switch fs {
-		case "ext4":
+		case "ext4": // not ext2 or ext3: e4defrag needs extents
 			return "e4defrag " + shellQuote(mount), true
 		case "xfs":
 			return "xfs_fsr -v " + shellQuote(mount), true
@@ -236,8 +256,20 @@ func noToolNote(fs string) string {
 		return "If the disk is also used with Windows, let Windows defragment it."
 	case "hfs", "hfsplus":
 		return "macOS keeps frequently used small files together on HFS+ by itself."
+	case "ext2", "ext3", "ext2/3/4":
+		return "e4defrag works on ext4 only (it needs extents, which ext2 and ext3 lack). Copying the files elsewhere and back writes them in one piece, if it is worth the trouble."
 	}
 	return "Copying the files elsewhere and back writes them in one piece, if it is worth the trouble."
+}
+
+// cmdQuote quotes a path for cmd.exe and PowerShell unless it is a bare
+// drive letter: a folder mount point may hold spaces. The trailing
+// backslash is gone already (before a closing quote it would escape it).
+func cmdQuote(s string) string {
+	if len(s) == 2 && s[1] == ':' {
+		return s
+	}
+	return `"` + s + `"`
 }
 
 // shellQuote quotes a path for a POSIX shell when it needs it.

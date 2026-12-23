@@ -53,42 +53,61 @@ func volumeGeometry(path string) (geometry, error) {
 		frsize = int64(st.Bsize) //nolint:unconvert // int32 on 386 and arm
 	}
 	total := int64(st.Blocks) * frsize
+	root, fsType := mountPoint(path)
 	return geometry{
-		root: mountPoint(path), fs: fsNames[uint32(st.Type)],
+		root: root, fs: fsName(uint32(st.Type), fsType),
 		total: total, clusterSize: int64(st.Bsize), //nolint:unconvert // int32 on 386 and arm
 	}, nil
 }
 
+// fsName names the filesystem by its statfs magic number. ext2, ext3 and
+// ext4 share theirs: the type the mount table gives tells them apart (the
+// advice differs: e4defrag works on ext4 only).
+func fsName(magic uint32, mountType string) string {
+	name := fsNames[magic]
+	if magic == extMagic {
+		switch mountType {
+		case "ext2", "ext3", "ext4":
+			return mountType
+		}
+	}
+	return name
+}
+
+// extMagic is the statfs magic number of ext2, ext3 and ext4.
+const extMagic = 0xEF53
+
 // mountPoint returns the mount point of the filesystem path is on (the
-// longest mount point that contains it), or path when it cannot tell.
-func mountPoint(path string) string {
+// longest mount point that contains it) and its type in the mount table,
+// or path and "" when it cannot tell.
+func mountPoint(path string) (string, string) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return path
+		return path, ""
 	}
 	if r, err := filepath.EvalSymlinks(abs); err == nil {
 		abs = r
 	}
 	f, err := os.Open("/proc/self/mountinfo")
 	if err != nil {
-		return path
+		return path, ""
 	}
 	defer func() { _ = f.Close() }()
-	best := ""
+	best, fsType := "", ""
 	for _, m := range volumes.ParseMountInfo(f) {
 		if (abs == m.Point || strings.HasPrefix(abs, strings.TrimSuffix(m.Point, "/")+"/")) && len(m.Point) > len(best) {
-			best = m.Point
+			best, fsType = m.Point, m.FSType
 		}
 	}
 	if best == "" {
-		return path
+		return path, ""
 	}
-	return best
+	return best, fsType
 }
 
 // fsNames names the filesystems by their statfs magic number.
 var fsNames = map[uint32]string{
-	0xEF53: "ext4", 0x58465342: "XFS", 0x9123683E: "Btrfs", 0xF2F52010: "F2FS",
+	extMagic: "ext2/3/4", 0x58465342: "XFS", 0x9123683E: "Btrfs", 0xF2F52010: "F2FS",
 	0x2FC12FC1: "ZFS", 0x01021994: "tmpfs", 0x6969: "NFS", 0xFF534D42: "CIFS",
 	0x65735546: "FUSE", 0x794C7630: "overlayfs", 0x4D44: "FAT", 0x2011BAB0: "exFAT",
 	0x5346544E: "NTFS", 0x7366746E: "NTFS", 0x01021997: "9P",

@@ -185,6 +185,10 @@ type Summary struct {
 	Method    string `json:"method"`
 	ElapsedMs int64  `json:"elapsedMs"`
 	Cancelled bool   `json:"cancelled"`
+	// NoMapReason, when set, says why the positions read are no places on
+	// the disk (Btrfs): the fragmentation figures hold, but no map should
+	// be drawn from them.
+	NoMapReason string `json:"noMapReason"`
 }
 
 // FileFrags is a mapped file and how many pieces it is in.
@@ -308,9 +312,23 @@ func Analyze(ctx context.Context, in Input) (*Map, error) {
 	sum.HasBitmap, sum.Used = m.hasBitmap, m.summary.Used
 	sum.ElapsedMs = time.Since(start).Milliseconds()
 	sum.Cancelled = ctx.Err() != nil
+	sum.NoMapReason = noMapReason(geo.fs)
 	m.summary = sum
 	report(Progress{Phase: "done", FilesDone: len(files), FilesTotal: len(files)})
 	return m, nil
+}
+
+// noMapReason says why the extents a filesystem reports are no places on
+// its disk, "" when they are. Btrfs answers FIEMAP with addresses in its
+// own logical address space, which spans all its devices and is mapped to
+// them through its chunk tree (RAID profiles, DUP, relocation): a file is
+// still in as many pieces as reported, but where the pieces lie on the
+// disk only btrfs knows (reading the chunk tree takes root).
+func noMapReason(fs string) string {
+	if strings.EqualFold(fs, "btrfs") {
+		return "Btrfs reports where file data lies in its own address space, which spans all its devices and does not match places on the disk, so no map is drawn. The fragmentation figures are right: a file is in as many pieces as shown."
+	}
+	return ""
 }
 
 // readResult is what reading one file's extents gave.
@@ -551,9 +569,15 @@ func build(geo geometry, bm *bitmap, recs []fileRec, extents []Extent, aliases [
 	if bm != nil {
 		total = bm.total
 	}
-	for _, e := range extents {
-		total = max(total, e.Offset+e.Length)
+	if total <= 0 {
+		// The size is not known: the extents tell how far the map goes.
+		for _, e := range extents {
+			total = max(total, e.Offset+e.Length)
+		}
 	}
+	// Extents past the end of the volume (a damaged record, or positions
+	// that are no places on the disk) are left off the map rather than
+	// stretch it.
 	total = max(total, 1)
 	m := &Map{files: recs, extents: extents}
 	if bm != nil {
@@ -780,6 +804,9 @@ func (m *Map) Highlight(ids []uint32, n int) []byte {
 
 // markCells sets the cells (of len(out)) that [lo, hi) touches.
 func (m *Map) markCells(out []byte, lo, hi int64) {
+	if lo >= int64(m.n)*m.bucket || hi <= lo {
+		return // past the end of the map
+	}
 	n := len(out)
 	bLo := int(min(lo/m.bucket, int64(m.n-1)))
 	bHi := int(min((hi-1)/m.bucket, int64(m.n-1)))

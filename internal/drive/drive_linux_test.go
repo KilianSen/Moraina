@@ -170,3 +170,37 @@ func TestFromSysfsUnknown(t *testing.T) {
 		t.Error("missing device: no error")
 	}
 }
+
+// TestFromSysfsDiscardsBlocked: LUKS (dm-0) opened without discards on
+// an NVMe disk that takes them: TRIM does not reach the disk, and the
+// layer that stops it is named.
+func TestFromSysfsDiscardsBlocked(t *testing.T) {
+	f := newFakeSysfs(t)
+	ns := "pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1"
+	f.file(ns+"/queue/rotational", "0")
+	f.file(ns+"/queue/discard_max_bytes", "2199023255040")
+	f.file(ns+"/nvme0n1p2/partition", "2")
+	f.file("virtual/block/dm-0/queue/rotational", "0")
+	f.file("virtual/block/dm-0/queue/discard_max_bytes", "0")
+	f.file("virtual/block/dm-0/dm/name", "cryptroot")
+	f.link("virtual/block/dm-0/slaves/nvme0n1p2", ns+"/nvme0n1p2")
+	f.link("253:0", "virtual/block/dm-0")
+	f.link("259:2", ns+"/nvme0n1p2")
+
+	info, err := fromSysfs(253, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Kind != KindSSD || info.TrimLayer != "dm-0 (cryptroot)" || info.TrimSupported == nil || !*info.TrimSupported {
+		t.Errorf("%+v trim %v", info, deref(info.TrimSupported))
+	}
+	// With discards allowed, nothing blocks TRIM.
+	f.file("virtual/block/dm-0/queue/discard_max_bytes", "4294966784")
+	if info, _ := fromSysfs(253, 0); info.TrimLayer != "" {
+		t.Errorf("discards allowed: layer %q", info.TrimLayer)
+	}
+	// The partition itself: no layer.
+	if info, _ := fromSysfs(259, 2); info.TrimLayer != "" {
+		t.Errorf("partition: layer %q", info.TrimLayer)
+	}
+}
