@@ -1,6 +1,7 @@
 package patterns
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -129,6 +130,8 @@ func trimSpace(b []byte) []byte {
 // StripComments removes // line comments and /* */ block comments outside
 // JSON strings, keeping line breaks so that error positions stay right.
 func StripComments(data []byte) []byte {
+	// A byte order mark, which Windows editors may write, is no JSON.
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	out := make([]byte, 0, len(data))
 	inString, escaped := false, false
 	for i := 0; i < len(data); i++ {

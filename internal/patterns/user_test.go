@@ -63,6 +63,14 @@ func TestCompileSetBadFile(t *testing.T) {
 	}
 }
 
+// A rules file saved with a byte order mark (Windows editors) is read.
+func TestCompileSetBOM(t *testing.T) {
+	user := []byte("\xef\xbb\xbf" + `[{"id": "mine", "name": "Mine", "category": "cache", "safety": "safe", "description": "d", "match": {"dirs": ["my-cache"]}}]`)
+	if set := CompileSet(user, nil, Env{GOOS: "linux", Home: "/home/u"}); set.UserRules != 1 || len(set.Errors) != 0 {
+		t.Fatalf("UserRules = %d, errors %q", set.UserRules, set.Errors)
+	}
+}
+
 func TestStripComments(t *testing.T) {
 	in := "[\"a//b\", /* x\ny */ \"c\\\"//\"] // end"
 	want := "[\"a//b\", \n \"c\\\"//\"] "
