@@ -111,4 +111,58 @@ describe("useModal", () => {
       window.removeEventListener("keydown", onWindowKey);
     }
   });
+
+  it("gives focus back to the menu's button when the menu item that opened it is gone", () => {
+    function MenuApp() {
+      const [menu, setMenu] = useState(false);
+      const [dialog, setDialog] = useState(false);
+      return (
+        <main>
+          <div>
+            <button
+              aria-haspopup="menu"
+              aria-expanded={menu}
+              onClick={() => {
+                setMenu(!menu);
+              }}
+            >
+              Scans
+            </button>
+            {menu && (
+              <div role="menu">
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenu(false);
+                    setDialog(true);
+                  }}
+                >
+                  Export…
+                </button>
+              </div>
+            )}
+          </div>
+          {dialog && (
+            <Dialog
+              onClose={() => {
+                setDialog(false);
+              }}
+            />
+          )}
+        </main>
+      );
+    }
+    render(<MenuApp />);
+    fireEvent.click(button("Scans"));
+    // The menu focuses its first item (a click alone does not focus a button in WebKit).
+    const item = screen.getByRole("menuitem", { name: "Export…" });
+    item.focus();
+    fireEvent.click(item);
+    expect(screen.queryByRole("menuitem")).toBeNull();
+    expect(document.activeElement).toBe(button("first"));
+
+    fireEvent.keyDown(button("first"), { key: "Escape" });
+    expect(screen.queryByTestId("overlay")).toBeNull();
+    expect(document.activeElement).toBe(button("Scans"));
+  });
 });
