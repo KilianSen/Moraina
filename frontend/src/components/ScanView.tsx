@@ -857,6 +857,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     rootId: scan?.rootId ?? 0,
     rootPath: scan?.rootPath ?? "",
     scanning,
+    active,
     remote: !!origin?.remote,
     trashOff,
     mode,
@@ -1419,6 +1420,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           info={selectionInfo ?? undefined}
           mode={mode}
           scanning={scanning}
+          remote={!!origin?.remote}
           trashOff={trashOff}
           onTrash={() => {
             trash(sel.list());

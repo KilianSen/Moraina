@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Clipboard, ExternalLink, FolderSearch, Trash2, TriangleAlert } from "lucide-react";
 import { Disk, type Item, type Mode, sizeOf } from "./api";
 import type { TrashCandidate } from "../../bindings/diskvis/models";
@@ -12,7 +12,8 @@ import { errorText } from "./errors";
 const ROOT_BLOCKED = `The scanned folder itself cannot be moved to the ${trashName}.`;
 const SCAN_BLOCKED = `Wait for the scan to finish before moving items to the ${trashName}.`;
 const STALE = "The folder was rescanned since this was shown; try again.";
-const REMOTE = "This saved scan was made on another computer: its files are not here.";
+/** Why a saved scan made on another computer offers only copying paths. */
+export const REMOTE = "This saved scan was made on another computer: its files are not here.";
 
 /** How many items the confirmation lists by name. */
 const LISTED = 6;
@@ -39,6 +40,11 @@ interface Options {
   /** The scanned folder: the confirmation lists paths relative to it. */
   rootPath: string;
   scanning: boolean;
+  /**
+   * Whether the view is in the front. A view in the background opens no
+   * confirmation (it would cover the tab shown) and moves nothing.
+   */
+  active?: boolean;
   /** A saved scan made on another computer: only copying paths works. */
   remote?: boolean;
   /** Why nothing can be moved to the trash in this window at all, if so. */
@@ -81,6 +87,7 @@ export function useFileActions({
   rootId,
   rootPath,
   scanning,
+  active = true,
   remote = false,
   trashOff,
   mode,
@@ -98,6 +105,20 @@ export function useFileActions({
   } | null>(null);
   const [confirm, setConfirm] = useState<{ generation: number; candidates: TrashCandidate[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  // What the answers of the backend are checked against when they arrive:
+  // the generation and whether the view is still in the front by then.
+  const now = useRef({ generation, active });
+  useEffect(() => {
+    now.current = { generation, active };
+  }, [generation, active]);
+  // Held from Delete until its confirmation closes or the move finished:
+  // pressing Delete again meanwhile (also while the backend still prepares
+  // the confirmation) must neither move the items twice nor replace the
+  // confirmation the first press opens. A ref, not state: the second press
+  // can come before the first one's state is drawn.
+  const held = useRef(false);
+  // True while Disk.Trash runs, before `busy` is drawn.
+  const moving = useRef(false);
 
   const closeMenu = useCallback(() => {
     setMenu(null);
@@ -122,11 +143,16 @@ export function useFileActions({
   /** Moves the candidates to the trash: after the confirmation, or for a single file without one. */
   const moveToTrash = useCallback(
     (confirm: { generation: number; candidates: TrashCandidate[] }) => {
-      if (confirm.generation !== generation) {
+      if (confirm.generation !== now.current.generation) {
+        held.current = false;
         setConfirm(null);
         onError(STALE);
         return;
       }
+      if (moving.current) {
+        return;
+      }
+      moving.current = true;
       const chosen = confirm.candidates.map((c) => c.item);
       setBusy(true);
       Disk.Trash(
@@ -153,18 +179,21 @@ export function useFileActions({
           onError(errorText(e));
         })
         .finally(() => {
+          moving.current = false;
+          held.current = false;
           setBusy(false);
           setConfirm(null);
         });
     },
-    [generation, onError, onTrashed],
+    [onError, onTrashed],
   );
 
-  const pending = confirm !== null || busy;
   const trash = useCallback(
     (ids: number[]) => {
-      if (pending) {
-        return; // a confirmation is open: never replace it behind the user's back
+      if (held.current) {
+        // A confirmation is open or on its way: never replace it behind the
+        // user's back, nor move the same items twice.
+        return;
       }
       const wanted = ids.filter((id) => id !== rootId);
       if (trashOff) {
@@ -183,6 +212,9 @@ export function useFileActions({
         onError(SCAN_BLOCKED);
         return;
       }
+      held.current = true;
+      /** Whether what was asked is still what the user sees. */
+      const current = () => now.current.generation === generation && now.current.active;
       // Items inside other chosen items go with them: leave them out, so
       // that neither the list nor the total counts them twice.
       const top =
@@ -192,6 +224,10 @@ export function useFileActions({
       top
         .then((ids) => Disk.PrepareTrash(generation, ids))
         .then((all) => {
+          if (!current()) {
+            held.current = false;
+            return; // rescanned, or another tab came to the front meanwhile
+          }
           const candidates = (all ?? []).filter((c) => !c.refused);
           const refused = (all ?? []).filter((c) => c.refused);
           const first = refused[0];
@@ -207,16 +243,21 @@ export function useFileActions({
             // A single file, and the user chose not to be asked for one. A
             // file of a saved scan is still confirmed: the dialog warns that
             // it may have changed since.
-            moveToTrash({ generation, candidates });
+            moveToTrash({ generation, candidates }); // lets go of `held` when done
           } else if (candidates.length > 0) {
-            setConfirm({ generation, candidates });
+            setConfirm({ generation, candidates }); // closing it lets go of `held`
+          } else {
+            held.current = false;
           }
         })
         .catch((e: unknown) => {
-          onError(errorText(e));
+          held.current = false;
+          if (current()) {
+            onError(errorText(e));
+          }
         });
     },
-    [pending, generation, rootId, scanning, remote, trashOff, onError, confirmSingleFile, moveToTrash],
+    [generation, rootId, scanning, remote, trashOff, onError, confirmSingleFile, moveToTrash],
   );
 
   const report = (p: Promise<void>) => {
@@ -250,11 +291,13 @@ export function useFileActions({
 
   const menuItems = (id: number, ids: number[], gen: number): MenuItem[] => {
     if (ids.length > 1) {
-      const blocked = trashOff ?? (gen !== generation ? STALE : scanning ? SCAN_BLOCKED : undefined);
+      const blocked = trashOff ?? (gen !== generation ? STALE : remote ? REMOTE : scanning ? SCAN_BLOCKED : undefined);
       return [
         {
           label: revealLabel,
           icon: FolderSearch,
+          disabled: remote,
+          hint: remote ? REMOTE : undefined,
           onSelect: () => {
             report(Disk.Reveal(gen, id));
           },
@@ -357,6 +400,7 @@ export function useFileActions({
           busy={busy}
           onConfirm={doTrash}
           onCancel={() => {
+            held.current = false;
             setConfirm(null);
           }}
         >

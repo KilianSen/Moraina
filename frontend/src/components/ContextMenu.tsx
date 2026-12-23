@@ -141,7 +141,11 @@ export function ContextMenu({
 }
 
 /**
- * A modal confirmation. Enter confirms (the confirm button has focus), Escape cancels.
+ * A modal confirmation of something destructive. It opens with Cancel
+ * focused: it can open a moment after the key that asked for it (the backend
+ * prepares what it lists first), so an Enter or Space pressed meanwhile must
+ * not confirm what the user has not seen yet. Enter confirms once the
+ * confirm button has focus (Tab, or a click); Escape cancels.
  * Everything behind it is inert while it is open, so neither Tab nor a click can
  * reach the app behind it; focus returns to where it was when it closes.
  */
@@ -160,11 +164,11 @@ export function ConfirmDialog({
   onCancel: () => void;
   children: ReactNode;
 }) {
-  const confirmRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const { ref: modalRef, onKeyDown: onModalKey } = useModal({
     onClose: onCancel,
     canClose: !busy,
-    initialFocus: confirmRef,
+    initialFocus: cancelRef,
   });
 
   return createPortal(
@@ -190,6 +194,7 @@ export function ConfirmDialog({
         </div>
         <div className="grid grid-cols-2 gap-2 border-t border-line bg-canvas px-6 py-4">
           <button
+            ref={cancelRef}
             className="h-8 rounded-md border border-line-strong bg-surface px-3 font-medium focus-ring hover:bg-sunken active:bg-pressed disabled:opacity-50"
             disabled={busy}
             onClick={onCancel}
@@ -197,7 +202,6 @@ export function ConfirmDialog({
             Cancel
           </button>
           <button
-            ref={confirmRef}
             className="flex h-8 items-center justify-center gap-1.5 rounded-md bg-danger px-3 font-medium text-white hover:bg-danger-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger disabled:opacity-60"
             disabled={busy}
             onClick={onConfirm}
