@@ -9,3 +9,12 @@ export interface ScanInfo {
     "rootId": number;
     "rootPath": string;
 }
+
+/**
+ * TrashResult tells what happened to one of the items passed to Trash.
+ */
+export interface TrashResult {
+    "id": number;
+    "ok": boolean;
+    "error"?: string;
+}
