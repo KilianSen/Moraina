@@ -10,6 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mattn/go-runewidth"
+	"golang.org/x/term"
+
 	"diskvis/internal/scan"
 )
 
@@ -22,12 +25,14 @@ type scanFlags struct {
 	json    bool
 	flat    bool
 	csv     bool
+	bom     bool
 	quiet   bool
 	scan    scan.Options
 }
 
 func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := newFlagSet("scan", "scan [flags] [path]", stderr)
+	cmd := newCommand("scan", "scan [flags] [path]", stderr)
+	fs := cmd.fs
 	var f scanFlags
 	fs.IntVar(&f.report.depth, "depth", 1, "levels below the root to print (-1 = all)")
 	fs.IntVar(&f.report.top, "top", 0, "print only the largest `N` entries per folder (0 = all)")
@@ -36,14 +41,18 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	fs.IntVar(&f.report.files, "files", 0, "also list the `N` largest files")
 	fs.BoolVar(&f.json, "json", false, "print JSON (a tree; see -flat)")
 	fs.BoolVar(&f.flat, "flat", false, "with -json, print the entries as a flat list instead of a tree")
-	fs.BoolVar(&f.csv, "csv", false, "print CSV, one row per entry")
+	fs.BoolVar(&f.csv, "csv", false, "print CSV, one row per entry (names starting with = + - @ get a leading ')")
+	fs.BoolVar(&f.bom, "bom", false, "with -csv, start with a UTF-8 byte order mark so Excel reads the file as UTF-8")
 	fs.BoolVar(&f.quiet, "quiet", false, "no progress on stderr")
 	addScanOptionFlags(fs, &f.scan)
-	root, err := parseArgs(fs, args)
+	root, err := cmd.parse(args)
 	if err != nil {
 		return err
 	}
 	if err := f.validate(); err != nil {
+		if ue, ok := errors.AsType[*usageError](err); ok {
+			ue.cmd = "scan"
+		}
 		return err
 	}
 
@@ -56,7 +65,7 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	case f.json:
 		err = writeJSON(stdout, r, f.flat)
 	case f.csv:
-		err = writeCSV(stdout, r)
+		err = writeCSV(stdout, r, f.bom)
 	default:
 		err = writeTable(stdout, r)
 	}
@@ -82,6 +91,9 @@ func (f *scanFlags) validate() error {
 	if f.flat && !f.json {
 		return usagef("-flat needs -json")
 	}
+	if f.bom && !f.csv {
+		return usagef("-bom needs -csv")
+	}
 	if f.report.depth < -1 {
 		return usagef("-depth must be -1 (all) or more")
 	}
@@ -102,11 +114,14 @@ func addScanOptionFlags(fs *flag.FlagSet, o *scan.Options) {
 // runScanner scans root to the end, showing progress on stderr if asked.
 // An interrupt cancels the scan and returns errInterrupted.
 func runScanner(ctx context.Context, root string, opts scan.Options, progress bool, stderr io.Writer) (*scan.Scan, error) {
+	if ctx.Err() != nil {
+		return nil, errInterrupted
+	}
 	s, err := scan.Start(root, 1, opts)
 	if err != nil {
 		return nil, err
 	}
-	var pl progressLine
+	pl := progressLine{columns: terminalWidth(stderr)}
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -133,24 +148,55 @@ func runScanner(ctx context.Context, root string, opts scan.Options, progress bo
 
 // progressLine redraws one status line in place with carriage returns. It
 // pads with spaces instead of using ANSI erase codes, which older Windows
-// consoles do not understand.
-type progressLine struct{ width int }
-
-const progressMax = 100
+// consoles do not understand, and stays one column short of the terminal
+// width so the line never wraps (a wrapped line cannot be redrawn).
+type progressLine struct {
+	columns int // terminal width
+	width   int // display width of the line on screen
+}
 
 func (pl *progressLine) show(w io.Writer, p scan.Progress) {
+	line := pl.format(p)
+	width := runewidth.StringWidth(line)
+	pad := max(pl.width-width, 0)
+	_, _ = fmt.Fprint(w, "\r"+line+strings.Repeat(" ", pad))
+	pl.width = width
+}
+
+// format is the status line for p, at most pl.columns-1 cells wide.
+func (pl *progressLine) format(p scan.Progress) string {
+	limit := max(pl.columns-1, 20)
 	line := fmt.Sprintf("scanning: %s files, %s folders, %s, %ds  ",
 		thousands(p.Files), thousands(p.Dirs), humanSize(p.Bytes), p.ElapsedMs/1000)
-	if room := progressMax - len(line); room > 10 && p.Current != "" {
-		cur := []rune(p.Current)
-		if len(cur) > room {
-			cur = append([]rune("..."), cur[len(cur)-room+3:]...)
-		}
-		line += string(cur)
+	if runewidth.StringWidth(line) > limit {
+		return runewidth.Truncate(line, limit, "")
 	}
-	pad := max(pl.width-len(line), 0)
-	_, _ = fmt.Fprint(w, "\r"+line+strings.Repeat(" ", pad))
-	pl.width = len(line)
+	room := limit - runewidth.StringWidth(line)
+	if room <= 10 || p.Current == "" {
+		return line
+	}
+	// Show the end of the current path, which names the folder.
+	cur := escapeControl(p.Current)
+	if runewidth.StringWidth(cur) > room {
+		cur = "..." + truncateLeft(cur, room-3)
+	}
+	return line + cur
+}
+
+// truncateLeft returns the longest suffix of s at most width cells wide.
+func truncateLeft(s string, width int) string {
+	r := []rune(s)
+	w := 0
+	i := len(r)
+	for i > 0 {
+		cw := runewidth.RuneWidth(r[i-1])
+		if w+cw > width {
+			break
+		}
+		w += cw
+		i--
+	}
+	return string(r[i:])
 }
 
 func (pl *progressLine) clear(w io.Writer) {
@@ -160,12 +206,18 @@ func (pl *progressLine) clear(w io.Writer) {
 	}
 }
 
-// isTerminal reports whether w is a character device (a console or tty).
+// isTerminal reports whether w is a console or tty.
 func isTerminal(w io.Writer) bool {
 	f, ok := w.(*os.File)
-	if !ok {
-		return false
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+// terminalWidth is the width of the terminal w writes to, or 80.
+func terminalWidth(w io.Writer) int {
+	if f, ok := w.(*os.File); ok {
+		if cols, _, err := term.GetSize(int(f.Fd())); err == nil && cols > 0 {
+			return cols
+		}
 	}
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+	return 80
 }

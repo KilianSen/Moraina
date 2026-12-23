@@ -7,8 +7,15 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/mattn/go-runewidth"
+
+	"diskvis/internal/scan"
 )
 
 // makeTree creates a small directory tree with known sizes:
@@ -67,7 +74,7 @@ func TestJSONTree(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
 		t.Fatalf("invalid JSON: %v\n%s", err, out)
 	}
-	if r.Size != 56_500 || r.Files != 5 || r.Dirs != 5 || r.Mode != "size" || r.Version != version {
+	if r.Size != 56_500 || r.Files != 5 || r.Dirs != 5 || r.Mode != "size" || r.Version != currentVersion() {
 		t.Fatalf("totals = %+v", r)
 	}
 	kids := r.Tree.Children
@@ -207,7 +214,7 @@ func TestExitCodes(t *testing.T) {
 }
 
 func TestVersion(t *testing.T) {
-	if out := mustRun(t, "--version"); out != "diskvis-cli dev\n" {
+	if out := mustRun(t, "--version"); out != "diskvis-cli "+currentVersion()+"\n" {
 		t.Fatalf("version = %q", out)
 	}
 }
@@ -218,6 +225,225 @@ func TestBench(t *testing.T) {
 	for _, want := range []string{"5 files, 5 dirs", "std lister", "queries: rows", "Largest files:", "big.bin"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("bench output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestResolveVersion(t *testing.T) {
+	bi := func(v string) *debug.BuildInfo { return &debug.BuildInfo{Main: debug.Module{Version: v}} }
+	cases := []struct {
+		v    string
+		bi   *debug.BuildInfo
+		ok   bool
+		want string
+	}{
+		{"1.2.3", bi("v9.9.9"), true, "1.2.3"}, // -ldflags wins
+		{"dev", bi("v1.4.0"), true, "v1.4.0"},  // go install module@v1.4.0
+		{"dev", bi("v0.0.0-20261223010203-abcdef123456+dirty"), true, "v0.0.0-20261223010203-abcdef123456+dirty"},
+		{"dev", bi("(devel)"), true, "dev"},
+		{"dev", bi(""), true, "dev"},
+		{"dev", nil, false, "dev"},
+	}
+	for _, c := range cases {
+		if got := resolveVersion(c.v, c.bi, c.ok); got != c.want {
+			t.Errorf("resolveVersion(%q, %+v) = %q, want %q", c.v, c.bi, got, c.want)
+		}
+	}
+}
+
+func TestInterruptExitCode(t *testing.T) {
+	root := makeTree(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var stdout, stderr bytes.Buffer
+	code := run(ctx, []string{"scan", root}, &stdout, &stderr)
+	if code != exitInterrupted || !strings.Contains(stderr.String(), "interrupted") || stdout.Len() != 0 {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want exit 130 and no report", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestStopWhenDone(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go stopWhenDone(ctx, func() { close(stopped) })
+	select {
+	case <-stopped:
+		t.Fatal("stopped before the context was done")
+	case <-time.After(20 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("signal handling not restored after the interrupt")
+	}
+}
+
+func TestUsageErrorIsOneLine(t *testing.T) {
+	root := makeTree(t)
+	for _, args := range [][]string{
+		{"scan", "--min-size", "lots", root},
+		{"scan", "--nope", root},
+		{"scan", "--depth", "-2", root},
+		{"bench", "--workers", "x", root},
+	} {
+		_, errOut, code := runCLI(t, args...)
+		lines := strings.Split(strings.TrimSpace(errOut), "\n")
+		want := `Run "diskvis-cli ` + args[0] + ` -h" for help.`
+		if code != exitUsage || len(lines) != 2 || lines[1] != want || strings.Contains(errOut, "-one-file-system") {
+			t.Errorf("%v: exit %d, stderr:\n%s\nwant exit 2, one error line and %q", args, code, errOut, want)
+		}
+	}
+	if !strings.Contains(mustRunErr(t, "scan", "--min-size", "lots", root), `invalid value "lots" for flag -min-size: invalid size`) {
+		t.Error("the invalid size is not explained")
+	}
+}
+
+func mustRunErr(t *testing.T, args ...string) string {
+	t.Helper()
+	_, errOut, _ := runCLI(t, args...)
+	return errOut
+}
+
+func TestEscapeControl(t *testing.T) {
+	cases := map[string]string{
+		"plain.txt":            "plain.txt",
+		`C:\Users\ümlaut 漢字`:   `C:\Users\ümlaut 漢字`,
+		"tab\there":            `tab\there`,
+		"new\nline\r":          `new\nline\r`,
+		"\x1b[31mred\x1b[0m":   `\x1b[31mred\x1b[0m`,
+		"del\x7f":              `del\x7f`,
+		"c1\u009bcsi":          `c1\u009bcsi`,
+		"bidi\u202etxt.exe":    `bidi\u202etxt.exe`,
+		"bad\xffutf8\xc3":      `bad\xffutf8\xc3`,
+		"bell\a and nul\x00 x": `bell\x07 and nul\x00 x`,
+	}
+	for in, want := range cases {
+		if got := escapeControl(in); got != want {
+			t.Errorf("escapeControl(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestTableEscapesNames(t *testing.T) {
+	e := &entry{Name: "evil\x1b]0;title\a\nname", Type: "file", depth: 1}
+	if got, want := tableName(e), `  evil\x1b]0;title\x07\nname`; got != want {
+		t.Fatalf("tableName = %q, want %q", got, want)
+	}
+	if runtime.GOOS == "windows" {
+		return // Windows file names cannot contain control characters
+	}
+	root := makeTree(t)
+	evil := "a\tb\x1b[2Jc"
+	if err := os.WriteFile(filepath.Join(root, evil), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := mustRun(t, "scan", root)
+	if strings.Contains(out, "\x1b") || !strings.Contains(out, `a\tb\x1b[2Jc`) {
+		t.Fatalf("control characters reached the table:\n%q", out)
+	}
+	header, _, _ := strings.Cut(out, "\n")
+	for _, line := range strings.Split(out, "\n")[1:6] {
+		if strings.Count(line, "\t") > 0 || len(line) < strings.Index(header, "PATH") {
+			t.Fatalf("misaligned line %q", line)
+		}
+	}
+}
+
+func TestCSVFormulaInjectionAndBOM(t *testing.T) {
+	root := makeTree(t)
+	for _, name := range []string{"=HYPERLINK(1).txt", "+1.txt", "-2.txt", "@SUM.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := mustRun(t, "scan", "--csv", "--bom", root)
+	if !strings.HasPrefix(out, "\uFEFFsection,") {
+		t.Fatalf("no BOM: %q", out[:min(len(out), 20)])
+	}
+	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(out, "\uFEFF"))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, r := range rows[1:] {
+		name := r[4]
+		if strings.ContainsAny(name[:1], "=+-@") {
+			t.Errorf("formula cell %q not defused", name)
+		}
+		if strings.HasPrefix(name, "'") {
+			seen++
+		}
+	}
+	if seen != 4 {
+		t.Fatalf("defused %d names, want 4:\n%s", seen, out)
+	}
+	if strings.HasPrefix(mustRun(t, "scan", "--csv", root), "\uFEFF") {
+		t.Fatal("BOM without --bom")
+	}
+	if _, errOut, code := runCLI(t, "scan", "--bom", root); code != exitUsage || !strings.Contains(errOut, "-bom needs -csv") {
+		t.Fatalf("--bom without --csv: exit %d, %q", code, errOut)
+	}
+}
+
+func TestProgressLineFitsTerminal(t *testing.T) {
+	p := scan.Progress{Files: 1_234_567, Dirs: 89_012, Bytes: 5 << 40, ElapsedMs: 75_000}
+	for _, cols := range []int{80, 120, 40, 10} {
+		for _, cur := range []string{
+			"",
+			"/short",
+			"/very/long/" + strings.Repeat("directory/", 30) + "leaf",
+			"/wide/" + strings.Repeat("漢字", 60) + "/末尾",
+			"/esc/\x1b[2J" + strings.Repeat("x", 100),
+		} {
+			p.Current = cur
+			pl := progressLine{columns: cols}
+			line := pl.format(p)
+			if w := runewidth.StringWidth(line); w > max(cols-1, 20) {
+				t.Errorf("cols %d, current %q: line is %d wide: %q", cols, cur, w, line)
+			}
+			if strings.ContainsRune(line, '\x1b') {
+				t.Errorf("escape sequence in progress line %q", line)
+			}
+		}
+	}
+	pl := progressLine{columns: 80}
+	p.Current = "/wide/" + strings.Repeat("漢字", 60) + "/末尾"
+	if line := pl.format(p); !strings.HasSuffix(line, "/末尾") || !strings.Contains(line, "...") {
+		t.Errorf("progress line should end with the current folder: %q", line)
+	}
+}
+
+// TestJSONStreamMatchesEncoder checks that the streamed JSON is exactly
+// what encoding/json would write for the same document.
+func TestJSONStreamMatchesEncoder(t *testing.T) {
+	root := makeTree(t)
+	for _, args := range [][]string{
+		{"--depth", "-1", "--files", "2"},
+		{"--depth", "-1", "--top", "1", "--min-size", "1KB"},
+		{"--depth", "0"},
+		{"--flat", "--depth", "-1", "--files", "1"},
+	} {
+		out := mustRun(t, append([]string{"scan", "--json", root}, args...)...)
+		var doc any
+		if args[0] == "--flat" {
+			doc = &struct {
+				*report
+				Tree    *entry    `json:"tree,omitempty"`
+				Entries []flatRow `json:"entries"`
+			}{report: &report{}}
+		} else {
+			doc = &report{}
+		}
+		if err := json.Unmarshal([]byte(out), doc); err != nil {
+			t.Fatalf("%v: invalid JSON: %v\n%s", args, err, out)
+		}
+		want, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != string(want)+"\n" {
+			t.Errorf("%v: streamed JSON differs from encoding/json:\n%s\nwant:\n%s", args, out, want)
 		}
 	}
 }

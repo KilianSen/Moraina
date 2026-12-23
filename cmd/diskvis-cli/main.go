@@ -18,22 +18,41 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime/debug"
 )
 
-// version is set at build time: -ldflags "-X main.version=v1.2.3".
+// version is set at build time: -ldflags "-X main.version=1.2.3".
 var version = "dev"
+
+// currentVersion is version, or for builds without -X (go install, go
+// build in a git checkout) the module version Go recorded in the binary.
+func currentVersion() string {
+	bi, ok := debug.ReadBuildInfo()
+	return resolveVersion(version, bi, ok)
+}
+
+func resolveVersion(v string, bi *debug.BuildInfo, ok bool) string {
+	if v != "dev" || !ok || bi == nil {
+		return v
+	}
+	if mv := bi.Main.Version; mv != "" && mv != "(devel)" {
+		return mv
+	}
+	return v
+}
 
 // Exit codes.
 const (
-	exitOK    = 0
-	exitError = 1
-	exitUsage = 2
+	exitOK          = 0
+	exitError       = 1
+	exitUsage       = 2
+	exitInterrupted = 130 // 128 + SIGINT, as shells report it
 )
 
 // usageError is a mistake in the command line; it exits with exitUsage.
 type usageError struct {
-	msg     string
-	printed bool // the flag package has already reported it
+	msg string
+	cmd string // the subcommand whose -h to suggest, if any
 }
 
 func (e *usageError) Error() string { return e.msg }
@@ -54,9 +73,18 @@ Run "diskvis-cli <command> -h" for the flags of a command.
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// After the first Ctrl-C, restore the default handling so a second one
+	// kills a scan that does not stop.
+	go stopWhenDone(ctx, stop)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
+}
+
+// stopWhenDone calls stop once ctx is done.
+func stopWhenDone(ctx context.Context, stop context.CancelFunc) {
+	<-ctx.Done()
+	stop()
 }
 
 // run executes the command line args and returns the exit code.
@@ -72,7 +100,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "bench":
 		err = runBench(ctx, args[1:], stdout, stderr)
 	case "version", "--version", "-version", "-v":
-		_, err = fmt.Fprintln(stdout, "diskvis-cli", version)
+		_, err = fmt.Fprintln(stdout, "diskvis-cli", currentVersion())
 	case "help", "--help", "-help", "-h":
 		_, err = fmt.Fprint(stdout, usageText)
 	default:
@@ -84,10 +112,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case errors.Is(err, flag.ErrHelp):
 		return exitOK
+	case errors.Is(err, errInterrupted):
+		_, _ = fmt.Fprintln(stderr, "diskvis-cli: interrupted")
+		return exitInterrupted
 	case errors.As(err, &ue):
-		if !ue.printed {
-			_, _ = fmt.Fprintf(stderr, "diskvis-cli: %v\nRun \"diskvis-cli -h\" for help.\n", err)
+		help := "diskvis-cli -h"
+		if ue.cmd != "" {
+			help = "diskvis-cli " + ue.cmd + " -h"
 		}
+		_, _ = fmt.Fprintf(stderr, "diskvis-cli: %v\nRun %q for help.\n", err, help)
 		return exitUsage
 	default:
 		_, _ = fmt.Fprintln(stderr, "diskvis-cli:", err)
@@ -95,18 +128,44 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// parseArgs parses flags and at most one positional path, which may come
+// command is the flag set of a subcommand.
+type command struct {
+	fs       *flag.FlagSet
+	name     string
+	synopsis string
+	stderr   io.Writer
+}
+
+// newCommand returns a flag set that reports errors instead of exiting.
+func newCommand(name, synopsis string, stderr io.Writer) *command {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	// Errors are reported in one line by run, and -h prints the usage, so
+	// the flag package itself prints nothing.
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	return &command{fs: fs, name: name, synopsis: synopsis, stderr: stderr}
+}
+
+func (c *command) usage() {
+	c.fs.SetOutput(c.stderr)
+	defer c.fs.SetOutput(io.Discard)
+	_, _ = fmt.Fprintf(c.stderr, "Usage: diskvis-cli %s\n\nFlags:\n", c.synopsis)
+	c.fs.PrintDefaults()
+}
+
+// parse parses flags and at most one positional path, which may come
 // before, between or after the flags. The path defaults to ".".
-func parseArgs(fs *flag.FlagSet, args []string) (string, error) {
+func (c *command) parse(args []string) (string, error) {
 	var paths []string
 	for {
-		if err := fs.Parse(args); err != nil {
+		if err := c.fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
+				c.usage()
 				return "", err
 			}
-			return "", &usageError{msg: err.Error(), printed: true}
+			return "", &usageError{msg: err.Error(), cmd: c.name}
 		}
-		args = fs.Args()
+		args = c.fs.Args()
 		if len(args) == 0 {
 			break
 		}
@@ -119,17 +178,6 @@ func parseArgs(fs *flag.FlagSet, args []string) (string, error) {
 	case 1:
 		return paths[0], nil
 	default:
-		return "", usagef("expected one path, got %d", len(paths))
+		return "", &usageError{msg: fmt.Sprintf("expected one path, got %d", len(paths)), cmd: c.name}
 	}
-}
-
-// newFlagSet returns a flag set that reports errors instead of exiting.
-func newFlagSet(name, synopsis string, stderr io.Writer) *flag.FlagSet {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() {
-		_, _ = fmt.Fprintf(stderr, "Usage: diskvis-cli %s\n\nFlags:\n", synopsis)
-		fs.PrintDefaults()
-	}
-	return fs
 }

@@ -18,6 +18,8 @@ type reportOptions struct {
 }
 
 // report is the result of a scan, in the shape every output format uses.
+// The tree itself is not kept in memory: the writers stream its entries
+// from the scan with walk, so --depth -1 on a huge tree stays cheap.
 type report struct {
 	Version   string     `json:"version"`
 	Root      string     `json:"root"`
@@ -29,8 +31,13 @@ type report struct {
 	Errors    int64      `json:"errors"`
 	ElapsedMs int64      `json:"elapsedMs"`
 	ScannedAt time.Time  `json:"scannedAt"`
-	Tree      *entry     `json:"tree"`
+	Tree      *entry     `json:"tree,omitempty"` // only set when decoding a report
 	Largest   []fileInfo `json:"largestFiles,omitempty"`
+
+	tree   *scan.Tree
+	rootID uint32
+	root   *entry
+	opts   reportOptions
 }
 
 // entry is one file or directory of the report tree. An entry with
@@ -47,7 +54,7 @@ type entry struct {
 	Count    int      `json:"count,omitempty"` // entries a "more" entry stands for
 	Error    bool     `json:"error,omitempty"` // the directory could not be fully read
 	MTime    int64    `json:"mtime,omitempty"`
-	Children []*entry `json:"children,omitempty"`
+	Children []*entry `json:"children,omitempty"` // only set when decoding a report
 
 	depth int
 }
@@ -86,22 +93,8 @@ func buildReport(s *scan.Scan, opts reportOptions) *report {
 	p := s.Progress()
 	t := s.Tree
 	rootItem, _ := t.Node(t.Root.ID)
-	root := &entry{
-		Name:    t.RootPath,
-		Path:    t.RootPath,
-		Type:    "dir",
-		Size:    rootItem.Size,
-		Alloc:   rootItem.Alloc,
-		Percent: 100,
-		Files:   rootItem.Files,
-		Dirs:    rootItem.Dirs,
-		Error:   rootItem.Error,
-		MTime:   rootItem.MTime,
-	}
-	addChildren(t, root, rootItem.ID, opts)
-
 	r := &report{
-		Version:   version,
+		Version:   currentVersion(),
 		Root:      t.RootPath,
 		Mode:      modeName(opts.mode),
 		Files:     p.Files,
@@ -111,7 +104,21 @@ func buildReport(s *scan.Scan, opts reportOptions) *report {
 		Errors:    p.Errors,
 		ElapsedMs: p.ElapsedMs,
 		ScannedAt: time.Now().UTC().Truncate(time.Second),
-		Tree:      root,
+		tree:      t,
+		rootID:    rootItem.ID,
+		opts:      opts,
+		root: &entry{
+			Name:    t.RootPath,
+			Path:    t.RootPath,
+			Type:    "dir",
+			Size:    rootItem.Size,
+			Alloc:   rootItem.Alloc,
+			Percent: 100,
+			Files:   rootItem.Files,
+			Dirs:    rootItem.Dirs,
+			Error:   rootItem.Error,
+			MTime:   rootItem.MTime,
+		},
 	}
 	if opts.files > 0 {
 		for _, f := range t.TopFiles(rootItem.ID, opts.files, opts.mode) {
@@ -123,17 +130,48 @@ func buildReport(s *scan.Scan, opts reportOptions) *report {
 	return r
 }
 
-// addChildren fills in the children of e (the node id) down to opts.depth.
-func addChildren(t *scan.Tree, e *entry, id uint32, opts reportOptions) {
+// visitor receives the entries of a report tree from walk.
+type visitor struct {
+	enter func(e *entry) error // before the entry's children
+	leave func(e *entry) error // after them; may be nil
+}
+
+// walk visits the report tree depth-first, the root first, down to
+// opts.depth. Entries are created as they are visited and not kept, and
+// their paths are built from their parent's, so memory use is bounded by
+// the depth of the tree rather than its size.
+func (r *report) walk(v visitor) error {
+	return r.visit(r.root, r.rootID, true, v)
+}
+
+func (r *report) visit(e *entry, id uint32, hasChildren bool, v visitor) error {
+	if err := v.enter(e); err != nil {
+		return err
+	}
+	if hasChildren {
+		if err := r.visitChildren(e, id, v); err != nil {
+			return err
+		}
+	}
+	if v.leave != nil {
+		return v.leave(e)
+	}
+	return nil
+}
+
+// visitChildren visits the children of e (the node id), folding the ones
+// --top and --min-size leave out into one "more" entry at the end.
+func (r *report) visitChildren(e *entry, id uint32, v visitor) error {
+	opts := r.opts
 	if opts.depth >= 0 && e.depth >= opts.depth {
-		return
+		return nil
 	}
 	parentSize := sizeIn(opts.mode, e.Size, e.Alloc)
 	var more *entry
-	kids := t.SortedChildren(id, opts.mode)
+	shown := 0
+	kids := r.tree.SortedChildren(id, opts.mode)
 	for i := range kids {
 		k := &kids[i]
-		shown := len(e.Children)
 		if (opts.top > 0 && shown >= opts.top) || sizeIn(opts.mode, k.Size, k.Alloc) < opts.minSize {
 			if more == nil {
 				more = &entry{Type: "more", depth: e.depth + 1}
@@ -150,6 +188,7 @@ func addChildren(t *scan.Tree, e *entry, id uint32, opts reportOptions) {
 			}
 			continue
 		}
+		shown++
 		c := &entry{
 			Name:    k.Name,
 			Path:    filepath.Join(e.Path, k.Name),
@@ -166,17 +205,17 @@ func addChildren(t *scan.Tree, e *entry, id uint32, opts reportOptions) {
 		if c.Type == "file" {
 			c.Files = 1
 		}
-		e.Children = append(e.Children, c)
-		if c.Type == "dir" && k.HasChildren {
-			addChildren(t, c, k.ID, opts)
+		if err := r.visit(c, k.ID, c.Type == "dir" && k.HasChildren, v); err != nil {
+			return err
 		}
 	}
 	if more != nil {
 		more.Name = plural(more.Count, "more item")
 		more.Path = e.Path
 		more.Percent = percent(sizeIn(opts.mode, more.Size, more.Alloc), parentSize)
-		e.Children = append(e.Children, more)
+		return r.visit(more, 0, false, v)
 	}
+	return nil
 }
 
 func itemType(it *scan.Item) string {
@@ -197,18 +236,4 @@ func plural(n int, word string) string {
 		return "1 " + word
 	}
 	return thousands(int64(n)) + " " + word + "s"
-}
-
-// flatten lists the entries of the tree depth-first, the root first.
-func (r *report) flatten() []*entry {
-	var out []*entry
-	var walk func(e *entry)
-	walk = func(e *entry) {
-		out = append(out, e)
-		for _, c := range e.Children {
-			walk(c)
-		}
-	}
-	walk(r.Tree)
-	return out
 }

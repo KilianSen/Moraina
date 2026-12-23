@@ -14,15 +14,15 @@ import (
 // the largest entries; useful for profiling the scanner and the queries
 // the GUI runs.
 func runBench(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := newFlagSet("bench", "bench [flags] [path]", stderr)
+	cmd := newCommand("bench", "bench [flags] [path]", stderr)
 	var opts scan.Options
-	addScanOptionFlags(fs, &opts)
-	root, err := parseArgs(fs, args)
+	addScanOptionFlags(cmd.fs, &opts)
+	root, err := cmd.parse(args)
 	if err != nil {
 		return err
 	}
 	if opts.Workers < 0 {
-		return usagef("-workers cannot be negative")
+		return &usageError{msg: "-workers cannot be negative", cmd: "bench"}
 	}
 	s, err := runScanner(ctx, root, opts, false, stderr)
 	if err != nil {
