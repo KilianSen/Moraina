@@ -42,14 +42,14 @@ func TestThroughput(t *testing.T) {
 		for _, readers := range []int{4, 1, 2, 8} {
 			ctx, cancel := context.WithTimeout(context.Background(), window)
 			start := time.Now()
-			res, _ := Find(ctx, files, Options{Readers: readers})
+			res, err := Find(ctx, files, Options{Readers: readers})
 			cancel()
 			d := time.Since(start)
 			p := res.Progress
 			t.Logf("  %d readers: %6d of %6d reads, %7.0f MiB in %5.1fs: %5.0f MiB/s, %6.0f reads/s; %d groups (%.0f MiB wasted), %d links folded, done=%v",
 				readers, p.FilesHashed, p.FilesQueued, float64(p.BytesRead)/(1<<20), d.Seconds(),
 				float64(p.BytesRead)/(1<<20)/d.Seconds(), float64(p.FilesHashed)/d.Seconds(),
-				p.Groups, float64(p.Wasted)/(1<<20), res.Links, ctx.Err() == nil)
+				p.Groups, float64(p.Wasted)/(1<<20), res.Links, err == nil)
 		}
 	}
 }
