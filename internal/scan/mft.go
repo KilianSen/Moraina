@@ -521,7 +521,14 @@ func (s *Scan) matchMFT(it mftItem, l *kidList) (tags []patterns.Tag, covered bo
 func (s *Scan) publishMFT(order, rootKids []*Node, totals [4]int64, links []linkTarget) {
 	t := s.Tree
 	root := t.Root
+	n := len(rootKids)
+	for _, d := range order {
+		if d != root {
+			n += len(d.children)
+		}
+	}
 	t.lockW()
+	t.nodes = slices.Grow(t.nodes, n) // millions of nodes: grow once, not by doubling
 	for _, d := range order {
 		kids := d.children
 		if d == root {

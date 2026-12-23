@@ -3,6 +3,7 @@ package scan
 import (
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"regexp"
 	"regexp/syntax"
@@ -483,6 +484,11 @@ func ParseSize(s string) (int64, error) {
 	}
 	for range exp {
 		v *= 1024
+	}
+	// float64(MaxInt64) rounds up to 2^63, which no int64 holds: converting
+	// it or more gives a negative number on most machines.
+	if v >= math.MaxInt64 {
+		return 0, fmt.Errorf("size %q is too large", s)
 	}
 	return int64(v), nil
 }
