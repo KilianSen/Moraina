@@ -27,7 +27,70 @@ type Reader struct {
 	br    *bufio.Reader // the decompressed records
 	mtime int64
 	count uint64
+	// limit caps count: see recordLimit.
+	limit uint64
+	// in counts the compressed bytes read.
+	in    *countingReader
 	names nameArena
+}
+
+// Limits on what a file may expand to, so that a small crafted file cannot
+// make a reader allocate gigabytes ("decompression bomb"):
+//   - the records may be at most maxRatio times as large as the compressed
+//     bytes read so far, plus ratioFloor;
+//   - at most recordsPerByte records per compressed byte read so far, plus
+//     recordsFloor: each record becomes a node of about 100 bytes, so this
+//     is what bounds memory. Real snapshots take 2 to 15 compressed bytes
+//     per record (a folder of 300,000 files with numbered names, equal
+//     sizes and times 2.5), a crafted one can take less than 0.01;
+//   - at most maxRecords records, and not many more than the metadata says
+//     the scan counted (recordLimit).
+const (
+	maxRatio       = 200
+	ratioFloor     = 1 << 20
+	recordsPerByte = 4
+	recordsFloor   = 1 << 16
+	maxRecords     = 1 << 28
+)
+
+// recordLimit is how many records a file whose metadata counts files and
+// dirs may hold: those and the root, plus links, mount points and excluded
+// folders, which the totals do not count, with room to spare.
+func recordLimit(m *Meta) uint64 {
+	counted := uint64(max(m.Files, 0)) + uint64(max(m.Dirs, 0))
+	if counted > maxRecords {
+		return maxRecords
+	}
+	return min(2*counted+1<<16, maxRecords)
+}
+
+// countingReader counts the bytes read through it.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// bombGuard fails once more than maxRatio times the compressed bytes read
+// so far (plus ratioFloor) came out of the decompressor.
+type bombGuard struct {
+	r   io.Reader
+	in  *countingReader
+	out int64
+}
+
+func (g *bombGuard) Read(p []byte) (int, error) {
+	n, err := g.r.Read(p)
+	g.out += int64(n)
+	if g.out > maxRatio*g.in.n+ratioFloor {
+		return n, corrupt("it expands to far more data than a snapshot of its size can hold")
+	}
+	return n, err
 }
 
 // readHeader reads the magic, version and metadata.
@@ -60,12 +123,16 @@ func readHeader(src *bufio.Reader) (Meta, int, error) {
 	if meta.RootPath == "" {
 		return Meta{}, 0, corrupt("no root path")
 	}
+	if !IsAbsAnywhere(meta.RootPath) {
+		return Meta{}, 0, corrupt("the root path %q is not absolute", meta.RootPath)
+	}
 	return meta, int(binary.LittleEndian.Uint16(fixed[10:])), nil
 }
 
 // NewReader reads the header of the snapshot in r.
 func NewReader(r io.Reader) (*Reader, error) {
-	src := bufio.NewReaderSize(r, 64<<10)
+	in := &countingReader{r: r}
+	src := bufio.NewReaderSize(in, 64<<10)
 	meta, minorVersion, err := readHeader(src)
 	if err != nil {
 		return nil, err
@@ -75,7 +142,12 @@ func NewReader(r io.Reader) (*Reader, error) {
 		return nil, corrupt("%v", err)
 	}
 	zr.Multistream(false)
-	return &Reader{Meta: meta, Minor: minorVersion, src: src, zr: zr, br: bufio.NewReaderSize(zr, 64<<10)}, nil
+	return &Reader{
+		Meta: meta, Minor: minorVersion, src: src, zr: zr,
+		br:    bufio.NewReaderSize(&bombGuard{r: zr, in: in}, 64<<10),
+		limit: recordLimit(&meta),
+		in:    in,
+	}, nil
 }
 
 // wrap turns the errors of a damaged stream into ErrCorrupt.
@@ -115,6 +187,12 @@ func (r *Reader) Next(rec *scan.Record) error {
 }
 
 func (r *Reader) next(rec *scan.Record) error {
+	switch {
+	case r.count >= r.limit:
+		return corrupt("more records than the scan counted (%d files, %d folders)", r.Meta.Files, r.Meta.Dirs)
+	case r.count >= recordsPerByte*uint64(max(r.in.n, 0))+recordsFloor:
+		return corrupt("far more records than a snapshot of its size can hold")
+	}
 	bits, err := r.uvarint()
 	if err != nil {
 		return err
@@ -214,7 +292,7 @@ func Load(r io.Reader) (*scan.Tree, Meta, error) {
 	if err != nil {
 		return nil, Meta{}, err
 	}
-	t, err := scan.Build(rd.Meta.RootPath, rd.Next)
+	t, err := scan.BuildWith(rd.Meta.RootPath, scan.BuildOptions{WindowsNames: windowsNames(&rd.Meta)}, rd.Next)
 	if err != nil {
 		return nil, Meta{}, err
 	}

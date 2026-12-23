@@ -17,6 +17,12 @@ type Origin struct {
 	// do not name files on this one, so file actions other than copying
 	// the path are refused.
 	Remote bool `json:"remote"`
+	// InstallID is the installation that made the scan, "" if unknown
+	// (snapshot.Meta.InstallID).
+	InstallID string `json:"-"`
+	// Volume identifies the volume the root was on when it was scanned
+	// (fileops.VolumeID), "" if unknown.
+	Volume string `json:"-"`
 }
 
 // Loaded wraps a tree read back from a snapshot as a finished scan, so that

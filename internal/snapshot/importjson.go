@@ -51,6 +51,9 @@ func ImportJSON(r io.Reader) (*scan.Tree, Meta, error) {
 	if rep.Root == "" || rep.Tree == nil {
 		return nil, Meta{}, errors.New("not a diskvis-cli JSON report (no tree; was it made with -flat?)")
 	}
+	if !IsAbsAnywhere(rep.Root) {
+		return nil, Meta{}, fmt.Errorf("not a diskvis-cli JSON report: the root %q is not an absolute path", rep.Root)
+	}
 	var recs []scan.Record
 	var add func(e *jsonEntry)
 	add = func(e *jsonEntry) {
@@ -83,7 +86,7 @@ func ImportJSON(r io.Reader) (*scan.Tree, Meta, error) {
 	rep.Tree.Type = "dir"
 	add(rep.Tree)
 	i := 0
-	t, err := scan.Build(rep.Root, func(rec *scan.Record) error {
+	t, err := scan.BuildWith(rep.Root, scan.BuildOptions{WindowsNames: windowsNames(&Meta{RootPath: rep.Root})}, func(rec *scan.Record) error {
 		if i >= len(recs) {
 			return ErrCorrupt
 		}
