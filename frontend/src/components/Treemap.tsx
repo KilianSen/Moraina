@@ -131,6 +131,8 @@ interface Props {
   coloring?: Coloring;
   /** Shows the coloring chooser in the legend. */
   onColoring?: (c: Coloring) => void;
+  /** While comparing: "Change" in the chooser colors the tiles by change (changes) instead. */
+  byChange?: { on: boolean; onChange: (on: boolean) => void };
 }
 
 export const Treemap = memo(function Treemap({
@@ -144,6 +146,7 @@ export const Treemap = memo(function Treemap({
   mode = "size",
   coloring = "folder",
   onColoring,
+  byChange,
 }: Props) {
   const [boxRef, liveSize] = useSize<HTMLDivElement>();
   // Dragging the splitter changes the size every frame; a full relayout and
@@ -582,9 +585,19 @@ export const Treemap = memo(function Treemap({
         )}
       </div>
       {changes ? (
-        <GrowthLegend dark={dark} />
+        <GrowthLegend
+          dark={dark}
+          chooser={onColoring && <ColorChooser coloring={coloring} onColoring={onColoring} byChange={byChange} />}
+        />
       ) : (
-        <Legend dark={dark} coloring={coloring} root={root} groups={groups} onColoring={onColoring} />
+        <Legend
+          dark={dark}
+          coloring={coloring}
+          root={root}
+          groups={groups}
+          onColoring={onColoring}
+          byChange={byChange}
+        />
       )}
     </div>
   );
@@ -597,8 +610,10 @@ function Legend({
   root,
   groups,
   onColoring,
+  byChange,
 }: {
   dark: boolean;
+  byChange?: Props["byChange"];
   coloring: Coloring;
   root: Rect | null;
   groups: Map<string, number> | null;
@@ -693,20 +708,44 @@ function Legend({
       )}
       <FitRow items={items} />
       {coloring === "folder" && <span className="hidden shrink-0 xl:inline">Double-click a folder to open it</span>}
-      {onColoring && (
-        <div className="flex shrink-0 items-center gap-1.5">
-          <span className="hidden lg:inline" aria-hidden="true">
-            Color by
-          </span>
-          <Segmented
-            label="Color by"
-            size="xs"
-            value={coloring}
-            options={COLORINGS.map((c) => [c.id, c.label] as const)}
-            onChange={onColoring}
-          />
-        </div>
-      )}
+      {onColoring && <ColorChooser coloring={coloring} onColoring={onColoring} byChange={byChange} />}
+    </div>
+  );
+}
+
+/** "Color by": folder, type or age, and while comparing, change. */
+function ColorChooser({
+  coloring,
+  onColoring,
+  byChange,
+}: {
+  coloring: Coloring;
+  onColoring: (c: Coloring) => void;
+  byChange?: Props["byChange"];
+}) {
+  const options: (readonly [Coloring | "change", string])[] = COLORINGS.map((c) => [c.id, c.label] as const);
+  if (byChange) {
+    options.unshift(["change", "Change"]);
+  }
+  return (
+    <div className="flex shrink-0 items-center gap-1.5">
+      <span className="hidden lg:inline" aria-hidden="true">
+        Color by
+      </span>
+      <Segmented
+        label="Color by"
+        size="xs"
+        value={byChange?.on ? "change" : coloring}
+        options={options}
+        onChange={(v) => {
+          if (v === "change") {
+            byChange?.onChange(true);
+          } else {
+            byChange?.onChange(false);
+            onColoring(v);
+          }
+        }}
+      />
     </div>
   );
 }

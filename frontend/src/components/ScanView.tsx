@@ -1308,15 +1308,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           }}
         />
       )}
-      {activeCompare && (
-        <CompareBar
-          info={activeCompare}
-          mode={mode}
-          treemapByChange={treemapByChange}
-          onTreemapByChange={setTreemapByChange}
-          onStop={stopCompare}
-        />
-      )}
+      {activeCompare && <CompareBar info={activeCompare} mode={mode} onStop={stopCompare} />}
       {startup?.foreignUser && !foreignDismissed && (
         <div
           role="status"
@@ -1392,7 +1384,11 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
-          <section className="min-w-0 shrink-0 overflow-hidden bg-surface" style={{ width: leftWidth }}>
+          <section
+            aria-label="Folders"
+            className="min-w-0 shrink-0 overflow-hidden bg-surface"
+            style={{ width: leftWidth }}
+          >
             <TreeView
               rows={rows ?? []}
               rules={rules}
@@ -1431,9 +1427,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
             }}
             onKeyDown={resizeByKey}
           />
-          <section className="flex min-w-80 flex-1 flex-col bg-surface">
+          <section aria-label="Details" className="@container flex min-w-80 flex-1 flex-col bg-surface">
             {/* Where the panel is, and how big it is. */}
-            <div className="flex h-10 shrink-0 items-center gap-1.5 px-2">
+            <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1.5 px-2 py-1 @3xl:flex-nowrap">
               <button
                 className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring enabled:hover:bg-hover enabled:hover:text-fg enabled:active:bg-pressed disabled:cursor-not-allowed disabled:opacity-35"
                 disabled={!parentCrumb}
@@ -1485,7 +1481,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
               {focus && (
                 <div className="tabular shrink-0 pr-1 text-right text-[12px] whitespace-nowrap text-fg-muted">
                   <span className="font-semibold text-fg">{formatBytes(sizeOf(focus, mode))}</span>
-                  <span className="hidden lg:inline">
+                  <span className="hidden @3xl:inline">
                     {" · "}
                     {formatCount(focus.files)} files · {formatCount(focus.dirs)} folders
                   </span>
@@ -1511,6 +1507,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   mode={mode}
                   coloring={coloring}
                   onColoring={setColoring}
+                  byChange={activeCompare ? { on: treemapByChange, onChange: setTreemapByChange } : undefined}
                 />
               )}
               {tab === "files" && (
