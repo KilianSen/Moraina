@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Events } from "@wailsio/runtime";
 import {
   ArrowUp,
@@ -10,6 +9,7 @@ import {
   Grid3x3,
   HeartPulse,
   LayoutGrid,
+  Lightbulb,
   LineChart,
   RefreshCw,
   Search as SearchIcon,
@@ -35,6 +35,7 @@ import {
   type StartupInfo,
   type TMNode,
   type Volume,
+  isMac,
   sizeOf,
 } from "../lib/api";
 import type { Sample } from "../../bindings/diskvis/internal/history/models";
@@ -44,8 +45,7 @@ import { useLiveRefresh } from "../lib/live";
 import { useFileActions } from "../lib/fileActions";
 import { useExport } from "../lib/exportActions";
 import type { MenuItem } from "./ContextMenu";
-import { Button, ProgressLine, StatusBar, Welcome } from "./Chrome";
-import { COMPACT_TOOLBAR } from "../lib/window";
+import { Button, Opening, ProgressLine, StatusBar, Welcome } from "./Chrome";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { TreeView } from "./TreeView";
 import { Treemap } from "./Treemap";
@@ -57,8 +57,11 @@ import { Cleanup } from "./Cleanup";
 import { Duplicates } from "./Duplicates";
 import { DiskMap } from "./DiskMap";
 import { ElevationBanner } from "./ElevationBanner";
-import { SEARCH_INPUT_ID, Search, SearchBox } from "./Search";
+import { Search } from "./Search";
 import { SelectionBar } from "./SelectionBar";
+import { type ViewTab, ViewTabs } from "./ViewTabs";
+import { Patterns } from "./Insights";
+import { Segmented } from "./Segmented";
 import { modsOf, useSelection } from "../lib/selection";
 import { Density, ElevationOffer, type SettingsState, TreemapColoring, modeOf } from "../lib/settings";
 import { type OpenTabBaseline, ScanMenu } from "./ScanMenu";
@@ -68,15 +71,17 @@ import { GrewMost } from "./GrewMost";
 import { Sparkline } from "./History";
 import { displayName } from "../lib/display";
 import { errorText } from "../lib/errors";
+import { Name } from "./Name";
 
-type Tab = "map" | "files" | "types" | "age" | "cleanup" | "dupes" | "diskmap" | "search" | "grew";
+type Tab = "map" | "files" | "types" | "age" | "cleanup" | "patterns" | "dupes" | "diskmap" | "search" | "grew";
 
-const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
+const TABS: ViewTab<Tab>[] = [
   { id: "map", label: "Treemap", icon: LayoutGrid },
   { id: "files", label: "Largest files", icon: Files },
   { id: "types", label: "File types", icon: ChartPie },
   { id: "age", label: "Age", icon: CalendarClock },
   { id: "cleanup", label: "Cleanup", icon: Sparkles },
+  { id: "patterns", label: "Patterns", icon: Lightbulb },
   { id: "dupes", label: "Duplicates", icon: CopyCheck },
   { id: "diskmap", label: "Disk map", icon: Grid3x3 },
   { id: "search", label: "Search", icon: SearchIcon },
@@ -94,9 +99,6 @@ const COLORING_SETTING: Record<Coloring, TreemapColoring> = {
 
 const TRASH_NAME = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
 const FOREIGN_TRASH = `DiskVis runs as another administrator account: moving to the ${TRASH_NAME} is off in this window.`;
-
-/** About how wide a view's tab is with its label. */
-const VIEW_TAB_WIDTH = 104;
 
 /** The split between the tree and the right-hand panel. */
 const MIN_LEFT = 420;
@@ -179,9 +181,6 @@ export interface ScanViewProps {
   onRefreshVolumes: () => void;
   histories: Map<string, Sample[]>;
   recentScans: RecentScan[];
-  /** Where the active view puts its toolbar controls and search box. */
-  scanSlot: HTMLElement | null;
-  searchSlot: HTMLElement | null;
   /** How many tabs show a scan (this one included). */
   tabCount: number;
   /** Finished scans of other tabs, for "Compare with a tab". */
@@ -237,9 +236,14 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const selectedId = sel.cursor;
   const [focusId, setFocusId] = useState(0);
   const [query, setQuery] = useState("");
+  // Where Search and Duplicates look: the whole scan, or the folder the
+  // breadcrumbs show (the switch beside them).
+  const [searchInFolder, setSearchInFolder] = useState(false);
+  const [dupesInFolder, setDupesInFolder] = useState(false);
+  // A duplicates search runs: its scope cannot change meanwhile.
+  const [dupesRunning, setDupesRunning] = useState(false);
   const [scrollRequest, setScrollRequest] = useState(0);
   const windowWidth = useWindowWidth();
-  const compactToolbar = windowWidth < COMPACT_TOOLBAR;
   const [leftFraction, setLeftFraction] = useState(0.5);
   // Stored as a fraction and clamped on every render, so shrinking the
   // window never pushes the splitter or the right panel off-screen.
@@ -265,8 +269,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const scanning = !!scan && !progress?.done;
   const activeCompare = compare && compare.generation === scan?.generation ? compare : null;
   const tab: Tab = storedTab === "grew" && !activeCompare ? "map" : storedTab;
-  const tabs = activeCompare ? [...TABS, GREW_TAB] : TABS;
-  const tabIds = tabs.map((t) => t.id);
+  const baseTabs = activeCompare ? [...TABS, GREW_TAB] : TABS;
   // A saved scan to compare with once the scan of this generation finished
   // ("Rescan and compare").
   const compareWhenDone = useRef<{ generation: number; file: string } | null>(null);
@@ -746,8 +749,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
       }),
     [gen],
   );
+  // Also for the Patterns tab's count, once the scan has finished.
   const insights = useLive(
-    () => (scan && tab === "cleanup" ? Disk.Insights(gen, focusId, mode) : null),
+    () => (scan && (tab === "patterns" || tab === "cleanup" || !scanning) ? Disk.Insights(gen, focusId, mode) : null),
     [gen, focusId, mode, tab, cleanupKey, scanning, showHidden, insightsReady],
     tick,
     2000,
@@ -917,32 +921,75 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     paused,
   );
 
-  const onQuery = (q: string) => {
-    setQuery(q);
-    if (q.trim() && tab !== "search") {
-      setTab("search");
+  // The search box is in the Search view. Going there from another view
+  // (Ctrl+F, the toolbar's search field, a file type or an age) remembers
+  // that view: clearing the search goes back to it.
+  const [searchFrom, setSearchFrom] = useState<Tab | null>(null);
+  const searchInputId = `${idPrefix}search-input`;
+  const [focusSearch, setFocusSearch] = useState(0);
+  const goSearch = useCallback(
+    (q?: string) => {
+      if (q !== undefined) {
+        setQuery(q);
+      }
+      if (tab !== "search") {
+        setSearchFrom(tab);
+        setTab("search");
+      }
+      setFocusSearch((n) => n + 1);
+    },
+    [tab, setTab],
+  );
+  useEffect(() => {
+    if (focusSearch === 0) {
+      return;
+    }
+    const input = document.getElementById(searchInputId);
+    if (input instanceof HTMLInputElement) {
+      input.focus();
+      input.select();
+    }
+  }, [focusSearch, searchInputId]);
+  /** Clearing the search: back to the view it was started from, if any. */
+  const leaveSearch = () => {
+    setQuery("");
+    if (searchFrom) {
+      const back = searchFrom;
+      setSearchFrom(null);
+      setTab(back);
+      window.setTimeout(() => {
+        document.getElementById(`${idPrefix}tab-${back}`)?.focus();
+      }, 0);
     }
   };
+  const chooseView = (id: Tab) => {
+    setSearchFrom(null);
+    setTab(id);
+  };
   // Ctrl+F (Cmd+F) goes to the search box of the tab shown.
+  const ctrlF = useRef(goSearch);
   useEffect(() => {
-    if (!active) {
+    ctrlF.current = goSearch;
+  });
+  const hasScan = !!scan;
+  useEffect(() => {
+    if (!active || !hasScan) {
       return;
     }
     const onKey = (e: KeyboardEvent) => {
       if ((e.key === "f" || e.key === "F") && modsOf(e).toggle && !e.altKey && !e.shiftKey) {
-        const input = document.getElementById(SEARCH_INPUT_ID);
-        if (input instanceof HTMLInputElement) {
-          e.preventDefault();
-          input.focus();
-          input.select();
+        if (document.querySelector('[aria-modal="true"]')) {
+          return;
         }
+        e.preventDefault();
+        ctrlF.current();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
     };
-  }, [active]);
+  }, [active, hasScan]);
   /**
    * Empties folders that must themselves stay (temp folders, the Recycle
    * Bin): their children go through the same confirmation as any trash.
@@ -1009,24 +1056,37 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     }
   };
 
-  const onTabKey = (e: React.KeyboardEvent) => {
-    const i = tabIds.indexOf(tab);
-    const next =
-      e.key === "ArrowRight"
-        ? tabIds[(i + 1) % tabIds.length]
-        : e.key === "ArrowLeft"
-          ? tabIds[(i - 1 + tabIds.length) % tabIds.length]
-          : undefined;
-    if (next) {
-      e.preventDefault();
-      setTab(next);
-      document.getElementById(`${idPrefix}tab-${next}`)?.focus();
-    }
-  };
-
   const parentCrumb = crumbs && crumbs.length > 1 ? crumbs[crumbs.length - 2] : null;
-  // The right-hand panel's views: icons only when their labels would not fit.
-  const compactViews = windowWidth - leftWidth < tabs.length * VIEW_TAB_WIDTH + 24;
+  // Search and Duplicates can look beyond the folder the breadcrumbs show.
+  const scopeSwitch =
+    tab === "search"
+      ? { label: "Search scope", verb: "Search", inFolder: searchInFolder, set: setSearchInFolder, disabled: false }
+      : tab === "dupes"
+        ? {
+            label: "Duplicates scope",
+            verb: "Find duplicates in",
+            inFolder: dupesInFolder,
+            set: setDupesInFolder,
+            disabled: dupesRunning,
+          }
+        : null;
+  // How many patterns were found (the Patterns tab's badge); "…" while working them out.
+  const patternCount = insights?.pending ? null : (insights?.result?.groups ?? []).reduce((sum, g) => sum + g.count, 0);
+  const tabs = baseTabs.map((t) =>
+    t.id === "patterns" && insights
+      ? {
+          ...t,
+          badge: (
+            <span
+              className="tabular min-w-5 rounded-full bg-sunken px-1.5 text-center text-[11px] leading-[18px] font-semibold text-fg-muted"
+              aria-label={patternCount === null ? "(being worked out)" : `(${patternCount} found)`}
+            >
+              {patternCount === null ? "…" : formatCount(patternCount)}
+            </span>
+          ),
+        }
+      : t,
+  );
 
   const ignoreMatch = useCallback(
     (paths: string[]) => {
@@ -1072,7 +1132,6 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
             onClick={() => {
               void Disk.CancelScan(gen);
             }}
-            compact={compactToolbar}
             icon={<Square className="size-3.5 fill-current" />}
             label="Stop"
             title="Stop scanning (keeps what was read)"
@@ -1083,7 +1142,6 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
               onClick={() => {
                 startScan(scan.rootPath);
               }}
-              compact={compactToolbar}
               icon={<RefreshCw className="size-3.5" />}
               label="Rescan"
               title="Scan this folder again"
@@ -1096,6 +1154,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         finished={!!scan && !scanning}
         comparing={!!activeCompare}
         onOpenFile={pickAndOpenScan}
+        recentScans={p.recentScans}
+        onOpenRecent={onOpenInNewTab}
         onSave={saveScan}
         onCompare={compareWith}
         onCompareFile={pickAndCompare}
@@ -1110,31 +1170,43 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
             : undefined
         }
         exportName={crumbs?.[crumbs.length - 1]?.name}
-        compact={compactToolbar}
       />
     </>
   );
 
   return (
     <>
-      {active && p.scanSlot && createPortal(scanControls, p.scanSlot)}
-      {active &&
-        p.searchSlot &&
-        scan &&
-        createPortal(
-          <SearchBox
-            compact={compactToolbar}
-            query={query}
-            onQuery={onQuery}
-            onFocusResults={() => {
-              setTab("search");
-              window.setTimeout(() => {
-                document.getElementById(`${idPrefix}search-results`)?.focus();
-              }, 0);
-            }}
-          />,
-          p.searchSlot,
-        )}
+      {(scan ?? starting) && (
+        // The tab's own toolbar: what acts on this tab's scan.
+        <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line bg-canvas px-2">
+          {scanControls}
+          <div
+            className="min-w-0 flex-1 truncate px-1.5 text-[12px] text-fg-muted"
+            title={displayName(scan?.rootPath ?? starting ?? "")}
+          >
+            {scan ? (
+              <Name text={scan.rootPath} />
+            ) : (
+              <>
+                Opening <Name text={starting ?? ""} />…
+              </>
+            )}
+          </div>
+          {scan && tab !== "search" && (
+            <button
+              className="flex h-7 w-44 shrink-0 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2 text-left text-[12px] text-fg-subtle focus-ring hover:border-accent/60 hover:text-fg-muted"
+              title={`Search this scan (${isMac ? "⌘F" : "Ctrl+F"})`}
+              onClick={() => {
+                goSearch();
+              }}
+            >
+              <SearchIcon className="size-3.5 shrink-0" />
+              <span className="flex-1">Search</span>
+              <kbd className="font-sans text-[11px]">{isMac ? "⌘F" : "Ctrl+F"}</kbd>
+            </button>
+          )}
+        </div>
+      )}
       <ProgressLine active={scanning || !!starting || comparing} />
       {scan && origin && !activeCompare && (
         <SnapshotBanner
@@ -1181,13 +1253,15 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
 
       {!scan ? (
         <div className="min-h-0 flex-1">
-          {startup && !starting && (
+          {!startup || starting ? (
+            <Opening path={starting} />
+          ) : (
             <Welcome
               volumes={p.volumes}
               onScan={startScan}
               onRefresh={p.onRefreshVolumes}
               onPickFolder={pickFolder}
-              recent={<RecentScansSection scans={p.recentScans} onOpen={openScan} />}
+              recent={<RecentScansSection scans={p.recentScans} onOpen={onOpenInNewTab} onOpenFile={pickAndOpenScan} />}
               volumeExtra={(v) => <Sparkline samples={p.histories.get(v.path)} />}
               drivesAction={
                 <>
@@ -1260,7 +1334,41 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
               >
                 <ArrowUp className="size-4" />
               </button>
-              <Breadcrumbs key={focusId} crumbs={crumbs ?? []} onOpen={openDir} />
+              <Breadcrumbs
+                key={focusId}
+                crumbs={crumbs ?? []}
+                onOpen={openDir}
+                scope={scopeSwitch ? (scopeSwitch.inFolder ? "folder" : "scan") : undefined}
+              />
+              {scopeSwitch &&
+                (focusId === scan.rootId ? (
+                  <span
+                    className="shrink-0 rounded-md border border-line px-2 py-0.5 text-[12px] text-fg-muted"
+                    title={`${scopeSwitch.verb} the whole scan`}
+                  >
+                    Whole scan
+                  </span>
+                ) : (
+                  <Segmented
+                    label={scopeSwitch.label}
+                    size="sm"
+                    disabled={scopeSwitch.disabled}
+                    value={scopeSwitch.inFolder ? "folder" : "scan"}
+                    options={[
+                      ["scan", "Whole scan", `${scopeSwitch.verb} the whole scan`],
+                      [
+                        "folder",
+                        <span key="f" className="inline-block max-w-36 truncate align-bottom">
+                          In <Name text={crumbs?.[crumbs.length - 1]?.name ?? ""} />
+                        </span>,
+                        `${scopeSwitch.verb} only the folder the breadcrumbs show`,
+                      ],
+                    ]}
+                    onChange={(v) => {
+                      scopeSwitch.set(v === "folder");
+                    }}
+                  />
+                ))}
               {focus && (
                 <div className="tabular shrink-0 pr-1 text-right text-[12px] whitespace-nowrap text-fg-muted">
                   <span className="font-semibold text-fg">{formatBytes(sizeOf(focus, mode))}</span>
@@ -1271,37 +1379,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                 </div>
               )}
             </div>
-            <div
-              role="tablist"
-              aria-label="Views"
-              className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-line px-2"
-              onKeyDown={onTabKey}
-            >
-              {tabs.map(({ id, label, icon: Icon }) => {
-                // Too narrow for every label: only the view shown keeps its own.
-                const iconOnly = compactViews && tab !== id;
-                return (
-                  <button
-                    key={id}
-                    id={`${idPrefix}tab-${id}`}
-                    role="tab"
-                    aria-selected={tab === id}
-                    aria-controls={`${idPrefix}tabpanel`}
-                    aria-label={iconOnly ? label : undefined}
-                    title={iconOnly ? label : undefined}
-                    tabIndex={tab === id ? 0 : -1}
-                    onClick={() => {
-                      setTab(id);
-                    }}
-                    className={`relative my-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md font-medium whitespace-nowrap focus-ring transition-colors after:absolute after:-bottom-1 after:h-[3px] after:rounded-full hover:bg-hover ${
-                      iconOnly ? "px-2 after:inset-x-1.5" : "px-3 after:inset-x-3"
-                    } ${tab === id ? "text-fg after:bg-accent" : "text-fg-muted hover:text-fg"}`}
-                  >
-                    <Icon className="size-4" /> {!iconOnly && label}
-                  </button>
-                );
-              })}
-            </div>
+            <ViewTabs tabs={tabs} active={tab} onChoose={chooseView} idPrefix={idPrefix} />
             <div
               id={`${idPrefix}tabpanel`}
               role="tabpanel"
@@ -1341,7 +1419,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   rootPath={scan.rootPath}
                   selectedId={selectedId}
                   staleMonths={settings?.cleanup.staleMonths ?? 6}
-                  onSearch={onQuery}
+                  onSearch={goSearch}
                   onSelect={reveal}
                   onContextMenu={openMenu}
                 />
@@ -1352,12 +1430,14 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   rootId={scan.rootId}
                   rootPath={scan.rootPath}
                   focusId={focusId}
-                  focusName={displayName(crumbs?.[crumbs.length - 1]?.name ?? "")}
+                  inFolder={searchInFolder && focusId !== scan.rootId}
                   mode={mode}
                   showHidden={showHidden}
                   tick={tick}
                   query={query}
-                  onQuery={onQuery}
+                  onQuery={setQuery}
+                  onLeave={leaveSearch}
+                  inputId={searchInputId}
                   rules={rules}
                   sel={sel}
                   onOpen={reveal}
@@ -1385,6 +1465,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   rootPath={scan.rootPath}
                   focusId={focusId}
                   focusName={displayName(crumbs?.[crumbs.length - 1]?.name ?? "")}
+                  inFolder={dupesInFolder && focusId !== scan.rootId}
+                  onRunning={setDupesRunning}
                   mode={mode}
                   scanning={scanning}
                   remote={!!origin?.remote}
@@ -1418,10 +1500,27 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   onError={setError}
                 />
               )}
+              {tab === "patterns" && (
+                <Patterns
+                  info={insights ?? undefined}
+                  mode={mode}
+                  rootPath={scan.rootPath}
+                  scanning={scanning}
+                  trashOff={trashOff}
+                  onSelect={reveal}
+                  onContextMenu={openMenu}
+                  onTrash={trash}
+                  onError={setError}
+                  onIgnore={ignoreMatch}
+                />
+              )}
               {tab === "cleanup" && (
                 <Cleanup
                   groups={cleanup}
-                  insights={insights}
+                  patterns={insights ? patternCount : undefined}
+                  onShowPatterns={() => {
+                    chooseView("patterns");
+                  }}
                   mode={mode}
                   rootPath={scan.rootPath}
                   sel={sel}

@@ -63,6 +63,10 @@ interface Props {
   /** The folder the right panel shows, and its name. */
   focusId: number;
   focusName: string;
+  /** Look only in focusId ("In <folder>", the switch beside the breadcrumbs), else in the whole scan. */
+  inFolder: boolean;
+  /** Told whether a search runs (the scope switch is off meanwhile). */
+  onRunning?: (running: boolean) => void;
   mode: Mode;
   /** True while a scan runs: duplicates are looked for in a finished scan. */
   scanning: boolean;
@@ -88,7 +92,6 @@ interface Props {
  */
 export function Duplicates(props: Props) {
   const { generation, rootId, focusId, mode, tick, sel, onError } = props;
-  const [scopeFolder, setScopeFolder] = useState(false);
   const [minSize, setMinSize] = useState<number | null>(null);
   const [running, setRunning] = useState(() => searches.has(generation));
   const [progress, setProgress] = useState<DupProgress | null>(() => searches.get(generation)?.progress ?? null);
@@ -108,7 +111,17 @@ export function Duplicates(props: Props) {
   }, []);
 
   const effectiveMin = minSize ?? props.defaultMinSize;
-  const scopeId = scopeFolder && focusId !== rootId ? focusId : rootId;
+  const scopeId = props.inFolder ? focusId : rootId;
+  const { onRunning } = props;
+  useEffect(() => {
+    onRunning?.(running);
+  }, [running, onRunning]);
+  useEffect(
+    () => () => {
+      onRunning?.(false);
+    },
+    [onRunning],
+  );
 
   // Counts group fetches: only the newest one is shown.
   const fetchSeq = useRef(0);
@@ -263,6 +276,37 @@ export function Duplicates(props: Props) {
       : undefined;
   const summary = page?.summary;
   const everyCopy = groups.filter((g) => allChosen(g, sel.ids)).length;
+  // The folder the shown result was searched in, by name.
+  const resultRoot = summary?.rootId ?? rootId;
+  const [rootNames, setRootNames] = useState<ReadonlyMap<number, string>>(() => new Map());
+  useEffect(() => {
+    if (resultRoot === rootId || rootNames.has(resultRoot)) {
+      return;
+    }
+    let live = true;
+    Disk.Node(generation, resultRoot)
+      .then((n) => {
+        if (live) {
+          setRootNames((prev) => new Map(prev).set(resultRoot, n.name));
+        }
+      })
+      .catch(() => {
+        // Gone since (moved to the trash): the summary says "a folder".
+      });
+    return () => {
+      live = false;
+    };
+  }, [generation, resultRoot, rootId, rootNames]);
+  const resultScope =
+    resultRoot === rootId
+      ? "the whole scan"
+      : rootNames.has(resultRoot)
+        ? `“${displayName(rootNames.get(resultRoot) ?? "")}”`
+        : resultRoot === focusId
+          ? `“${props.focusName}”`
+          : "a folder";
+  // The scope or the smallest size were changed since: the result shown is for others.
+  const outdated = !!summary && !running && (summary.rootId !== scopeId || summary.minSize !== effectiveMin);
 
   return (
     <div className="flex h-full flex-col bg-canvas">
@@ -275,32 +319,26 @@ export function Duplicates(props: Props) {
             >
               <Square className="size-3.5" /> Stop
             </button>
+          ) : page && !outdated ? (
+            <button
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 font-medium text-fg focus-ring enabled:hover:bg-sunken enabled:active:bg-pressed disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={!!blocked}
+              title={blocked ?? "Compare the files again (they may have changed)"}
+              onClick={start}
+            >
+              <RefreshCw className="size-3.5" /> Search again
+            </button>
           ) : (
             <button
-              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 font-medium text-on-accent focus-ring hover:bg-accent-hover disabled:opacity-45"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 font-medium text-on-accent focus-ring enabled:hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
               disabled={!!blocked}
               title={blocked}
               onClick={start}
             >
               {page ? <RefreshCw className="size-3.5" /> : <Play className="size-3.5" />}
-              {page ? "Search again" : "Find duplicates"}
+              {page ? "Update results" : "Find duplicates"}
             </button>
           )}
-          <label className="flex items-center gap-1.5 text-fg-muted">
-            <span>In</span>
-            <select
-              aria-label="Where to look"
-              className="h-7 max-w-48 rounded-md border border-line-strong bg-surface px-1.5 text-fg focus-ring disabled:opacity-50"
-              value={scopeFolder && focusId !== rootId ? "folder" : "scan"}
-              disabled={running}
-              onChange={(e) => {
-                setScopeFolder(e.target.value === "folder");
-              }}
-            >
-              <option value="scan">the whole scan</option>
-              {focusId !== rootId && <option value="folder">{props.focusName || "this folder"}</option>}
-            </select>
-          </label>
           <label className="flex items-center gap-1.5 text-fg-muted">
             <span>Files</span>
             <select
@@ -322,6 +360,12 @@ export function Duplicates(props: Props) {
             </select>
           </label>
         </div>
+        {outdated && (
+          <p role="status" className="text-[12px] text-warn-text">
+            The results below are for {resultScope} ({sizeLabel(summary.minSize)}). Update results to search with the
+            new choice.
+          </p>
+        )}
         {running && <ProgressLine progress={progress} />}
       </div>
 
@@ -351,18 +395,7 @@ export function Duplicates(props: Props) {
                       </span>
                     </div>
                   )}
-                  {summary && (
-                    <SummaryLine
-                      summary={summary}
-                      scope={
-                        summary.rootId === rootId
-                          ? "the whole scan"
-                          : summary.rootId === focusId
-                            ? `“${props.focusName}”`
-                            : "a folder"
-                      }
-                    />
-                  )}
+                  {summary && <SummaryLine summary={summary} scope={resultScope} />}
                 </div>
                 {page.total > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3">
@@ -382,7 +415,7 @@ export function Duplicates(props: Props) {
                       the oldest
                     </HelperButton>
                     <span className="basis-full text-[12px] text-fg-subtle">
-                      Or right-click a copy to keep the copies in its folder.
+                      Or use Keep folder on a copy to keep the copies in its folder.
                     </span>
                   </div>
                 )}
@@ -583,12 +616,9 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
   const every = allChosen(g, sel.ids);
   const chosen = files.filter((f) => sel.ids.has(f.id)).length;
   const name = files[0]?.path.split(/[\\/]/).pop() ?? "";
-  const quietFocus = useRef(false);
-  const focusQuietly = (el: HTMLElement) => {
-    quietFocus.current = true;
-    el.focus();
-    quietFocus.current = false;
-  };
+  // One Tab stop per group: the cursor's copy, else the first. Focus alone
+  // never selects (Tab passes through without changing the selection).
+  const stop = files.some((f) => f.id === sel.cursor) ? sel.cursor : files[0]?.id;
   const keepIn = (keep: Keep) => {
     sel.selectAll(chooseInGroup(sel.ids, files, keep));
   };
@@ -648,31 +678,28 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
               const selected = sel.ids.has(f.id);
               const dir = dirOf(f.path);
               const rel = dir.startsWith(rootPath) ? dir.slice(rootPath.length).replace(/^[\\/]/, "") : dir;
+              const keepFolder = () => {
+                chooseAll((gs) => othersOutside(gs, dir, ignoreCase));
+              };
               const keepHere: MenuItem = {
                 label: "Keep the copies in this folder",
-                hint: "Selects, in every group with a copy here, the copies elsewhere",
+                hint: KEEP_HINT,
                 icon: FolderCheck,
                 separatorBefore: true,
-                onSelect: () => {
-                  chooseAll((gs) => othersOutside(gs, dir, ignoreCase));
-                },
+                onSelect: keepFolder,
               };
+              const tab = f.id === stop ? 0 : -1;
               return (
                 <div
                   key={f.id}
                   data-id={f.id}
                   data-item=""
-                  tabIndex={0}
+                  tabIndex={tab}
                   role="option"
                   aria-selected={selected}
                   className={`group flex h-11 cursor-default items-center gap-2 pr-3 pl-9 outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)] ${
                     selected ? (every ? "bg-danger/10" : "bg-select") : "hover:bg-hover"
                   }`}
-                  onFocus={() => {
-                    if (!quietFocus.current && !(sel.multi && selected)) {
-                      onSelect(f.id);
-                    }
-                  }}
                   onMouseDown={(e) => {
                     if (e.button === 2 && selected) {
                       e.preventDefault(); // right-click on the selection: the menu acts on all of it
@@ -681,9 +708,9 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
                     const mods = modsOf(e);
                     if (mods.toggle || mods.range) {
                       e.preventDefault();
-                      focusQuietly(e.currentTarget);
+                      e.currentTarget.focus();
                       sel.click(order, f.id, mods);
-                    } else if (sel.multi && selected) {
+                    } else {
                       onSelect(f.id);
                     }
                   }}
@@ -702,14 +729,13 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
                       }
                       const id = Number(next.dataset.id);
                       const mods = modsOf(e);
+                      next.focus();
                       if (mods.range) {
-                        focusQuietly(next);
                         sel.extend(order, id);
                       } else if (mods.toggle) {
-                        focusQuietly(next);
                         sel.moveCursor(id);
                       } else {
-                        next.focus();
+                        onSelect(id);
                       }
                     } else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) {
                       e.preventDefault();
@@ -736,6 +762,19 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
                   ) : null}
                   {mark.newest === f.id && <Chip>newest</Chip>}
                   {mark.oldest === f.id && <Chip>oldest</Chip>}
+                  {chosen > 0 && !selected && <Chip keep>keep</Chip>}
+                  <button
+                    tabIndex={tab}
+                    className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-fg-muted opacity-0 focus-ring group-focus-within:opacity-100 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
+                    title={KEEP_HINT}
+                    aria-label={`Keep the copies in ${displayName(rel || dir)}`}
+                    onMouseDown={(e) => {
+                      e.stopPropagation(); // the selection stays as it is
+                    }}
+                    onClick={keepFolder}
+                  >
+                    <FolderCheck className="size-3.5" /> Keep folder
+                  </button>
                   <span className="tabular w-24 shrink-0 text-right text-[12px] text-fg-muted">
                     {formatDate(f.mtime)}
                   </span>
@@ -749,10 +788,17 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
   );
 }
 
-function Chip({ children }: { children: React.ReactNode }) {
+function Chip({ children, keep }: { children: React.ReactNode; keep?: boolean }) {
   return (
-    <span className="shrink-0 rounded-full border border-line-strong px-1.5 text-[11px] leading-4 text-fg-muted">
+    <span
+      className={`shrink-0 rounded-full border px-1.5 text-[11px] leading-4 ${
+        keep ? "border-accent/50 text-accent-text" : "border-line-strong text-fg-muted"
+      }`}
+      title={keep ? "Not selected: this copy stays" : undefined}
+    >
       {children}
     </span>
   );
 }
+
+const KEEP_HINT = "Selects, in every group with a copy in this folder, the copies elsewhere";

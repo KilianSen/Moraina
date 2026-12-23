@@ -1,0 +1,184 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, type LucideIcon } from "lucide-react";
+import { useSize } from "../lib/hooks";
+import { fitTabs, tabWidth } from "../lib/viewTabs";
+
+/** A view of the right-hand panel, as its tab shows it. */
+export interface ViewTab<T extends string> {
+  id: T;
+  label: string;
+  icon: LucideIcon;
+  /** A count after the label (Patterns: how many were found), or a marker. */
+  badge?: ReactNode;
+}
+
+/**
+ * The right-hand panel's views: labelled tabs, and those that do not fit in
+ * a "More" menu, so no view is reduced to an unlabelled icon. Arrow keys
+ * move between all of them (a view in the menu comes out of it when
+ * chosen).
+ */
+export function ViewTabs<T extends string>({
+  tabs,
+  active,
+  onChoose,
+  idPrefix,
+}: {
+  tabs: ViewTab<T>[];
+  active: T;
+  onChoose: (id: T) => void;
+  /** Unique per scan tab: the ids of the tabs and their panel. */
+  idPrefix: string;
+}) {
+  const [boxRef, { width }] = useSize<HTMLDivElement>();
+  const activeIndex = tabs.findIndex((t) => t.id === active);
+  const shownIdx =
+    width > 0
+      ? fitTabs(
+          tabs.map((t) => tabWidth(t.label, t.badge !== undefined)),
+          width,
+          activeIndex,
+        )
+      : tabs.map((_, i) => i);
+  const shown = shownIdx.map((i) => tabs[i]).filter((t): t is ViewTab<T> => !!t);
+  const more = tabs.filter((_, i) => !shownIdx.includes(i));
+
+  const choose = (id: T, focus: boolean) => {
+    onChoose(id);
+    if (focus) {
+      // The tab may only now come out of the menu: focus it once drawn.
+      window.setTimeout(() => {
+        document.getElementById(`${idPrefix}tab-${id}`)?.focus();
+      }, 0);
+    }
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const ids = tabs.map((t) => t.id);
+    const i = ids.indexOf(active);
+    const next =
+      e.key === "ArrowRight"
+        ? ids[(i + 1) % ids.length]
+        : e.key === "ArrowLeft"
+          ? ids[(i - 1 + ids.length) % ids.length]
+          : e.key === "Home"
+            ? ids[0]
+            : e.key === "End"
+              ? ids[ids.length - 1]
+              : undefined;
+    if (next) {
+      e.preventDefault();
+      choose(next, true);
+    }
+  };
+
+  return (
+    <div ref={boxRef} className="flex min-w-0 shrink-0 items-center border-b border-line px-2">
+      <div role="tablist" aria-label="Views" className="flex min-w-0 gap-0.5" onKeyDown={onKeyDown}>
+        {shown.map(({ id, label, icon: Icon, badge }) => (
+          <button
+            key={id}
+            id={`${idPrefix}tab-${id}`}
+            role="tab"
+            aria-selected={active === id}
+            aria-controls={`${idPrefix}tabpanel`}
+            tabIndex={active === id ? 0 : -1}
+            onClick={() => {
+              choose(id, false);
+            }}
+            className={`relative my-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 font-medium whitespace-nowrap focus-ring transition-colors after:absolute after:inset-x-3 after:-bottom-1 after:h-[3px] after:rounded-full hover:bg-hover ${
+              active === id ? "text-fg after:bg-accent" : "text-fg-muted hover:text-fg"
+            }`}
+          >
+            <Icon className="size-4 shrink-0" aria-hidden /> {label}
+            {badge}
+          </button>
+        ))}
+      </div>
+      {more.length > 0 && (
+        <MoreMenu
+          tabs={more}
+          onChoose={(id) => {
+            choose(id, true);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function MoreMenu<T extends string>({ tabs, onChoose }: { tabs: ViewTab<T>[]; onChoose: (id: T) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const close = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", close);
+    ref.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
+    return () => {
+      window.removeEventListener("mousedown", close);
+    };
+  }, [open]);
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!open) {
+      return;
+    }
+    const items = [...(ref.current?.querySelectorAll<HTMLElement>("[role='menuitem']") ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      ref.current?.querySelector("button")?.focus();
+    } else if (e.key === "Tab") {
+      setOpen(false);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+    }
+  };
+  return (
+    <div ref={ref} className="relative shrink-0" onKeyDown={onKeyDown}>
+      <button
+        className="my-1 flex h-8 items-center gap-1 rounded-md px-2.5 font-medium whitespace-nowrap text-fg-muted focus-ring hover:bg-hover hover:text-fg"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={tabs.map((t) => t.label).join(", ")}
+        onClick={() => {
+          setOpen(!open);
+        }}
+      >
+        More <ChevronDown className="size-3.5 opacity-70" aria-hidden />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="More views"
+          className="absolute top-9 right-0 z-20 w-52 rounded-lg border border-line bg-raised p-1 shadow-xl"
+        >
+          {tabs.map(({ id, label, icon: Icon, badge }) => (
+            <button
+              key={id}
+              role="menuitem"
+              className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left outline-none hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]"
+              onClick={() => {
+                setOpen(false);
+                onChoose(id);
+              }}
+            >
+              <Icon className="size-4 shrink-0 text-fg-muted" aria-hidden />
+              <span className="flex-1">{label}</span>
+              {badge}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

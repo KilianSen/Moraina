@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Selection } from "../lib/selection";
 
@@ -15,19 +15,21 @@ import { Search } from "./Search";
 
 const sel = { ids: new Set<number>(), multi: false, cursor: 0 } as unknown as Selection;
 
-function view(paused: boolean, tick = 0) {
+function view(paused: boolean, tick = 0, inFolder = false) {
   return (
     <Search
       generation={1}
       rootId={1}
       rootPath="C:\root"
-      focusId={1}
-      focusName="root"
+      focusId={7}
+      inFolder={inFolder}
       mode="size"
       showHidden={false}
       tick={tick}
       query="*.iso"
       onQuery={vi.fn()}
+      onLeave={vi.fn()}
+      inputId="search-input"
       rules={[]}
       sel={sel}
       onOpen={vi.fn()}
@@ -82,5 +84,63 @@ describe("Search", () => {
     await settle();
     await settle();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("searches the whole scan, or only the folder of the breadcrumbs", async () => {
+    Disk.Search.mockResolvedValue({
+      items: [],
+      terms: [],
+      total: 0,
+      size: 0,
+      alloc: 0,
+      skippedHidden: 0,
+      elapsedMs: 1,
+    });
+    const { rerender } = render(view(false));
+    await settle();
+    await act(() => new Promise((r) => setTimeout(r, 200)));
+    expect(Disk.Search).toHaveBeenLastCalledWith(1, expect.objectContaining({ scope: 1 }));
+    rerender(view(false, 0, true));
+    await settle();
+    expect(Disk.Search).toHaveBeenLastCalledWith(1, expect.objectContaining({ scope: 7 }));
+  });
+
+  it("has its search field in the view; × goes back to where the search came from", async () => {
+    Disk.Search.mockResolvedValue({
+      items: [],
+      terms: [],
+      total: 0,
+      size: 0,
+      alloc: 0,
+      skippedHidden: 0,
+      elapsedMs: 1,
+    });
+    const onLeave = vi.fn();
+    render(
+      <Search
+        generation={1}
+        rootId={1}
+        rootPath="C:\root"
+        focusId={1}
+        inFolder={false}
+        mode="size"
+        showHidden={false}
+        tick={0}
+        query="*.iso"
+        onQuery={vi.fn()}
+        onLeave={onLeave}
+        inputId="the-input"
+        rules={[]}
+        sel={sel}
+        onOpen={vi.fn()}
+        onContextMenu={vi.fn()}
+        onTrash={vi.fn()}
+        resultsId="results"
+      />,
+    );
+    await settle();
+    expect(screen.getByRole("searchbox").id).toBe("the-input");
+    fireEvent.click(screen.getByRole("button", { name: "Clear the search" }));
+    expect(onLeave).toHaveBeenCalledTimes(1);
   });
 });

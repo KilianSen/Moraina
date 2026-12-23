@@ -1,13 +1,24 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, FolderSearch, X, HardDrive, LoaderCircle, Network, Settings, TriangleAlert } from "lucide-react";
-import { type LiveStatus, type Mode, type Progress, type RecentScan, type Volume, isMac, volumeName } from "../lib/api";
+import {
+  ChevronDown,
+  FolderSearch,
+  X,
+  HardDrive,
+  LineChart,
+  LoaderCircle,
+  Network,
+  Settings,
+  TriangleAlert,
+} from "lucide-react";
+import { type LiveStatus, type Mode, type Progress, type Volume, isMac, volumeName } from "../lib/api";
 import { formatBytes, formatCount, formatDuration, middleEllipsis } from "../lib/format";
 import { customWindowButtons, titleBarInset, useCompactToolbar, useWindowTitle } from "../lib/window";
 import { AppMark, WindowButtons } from "./TitleBar";
-import { RecentScansMenuItems } from "./RecentScans";
+import { Segmented } from "./Segmented";
 import { LiveIndicator } from "./LiveIndicator";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
+import { baseName, isSnapshotPath } from "../lib/snapshots";
 
 /**
  * A toolbar button: an icon and a label; `compact` shows only the icon, with
@@ -97,8 +108,7 @@ function VolumeMenu({
   volumes,
   onRefresh,
   onScan,
-  recentScans,
-  onOpenScan,
+  onHistory,
   compact,
 }: {
   volumes: Volume[];
@@ -106,8 +116,8 @@ function VolumeMenu({
   onRefresh: () => void;
   /** newTab: Ctrl-click (Cmd-click) or middle-click opens a new tab. */
   onScan: (path: string, newTab: boolean) => void;
-  recentScans?: RecentScan[];
-  onOpenScan?: (path: string) => void;
+  /** Opens "Free space over time". */
+  onHistory?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -139,6 +149,10 @@ function VolumeMenu({
       ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
       return;
     }
+    if (e.key === "Tab") {
+      setOpen(false); // focus moves on: the menu goes, as native menus do
+      return;
+    }
     const items = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
     const i = items.findIndex((b) => b === document.activeElement);
     const next =
@@ -165,7 +179,7 @@ function VolumeMenu({
         icon={<HardDrive className="size-4" />}
         label="Drives"
         after={<ChevronDown className="size-3.5 opacity-60" />}
-        title="Scan a drive, or open a recent scan"
+        title="Scan a drive"
         onClick={() => {
           if (!open) {
             onRefresh();
@@ -177,15 +191,15 @@ function VolumeMenu({
         <div
           ref={listRef}
           role="menu"
-          className="no-drag absolute top-8 left-0 z-20 max-h-[min(28rem,calc(100vh-4rem))] w-80 overflow-y-auto rounded-lg border border-zinc-200 bg-white p-1 shadow-xl dark:border-zinc-700 dark:bg-zinc-800"
+          className="no-drag absolute top-8 right-0 z-20 max-h-[min(28rem,calc(100vh-4rem))] w-80 overflow-y-auto rounded-lg border border-line bg-raised p-1 shadow-xl"
         >
-          {volumes.length === 0 && <div className="px-2.5 py-2 text-zinc-500">No drives found.</div>}
+          {volumes.length === 0 && <div className="px-2.5 py-2 text-fg-muted">No drives found.</div>}
           {volumes.map((v) => (
             <button
               key={v.path}
               role="menuitem"
               title={v.available ? `${volumeHint(v) ?? `Scan ${v.path}`} · Ctrl+click: in a new tab` : volumeHint(v)}
-              className={`flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left outline-none hover:bg-zinc-100 focus-visible:bg-zinc-100 dark:hover:bg-zinc-700 dark:focus-visible:bg-zinc-700 ${
+              className={`flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left outline-none hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)] ${
                 v.available ? "" : "opacity-60"
               }`}
               onClick={(e) => {
@@ -206,30 +220,33 @@ function VolumeMenu({
             >
               <div className="flex w-full items-center justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-1.5 font-medium">
-                  {v.network && <Network className="size-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />}
+                  {v.network && <Network className="size-3.5 shrink-0 text-fg-muted" />}
                   <span className="truncate">
                     <Name text={volumeName(v)} />
                   </span>
                 </span>
-                <span
-                  className={`tabular shrink-0 text-[11px] ${
-                    v.available ? "text-zinc-500 dark:text-zinc-400" : "text-amber-600 dark:text-amber-400"
-                  }`}
-                >
+                <span className={`tabular shrink-0 text-[11px] ${v.available ? "text-fg-muted" : "text-warn-text"}`}>
                   {volumeDetail(v)}
                 </span>
               </div>
               {v.available && <UsageBar total={v.total} free={v.free} />}
             </button>
           ))}
-          {recentScans && onOpenScan && (
-            <RecentScansMenuItems
-              scans={recentScans}
-              onOpen={(path) => {
-                setOpen(false);
-                onOpenScan(path);
-              }}
-            />
+          {onHistory && (
+            <>
+              <div role="separator" className="my-1 h-px bg-line" />
+              <button
+                role="menuitem"
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]"
+                onClick={() => {
+                  setOpen(false);
+                  onHistory();
+                }}
+              >
+                <LineChart className="size-4 shrink-0 text-fg-muted" strokeWidth={1.75} />
+                Free space over time…
+              </button>
+            </>
           )}
         </div>
       )}
@@ -247,99 +264,78 @@ interface ToolbarProps {
   /** Scans a drive in the tab shown, or in a new tab. */
   onScan: (path: string, newTab: boolean) => void;
   onPickFolder: (newTab: boolean) => void;
-  /** Saved scans, listed in the Drives menu. */
-  recentScans?: RecentScan[];
-  onOpenScan?: (path: string) => void;
+  /** Opens "Free space over time" (History.tsx). */
+  onHistory?: () => void;
   onSettings: () => void;
-  /**
-   * Where the tab shown puts its own controls (stop or rescan, the Scans
-   * menu, its path) and its search box: each tab keeps their state.
-   */
-  scanSlot: (el: HTMLElement | null) => void;
-  searchSlot: (el: HTMLElement | null) => void;
+  /** Shown on the settings button: an update is ready (UpdateBanner.tsx). */
+  settingsBadge?: ReactNode;
+  /** The tab strip (TabStrip.tsx): the open scans, between the app mark and the global controls. */
+  tabs: ReactNode;
 }
 
 /**
- * The toolbar is also the window's title bar (see TitleBar.tsx). Its controls
- * shrink to icons in a narrow window, and never push the caption buttons
- * out of it.
+ * The window's title bar (see TitleBar.tsx), browser-style: the app mark,
+ * the tabs, then what applies to every tab (scan a drive or a folder, the
+ * size mode, the settings) and the caption buttons. What belongs to one tab
+ * (rescan, the Scans menu, search) is in that tab's own toolbar (ScanView).
+ * The global controls shrink to icons in a narrow window, and the tabs
+ * scroll, so the caption buttons are never pushed out of it.
  */
-export function Toolbar({ scanSlot, searchSlot, ...p }: ToolbarProps) {
+export function Toolbar({ tabs, ...p }: ToolbarProps) {
   useWindowTitle(p.rootPath);
   const compact = useCompactToolbar();
   return (
-    <header className={`drag titlebar flex h-(--titlebar-height) shrink-0 border-b border-line ${titleBarInset}`}>
-      <div
-        className={`flex min-w-0 flex-1 items-center gap-2 overflow-x-clip ${customWindowButtons ? "pr-2" : "pr-3"}`}
-      >
-        <div className="mr-1 flex shrink-0 items-center gap-1.5 font-semibold tracking-tight" title="DiskVis">
+    <header className={`drag titlebar relative flex h-(--titlebar-height) shrink-0 ${titleBarInset}`}>
+      {/* The bar's bottom line; the tab shown covers it, joining its content. */}
+      <div aria-hidden className="absolute inset-x-0 bottom-0 h-px bg-line" />
+      <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-clip">
+        <div className="flex shrink-0 items-center pr-1.5" title="DiskVis">
           <AppMark />
-          {!compact && "DiskVis"}
+          <span className="sr-only">DiskVis</span>
         </div>
-        <VolumeMenu
-          volumes={p.volumes}
-          compact={compact}
-          onRefresh={p.onRefreshVolumes}
-          onScan={p.onScan}
-          recentScans={p.recentScans}
-          onOpenScan={p.onOpenScan}
-        />
-        <Button
-          compact={compact}
-          icon={<FolderSearch className="size-4" />}
-          label="Folder…"
-          onClick={(e) => {
-            p.onPickFolder(e.ctrlKey || e.metaKey);
-          }}
-          title="Choose a folder to scan · Ctrl+click: in a new tab"
-        />
-        <div ref={scanSlot} className="contents" />
-        {/* Always some empty space to drag the window by. */}
-        <div className="min-w-8 flex-1 self-stretch" />
-        <div ref={searchSlot} className="contents" />
+        {tabs}
         <div
-          role="radiogroup"
-          aria-label="Sizes"
-          className="no-drag flex shrink-0 rounded-md border border-line-strong bg-sunken p-0.5"
+          role="group"
+          aria-label="All tabs"
+          className={`flex shrink-0 items-center gap-1.5 pl-2 ${customWindowButtons ? "pr-2" : "pr-3"}`}
         >
-          {(["size", "alloc"] as const).map((m) => (
-            <button
-              key={m}
-              role="radio"
-              aria-checked={p.mode === m}
-              onClick={() => {
-                p.onMode(m);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                  e.preventDefault();
-                  const other = m === "size" ? "alloc" : "size";
-                  p.onMode(other);
-                  (
-                    e.currentTarget.parentElement?.querySelector(`[data-mode="${other}"]`) as HTMLElement | null
-                  )?.focus();
-                }
-              }}
-              data-mode={m}
-              tabIndex={p.mode === m ? 0 : -1}
-              title={m === "size" ? "Logical file size" : "Space actually allocated on disk"}
-              className={`rounded px-2.5 py-0.5 font-medium whitespace-nowrap focus-ring transition-colors ${
-                p.mode === m ? "bg-raised text-fg shadow-sm" : "text-fg-muted hover:text-fg"
-              }`}
-            >
-              {m === "size" ? "Size" : "On disk"}
-            </button>
-          ))}
+          <VolumeMenu
+            volumes={p.volumes}
+            compact={compact}
+            onRefresh={p.onRefreshVolumes}
+            onScan={p.onScan}
+            onHistory={p.onHistory}
+          />
+          <Button
+            compact={compact}
+            icon={<FolderSearch className="size-4" />}
+            label="Folder…"
+            onClick={(e) => {
+              p.onPickFolder(e.ctrlKey || e.metaKey);
+            }}
+            title="Choose a folder to scan · Ctrl+click: in a new tab"
+          />
+          <Segmented
+            label="Sizes"
+            className="no-drag"
+            value={p.mode}
+            options={[
+              ["size", "Size", "Logical file size"],
+              ["alloc", "On disk", "Space actually allocated on disk"],
+            ]}
+            onChange={p.onMode}
+          />
+          <button
+            className="no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
+            title={`Settings (${isMac ? "⌘" : "Ctrl+"},)`}
+            aria-label="Settings"
+            aria-haspopup="dialog"
+            onClick={p.onSettings}
+          >
+            <Settings className="size-4" />
+            {p.settingsBadge}
+          </button>
         </div>
-        <button
-          className="no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
-          title={`Settings (${isMac ? "⌘" : "Ctrl+"},)`}
-          aria-label="Settings"
-          aria-haspopup="dialog"
-          onClick={p.onSettings}
-        >
-          <Settings className="size-4" />
-        </button>
       </div>
       <WindowButtons />
     </header>
@@ -475,7 +471,9 @@ export function Welcome({
     <div className="flex h-full overflow-auto bg-canvas">
       <div className="m-auto w-full max-w-3xl px-8 py-10">
         <h1 className="text-[28px] leading-tight font-semibold tracking-tight">What's taking up space?</h1>
-        <p className="mt-1.5 text-[14px] text-fg-muted">Pick a drive or a folder to scan.</p>
+        <p className="mt-1.5 text-[14px] text-fg-muted">
+          Pick a drive or a folder to scan, or drop a folder or a saved scan (.diskvis) onto the window.
+        </p>
         <div className="mt-8 mb-2 flex items-center gap-2">
           <h2 className="text-[12px] font-semibold text-fg-muted">Devices and drives</h2>
           <div className="flex-1" />
@@ -528,6 +526,47 @@ export function Welcome({
           </button>
         </div>
         {recent}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A tab between asking for a scan (or a saved scan) and its first answer,
+ * and the window before it knows what to show: what is happening, and the
+ * rough shape of what comes, instead of an empty window.
+ */
+export function Opening({ path }: { path: string | null }) {
+  return (
+    <div className="flex h-full bg-canvas">
+      <div className="m-auto w-full max-w-3xl px-8 py-10">
+        <div role="status" className="flex items-center gap-2.5 text-[14px] text-fg-muted">
+          <LoaderCircle className="size-4 shrink-0 animate-spin text-accent" aria-hidden />
+          <span className="min-w-0 truncate">
+            {!path ? (
+              "Starting…"
+            ) : isSnapshotPath(path) ? (
+              <>
+                Opening the saved scan <Name text={baseName(path)} />…
+              </>
+            ) : (
+              <>
+                Starting the scan of <Name text={path} />…
+              </>
+            )}
+          </span>
+        </div>
+        <div aria-hidden className="mt-8 grid gap-2 motion-safe:animate-pulse sm:grid-cols-2">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="flex h-[74px] items-center gap-3.5 rounded-lg border border-line bg-raised px-4">
+              <div className="size-8 rounded-md bg-track" />
+              <div className="flex-1 space-y-2">
+                <div className="h-2.5 w-1/2 rounded bg-track" />
+                <div className="h-1.5 rounded bg-track" />
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

@@ -5,6 +5,7 @@ import { formatBytes } from "../lib/format";
 import { formatTaken } from "../lib/snapshots";
 import { Button } from "./Chrome";
 import { displayName } from "../lib/display";
+import { savedHint } from "../lib/savedScans";
 
 /** Another open tab the scan can be compared with. */
 export interface OpenTabBaseline {
@@ -25,6 +26,9 @@ interface Props {
   finished: boolean;
   comparing: boolean;
   onOpenFile: () => void;
+  /** Saved scans to open (in a new tab, or the one that already shows it). */
+  recentScans?: RecentScan[];
+  onOpenRecent?: (path: string) => void;
   onSave: () => void;
   /** Compares with a saved scan; "" for the previous scan of the folder. */
   onCompare: (path: string) => void;
@@ -102,6 +106,10 @@ export function ScanMenu(p: Props) {
       ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
       return;
     }
+    if (e.key === "Tab") {
+      setOpen(false); // focus moves on: the menu goes, as native menus do
+      return;
+    }
     const items = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
     const i = items.findIndex((b) => b === document.activeElement);
     const next =
@@ -142,6 +150,25 @@ export function ScanMenu(p: Props) {
           className="no-drag absolute top-8 left-0 z-20 max-h-[min(30rem,calc(100vh-4rem))] w-96 overflow-y-auto rounded-lg border border-line bg-raised p-1 shadow-xl"
         >
           <Item icon={FolderOpen} label="Open saved scan…" onClick={run(p.onOpenFile)} />
+          {p.recentScans && p.recentScans.length > 0 && p.onOpenRecent && (
+            <>
+              <div className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-semibold text-fg-muted">Recent saved scans</div>
+              {p.recentScans.map((s) => (
+                <Item
+                  key={s.path}
+                  icon={s.remote ? Globe : FileClock}
+                  label={displayName(s.rootPath)}
+                  detail={formatTaken(s.takenAt)}
+                  hint={savedHint(s)}
+                  inset
+                  onClick={run(() => {
+                    p.onOpenRecent?.(s.path);
+                  })}
+                />
+              ))}
+              <div role="separator" className="my-1 h-px bg-line" />
+            </>
+          )}
           <Item
             icon={Save}
             label="Save scan…"
@@ -179,7 +206,7 @@ export function ScanMenu(p: Props) {
           />
           {canCompare && baselines && baselines.length > 1 && (
             <>
-              <div className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-semibold text-fg-subtle">Compare with</div>
+              <div className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-semibold text-fg-muted">Compare with</div>
               {baselines.slice(1, BASELINES + 1).map((b) => (
                 <Item
                   key={b.path}
@@ -197,7 +224,7 @@ export function ScanMenu(p: Props) {
           )}
           {canCompare && p.openTabs && p.openTabs.length > 0 && p.onCompareTab && (
             <>
-              <div className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-semibold text-fg-subtle">Compare with a tab</div>
+              <div className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-semibold text-fg-muted">Compare with a tab</div>
               {p.openTabs.map((t) => (
                 <Item
                   key={t.generation}
@@ -249,7 +276,7 @@ function Item({
       title={hint}
       disabled={disabled}
       onClick={onClick}
-      className={`flex w-full items-center gap-2 rounded-md py-1.5 pr-2.5 text-left outline-none hover:bg-hover focus-visible:bg-hover disabled:opacity-45 disabled:hover:bg-transparent ${
+      className={`flex w-full items-center gap-2 rounded-md py-1.5 pr-2.5 text-left outline-none hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)] disabled:opacity-45 disabled:hover:bg-transparent ${
         inset ? "pl-5" : "pl-2.5"
       }`}
     >

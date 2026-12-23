@@ -535,7 +535,6 @@ export default function App() {
             run: () => Disk.RescanElevated(volume),
           };
   }, [canElevate, activeGeneration]);
-  const showStrip = tabs.length > 1 || !!activeState?.generation || !!activeState?.starting;
 
   // Finished scans, for "Compare with a tab"; the same array while nothing
   // about them changes, so the views do not render again.
@@ -559,10 +558,6 @@ export default function App() {
     [finishedKey],
   );
 
-  // The toolbar's slots for the tab shown (its scan controls and search box).
-  const [scanSlot, setScanSlot] = useState<HTMLElement | null>(null);
-  const [searchSlot, setSearchSlot] = useState<HTMLElement | null>(null);
-
   return (
     <div className="flex h-full flex-col" data-file-drop-target>
       <Toolbar
@@ -580,26 +575,25 @@ export default function App() {
           }
         }}
         onPickFolder={pickFolder}
-        recentScans={recentScans}
-        onOpenScan={onOpenInNewTab}
+        onHistory={() => {
+          setHistoryFor(volumes.find((v) => v.available)?.path ?? "");
+        }}
         onSettings={() => {
           setSettingsOpen(true);
         }}
-        scanSlot={setScanSlot}
-        searchSlot={setSearchSlot}
+        tabs={
+          <TabStrip
+            tabs={items}
+            activeKey={activeKey}
+            memory={memory}
+            onSelect={selectTab}
+            onClose={closeTab}
+            onNew={() => {
+              newTab(null);
+            }}
+          />
+        }
       />
-      {showStrip && (
-        <TabStrip
-          tabs={items}
-          activeKey={activeKey}
-          memory={memory}
-          onSelect={selectTab}
-          onClose={closeTab}
-          onNew={() => {
-            newTab(null);
-          }}
-        />
-      )}
       <UpdateBanner status={updateStatus} activeGeneration={activeState?.generation ?? 0} />
       {dropError && (
         <div
@@ -617,15 +611,15 @@ export default function App() {
           </button>
         </div>
       )}
-      <div className="relative min-h-0 flex-1">
+      <main className="relative min-h-0 flex-1">
         {tabs.map((t) => {
           const isActive = t.key === activeKey;
           return (
             <div
               key={t.key}
               id={`scan-panel-${t.key}`}
-              role={showStrip ? "tabpanel" : undefined}
-              aria-labelledby={showStrip ? `scan-tab-${t.key}` : undefined}
+              role="tabpanel"
+              aria-labelledby={`scan-tab-${t.key}`}
               className={`absolute inset-0 flex flex-col ${isActive ? "" : "invisible"}`}
               inert={!isActive}
             >
@@ -639,8 +633,6 @@ export default function App() {
                 onRefreshVolumes={refreshVolumes}
                 histories={histories}
                 recentScans={recentScans}
-                scanSlot={scanSlot}
-                searchSlot={searchSlot}
                 otherTabs={otherTabs}
                 tabCount={scanTabs}
                 onState={onState}
@@ -652,7 +644,7 @@ export default function App() {
             </div>
           );
         })}
-      </div>
+      </main>
       {historyFor !== null && (
         <HistorySheet
           volumes={volumes}

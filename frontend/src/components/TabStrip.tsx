@@ -24,10 +24,12 @@ const mod = isMac ? "⌘" : "Ctrl+";
 const ICONS = { drive: HardDrive, folder: Folder, saved: FileClock, remote: Globe, new: Plus };
 
 /**
- * One tab per open scan, below the title bar: click to show, middle-click
- * or × to close, + for a new tab. The empty space is part of the window's
- * drag area. Keyboard: arrows move between tabs, Delete closes one; the
- * window-wide shortcuts are in App.
+ * One tab per open scan, in the title bar (Toolbar in Chrome.tsx), as in a
+ * browser: click to show, middle-click or × to close, + for a new tab. It is
+ * always there, an empty tab included ("New tab"), so nothing moves when
+ * the first scan starts. The empty space is part of the window's drag area.
+ * Keyboard: arrows move between tabs, Delete closes one; the window-wide
+ * shortcuts are in App.
  */
 export function TabStrip({
   tabs,
@@ -81,9 +83,7 @@ export function TabStrip({
   };
 
   return (
-    <div data-tab-strip className="drag relative flex h-9 shrink-0 items-end gap-1 bg-canvas px-2">
-      {/* The strip's bottom line; the tab shown covers it, joining the content. */}
-      <div aria-hidden className="absolute inset-x-0 bottom-0 h-px bg-line" />
+    <div data-tab-strip className="flex min-w-0 flex-1 items-end gap-1 self-stretch">
       <div
         role="tablist"
         aria-label="Open scans"
@@ -96,9 +96,9 @@ export function TabStrip({
           return (
             <div
               key={t.key}
-              className={`group no-drag relative flex h-8 max-w-56 min-w-28 shrink items-center rounded-t-md border border-b-0 transition-colors ${
+              className={`group no-drag relative flex h-8 max-w-56 min-w-24 shrink items-center rounded-t-md border border-b-0 transition-colors ${
                 active
-                  ? "border-line bg-surface text-fg"
+                  ? "border-line bg-canvas text-fg"
                   : "border-transparent text-fg-muted hover:bg-hover hover:text-fg"
               }`}
               onAuxClick={(e) => {
@@ -169,11 +169,12 @@ export function TabStrip({
       >
         <Plus className="size-4" />
       </button>
-      <div className="min-w-4 flex-1 self-stretch" />
+      {/* Always some empty space to drag the window by. */}
+      <div className="min-w-8 flex-1 self-stretch" />
       {memory >= MEMORY_WARNING && (
         <span
           role="status"
-          className="no-drag mb-1.5 flex shrink-0 items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/50 dark:text-amber-200"
+          className="no-drag mb-2 flex shrink-0 items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/50 dark:text-amber-200"
           title="The open scans take this much memory. Close tabs you no longer need to free it."
         >
           <MemoryStick className="size-3.5" /> {formatBytes(memory)} in memory
