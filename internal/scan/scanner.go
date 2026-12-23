@@ -517,8 +517,13 @@ func (s *Scan) addEntry(d *dirResult, it item, covered bool, n *Node, e *entry) 
 
 // stopAt reports whether the scan stops at the directory path on dev, in a
 // directory on parentDev: at mount points with OneFileSystem, and at kernel
-// filesystems such as /proc (whose kcore claims 128 TiB) always.
+// filesystems such as /proc (whose kcore claims 128 TiB) always; and at a
+// folder inside a followed link's target that is counted where another
+// link to it was followed (see follower).
 func (s *Scan) stopAt(parentDev, dev uint64, path string) bool {
+	if s.follower.counted(path) {
+		return true
+	}
 	if s.opts.OneFileSystem {
 		return dev != s.rootDev && (s.dataDev == 0 || dev != s.dataDev)
 	}

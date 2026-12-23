@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // fileID identifies a directory across spellings of its path: the device
@@ -19,6 +20,9 @@ type fileID struct{ dev, ino uint64 }
 //   - a target that contains the link would be a loop;
 //   - a target already followed (by any spelling of its path, compared by
 //     file ID) or inside one already followed is counted there;
+//   - a target that holds one already followed is followed, but the one
+//     already followed is not read again inside it: it shows there as a
+//     folder that is not descended into (like a mount point);
 //   - a target on another drive is followed only when crossing drives is on;
 //   - a target that is excluded is not followed.
 type follower struct {
@@ -30,6 +34,21 @@ type follower struct {
 	mu       sync.Mutex
 	ids      map[fileID]bool
 	followed []string // targets followed, links resolved
+	// inner holds the targets followed that lie inside a target followed
+	// later (folded like within does): the scan of that one stops there.
+	inner  map[string]bool
+	ninner atomic.Int32
+}
+
+// counted reports whether the folder at path, met while reading a target
+// that was followed, was already followed itself and counted there.
+func (f *follower) counted(path string) bool {
+	if f.ninner.Load() == 0 {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.inner[foldPath(path)]
 }
 
 // follow returns the resolved path and the device of the target of the
@@ -68,6 +87,15 @@ func (s *Scan) follow(it item, name string) (target string, dev uint64, ok bool)
 			return "", 0, false
 		}
 	}
+	for _, done := range f.followed {
+		if within(target, done) {
+			if f.inner == nil {
+				f.inner = map[string]bool{}
+			}
+			f.inner[foldPath(done)] = true
+			f.ninner.Store(int32(len(f.inner)))
+		}
+	}
 	f.ids[id] = true
 	f.followed = append(f.followed, target)
 	dev = id.dev
@@ -81,8 +109,14 @@ var errNotDir = errors.New("not a directory")
 
 // within is inside, ignoring case on Windows and macOS.
 func within(root, path string) bool {
+	return inside(foldPath(root), foldPath(path))
+}
+
+// foldPath folds the case of path on Windows and macOS, whose file names
+// ignore it.
+func foldPath(path string) string {
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		root, path = strings.ToLower(root), strings.ToLower(path)
+		return strings.ToLower(path)
 	}
-	return inside(root, path)
+	return path
 }

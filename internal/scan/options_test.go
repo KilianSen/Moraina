@@ -256,3 +256,34 @@ func TestCleanupWithAndLookup(t *testing.T) {
 		t.Errorf("stale after 13 months = %d", g[0].Stale)
 	}
 }
+
+// TestFollowLinksNested: a link whose target holds a target already
+// followed is followed without counting that one again.
+func TestFollowLinksNested(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	outside := filepath.Join(base, "outside")
+	write(t, filepath.Join(outside, "sub", "in.bin"), 1_000)
+	write(t, filepath.Join(outside, "o.bin"), 2_000)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mklink(t, filepath.Join(outside, "sub"), filepath.Join(root, "a")) // followed first
+	mklink(t, outside, filepath.Join(root, "b"))                       // holds a's target
+
+	s := scanned(t, root, Options{FollowLinks: true})
+	if p := s.Progress(); p.Files != 2 || p.Bytes != 3_000 {
+		t.Fatalf("progress = %+v, want 2 files, 3000 bytes (each once)", p)
+	}
+	kids := children(s)
+	if !kids["a"].Followed || !kids["b"].Followed {
+		t.Errorf("rows = %+v, want both followed", kids)
+	}
+	// A refresh of b's target keeps sub where it is counted.
+	if _, err := s.Refresh([]Dirty{{Path: filepath.Join(root, "b"), Subtree: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if p := s.Tree.Root.Size(); p != 3_000 {
+		t.Errorf("after a refresh: %d bytes, want 3000", p)
+	}
+}

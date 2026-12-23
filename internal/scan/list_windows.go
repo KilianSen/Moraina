@@ -154,44 +154,11 @@ func localFinalPath(path string) string {
 	if err != nil || windows.GetDriveType(p) == windows.DRIVE_REMOTE {
 		return path
 	}
-	final, err := finalPath(path)
+	final, _, err := resolveDir(path)
 	if err != nil {
 		return path
 	}
 	return final
-}
-
-// finalPath returns the path a folder really is at, its links resolved:
-// "C:\â€¦", or "\\server\share\â€¦" for a link to a network share.
-func finalPath(path string) (string, error) {
-	p, err := windows.UTF16PtrFromString(longPath(path))
-	if err != nil {
-		return "", err
-	}
-	h, err := windows.CreateFile(p, 0,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = windows.CloseHandle(h) }()
-	buf := make([]uint16, windows.MAX_PATH)
-	for {
-		n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0) // FILE_NAME_NORMALIZED, VOLUME_NAME_DOS
-		if err != nil {
-			return "", err
-		}
-		if int(n) < len(buf) {
-			buf = buf[:n]
-			break
-		}
-		buf = make([]uint16, n+1)
-	}
-	s := windows.UTF16ToString(buf)
-	if rest, ok := strings.CutPrefix(s, `\\?\UNC\`); ok {
-		return `\\` + rest, nil
-	}
-	return strings.TrimPrefix(s, `\\?\`), nil
 }
 
 // countLinks counts every file of the listing of dir once however many
