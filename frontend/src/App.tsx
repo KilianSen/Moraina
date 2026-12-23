@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
-import { ArrowUp, ChartPie, Files, LayoutGrid, Search as SearchIcon, Sparkles, TrendingUp } from "lucide-react";
+import {
+  ArrowUp,
+  ChartPie,
+  CopyCheck,
+  Files,
+  LayoutGrid,
+  Search as SearchIcon,
+  Sparkles,
+  TrendingUp,
+} from "lucide-react";
 import {
   type Change,
   type CompareInfo,
@@ -29,6 +38,7 @@ import { Treemap } from "./components/Treemap";
 import { TopFiles } from "./components/TopFiles";
 import { FileTypes } from "./components/FileTypes";
 import { Cleanup } from "./components/Cleanup";
+import { Duplicates } from "./components/Duplicates";
 import { ElevationBanner } from "./components/ElevationBanner";
 import { SEARCH_INPUT_ID, SEARCH_RESULTS_ID, Search, SearchBox } from "./components/Search";
 import { SelectionBar } from "./components/SelectionBar";
@@ -42,13 +52,14 @@ import { CompareBar, SnapshotBanner } from "./components/CompareBar";
 import { GrewMost } from "./components/GrewMost";
 import { isSnapshotPath, useRecentScans } from "./lib/snapshots";
 
-type Tab = "map" | "files" | "types" | "cleanup" | "search" | "grew";
+type Tab = "map" | "files" | "types" | "cleanup" | "dupes" | "search" | "grew";
 
 const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "map", label: "Treemap", icon: LayoutGrid },
   { id: "files", label: "Largest files", icon: Files },
   { id: "types", label: "File types", icon: ChartPie },
   { id: "cleanup", label: "Cleanup", icon: Sparkles },
+  { id: "dupes", label: "Duplicates", icon: CopyCheck },
   { id: "search", label: "Search", icon: SearchIcon },
 ];
 /** Shown while comparing with a baseline. */
@@ -996,6 +1007,26 @@ export default function App() {
                   selectedId={selectedId}
                   onSelect={reveal}
                   onContextMenu={openMenu}
+                />
+              )}
+              {tab === "dupes" && (
+                <Duplicates
+                  key={gen}
+                  generation={gen}
+                  rootId={scan.rootId}
+                  rootPath={scan.rootPath}
+                  focusId={focusId}
+                  focusName={crumbs?.[crumbs.length - 1]?.name ?? ""}
+                  mode={mode}
+                  scanning={scanning}
+                  remote={!!origin?.remote}
+                  tick={tick}
+                  defaultMinSize={settings?.duplicates.minSize ?? 1 << 20}
+                  sel={sel}
+                  onSelect={reveal}
+                  onContextMenu={openMenu}
+                  onTrash={trash}
+                  onError={setError}
                 />
               )}
               {tab === "cleanup" && (
