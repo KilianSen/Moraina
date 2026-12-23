@@ -458,7 +458,7 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 		if target := b.tab.Target(rec); target != "" {
 			b.links = append(b.links, linkTarget{n, target})
 		}
-	case f.IsDir() && f.Attrs&ntfs.AttrRecallOnOpen != 0:
+	case f.IsDir() && cloudFolder(f):
 		n.setFlag(flagDir | flagCloud)
 		t[3]++
 	case f.IsDir() && !b.queue(rec):
@@ -551,6 +551,17 @@ func (s *Scan) publishMFT(order, rootKids []*Node, totals [4]int64, links []link
 	s.alloc.Store(totals[1])
 	s.files.Store(totals[2])
 	s.dirs.Store(totals[3])
+}
+
+// cloudFolder reports whether a folder is a cloud placeholder whose
+// listing is not on this disk (an online-only OneDrive folder): a cloud
+// files reparse point (IO_REPARSE_TAG_CLOUD, CLOUD_1 … CLOUD_F) marked
+// RECALL_ON_OPEN. The attribute alone is not enough: on disk the bit
+// 0x40000 is also set on ordinary folders (user profiles, Program Files,
+// build folders; the API does not report it for them), and taking those
+// for cloud folders left most of a drive out.
+func cloudFolder(f *ntfs.File) bool {
+	return f.Attrs&ntfs.AttrRecallOnOpen != 0 && f.Tag&0xFFFF0FFF == 0x9000001A
 }
 
 // wofTag is the reparse tag of files compressed by the Windows Overlay
