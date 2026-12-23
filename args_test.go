@@ -88,3 +88,15 @@ func TestParseArgsQuotedDrive(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestParseArgsEmbedding(t *testing.T) {
+	for _, args := range [][]string{{"-Embedding"}, {"%1", "-Embedding"}, {"/Embedding"}, {"-embedding", "%1"}} {
+		got := parseArgs(args)
+		if !got.embedding || got.scanPath != "" || got.openPath != "" || got.tray {
+			t.Errorf("%q: %+v", args, got)
+		}
+	}
+	if parseArgs([]string{"--tray"}).embedding {
+		t.Error("embedding without -Embedding")
+	}
+}

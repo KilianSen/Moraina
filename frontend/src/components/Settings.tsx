@@ -779,6 +779,12 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
           that they are set up for your account.
         </Note>
       )}
+      {status?.tray && !status.trayAvailable && (
+        <Note>
+          <TriangleAlert className="size-3.5 shrink-0" />
+          {status.trayNote}
+        </Note>
+      )}
       <Group title={platform === "darwin" ? "Menu bar" : "Tray icon"}>
         <SwitchRow
           label={`Show DiskVis in the ${trayName}`}
