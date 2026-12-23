@@ -9,6 +9,10 @@ mocked UI so far:
 
 - [ ] **Disk map elevated on Windows**: the volume bitmap (free space and other files' space) and the `$MFT` entry need administrator rights; only the unelevated path was run. Elevated on NTFS the extents come from the MFT runlists (`internal/diskmap/mft.go`, tested on the ntfs-3g images only): check on C: that the summary says "from the master file table", the time (seconds instead of ~3 min for 3.5M files), peak memory (expected about the MFT scan's), that the map and the fragmentation figures match the per-file path, that hard links and CompactOS (WOF) files are mapped and that the metafiles ($MFT, $LogFile, $UsnJrnl:$J, …) show as metadata. Also FAT32/exFAT and ReFS volumes, a USB hard disk, Storage Spaces.
 - [ ] **Disk map on Linux hardware**: run in WSL 2 on ext4 only; Btrfs (shared extents, the anonymous device), XFS, LVM/LUKS and md stacks, NVMe and SATA sysfs layouts are covered by fake-sysfs tests only.
+- [ ] **Drive health elevated on Windows**: ATA SMART through `IOCTL_ATA_PASS_THROUGH` (SMART READ DATA / THRESHOLDS / RETURN STATUS) needs a read/write handle, so only the refusal was run; the development machine's SATA SSD sits behind a controller reporting bus SAS, which rejects the protocol queries (`ERROR_INVALID_FUNCTION`) and the temperature property.
+- [ ] **Drive health on NVMe**: the Windows protocol queries (log page 02h, Identify Controller through `StorageDeviceProtocolSpecificProperty`, with no access and read access) and the Linux `NVME_IOCTL_ADMIN_CMD` path (root) are tested against spec-layout byte arrays only; also the ATA Device Statistics log through the same Windows query (storahci).
+- [ ] **Drive health through smartctl**: parsed from synthetic JSON fixtures only (`internal/health/testdata`); run it with smartmontools installed on Windows (`/dev/pdN`, elevated), Linux (root) and macOS (`/dev/diskN`, the only source there), and behind USB bridges (SAT, JMicron, Realtek NVMe enclosures may need `-d` options not passed yet).
+- [ ] **Drive health on Linux hardware**: hwmon temperature (NVMe, drivetemp), the `/dev/disk/by-id` serial fallback and `vpd_pg80`; WSL 2 has virtual disks only.
 - [ ] **MFT fast scan on a real volume**: run elevated in the repo:
   `go run ./cmd/diskvis-cli bench --compare-mft C:\Users` (tested on ntfs-3g images only).
 - [ ] **Rescan as administrator**: the UAC prompt and the elevated relaunch.
@@ -36,7 +40,6 @@ mocked UI so far:
 
 ## Features
 
-- [ ] Disk map: SMART / NVMe health and wear (percentage used, data written, spare, temperature), with history next to the free-space history and alerts on changes; smartctl as the fallback for SATA and USB.
 - [ ] Disk map: optional defragmentation of selected files on Windows hard disks (FSCTL_MOVE_FILE), behind the advice.
 
 - [ ] More columns: owner, attributes, folder count, average file size, compression savings.

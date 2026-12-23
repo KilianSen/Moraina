@@ -47,6 +47,8 @@ func main() {
 	prefs := openSettings()
 	// The tray icon, disk history, alerts and second launches: integration.go.
 	integration := newIntegrationService(prefs, launch)
+	// Drive health and its history: health.go.
+	healthSvc := newHealthService(prefs, &integration.notify)
 	disk := &DiskService{
 		startPath: launch.scanPath, openPath: launch.openPath,
 		startTabs: launch.tabs, activeTab: launch.active, prefs: prefs,
@@ -60,6 +62,7 @@ func main() {
 			application.NewService(disk),
 			application.NewService(integration),
 			application.NewService(updates),
+			application.NewService(healthSvc),
 		},
 		// A second launch hands its folder to this instance.
 		SingleInstance: integration.singleInstance(),

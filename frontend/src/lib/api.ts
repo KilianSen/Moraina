@@ -1,8 +1,17 @@
 export {
   DiskService as Disk,
+  HealthService as Health,
   IntegrationService as Integration,
   UpdateService as Updates,
 } from "../../bindings/diskvis";
+export type { HealthReport } from "../../bindings/diskvis/models";
+export {
+  type Attribute as SmartAttribute,
+  type Health as HealthData,
+  Protocol as HealthProtocol,
+  type Sample as HealthSample,
+  type Summary as HealthSummary,
+} from "../../bindings/diskvis/internal/health/models";
 export type { IntegrationStatus, LaunchRequest } from "../../bindings/diskvis/models";
 export type { Sample, Series } from "../../bindings/diskvis/internal/history/models";
 export type { ScanInfo, StartupInfo, DeniedInfo } from "../../bindings/diskvis/models";

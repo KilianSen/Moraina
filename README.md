@@ -30,6 +30,15 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   settings). Run as administrator on NTFS, the map is read from the master
   file table in seconds. DiskVis never moves data itself. Windows and
   Linux; macOS has no way to ask where files are (APFS).
+- **Drive health**: what each physical drive says about itself (SMART for
+  SATA, the NVMe health log): temperature, power-on hours, data written,
+  wear (percentage of rated endurance used), spare blocks, bad sectors and
+  the drive's own verdict, with advice and, when the disk history is on, a
+  slow history (write rate per day, a rough estimate of the years left) and
+  notifications when a drive gets worse. Read natively where the OS allows
+  it without administrator rights (NVMe on Windows, sysfs and hwmon on
+  Linux), else through smartctl if smartmontools is installed (the only way
+  on macOS).
 - **Duplicate finder** (size, then partial and full SHA-256; hard links and
   cloud files handled).
 - **Search** with a query syntax (`*.iso size>1GB age>1y rule:node-modules`)
@@ -78,6 +87,7 @@ are up to date.
 | `internal/patterns` | Cleanup rule engine and its rules (`rules.json`) |
 | `internal/diskmap` | Disk map: file extents and the volume bitmap per OS, fragmentation, advice |
 | `internal/drive` | Drive type (SSD/HDD), bus, model and TRIM per OS |
+| `internal/health` | Drive health per OS (NVMe log page, ATA SMART, smartctl JSON), its advice, history (`health.jsonl`) and alerts |
 | `internal/fileops` | Reveal, open and move to trash, per OS |
 | `internal/volumes` | Lists drives / mount points per OS, with timeouts |
 | `service.go` | The API the frontend calls, and the `scan:progress` event |

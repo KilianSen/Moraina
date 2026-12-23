@@ -1024,7 +1024,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
       <Group title="Disk history">
         <Row
           label="Record the free space of every drive"
-          description={`While DiskVis runs${v.tray ? ` (also in the ${tray})` : ""}, for the “Free space over time” chart on the start screen. Kept for a year, thinned out to hourly after a week and daily after 90 days${status?.historyPath ? `, in ${status.historyPath}` : ""}.`}
+          description={`While DiskVis runs${v.tray ? ` (also in the ${tray})` : ""}, for the “Free space over time” chart on the start screen. Drive health (wear, data written, temperature) is recorded with it every 6 hours and kept for five years. Free space is kept for a year, thinned out to hourly after a week and daily after 90 days${status?.historyPath ? `, in ${status.historyPath}` : ""}.`}
         >
           <Segmented
             label="Record the free space"
@@ -1038,7 +1038,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
           />
         </Row>
       </Group>
-      <Group title="Low-space alerts">
+      <Group title="Alerts">
         <SwitchRow
           label="Notify me when a drive runs low on space"
           description={`Checked every 15 minutes while DiskVis runs. Once a day per drive, and again if it drops further. Clicking the notification scans the drive.`}
@@ -1071,6 +1071,12 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
           </span>
         </Row>
         {v.alerts && drives.length > 0 && <DriveThresholds drives={drives} s={s} set={set} />}
+        <SwitchRow
+          label="Notify when a drive’s health gets worse"
+          description="Checked every 6 hours while DiskVis runs: when a drive reports that it is failing, runs out of spare blocks, finds more bad sectors, or passes 80, 90 or 100% of its rated endurance. Each change is told once. Clicking “Drive health” on the start screen shows the details."
+          checked={v.healthAlerts}
+          onChange={(healthAlerts) => set({ healthAlerts })}
+        />
         <div className="mt-3 flex items-center gap-3">
           <SmallButton
             disabled={busy === "test"}

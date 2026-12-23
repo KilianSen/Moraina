@@ -11,11 +11,9 @@ import {
   RefreshCw,
   ShieldAlert,
   Square,
-  TriangleAlert,
   X,
 } from "lucide-react";
 import {
-  type Advice,
   type CellFile,
   Disk,
   type DiskMapCell,
@@ -47,12 +45,12 @@ import { formatBytes, formatCount, formatDuration } from "../lib/format";
 import { useDarkMode, useDevicePixelRatio, useSize, useThrottled } from "../lib/hooks";
 import type { Selection } from "../lib/selection";
 import { displayName } from "../lib/display";
-import { CommandBlock } from "./Insights";
+import { AdviceList, Chip } from "./Advice";
+import { DriveHealthBadge } from "./DriveHealth";
 import { EmptyState } from "./EmptyState";
 import { Name } from "./Name";
 
 const isWindows = navigator.userAgent.includes("Windows");
-const adminName = isWindows ? "administrator" : "root";
 
 /** The most fragmented files listed. */
 const FRAGMENTED_LIMIT = 100;
@@ -98,6 +96,8 @@ interface Props {
   sel: Selection;
   /** Offer to rescan as administrator (Windows, not elevated, the offer on). */
   canElevate: boolean;
+  /** Opens the drive health panel at a drive (by its health ID). */
+  onHealth?: (id: string) => void;
   onSelect: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, id: number) => void;
   onError: (message: string) => void;
@@ -264,6 +264,9 @@ export function DiskMap(props: Props) {
               </button>
             ))}
           {status && <VolumeLine status={status} />}
+          {status && !status.network && (
+            <DriveHealthBadge path={props.rootPath} active={active} onOpen={props.onHealth} />
+          )}
         </div>
         {running && <ProgressLine progress={progress} />}
       </div>
@@ -398,33 +401,6 @@ function DriveBadges({ drive, error }: { drive: DriveInfo; error: string }) {
         </span>
       )}
     </>
-  );
-}
-
-function Chip({
-  children,
-  title,
-  warn,
-  strong,
-}: {
-  children: React.ReactNode;
-  title?: string;
-  warn?: boolean;
-  strong?: boolean;
-}) {
-  return (
-    <span
-      title={title}
-      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 text-[11px] leading-4 ${
-        warn
-          ? "border-warn/40 bg-warn/10 text-warn-text"
-          : strong
-            ? "border-line-strong font-medium text-fg"
-            : "border-line-strong text-fg-muted"
-      }`}
-    >
-      {children}
-    </span>
   );
 }
 
@@ -581,43 +557,6 @@ function SummaryBlock({
         </div>
       )}
     </div>
-  );
-}
-
-const ADVICE_ICONS = {
-  ok: <CircleCheck className="size-4 text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />,
-  info: <Info className="size-4 text-accent-text" strokeWidth={1.75} />,
-  warn: <TriangleAlert className="size-4 text-warn-text" strokeWidth={1.75} />,
-};
-
-/** What the platform's own tools would do about the volume. */
-function AdviceList({ advice, onError }: { advice: Advice[]; onError: (message: string) => void }) {
-  if (advice.length === 0) {
-    return null;
-  }
-  return (
-    <section aria-label="Advice" className="space-y-2">
-      <h3 className="text-[12px] font-semibold text-fg-muted">Advice</h3>
-      {advice.map((a) => (
-        <div key={`${a.level}:${a.title}`} className="flex gap-2.5 rounded-lg border border-line bg-raised px-3 py-2.5">
-          <span className="mt-0.5 shrink-0">
-            {a.level === "ok" || a.level === "warn" ? ADVICE_ICONS[a.level] : ADVICE_ICONS.info}
-          </span>
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold">{a.title}</span>
-              {a.admin && (
-                <Chip title={`Run it in a terminal opened as ${adminName}`}>
-                  <ShieldAlert className="size-3" /> needs {adminName}
-                </Chip>
-              )}
-            </div>
-            <div className="text-[12px] text-fg-muted">{a.text}</div>
-            {a.command && <CommandBlock command={a.command} onError={onError} />}
-          </div>
-        </div>
-      ))}
-    </section>
   );
 }
 

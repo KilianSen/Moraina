@@ -18,9 +18,10 @@ import { type TabItem, TabStrip } from "./components/TabStrip";
 import { SettingsSheet, type SectionId } from "./components/Settings";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { useUpdateStatus } from "./lib/updates";
-import { SizeMode, modeOf, useSettingsState } from "./lib/settings";
+import { ElevationOffer, SizeMode, modeOf, useSettingsState } from "./lib/settings";
 import { baseName, formatTaken, isSnapshotPath, useRecentScans } from "./lib/snapshots";
 import { HistorySheet } from "./components/History";
+import { type ElevateOffer, HealthSheet } from "./components/DriveHealth";
 import { SPARK_DAYS, useHistories } from "./lib/history";
 
 /** A tab: its key, and what it was last asked to show. */
@@ -72,6 +73,8 @@ export default function App() {
   const updateStatus = useUpdateStatus();
   // "Free space over time" (History.tsx), open for a drive.
   const [historyFor, setHistoryFor] = useState<string | null>(null);
+  // "Drive health" (DriveHealth.tsx), open at a drive's health ID ("" for none).
+  const [healthFor, setHealthFor] = useState<string | null>(null);
   const mode = modeOf(settings);
   const setMode = useCallback(
     (m: Mode) => {
@@ -344,7 +347,7 @@ export default function App() {
   }, [order]);
 
   // Window-wide shortcuts: settings, and the tabs.
-  const modalOpen = settingsOpen || historyFor !== null;
+  const modalOpen = settingsOpen || historyFor !== null || healthFor !== null;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const ctrl = isMac ? e.metaKey : e.ctrlKey;
@@ -413,6 +416,9 @@ export default function App() {
   const onHistory = useCallback((path: string) => {
     setHistoryFor(path);
   }, []);
+  const onHealth = useCallback((id: string) => {
+    setHealthFor(id);
+  }, []);
 
   // What the strip shows of each tab.
   const label = (st: TabState | undefined) => {
@@ -450,6 +456,32 @@ export default function App() {
   const scanTabs = tabs.filter((t) => states.get(t.key)?.generation).length;
   const memory = [...states.values()].reduce((sum, s) => sum + (s.generation ? s.memory : 0), 0);
   const activeState = states.get(activeKey);
+  // Drive health's offer to read more as administrator (Windows): the tabs
+  // go along with a scan shown, else the drive is scanned.
+  const activeGeneration = activeState?.generation ?? 0;
+  const canElevate =
+    startup?.elevation === Elevation.KindAdmin &&
+    !startup.elevated &&
+    settings?.elevation.offer !== ElevationOffer.ElevationNever;
+  const elevateOffer = useMemo<ElevateOffer | null>(() => {
+    if (!canElevate) {
+      return null;
+    }
+    const hint =
+      "Windows shares the full health data of most drives only with administrators. Windows will ask you to confirm.";
+    return (volume) =>
+      activeGeneration > 0
+        ? {
+            label: "Rescan as administrator",
+            hint: `${hint} DiskVis then reopens as administrator with your tabs and scans the shown folder again.`,
+            run: () => Disk.RescanElevatedTabs(activeGeneration),
+          }
+        : {
+            label: `Scan ${volume.replace(/\\$/, "")} as administrator`,
+            hint: `${hint} DiskVis then reopens as administrator and scans this drive.`,
+            run: () => Disk.RescanElevated(volume),
+          };
+  }, [canElevate, activeGeneration]);
   const showStrip = tabs.length > 1 || !!activeState?.generation || !!activeState?.starting;
 
   // Finished scans, for "Compare with a tab"; the same array while nothing
@@ -561,6 +593,7 @@ export default function App() {
                 onState={onState}
                 onOpenInNewTab={onOpenInNewTab}
                 onHistory={onHistory}
+                onHealth={onHealth}
                 sameRoot={sameRoot}
               />
             </div>
@@ -579,6 +612,20 @@ export default function App() {
           }}
           onClose={() => {
             setHistoryFor(null);
+          }}
+        />
+      )}
+      {healthFor !== null && (
+        <HealthSheet
+          initialId={healthFor || undefined}
+          elevate={elevateOffer}
+          onOpenSettings={() => {
+            setHealthFor(null);
+            setSettingsSection("integration");
+            setSettingsOpen(true);
+          }}
+          onClose={() => {
+            setHealthFor(null);
           }}
         />
       )}
