@@ -315,11 +315,17 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const [rules, setRules] = useState<Rule[]>([]);
   const rulesGen = scan?.generation ?? 0;
   useEffect(() => {
+    let current = true; // false once another scan is shown: its answer is outdated
     Disk.Rules(rulesGen)
       .then((r) => {
-        setRules(r ?? []);
+        if (current) {
+          setRules(r ?? []);
+        }
       })
       .catch(console.error);
+    return () => {
+      current = false;
+    };
   }, [rulesGen]);
 
   useEffect(
@@ -451,44 +457,45 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     [setTab],
   );
 
-  /** Compares the scan with a saved one; "" for the previous scan of the folder. */
-  const compareWith = useCallback(
-    (path: string) => {
+  // Counts Compare calls: only the newest one ends "comparing".
+  const compareSeq = useRef(0);
+  /** Runs a comparison of the shown scan; its answer only counts for that scan. */
+  const runCompare = useCallback(
+    (call: (g: number) => Promise<CompareInfo>) => {
       const g = generation.current;
+      const my = ++compareSeq.current;
       setComparing(true);
       setError(null);
-      Disk.Compare(g, path)
+      call(g)
         .then(showComparison)
         .catch((e: unknown) => {
-          if (g === generation.current) {
+          if (g === generation.current && mounted.current) {
             setError(errorText(e));
           }
         })
         .finally(() => {
-          setComparing(false);
+          if (my === compareSeq.current && mounted.current) {
+            setComparing(false);
+          }
         });
     },
     [showComparison],
   );
 
+  /** Compares the scan with a saved one; "" for the previous scan of the folder. */
+  const compareWith = useCallback(
+    (path: string) => {
+      runCompare((g) => Disk.Compare(g, path));
+    },
+    [runCompare],
+  );
+
   /** Compares the scan with the scan of another tab. */
   const compareWithTab = useCallback(
     (baseline: number) => {
-      const g = generation.current;
-      setComparing(true);
-      setError(null);
-      Disk.CompareWithScan(g, baseline)
-        .then(showComparison)
-        .catch((e: unknown) => {
-          if (g === generation.current) {
-            setError(errorText(e));
-          }
-        })
-        .finally(() => {
-          setComparing(false);
-        });
+      runCompare((g) => Disk.CompareWithScan(g, baseline));
     },
-    [showComparison],
+    [runCompare],
   );
 
   const stopCompare = useCallback(() => {
@@ -944,6 +951,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     (ids: number[]) => {
       Disk.Contents(gen, ids).then(
         (kids) => {
+          if (gen !== generation.current || !mounted.current) {
+            return; // rescanned or closed meanwhile: the IDs are outdated
+          }
           if (!kids || kids.length === 0) {
             setError("Nothing to move: the folder is empty, or everything in it is too recent to remove.");
             return;
@@ -951,15 +961,26 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           trash(kids);
         },
         (e: unknown) => {
-          setError(errorText(e));
+          if (gen === generation.current && mounted.current) {
+            setError(errorText(e));
+          }
         },
       );
     },
     [gen, trash],
   );
 
+  // Ends a drag of the splitter: on mouseup, leaving the window, or closing the tab mid-drag.
+  const endResize = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      endResize.current?.();
+    },
+    [],
+  );
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
+    endResize.current?.();
     const startX = e.clientX;
     const startWidth = leftWidth;
     const onMove = (ev: MouseEvent) => {
@@ -969,11 +990,15 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
       document.body.style.cursor = "";
+      endResize.current = null;
     };
     document.body.style.cursor = "col-resize";
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
+    endResize.current = onUp;
   };
 
   const resizeByKey = (e: React.KeyboardEvent) => {

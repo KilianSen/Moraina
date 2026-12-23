@@ -385,6 +385,10 @@ export const Treemap = memo(function Treemap({
       anim.onfinish = show;
       anim.oncancel = show;
     }
+    // Unmounted (or another zoom) mid-way: stop it, which shows the outlines.
+    return () => {
+      anim.cancel();
+    };
   }, [root, byId, width, height]);
 
   // Overlay: hover and selection outlines, redrawn without touching the map.
