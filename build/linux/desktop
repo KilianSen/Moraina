@@ -2,10 +2,8 @@
 Version=1.0
 Name=DiskVis
 Comment=See what takes up space on your disks
-# %F passes the folders to scan; DiskVis takes paths, not URLs.
-# (The packages use the build/linux/diskvis.desktop that
-# `wails3 task linux:generate:dotdesktop` writes from build/linux/Taskfile.yml.)
-Exec=diskvis %F
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/diskvis %u
 Terminal=false
 Type=Application
 Icon=diskvis
