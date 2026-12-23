@@ -39,10 +39,14 @@ type Progress struct {
 	Bytes      int64  `json:"bytes"`
 	Alloc      int64  `json:"alloc"`
 	Errors     int64  `json:"errors"`
-	ElapsedMs  int64  `json:"elapsedMs"`
-	Done       bool   `json:"done"`
-	Cancelled  bool   `json:"cancelled"`
-	Current    string `json:"current"`
+	// Denied counts the folders of Errors that could not be read for lack
+	// of permission (access denied), as opposed to I/O errors or folders
+	// that vanished during the scan.
+	Denied    int64  `json:"denied"`
+	ElapsedMs int64  `json:"elapsedMs"`
+	Done      bool   `json:"done"`
+	Cancelled bool   `json:"cancelled"`
+	Current   string `json:"current"`
 }
 
 // Scan is one scan of a directory tree.
@@ -61,14 +65,14 @@ type Scan struct {
 	cancel    context.CancelFunc
 	q         *queue
 
-	files, dirs, bytes, alloc, errs atomic.Int64
-	current                         atomic.Pointer[string]
-	start                           time.Time
-	elapsed                         atomic.Int64 // set when stopped, in ms
-	stopOnce                        sync.Once
-	cancelled                       bool          // cancelled before it finished; set before done is closed
-	done                            chan struct{} // finished or cancelled
-	idle                            chan struct{} // all workers and their listing calls returned
+	files, dirs, bytes, alloc, errs, denied atomic.Int64
+	current                                 atomic.Pointer[string]
+	start                                   time.Time
+	elapsed                                 atomic.Int64 // set when stopped, in ms
+	stopOnce                                sync.Once
+	cancelled                               bool          // cancelled before it finished; set before done is closed
+	done                                    chan struct{} // finished or cancelled
+	idle                                    chan struct{} // all workers and their listing calls returned
 
 	// pseudo holds the mount points of kernel filesystems (proc, sysfs, …)
 	// that are never descended into, even when crossing filesystems.
@@ -76,7 +80,13 @@ type Scan struct {
 
 	linkMu sync.Mutex
 	links  map[[2]uint64]struct{} // hard links already counted (dev, ino)
+
+	deniedMu    sync.Mutex
+	deniedPaths []string // the first maxDeniedPaths folders denied
 }
+
+// maxDeniedPaths is how many denied folders a scan remembers by path.
+const maxDeniedPaths = 20
 
 type item struct {
 	node *Node
@@ -232,6 +242,7 @@ func (s *Scan) Progress() Progress {
 		Bytes:      s.bytes.Load(),
 		Alloc:      s.alloc.Load(),
 		Errors:     s.errs.Load(),
+		Denied:     s.denied.Load(),
 		ElapsedMs:  time.Since(s.start).Milliseconds(),
 	}
 	select {
@@ -296,6 +307,9 @@ func (s *Scan) scanDir(it item, l *listerHandle) {
 	if err != nil {
 		dir.setFlag(flagErr)
 		s.errs.Add(1)
+		if IsPermission(err) {
+			s.addDenied(it.path)
+		}
 	}
 
 	tags, covered := s.match(it, entries)
@@ -322,6 +336,31 @@ func (s *Scan) scanDir(it item, l *listerHandle) {
 	s.bytes.Add(d.size)
 	s.alloc.Add(d.alloc)
 	s.q.push(d.sub)
+}
+
+// IsPermission reports whether err means access was denied:
+// ERROR_ACCESS_DENIED on Windows, EACCES or EPERM on Unix.
+func IsPermission(err error) bool {
+	return errors.Is(err, fs.ErrPermission)
+}
+
+// addDenied counts a folder that could not be read for lack of permission.
+func (s *Scan) addDenied(path string) {
+	if s.denied.Add(1) > maxDeniedPaths {
+		return
+	}
+	s.deniedMu.Lock()
+	s.deniedPaths = append(s.deniedPaths, path)
+	s.deniedMu.Unlock()
+}
+
+// DeniedPaths returns up to limit of the first folders that could not be
+// read for lack of permission, in the order they were met.
+func (s *Scan) DeniedPaths(limit int) []string {
+	s.deniedMu.Lock()
+	defer s.deniedMu.Unlock()
+	n := min(max(limit, 0), len(s.deniedPaths))
+	return append(make([]string, 0, n), s.deniedPaths[:n]...)
 }
 
 // dirResult collects what scanDir found in one directory.

@@ -132,3 +132,32 @@ func TestOpenLong(t *testing.T) {
 		t.Fatal("opened another directory")
 	}
 }
+
+// TestDeniedByMode scans a folder its owner may not read (mode 000): it
+// counts as denied, not just as an error.
+func TestDeniedByMode(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may read everything")
+	}
+	root := t.TempDir()
+	locked := filepath.Join(root, "locked")
+	write(t, filepath.Join(locked, "a.bin"), 10)
+	write(t, filepath.Join(root, "b.bin"), 20)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	s, err := Start(root, 1, Options{Workers: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-s.Idle()
+	p := s.Progress()
+	if p.Errors != 1 || p.Denied != 1 || p.Files != 1 {
+		t.Fatalf("progress = %+v, want one denied folder and the readable file", p)
+	}
+	if got := s.DeniedPaths(5); len(got) != 1 || got[0] != locked {
+		t.Fatalf("DeniedPaths = %v, want [%s]", got, locked)
+	}
+}
