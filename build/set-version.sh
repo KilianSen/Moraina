@@ -4,10 +4,15 @@
 # defines, the macOS Info.plist files, the MSIX manifests and the Linux
 # nfpm config.
 #
-#   build/set-version.sh 1.2.3          # release
+#   build/set-version.sh 2026.12.0      # release (CalVer YYYY.M.N, see
+#                                       # .github/workflows/auto-release.yml)
+#   build/set-version.sh 1.2.3          # any X.Y.Z works
 #   build/set-version.sh 1.2.3-rc.1     # pre-release: assets get 1.2.3,
 #                                       # deb/rpm get 1.2.3~rc.1 (nfpm semver)
 #
+# CalVer fits every format: each part is a plain number below 65536 (the
+# Windows version resource and MSIX), and "2026.12.0" is valid semver (no
+# leading zeros) for deb, rpm and Arch.
 # Windows and macOS only accept numeric X.Y.Z versions, so anything after
 # "-" or "+" goes only into the Linux packages. Run from anywhere; needs
 # wails3 on PATH. The release workflow runs it before packaging.

@@ -13,7 +13,8 @@ mocked UI so far:
 - [ ] **macOS**: the app bundle, scanning `/` (data volume and firmlinks), Reveal/Open, the Trash (osascript), FSEvents live refresh (purego, never run), tray, notifications, the Finder Quick Action, LaunchAgent, Full Disk Access banner.
 - [ ] **Linux desktop**: AppImage/deb/rpm, freedesktop trash on a second disk, tray, notify-send, file manager actions, inotify limits on big trees.
 - [ ] **Network shares**: UNC paths and mapped drives, NFS/CIFS, a share that stops responding, duplicate hashing over the network.
-- [ ] **Release workflow**: the first tagged run on GitHub.
+- [ ] **Release workflow**: the first auto-release run on GitHub (merge staging into master), and the signature (`UPDATE_SIGNING_KEY` + `internal/update/pubkey.go`).
+- [ ] **Updater on real installs**: the NSIS per-machine update (UAC once, silent install, relaunch), the portable exe swap, the macOS bundle replace (ditto, quarantine) and the AppImage swap. Tested with stand-ins and temporary copies only.
 - [ ] Windows: WOF-compressed files, OneDrive placeholders (cloud flags, duplicates skipping them), drivers that reject the fast listing call, ejecting a USB drive while it is watched, the xlsx export in Excel itself.
 - [ ] Performance of Age, TreemapAges and Insights on a 4M-file scan while it is still running.
 
@@ -40,7 +41,7 @@ mocked UI so far:
 ## Engineering
 
 - [ ] Code signing (Windows certificate, Apple Developer ID + notarization).
-- [ ] Auto-update from GitHub releases (needs the public repo URL).
+- [ ] Updates while the repository is private: the updater reads releases without signing in, so it only reports "unavailable".
 - [ ] Lower memory use (~140 B per node today): share repeated names, compact the node layout.
 - [ ] Frontend component tests beyond the pure helpers.
 

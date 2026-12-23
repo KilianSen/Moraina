@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -193,8 +194,12 @@ func TestPortableEndToEnd(t *testing.T) {
 	if s := u.Check(ctx, true, true); s.State != StateReady {
 		t.Fatalf("second check: %+v", s)
 	}
-	if f.downloads("diskvis-2026.12.3-windows-amd64-portable.exe") != 1 || f.api[`"v2026.12.3-5"`] != 1 {
-		t.Errorf("second check downloaded again or sent no ETag: %v %v", f.dls, f.api)
+	f.mu.Lock()
+	withETag := f.api[`"v2026.12.3-5"`]
+	f.mu.Unlock()
+	if f.downloads("diskvis-2026.12.3-windows-amd64-portable.exe") != 1 || withETag != 1 {
+		t.Errorf("second check downloaded again (%d) or sent no ETag (%d)",
+			f.downloads("diskvis-2026.12.3-windows-amd64-portable.exe"), withETag)
 	}
 
 	// The state survives a restart.
@@ -473,10 +478,9 @@ func TestHelperVerifiesInstaller(t *testing.T) {
 // without signing in: updates are unavailable, quietly, and later checks
 // go on as scheduled.
 func TestPrivateRepository(t *testing.T) {
-	calls := 0
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		if calls == 2 {
+		if calls.Add(1) == 2 {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -497,7 +501,7 @@ func TestPrivateRepository(t *testing.T) {
 	if last, retry := u.LastCheck(); last.IsZero() || !retry.IsZero() {
 		t.Errorf("last check %v, retry %v", last, retry)
 	}
-	if calls != 2 {
-		t.Errorf("%d requests", calls)
+	if calls.Load() != 2 {
+		t.Errorf("%d requests", calls.Load())
 	}
 }

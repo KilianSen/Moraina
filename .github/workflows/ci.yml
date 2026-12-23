@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, staging]
   pull_request:
+    branches: [master, staging]
   workflow_dispatch:
 
 permissions:
@@ -83,7 +84,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: go test
-        run: go test ${{ matrix.race }} ./internal/... ./cmd/...
+        run: go test ${{ matrix.race }} ./internal/... ./cmd/... ./tools/...
       - name: CLI smoke test
         shell: bash
         run: |
