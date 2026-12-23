@@ -137,9 +137,9 @@ func Relaunch(args []string, owner uintptr) error {
 // browser processes run at different integrity levels), and files the
 // elevated one created there would belong to the administrators. The
 // folder is in the user's profile, where any program the user runs could
-// create it first and plant data for the elevated WebView2: it is made
-// writable by SYSTEM and the Administrators only, and a folder found
-// otherwise is moved aside (see secureDir).
+// create it first: it must be a real folder (no link) with no other
+// accounts than SYSTEM, the Administrators and the user, else it is moved
+// aside (see secureDir and dataDirSDDL).
 func WebviewDataPath() string {
 	if !IsElevated() {
 		return ""
@@ -152,10 +152,14 @@ func WebviewDataPath() string {
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return ""
 	}
-	dir := filepath.Join(parent, "WebView2-Administrator")
-	trusted, err := adminSIDs()
+	// Version 2026.12.0 made "WebView2-Administrator" for the
+	// Administrators only, which WebView2 cannot use; only an elevated
+	// process can remove it.
+	_ = os.RemoveAll(filepath.Join(parent, "WebView2-Administrator"))
+	dir := filepath.Join(parent, "WebView2-Elevated")
+	trusted, user, err := dataDirSIDs()
 	if err == nil {
-		err = secureDir(dir, adminOnlySDDL, trusted)
+		err = secureDir(dir, dataDirSDDL(user), trusted)
 	}
 	if err != nil {
 		log.Printf("WebView2 data folder: %v", err)
