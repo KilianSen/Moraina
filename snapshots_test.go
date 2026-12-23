@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"diskvis/internal/configdir"
 	"diskvis/internal/scan"
+	"diskvis/internal/settings"
 	"diskvis/internal/snapshot"
 )
 
@@ -43,11 +45,13 @@ func (s *DiskService) testScan(t *testing.T, root string) *scan.Scan {
 
 func TestAutosaveAndCompare(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv(envConfigDir, cfg)
+	t.Setenv(configdir.EnvOverride, cfg)
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a", "one.bin"), 1000)
 	s := &DiskService{}
-	s.SetSnapshotSettings(SnapshotSettings{Autosave: true, AutosaveKeep: 2})
+	if _, err := s.store().Update(func(v *settings.Settings) { v.Snapshots.AutosaveKeep = 2 }); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := s.Compare(""); err == nil {
 		t.Fatal("compare without a scan")
@@ -104,7 +108,7 @@ func TestAutosaveAndCompare(t *testing.T) {
 }
 
 func TestOpenScan(t *testing.T) {
-	t.Setenv(envConfigDir, t.TempDir())
+	t.Setenv(configdir.EnvOverride, t.TempDir())
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "f.bin"), 100)
 	s := &DiskService{}
@@ -184,5 +188,47 @@ func TestRootKey(t *testing.T) {
 	}
 	if strings.ContainsAny(rootKey(`C:\`), `\:`) {
 		t.Errorf("key %q has path characters", rootKey(`C:\`))
+	}
+}
+
+func TestSnapshotSettings(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv(configdir.EnvOverride, cfg)
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a", "one.bin"), 1000)
+	s := &DiskService{}
+	if v := s.GetSettings().Snapshots; !v.Autosave || v.AutosaveKeep != 10 {
+		t.Fatalf("default snapshot settings %+v", v)
+	}
+	v := s.GetSettings()
+	v.Snapshots.AutosaveKeep = 5000
+	if out, _ := s.SetSettings(v); out.Snapshots.AutosaveKeep != settings.MaxAutosaveKeep {
+		t.Fatalf("keep not clamped: %d", out.Snapshots.AutosaveKeep)
+	}
+	v.Snapshots = settings.Snapshots{Autosave: false, AutosaveKeep: 0}
+	if out, _ := s.SetSettings(v); out.Snapshots.AutosaveKeep != 1 {
+		t.Fatalf("keep not clamped: %d", out.Snapshots.AutosaveKeep)
+	}
+	// Autosave off: a finished scan is not saved.
+	sc := s.testScan(t, root)
+	s.scanFinished(sc)
+	s.snap.saving.Wait()
+	if list := s.RecentScans(10); len(list) != 0 {
+		t.Fatalf("autosaved with autosave off: %+v", list)
+	}
+	// Opening a saved scan follows showHidden.
+	path := filepath.Join(t.TempDir(), "s"+snapshotExt)
+	if err := s.SaveScanTo(path); err != nil {
+		t.Fatal(err)
+	}
+	v.Display.ShowHidden = false
+	if _, err := s.SetSettings(v); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OpenScan(path); err != nil {
+		t.Fatal(err)
+	}
+	if s.current().Tree.ShowsHidden() {
+		t.Error("the opened scan shows hidden items")
 	}
 }

@@ -120,6 +120,9 @@ func (r *Reader) next(rec *scan.Record) error {
 		return err
 	}
 	*rec = scan.Record{Flags: uint32(bits & recFlagsMask)}
+	if bits&bitFollowed != 0 {
+		rec.Flags |= scan.RecFollowed
+	}
 	if rec.Name, err = r.str(maxName); err != nil {
 		return err
 	}

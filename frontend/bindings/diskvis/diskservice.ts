@@ -320,26 +320,11 @@ export function SetSettings(v: settings$0.Settings): $CancellablePromise<setting
 }
 
 /**
- * SetSnapshotSettings changes the options of saved scans. AutosaveKeep is
- * clamped to 1..1000.
- */
-export function SetSnapshotSettings(v: $models.SnapshotSettings): $CancellablePromise<void> {
-    return $Call.ByID(1877348781, v);
-}
-
-/**
  * SetWindowDark gives the native window parts (the Mica backdrop, the
  * window menu) the frontend's resolved theme.
  */
 export function SetWindowDark(dark: boolean): $CancellablePromise<void> {
     return $Call.ByID(1867893972, dark);
-}
-
-/**
- * SnapshotSettings returns the options of saved scans.
- */
-export function SnapshotSettings(): $CancellablePromise<$models.SnapshotSettings> {
-    return $Call.ByID(3569945061);
 }
 
 /**

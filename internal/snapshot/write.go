@@ -80,6 +80,9 @@ func (e *encoder) bytes(s string) { _, _ = e.w.WriteString(s) }
 
 func (e *encoder) record(rec *scan.Record) error {
 	bits := uint64(rec.Flags & recFlagsMask)
+	if rec.Flags&scan.RecFollowed != 0 {
+		bits |= bitFollowed
+	}
 	if rec.Tag != 0 {
 		bits |= bitTag
 	}

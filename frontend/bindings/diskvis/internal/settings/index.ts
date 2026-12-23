@@ -15,5 +15,6 @@ export type {
     Elevation,
     FileActions,
     Scan,
-    Settings
+    Settings,
+    Snapshots
 } from "./models.js";

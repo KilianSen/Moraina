@@ -140,23 +140,6 @@ export interface ScanInfo {
 }
 
 /**
- * SnapshotSettings are the options of saved scans. They belong in the
- * settings store: it calls SetSnapshotSettings at startup and on change.
- */
-export interface SnapshotSettings {
-    /**
-     * Autosave saves every scan that finishes (not stopped ones, not
-     * opened ones) to the config dir, for Recent scans and comparing.
-     */
-    "autosave": boolean;
-
-    /**
-     * AutosaveKeep is how many autosaved scans are kept per folder.
-     */
-    "autosaveKeep": number;
-}
-
-/**
  * StartupInfo is what the frontend needs to know once, when it loads.
  */
 export interface StartupInfo {

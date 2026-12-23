@@ -171,6 +171,7 @@ export interface Settings {
     "cleanup": Cleanup;
     "fileActions": FileActions;
     "elevation": Elevation;
+    "snapshots": Snapshots;
 }
 
 /**
@@ -188,6 +189,22 @@ export enum SizeMode {
     SizeLogical = "size",
     SizeOnDisk = "alloc",
 };
+
+/**
+ * Snapshots settings: saved scans.
+ */
+export interface Snapshots {
+    /**
+     * Autosave saves every scan that finishes (not stopped ones, not
+     * opened ones) to the config folder, for Recent scans and comparing.
+     */
+    "autosave": boolean;
+
+    /**
+     * AutosaveKeep is how many autosaved scans are kept per folder.
+     */
+    "autosaveKeep": number;
+}
 
 /**
  * Theme is the color theme.

@@ -12,7 +12,6 @@ export type {
     RecentScan,
     RulesInfo,
     ScanInfo,
-    SnapshotSettings,
     StartupInfo,
     TrashCandidate,
     TrashResult

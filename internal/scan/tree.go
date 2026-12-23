@@ -133,9 +133,65 @@ func newTreeWith(rootPath string, rules *patterns.Matcher) *Tree {
 // refers to Rules()[t-1].
 func (t *Tree) Rules() []patterns.Rule { return t.rules.Rules() }
 
+// RuleIDs returns the IDs of Rules, in tag order: Item.Tag t is the rule
+// RuleIDs()[t-1]. A snapshot stores them, so that its tags can be mapped
+// to other rules when it is read back (Retag).
+func (t *Tree) RuleIDs() []string {
+	rules := t.rules.Rules()
+	ids := make([]string, len(rules))
+	for i, r := range rules {
+		ids[i] = r.ID
+	}
+	return ids
+}
+
+// Retag makes the tree use the rules m: each node's tag, given by the
+// rules whose IDs are saved (in tag order; nil means patterns.Default's),
+// becomes the tag of the rule with the same ID in m, or none if m has no
+// such rule (a disabled rule, a user rule that is gone). It is for a tree
+// read back from a snapshot, before it is shown; a scan running on the
+// tree would race with it.
+func (t *Tree) Retag(m *patterns.Matcher, saved []string) {
+	if saved == nil {
+		def := patterns.Default().Rules()
+		saved = make([]string, len(def))
+		for i, r := range def {
+			saved[i] = r.ID
+		}
+	}
+	now := map[string]patterns.Tag{}
+	for i, r := range m.Rules() {
+		now[r.ID] = patterns.Tag(i + 1)
+	}
+	same := len(saved) == len(m.Rules())
+	to := make([]patterns.Tag, len(saved)+1)
+	for i, id := range saved {
+		to[i+1] = now[id]
+		same = same && to[i+1] == patterns.Tag(i+1)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.rules = m
+	if same {
+		return
+	}
+	const low = 1<<tagShift - 1
+	for _, n := range t.nodes {
+		f := n.flags.Load()
+		var tag patterns.Tag
+		if old := int(f >> tagShift); old < len(to) {
+			tag = to[old]
+		}
+		n.flags.Store(f&low | uint32(tag)<<tagShift)
+	}
+}
+
 // SetShowHidden says whether Rows, Treemap and TopFiles list hidden and
 // system items. They count in their folders' totals either way.
 func (t *Tree) SetShowHidden(show bool) { t.hideHidden.Store(!show) }
+
+// ShowsHidden reports whether hidden items are listed (SetShowHidden).
+func (t *Tree) ShowsHidden() bool { return !t.hideHidden.Load() }
 
 // visible returns the filter for topChildren that leaves out hidden items
 // when the tree hides them, or nil.

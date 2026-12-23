@@ -21,7 +21,30 @@ const (
 	// RecListed marks a directory whose listing was read; a directory
 	// without it was never read because the scan was cancelled first.
 	RecListed
+	// RecHidden marks a hidden or system file or folder (flagHidden).
+	RecHidden
+	// RecExcluded marks a folder excluded from the scan: listed, not read,
+	// not counted (flagExcluded).
+	RecExcluded
+	// RecFollowed marks a link to a folder that the scan followed: a
+	// directory whose subtree is the link's target (flagFollowed). It is
+	// past the 8 bits that internal/snapshot stores directly, so that
+	// package keeps it in a bit of its own.
+	RecFollowed
 )
+
+// recFlags maps node flags to record flags.
+var recFlags = [...][2]uint32{
+	{flagDir, RecDir},
+	{flagErr, RecErr},
+	{flagLink, RecLink},
+	{flagMount, RecMount},
+	{flagCloud, RecCloud},
+	{flagListed, RecListed},
+	{flagHidden, RecHidden},
+	{flagExcluded, RecExcluded},
+	{flagFollowed, RecFollowed},
+}
 
 // Record is one node as Export writes it and Build reads it back. Records
 // come in pre-order: a directory, then its Children records (each followed
@@ -55,14 +78,7 @@ func byName(a, b *Node) int { return NameOrder(a.Name, b.Name) }
 func (t *Tree) record(n *Node, rec *Record) {
 	f := n.flags.Load()
 	*rec = Record{Name: n.Name, Tag: patterns.Tag(f >> tagShift), MTime: n.MTime, Children: len(n.children)}
-	for _, m := range [...][2]uint32{
-		{flagDir, RecDir},
-		{flagErr, RecErr},
-		{flagLink, RecLink},
-		{flagMount, RecMount},
-		{flagCloud, RecCloud},
-		{flagListed, RecListed},
-	} {
+	for _, m := range recFlags {
 		if f&m[0] != 0 {
 			rec.Flags |= m[1]
 		}
@@ -152,7 +168,8 @@ func (s *sums) add(o sums) {
 // its parent.
 func contribution(f uint32, own sums) sums {
 	switch {
-	case f&(RecLink|RecMount) != 0:
+	case f&(RecLink|RecMount|RecExcluded) != 0:
+		// An excluded folder counts nothing, as when it was scanned.
 		return sums{size: own.size, alloc: own.alloc}
 	case f&RecDir != 0:
 		return sums{own.size, own.alloc, own.files, own.dirs + 1}
@@ -179,16 +196,9 @@ func fromRecord(slab *nodeSlab, rec *Record, parent *Node) *Node {
 	n := slab.alloc()
 	n.Name, n.Parent, n.MTime = rec.Name, parent, rec.MTime
 	var f uint32
-	for _, m := range [...][2]uint32{
-		{RecDir, flagDir},
-		{RecErr, flagErr},
-		{RecLink, flagLink},
-		{RecMount, flagMount},
-		{RecCloud, flagCloud},
-		{RecListed, flagListed},
-	} {
-		if rec.Flags&m[0] != 0 {
-			f |= m[1]
+	for _, m := range recFlags {
+		if rec.Flags&m[1] != 0 {
+			f |= m[0]
 		}
 	}
 	n.flags.Store(f | uint32(rec.Tag)<<tagShift)

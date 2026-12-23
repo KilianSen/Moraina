@@ -18,9 +18,10 @@
 // children (each followed by its subtree), sorted by scan.NameOrder. Integers
 // are varints (encoding/binary; "zigzag" = signed varint):
 //
-//	bits     uvarint: bits 0-7 the scan.Rec* flags (unknown ones are
-//	         ignored), bit 8 a tag follows, bit 9 a link target follows;
-//	         higher bits are ignored
+//	bits     uvarint: bits 0-7 the scan.Rec* flags up to RecExcluded
+//	         (unknown ones are ignored), bit 8 a tag follows, bit 9 a link
+//	         target follows, bit 10 scan.RecFollowed (since 1.1); higher
+//	         bits are ignored
 //	name     uvarint length + bytes (the root's is unused)
 //	mtime    zigzag: modification time (unix seconds) minus the previous
 //	         record's
@@ -40,6 +41,15 @@
 // New flags that add no fields may be given to unused bits without a new
 // version; anything that adds a field needs a new minor version if old
 // readers can skip it, else a new major.
+//
+// Minor versions: 1.0 the first; 1.1 adds the hidden (bit 6), excluded
+// (bit 7) and followed (bit 10) flags and Meta.Rules. A 1.0 reader reads a
+// 1.1 file without them (an excluded folder then counts as an empty
+// folder); a 1.1 reader reads a 1.0 file as before.
+//
+// Tags index the rules the scan used (Meta.Rules, by ID; a file without
+// them used patterns.Default's), which a reader may map to its own rules
+// with scan.Tree.Retag.
 package snapshot
 
 import (
@@ -58,12 +68,13 @@ const Ext = ".diskvis"
 const (
 	magic        = "DiskVis\x1a"
 	major        = 1
-	minor        = 0
+	minor        = 1
 	maxMeta      = 1 << 20
 	maxName      = 1 << 14
 	maxTarget    = 1 << 15
 	bitTag       = 1 << 8
 	bitTarget    = 1 << 9
+	bitFollowed  = 1 << 10
 	recFlagsMask = 0xff
 	trailerMark  = "\x00END"
 )
@@ -98,6 +109,10 @@ type Meta struct {
 	DeniedPaths []string `json:"deniedPaths,omitempty"`
 	// Generator names the program that wrote the file.
 	Generator string `json:"generator,omitempty"`
+	// Rules are the IDs of the cleanup rules the records' tags refer to,
+	// in tag order (tag t is Rules[t-1]); empty in files before 1.1, whose
+	// tags are those of patterns.Default.
+	Rules []string `json:"rules,omitempty"`
 }
 
 // Progress returns the totals as a finished scan reports them.
@@ -136,6 +151,7 @@ func MetaFor(sc *scan.Scan, generator string) Meta {
 		Files: p.Files, Dirs: p.Dirs, Bytes: p.Bytes, Alloc: p.Alloc,
 		Errors: p.Errors, Denied: p.Denied, Cancelled: p.Cancelled,
 		DeniedPaths: sc.DeniedPaths(20), Generator: generator, Method: p.Method,
+		Rules: sc.Tree.RuleIDs(),
 	}
 	if o := sc.Origin(); o != nil {
 		m.Host, m.OS, m.TakenAt = o.Host, o.OS, o.TakenAt

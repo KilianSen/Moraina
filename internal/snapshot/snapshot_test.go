@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"diskvis/internal/patterns"
 	"diskvis/internal/scan"
 )
 
@@ -60,8 +61,10 @@ func dump(tr *scan.Tree, id uint32, prefix string, out map[string]string) {
 	for i := range kids {
 		it := &kids[i]
 		p := prefix + "/" + it.Name
-		out[p] = fmt.Sprintf("dir=%v size=%d alloc=%d files=%d dirs=%d mtime=%d err=%v link=%v mount=%v cloud=%v tag=%d kids=%v",
-			it.IsDir, it.Size, it.Alloc, it.Files, it.Dirs, it.MTime, it.Error, it.Link, it.Mount, it.Cloud, it.Tag, it.HasChildren)
+		out[p] = fmt.Sprintf("dir=%v size=%d alloc=%d files=%d dirs=%d mtime=%d err=%v link=%v mount=%v cloud=%v "+
+			"hidden=%v excluded=%v followed=%v tag=%d kids=%v",
+			it.IsDir, it.Size, it.Alloc, it.Files, it.Dirs, it.MTime, it.Error, it.Link, it.Mount, it.Cloud,
+			it.Hidden, it.Excluded, it.Followed, it.Tag, it.HasChildren)
 		dump(tr, it.ID, p, out)
 	}
 }
@@ -253,4 +256,95 @@ func FuzzBody(f *testing.F) {
 			_, _, _ = Compare(tr, bytes.NewReader(base), true)
 		}
 	})
+}
+
+// buildTree builds a tree from records, as a snapshot reader would.
+func buildTree(t *testing.T, root string, recs []scan.Record) *scan.Tree {
+	t.Helper()
+	i := 0
+	tr, err := scan.Build(root, func(rec *scan.Record) error {
+		*rec = recs[i]
+		i++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tr
+}
+
+func TestRoundTripSettingsFlags(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "r")
+	ruleID := patterns.Default().Rules()[0].ID
+	recs := []scan.Record{
+		{Flags: scan.RecDir | scan.RecListed, Children: 4},
+		{Name: ".cache", Flags: scan.RecDir | scan.RecListed | scan.RecHidden, Children: 1},
+		{Name: "h.bin", Flags: scan.RecHidden, Size: 100, Alloc: 4096},
+		{Name: "excluded", Flags: scan.RecDir | scan.RecExcluded},
+		{Name: "followed", Flags: scan.RecDir | scan.RecListed | scan.RecFollowed, Children: 1},
+		{Name: "f.bin", Size: 200, Alloc: 4096},
+		{Name: "tagged", Flags: scan.RecDir | scan.RecListed, Tag: 1},
+	}
+	tr := buildTree(t, root, recs)
+	sc := scan.Loaded(tr, 1, scan.Progress{RootPath: root, Done: true}, nil, nil)
+	meta := MetaFor(sc, "test")
+	if len(meta.Rules) == 0 || meta.Rules[0] != ruleID {
+		t.Fatalf("meta rules %v", meta.Rules)
+	}
+	var buf bytes.Buffer
+	if err := Write(context.Background(), &buf, tr, meta); err != nil {
+		t.Fatal(err)
+	}
+	back, got, err := Load(bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := map[string]string{}, map[string]string{}
+	dump(tr, tr.Root.ID, "", a)
+	dump(back, back.Root.ID, "", b)
+	for p, want := range a {
+		if b[p] != want {
+			t.Errorf("%s: %s\nwant %s", p, b[p], want)
+		}
+	}
+	for p, want := range map[string]string{"/.cache": "hidden=true", "/excluded": "excluded=true", "/followed": "followed=true"} {
+		if !bytes.Contains([]byte(b[p]), []byte(want)) {
+			t.Errorf("%s: %s, want %s", p, b[p], want)
+		}
+	}
+	// The excluded folder counts nothing: three folders below the root
+	// (.cache, followed, tagged) and two files.
+	rootItem, _ := back.Node(back.Root.ID)
+	if rootItem.Dirs != 3 || rootItem.Files != 2 || rootItem.Size != 300 {
+		t.Errorf("root %+v", rootItem)
+	}
+	// Hiding hidden items leaves .cache out of the rows.
+	back.SetShowHidden(false)
+	for _, r := range back.Rows(map[uint32]bool{back.Root.ID: true}, scan.ModeSize, 100) {
+		if r.Name == ".cache" {
+			t.Error(".cache listed with hidden items hidden")
+		}
+	}
+
+	// Tags follow the rules by ID: with the rule disabled, nothing is tagged.
+	set := patterns.CompileSet(nil, []string{ruleID}, patterns.HostEnv())
+	back.Retag(set.Matcher, got.Rules)
+	for p, line := range dumpTree(back) {
+		if !bytes.Contains([]byte(line), []byte("tag=0")) {
+			t.Errorf("%s still tagged: %s", p, line)
+		}
+	}
+
+	// A 1.0 file (the minor version patched back) reads the same.
+	old := bytes.Clone(buf.Bytes())
+	binary.LittleEndian.PutUint16(old[10:], 0)
+	if _, _, err := Load(bytes.NewReader(old)); err != nil {
+		t.Fatalf("1.0 file: %v", err)
+	}
+}
+
+func dumpTree(tr *scan.Tree) map[string]string {
+	out := map[string]string{}
+	dump(tr, tr.Root.ID, "", out)
+	return out
 }

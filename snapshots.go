@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode"
 
+	"diskvis/internal/configdir"
 	"diskvis/internal/scan"
 	"diskvis/internal/snapshot"
 
@@ -43,74 +44,24 @@ func init() {
 // snapshotExt is the extension of saved scans.
 const snapshotExt = snapshot.Ext
 
-// envConfigDir overrides where DiskVis keeps its files (tests, portable
-// use). The settings store uses the same variable.
-const envConfigDir = "DISKVIS_CONFIG_DIR"
-
-// snapshotConfigDir is DiskVis's folder in the user's config dir, or
-// $DISKVIS_CONFIG_DIR.
-func snapshotConfigDir() (string, error) {
-	if dir := os.Getenv(envConfigDir); dir != "" {
-		return dir, nil
-	}
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "DiskVis"), nil
-}
-
 // autosaveDir is where finished scans are saved automatically.
 func autosaveDir() (string, error) {
-	dir, err := snapshotConfigDir()
+	dir, err := configdir.Dir()
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(dir, "scans"), nil
 }
 
-// SnapshotSettings are the options of saved scans. They belong in the
-// settings store: it calls SetSnapshotSettings at startup and on change.
-type SnapshotSettings struct {
-	// Autosave saves every scan that finishes (not stopped ones, not
-	// opened ones) to the config dir, for Recent scans and comparing.
-	Autosave bool `json:"autosave"`
-	// AutosaveKeep is how many autosaved scans are kept per folder.
-	AutosaveKeep int `json:"autosaveKeep"`
-}
-
-// DefaultSnapshotSettings are used until SetSnapshotSettings is called.
-var DefaultSnapshotSettings = SnapshotSettings{Autosave: true, AutosaveKeep: 10}
-
 // snapshots is the DiskService's state for saved scans.
 type snapshots struct {
-	mu       sync.Mutex
-	settings *SnapshotSettings // nil: DefaultSnapshotSettings
+	mu sync.Mutex
 	// autosaved maps a scan generation to the file it was autosaved to.
 	autosaved map[int]string
 	diff      *scan.Diff
 	compare   CompareInfo
 	// saving counts autosaves in progress (tests wait for them).
 	saving sync.WaitGroup
-}
-
-// SnapshotSettings returns the options of saved scans.
-func (s *DiskService) SnapshotSettings() SnapshotSettings {
-	s.snap.mu.Lock()
-	defer s.snap.mu.Unlock()
-	if s.snap.settings == nil {
-		return DefaultSnapshotSettings
-	}
-	return *s.snap.settings
-}
-
-// SetSnapshotSettings changes the options of saved scans. AutosaveKeep is
-// clamped to 1..1000.
-func (s *DiskService) SetSnapshotSettings(v SnapshotSettings) {
-	v.AutosaveKeep = min(max(v.AutosaveKeep, 1), 1000)
-	s.snap.mu.Lock()
-	s.snap.settings = &v
-	s.snap.mu.Unlock()
 }
 
 // RecentScan describes a saved scan for the lists of recent scans and
@@ -175,7 +126,7 @@ func sameRoot(a, b string) bool {
 // scanFinished is called once when a scan stops. A finished live scan is
 // autosaved in the background if that is on.
 func (s *DiskService) scanFinished(sc *scan.Scan) {
-	if sc.Origin() != nil || sc.Progress().Cancelled || !s.SnapshotSettings().Autosave {
+	if sc.Origin() != nil || sc.Progress().Cancelled || !s.store().Get().Snapshots.Autosave {
 		return
 	}
 	s.snap.saving.Go(func() {
@@ -214,7 +165,7 @@ func (s *DiskService) autosave(sc *scan.Scan) (string, error) {
 	}
 	s.snap.autosaved[sc.Generation] = path
 	s.snap.mu.Unlock()
-	pruneAutosaves(dir, key, s.SnapshotSettings().AutosaveKeep)
+	pruneAutosaves(dir, key, s.store().Get().Snapshots.AutosaveKeep)
 	return path, nil
 }
 
@@ -241,7 +192,7 @@ func pruneAutosaves(dir, key string, keep int) {
 // recentFile lists the scans the user saved or opened outside the autosave
 // folder, newest first.
 func recentFile() (string, error) {
-	dir, err := snapshotConfigDir()
+	dir, err := configdir.Dir()
 	if err != nil {
 		return "", err
 	}
@@ -471,6 +422,10 @@ func (s *DiskService) OpenScan(path string) (ScanInfo, error) {
 	if err != nil {
 		return ScanInfo{}, err
 	}
+	// Its cleanup tags follow the rules as set now (disabled ones, the
+	// user's), and it hides hidden items if the settings say so.
+	tr.Retag(s.ruleSet(true).Matcher, meta.Rules)
+	tr.SetShowHidden(s.store().Get().Display.ShowHidden)
 	origin := &scan.Origin{File: path, TakenAt: meta.TakenAt, Host: meta.Host, OS: meta.OS, Remote: !snapshot.IsLocal(meta.Host)}
 	sc := scan.Loaded(tr, gen, meta.Progress(), meta.DeniedPaths, origin)
 

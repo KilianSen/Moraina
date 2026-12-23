@@ -30,6 +30,7 @@ type Settings struct {
 	Cleanup     Cleanup     `json:"cleanup"`
 	FileActions FileActions `json:"fileActions"`
 	Elevation   Elevation   `json:"elevation"`
+	Snapshots   Snapshots   `json:"snapshots"`
 }
 
 // Scan settings apply to the next scan started.
@@ -149,6 +150,15 @@ type Elevation struct {
 	Offer ElevationOffer `json:"offer"`
 }
 
+// Snapshots settings: saved scans.
+type Snapshots struct {
+	// Autosave saves every scan that finishes (not stopped ones, not
+	// opened ones) to the config folder, for Recent scans and comparing.
+	Autosave bool `json:"autosave"`
+	// AutosaveKeep is how many autosaved scans are kept per folder.
+	AutosaveKeep int `json:"autosaveKeep"`
+}
+
 // Limits on what is kept.
 const (
 	MaxWorkers     = 64
@@ -156,6 +166,9 @@ const (
 	maxListLen     = 500
 	maxEntryLen    = 4096
 	defaultStale   = 6
+	// MaxAutosaveKeep caps Snapshots.AutosaveKeep.
+	MaxAutosaveKeep = 1000
+	defaultKeep     = 10
 )
 
 // Defaults returns the settings of a fresh install.
@@ -183,6 +196,7 @@ func Defaults() Settings {
 			Protected:         []string{},
 		},
 		Elevation: Elevation{Offer: ElevationAsk},
+		Snapshots: Snapshots{Autosave: true, AutosaveKeep: defaultKeep},
 	}
 }
 
@@ -214,6 +228,8 @@ func Normalize(s Settings) Settings {
 	s.FileActions.Protected = cleanList(s.FileActions.Protected, filepath.IsAbs, true)
 
 	s.Elevation.Offer = oneOf(s.Elevation.Offer, d.Elevation.Offer, ElevationNever)
+
+	s.Snapshots.AutosaveKeep = min(max(s.Snapshots.AutosaveKeep, 1), MaxAutosaveKeep)
 	return s
 }
 

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   Brush,
   FileCog,
+  History,
   FolderSearch,
   Plus,
   RefreshCw,
@@ -32,16 +33,23 @@ import { formatBytes } from "../lib/format";
 const isWindows = navigator.userAgent.includes("Windows");
 const trashName = isWindows ? "Recycle Bin" : "Trash";
 
-type SectionId = "scan" | "display" | "cleanup" | "files" | "elevation";
+type SectionId = "scan" | "snapshots" | "display" | "cleanup" | "files" | "elevation";
 
 /**
- * The sections, in order. Integration (context menu, tray, start with the
- * system) and treemap colouring come later: give each an entry here, a
- * section component below, and a struct in internal/settings.Settings (the
- * store already keeps unknown keys, so older builds leave them alone).
+ * The sections, in order. To add one (next: "Integration" for the context
+ * menu, tray and start with the system, after "Permissions"; treemap
+ * colouring as a group in "Display", or a "Treemap" section after it if it
+ * grows):
+ *  1. a struct in internal/settings.Settings with its defaults in
+ *     Defaults() and its clamping in Normalize() (the store already keeps
+ *     unknown keys, so older builds leave them alone), then regenerate the
+ *     bindings;
+ *  2. its id in SectionId and an entry here;
+ *  3. a section component below, rendered in the panel of SettingsSheet.
  */
 const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: "scan", label: "Scanning", icon: FolderSearch },
+  { id: "snapshots", label: "Saved scans", icon: History },
   { id: "display", label: "Display", icon: Brush },
   { id: "cleanup", label: "Cleanup", icon: Sparkles },
   { id: "files", label: "File actions", icon: Trash2 },
@@ -226,6 +234,7 @@ export function SettingsSheet({ state, platform, onRescan, onClose }: Props) {
           >
             <h3 className="mb-4 text-[20px] font-semibold tracking-tight">{label}</h3>
             {section === "scan" && <ScanSection s={s} update={update} onRescan={onRescan} />}
+            {section === "snapshots" && <SnapshotsSection s={s} update={update} />}
             {section === "display" && <DisplaySection s={s} update={update} />}
             {section === "cleanup" && <CleanupSection s={s} update={update} />}
             {section === "files" && <FilesSection s={s} update={update} />}
@@ -312,6 +321,38 @@ function ScanSection({ s, update, onRescan }: SectionProps & { onRescan?: () => 
         />
       </Group>
     </>
+  );
+}
+
+/** The most autosaves kept per folder (internal/settings.MaxAutosaveKeep). */
+const MAX_AUTOSAVE_KEEP = 1000;
+
+function SnapshotsSection({ s, update }: SectionProps) {
+  const v = s.snapshots;
+  const set = (patch: Partial<Settings["snapshots"]>) =>
+    update((cur) => ({ ...cur, snapshots: { ...cur.snapshots, ...patch } }));
+  return (
+    <Group title="Autosave">
+      <SwitchRow
+        label="Save every finished scan"
+        description="Finished scans are kept in DiskVis’s settings folder, so they show under Recent scans and the next scan of the same folder can be compared with them. Stopped scans and opened files are not saved."
+        checked={v.autosave}
+        onChange={(autosave) => set({ autosave })}
+      />
+      <Row
+        label="Scans kept per folder"
+        description="The oldest autosaves of a folder are deleted beyond this. Scans you saved yourself are never deleted."
+      >
+        <NumberInput
+          label="Scans kept per folder"
+          value={v.autosaveKeep}
+          min={1}
+          max={MAX_AUTOSAVE_KEEP}
+          disabled={!v.autosave}
+          onChange={(autosaveKeep) => set({ autosaveKeep })}
+        />
+      </Row>
+    </Group>
   );
 }
 
