@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
-import { ArrowUp, ChartPie, ChevronRight, Files, LayoutGrid } from "lucide-react";
-import { Disk, type Item, type Mode, type Progress, type ScanInfo, ScanProgress, type Volume, sizeOf } from "./lib/api";
+import { ArrowUp, ChartPie, ChevronRight, Files, LayoutGrid, Sparkles } from "lucide-react";
+import {
+  Disk,
+  type Item,
+  type Mode,
+  type Progress,
+  type Rule,
+  type ScanInfo,
+  ScanProgress,
+  type Volume,
+  sizeOf,
+} from "./lib/api";
 import { formatBytes, formatCount } from "./lib/format";
 import { useLive, useStored } from "./lib/hooks";
 import { useFileActions } from "./lib/fileActions";
@@ -10,13 +20,15 @@ import { TreeView } from "./components/TreeView";
 import { Treemap } from "./components/Treemap";
 import { TopFiles } from "./components/TopFiles";
 import { FileTypes } from "./components/FileTypes";
+import { Cleanup } from "./components/Cleanup";
 
-type Tab = "map" | "files" | "types";
+type Tab = "map" | "files" | "types" | "cleanup";
 
 const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "map", label: "Treemap", icon: LayoutGrid },
   { id: "files", label: "Largest files", icon: Files },
   { id: "types", label: "File types", icon: ChartPie },
+  { id: "cleanup", label: "Cleanup", icon: Sparkles },
 ];
 
 function errorText(e: unknown): string {
@@ -51,6 +63,17 @@ export default function App() {
       .catch(console.error);
   }, []);
   useEffect(refreshVolumes, [refreshVolumes]);
+
+  // The cleanup rules never change while the app runs; tree rows refer to
+  // them by tag.
+  const [rules, setRules] = useState<Rule[]>([]);
+  useEffect(() => {
+    Disk.Rules()
+      .then((r) => {
+        setRules(r ?? []);
+      })
+      .catch(console.error);
+  }, []);
 
   useEffect(
     () =>
@@ -116,6 +139,12 @@ export default function App() {
   );
   const fileTypes = useLive(
     () => (scan && tab === "types" ? Disk.Extensions(focusId, mode).then((e) => e ?? []) : null),
+    [gen, focusId, mode, tab],
+    tick,
+    2000,
+  );
+  const cleanup = useLive(
+    () => (scan && tab === "cleanup" ? Disk.Cleanup(focusId, mode).then((g) => g ?? []) : null),
     [gen, focusId, mode, tab],
     tick,
     2000,
@@ -227,6 +256,7 @@ export default function App() {
           <section className="min-w-0 shrink-0 bg-white dark:bg-zinc-900" style={{ width: leftWidth }}>
             <TreeView
               rows={rows ?? []}
+              rules={rules}
               mode={mode}
               selectedId={selectedId}
               scrollRequest={scrollRequest}
@@ -326,6 +356,15 @@ export default function App() {
                 />
               )}
               {tab === "types" && <FileTypes stats={fileTypes} mode={mode} />}
+              {tab === "cleanup" && (
+                <Cleanup
+                  groups={cleanup}
+                  mode={mode}
+                  rootPath={scan.rootPath}
+                  selectedId={selectedId}
+                  onSelect={reveal}
+                />
+              )}
             </div>
           </section>
         </div>

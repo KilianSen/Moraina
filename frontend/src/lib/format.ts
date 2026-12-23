@@ -60,3 +60,19 @@ export function middleEllipsis(s: string, max: number): string {
   const head = Math.ceil(keep * 0.4);
   return `${s.slice(0, head)}…${s.slice(s.length - (keep - head))}`;
 }
+
+/** How long ago a unix time was, coarsely: "3 days", "5 months", "2 years". */
+export function formatAge(unix: number, now = Date.now()): string {
+  const days = Math.floor((now / 1000 - unix) / 86_400);
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+  if (days < 1) {
+    return "today";
+  }
+  if (days < 60) {
+    return plural(days, "day");
+  }
+  if (days < 730) {
+    return plural(Math.floor(days / 30.44), "month");
+  }
+  return plural(Math.floor(days / 365.25), "year");
+}

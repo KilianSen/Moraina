@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+
+	"diskvis/internal/patterns"
 )
 
 const (
@@ -15,6 +17,10 @@ const (
 	flagMount          // a directory on another filesystem (not descended into)
 	flagRemoved        // detached from the tree by Remove (moved to the trash)
 )
+
+// tagShift is where a node's patterns.Tag lives in its flags, so that the
+// tag costs no memory and is read and set atomically like the flags.
+const tagShift = 16
 
 // Node is a file or directory. For directories the counters hold the totals
 // of the whole subtree; they are updated atomically while a scan runs.
@@ -37,6 +43,12 @@ type Node struct {
 func (n *Node) IsDir() bool       { return n.flags.Load()&flagDir != 0 }
 func (n *Node) has(f uint32) bool { return n.flags.Load()&f != 0 }
 func (n *Node) setFlag(f uint32)  { n.flags.Or(f) }
+
+// tag returns the cleanup rule that matched n, or 0.
+func (n *Node) tag() patterns.Tag { return patterns.Tag(n.flags.Load() >> tagShift) }
+
+// setTag records the rule that matched n. A node is tagged at most once.
+func (n *Node) setTag(t patterns.Tag) { n.flags.Or(uint32(t) << tagShift) }
 
 // Size returns the logical size of n (of its subtree for directories).
 func (n *Node) Size() int64 { return n.size.Load() }
@@ -79,6 +91,9 @@ type Tree struct {
 	// linkTargets holds where symlinks and junctions point, by node ID.
 	// Links are rare, so a side map is cheaper than a field on every Node.
 	linkTargets map[uint32]string // guarded by mu
+
+	// rules tags cleanup matches (node_modules, caches, …) while scanning.
+	rules *patterns.Matcher
 }
 
 type linkTarget struct {
@@ -89,7 +104,9 @@ type linkTarget struct {
 func newTree(rootPath string) *Tree {
 	root := &Node{Name: rootPath}
 	root.setFlag(flagDir)
-	return &Tree{nodes: []*Node{root}, Root: root, RootPath: rootPath}
+	rules := patterns.Default()
+	root.setTag(rules.MatchPath(rootPath))
+	return &Tree{nodes: []*Node{root}, Root: root, RootPath: rootPath, rules: rules}
 }
 
 // attach publishes the children of dir and assigns their IDs.

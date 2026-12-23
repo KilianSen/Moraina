@@ -1,14 +1,17 @@
 import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRight, File, Folder, FolderOpen, HardDrive, Link2, TriangleAlert } from "lucide-react";
-import { type Item, type Mode, sizeOf } from "../lib/api";
+import { type Item, type Mode, type Rule, sizeOf } from "../lib/api";
 import { formatBytes, formatCount, formatDate, formatPercent } from "../lib/format";
+import { SAFETY } from "../lib/safety";
 
 const ROW_HEIGHT = 26;
 const COLUMNS = "grid-cols-[minmax(180px,1fr)_84px_132px_76px_96px]";
 
 interface Props {
   rows: Item[];
+  /** The cleanup rules; a row with tag t was matched by rules[t - 1]. */
+  rules: Rule[];
   mode: Mode;
   selectedId: number;
   /** Changes whenever the selected row should be scrolled into view. */
@@ -20,7 +23,17 @@ interface Props {
   onTrash: (item: Item) => void;
 }
 
-export function TreeView({ rows, mode, selectedId, scrollRequest, onSelect, onToggle, onContextMenu, onTrash }: Props) {
+export function TreeView({
+  rows,
+  rules,
+  mode,
+  selectedId,
+  scrollRequest,
+  onSelect,
+  onToggle,
+  onContextMenu,
+  onTrash,
+}: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -135,6 +148,7 @@ export function TreeView({ rows, mode, selectedId, scrollRequest, onSelect, onTo
               <Row
                 key={row.more ? `more-${row.id}` : row.id}
                 row={row}
+                rule={row.tag ? rules[row.tag - 1] : undefined}
                 mode={mode}
                 selected={row.id === selectedId && !row.more}
                 top={v.start}
@@ -152,6 +166,7 @@ export function TreeView({ rows, mode, selectedId, scrollRequest, onSelect, onTo
 
 interface RowProps {
   row: Item;
+  rule: Rule | undefined;
   mode: Mode;
   selected: boolean;
   top: number;
@@ -160,7 +175,7 @@ interface RowProps {
   onContextMenu: (e: React.MouseEvent, item: Item) => void;
 }
 
-function Row({ row, mode, selected, top, onSelect, onToggle, onContextMenu }: RowProps) {
+function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu }: RowProps) {
   const size = sizeOf(row, mode);
   const fraction = row.parentSize > 0 ? size / row.parentSize : 0;
   const indent = row.depth * 16;
@@ -230,6 +245,14 @@ function Row({ row, mode, selected, top, onSelect, onToggle, onContextMenu }: Ro
           {row.name}
           {row.linkTarget && <span className="ml-1.5 text-[11px] opacity-75">→ {row.linkTarget}</span>}
         </span>
+        {rule && (
+          <span
+            className={`shrink-0 truncate rounded px-1 text-[10px] leading-4 font-medium ${SAFETY[rule.safety].chip}`}
+            title={`${rule.description}\n${SAFETY[rule.safety].label}: ${SAFETY[rule.safety].hint}`}
+          >
+            {rule.name}
+          </span>
+        )}
         {row.error && (
           <span title="Some contents could not be read (access denied)">
             <TriangleAlert className="size-3.5 shrink-0 text-amber-500" />
