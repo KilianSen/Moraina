@@ -584,3 +584,25 @@ func TestMFTDamagedFolders(t *testing.T) {
 		}
 	}
 }
+
+// The 0x40000 attribute alone does not make a folder a cloud folder: on
+// disk it is set on ordinary folders too (seen on C:\Users\<name> and
+// Program Files); only a cloud files reparse point with it is one.
+func TestCloudFolder(t *testing.T) {
+	for _, c := range []struct {
+		attrs uint32
+		tag   uint32
+		want  bool
+	}{
+		{ntfs.AttrRecallOnOpen, 0, false},
+		{ntfs.AttrRecallOnOpen | ntfs.AttrReparsePoint, 0xA000000C, false}, // a symlink
+		{ntfs.AttrRecallOnOpen | ntfs.AttrReparsePoint, 0x9000001A, true},  // IO_REPARSE_TAG_CLOUD
+		{ntfs.AttrRecallOnOpen | ntfs.AttrReparsePoint, 0x9000601A, true},  // IO_REPARSE_TAG_CLOUD_6 (OneDrive)
+		{ntfs.AttrReparsePoint, 0x9000601A, false},                         // a hydrated folder
+	} {
+		f := &ntfs.File{Attrs: c.attrs, Tag: c.tag}
+		if got := cloudFolder(f); got != c.want {
+			t.Errorf("attrs %#x tag %#x: %v, want %v", c.attrs, c.tag, got, c.want)
+		}
+	}
+}
