@@ -1,0 +1,124 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - copyloopvar
+    - durationcheck
+    - errname
+    - errorlint
+    - exhaustive
+    - gocognit
+    - gocritic
+    - gosec
+    - intrange
+    - misspell
+    - modernize
+    - nakedret
+    - nilerr
+    - nilnil
+    - noctx
+    - nolintlint
+    - perfsprint
+    - prealloc
+    - predeclared
+    - revive
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - wastedassign
+    - whitespace
+
+  settings:
+    errcheck:
+      check-type-assertions: true
+    exhaustive:
+      default-signifies-exhaustive: true
+    gocognit:
+      min-complexity: 30
+    gocritic:
+      enabled-tags: [diagnostic, style, performance]
+      disabled-checks:
+        - hugeParam # small structs (Item, Progress) are passed by value on purpose
+        - unnamedResult
+        - whyNoLint # nolintlint covers this
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # readability over a few bytes of padding
+        - shadow # `err` shadowing is idiomatic
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: dot-imports
+        - name: early-return
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: use-any
+        - name: var-declaration
+        - name: var-naming
+
+  exclusions:
+    generated: strict
+    paths:
+      - build/
+      - frontend/
+    rules:
+      # Conversions between the OS's integer types (stat fields, Windows
+      # API values) are range-checked by the OS, not by us.
+      - linters: [gosec]
+        text: "G115"
+      # The Windows lister reads FILE_FULL_DIR_INFO records with unsafe.
+      - linters: [gosec]
+        path: _windows\.go
+        text: "G103"
+      # Stat_t/Statfs_t field types differ between Linux and macOS, so a
+      # conversion that is a no-op on one is required on the other.
+      - linters: [unconvert]
+        path: (_unix|statfs_unix)\.go
+      - path: _test\.go
+        linters: [gosec, gocognit]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    gofumpt:
+      module-path: diskvis
+      extra:
+        group-params: true
+        clothe-returns: true
+    goimports:
+      local-prefixes:
+        - diskvis
+  exclusions:
+    paths:
+      - build/
+      - frontend/

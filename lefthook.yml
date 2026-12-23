@@ -1,0 +1,57 @@
+# Git hooks, run by lefthook (pinned as a Go tool in go.mod).
+# Install once per clone:  go tool lefthook install
+# Needs golangci-lint v2 on PATH (see README) and `npm ci` in frontend/.
+
+pre-commit:
+  parallel: true
+  jobs:
+    - name: go
+      glob: "*.go"
+      group:
+        piped: true # format first, then lint what was formatted
+        jobs:
+          - name: format
+            run: golangci-lint fmt {staged_files}
+            stage_fixed: true
+          - name: lint
+            run: golangci-lint run ./...
+
+    - name: frontend
+      root: frontend/
+      glob: "*.{ts,tsx,js,css,json,html}"
+      exclude:
+        - "frontend/bindings/**"
+      group:
+        piped: true
+        jobs:
+          - name: format
+            run: npx prettier --write --ignore-unknown {staged_files}
+            stage_fixed: true
+          - name: lint
+            glob: "*.{ts,tsx,js}"
+            run: npx eslint --max-warnings=0 --no-warn-ignored --fix {staged_files}
+            stage_fixed: true
+          - name: typecheck
+            glob: "*.{ts,tsx}"
+            run: npx tsc --noEmit
+
+pre-push:
+  parallel: true
+  jobs:
+    - name: go test
+      run: go test ./internal/... ./cmd/...
+    - name: go lint windows
+      run: golangci-lint run ./...
+      env:
+        GOOS: windows
+    - name: go lint linux
+      run: golangci-lint run ./...
+      env:
+        GOOS: linux
+    - name: go lint darwin
+      run: golangci-lint run ./...
+      env:
+        GOOS: darwin
+    - name: frontend check
+      root: frontend/
+      run: npm run check

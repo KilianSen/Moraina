@@ -1,0 +1,129 @@
+// Package scan builds an in-memory tree of a directory hierarchy with
+// aggregated sizes, and answers queries about it while it is being built.
+package scan
+
+import (
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+)
+
+const (
+	flagDir   uint32 = 1 << iota
+	flagErr          // the directory could not be (fully) read
+	flagLink         // a symlink, junction or other reparse point (never followed)
+	flagMount        // a directory on another filesystem (not descended into)
+)
+
+// Node is a file or directory. For directories the counters hold the totals
+// of the whole subtree; they are updated atomically while a scan runs.
+type Node struct {
+	Name     string
+	Parent   *Node
+	children []*Node // set once by the scanner, guarded by Tree.mu
+
+	size  atomic.Int64 // logical size in bytes
+	alloc atomic.Int64 // allocated size on disk in bytes
+	files atomic.Int64 // number of files in the subtree
+	dirs  atomic.Int64 // number of directories in the subtree
+
+	MTime int64 // modification time, unix seconds
+	ID    uint32
+	flags atomic.Uint32
+}
+
+// IsDir reports whether n is a directory.
+func (n *Node) IsDir() bool       { return n.flags.Load()&flagDir != 0 }
+func (n *Node) has(f uint32) bool { return n.flags.Load()&f != 0 }
+func (n *Node) setFlag(f uint32)  { n.flags.Or(f) }
+
+// Size returns the logical size of n (of its subtree for directories).
+func (n *Node) Size() int64 { return n.size.Load() }
+
+// Alloc returns the allocated size of n (of its subtree for directories).
+func (n *Node) Alloc() int64 { return n.alloc.Load() }
+
+func (n *Node) sizeBy(m Mode) int64 {
+	if m == ModeAlloc {
+		return n.alloc.Load()
+	}
+	return n.size.Load()
+}
+
+// Mode selects which size a query sorts and measures by.
+type Mode int
+
+const (
+	// ModeSize measures the logical file size.
+	ModeSize Mode = iota
+	// ModeAlloc measures the space allocated on disk.
+	ModeAlloc
+)
+
+// ParseMode maps "alloc" to ModeAlloc and anything else to ModeSize.
+func ParseMode(s string) Mode {
+	if s == "alloc" {
+		return ModeAlloc
+	}
+	return ModeSize
+}
+
+// Tree owns all nodes of one scan and indexes them by ID.
+type Tree struct {
+	mu       sync.RWMutex
+	nodes    []*Node
+	Root     *Node
+	RootPath string
+}
+
+func newTree(rootPath string) *Tree {
+	root := &Node{Name: rootPath}
+	root.setFlag(flagDir)
+	return &Tree{nodes: []*Node{root}, Root: root, RootPath: rootPath}
+}
+
+// attach publishes the children of dir and assigns their IDs.
+func (t *Tree) attach(dir *Node, kids []*Node) {
+	t.mu.Lock()
+	base := uint32(len(t.nodes))
+	for i, k := range kids {
+		k.ID = base + uint32(i)
+	}
+	t.nodes = append(t.nodes, kids...)
+	dir.children = kids
+	t.mu.Unlock()
+}
+
+// Get returns the node with the given ID, or nil.
+func (t *Tree) Get(id uint32) *Node {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	if int(id) >= len(t.nodes) {
+		return nil
+	}
+	return t.nodes[id]
+}
+
+// path returns the absolute path of n. Node names and parents never change,
+// so no lock is needed.
+func (t *Tree) path(n *Node) string {
+	if n.Parent == nil {
+		return t.RootPath
+	}
+	var parts []string
+	for p := n; p.Parent != nil; p = p.Parent {
+		parts = append(parts, p.Name)
+	}
+	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+		parts[i], parts[j] = parts[j], parts[i]
+	}
+	return filepath.Join(append([]string{t.RootPath}, parts...)...)
+}
+
+// Path returns the absolute path of the node with the given ID.
+func (t *Tree) Path(id uint32) string {
+	if n := t.Get(id); n != nil {
+		return t.path(n)
+	}
+	return ""
+}
