@@ -74,6 +74,7 @@ import { displayName } from "../lib/display";
 import { errorText } from "../lib/errors";
 import { Name } from "./Name";
 import { Toast } from "./Toast";
+import type { SectionId } from "./Settings";
 import { isMenuKey, openMenuAtRow } from "../lib/keyboardMenu";
 
 type Tab = "map" | "files" | "types" | "age" | "cleanup" | "patterns" | "dupes" | "diskmap" | "search" | "grew";
@@ -209,6 +210,8 @@ export interface ScanViewProps {
   /** Opens a saved scan in a new tab (the Scans menu, recent scans). */
   onOpenInNewTab: (path: string) => void;
   onHistory: (path: string) => void;
+  /** Opens the settings at a section (live refresh: "scan"). */
+  onOpenSettings?: (section: SectionId) => void;
   /** Opens "Drive health", at a drive if its health ID is given. */
   onHealth: (id: string) => void;
   /** The folders scans are compared by: case-insensitive on Windows and macOS. */
@@ -1693,6 +1696,20 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         onDismissError={() => {
           setError(null);
         }}
+        onOpenLiveSettings={
+          p.onOpenSettings
+            ? () => {
+                p.onOpenSettings?.("scan");
+              }
+            : undefined
+        }
+        onRescan={
+          scan && !scanning && !origin?.remote
+            ? () => {
+                startScan(scan.rootPath);
+              }
+            : undefined
+        }
         onShowErrors={
           scan
             ? () => {

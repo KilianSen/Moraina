@@ -17,8 +17,9 @@ import { Toolbar } from "./components/Chrome";
 import { type ScanRequest, ScanView, type TabState } from "./components/ScanView";
 import { type TabItem, TabStrip } from "./components/TabStrip";
 import { SettingsSheet, type SectionId } from "./components/Settings";
-import { UpdateBanner } from "./components/UpdateBanner";
-import { useUpdateStatus } from "./lib/updates";
+import { UpdateBadge, UpdateBanner } from "./components/UpdateBanner";
+import { updateNotice, useUpdateStatus } from "./lib/updates";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ElevationOffer, SizeMode, modeOf, useSettingsState } from "./lib/settings";
 import { baseName, formatTaken, isSnapshotPath, useRecentScans } from "./lib/snapshots";
 import { HistorySheet } from "./components/History";
@@ -106,6 +107,13 @@ export default function App() {
   // The settings section to open with (the history's "Turn it on").
   const [settingsSection, setSettingsSection] = useState<SectionId | undefined>();
   const updateStatus = useUpdateStatus();
+  // A new version: a badge on the Settings button instead of a banner.
+  const notice = updateNotice(updateStatus);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const onOpenSettings = useCallback((section: SectionId) => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  }, []);
   // "Free space over time" (History.tsx), open for a drive.
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   // "Drive health" (DriveHealth.tsx), open at a drive's health ID ("" for none).
@@ -431,7 +439,7 @@ export default function App() {
   }, [order]);
 
   // Window-wide shortcuts: settings, and the tabs.
-  const modalOpen = settingsOpen || historyFor !== null || healthFor !== null;
+  const modalOpen = settingsOpen || shortcutsOpen || historyFor !== null || healthFor !== null;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const ctrl = isMac ? e.metaKey : e.ctrlKey;
@@ -445,6 +453,17 @@ export default function App() {
         return;
       }
       if (modalOpen || document.querySelector('[aria-modal="true"]')) {
+        return;
+      }
+      // ? or Ctrl+/ (Cmd+/): the keyboard shortcuts, unless typing.
+      const typing =
+        e.target instanceof HTMLElement && !!e.target.closest("input, textarea, select, [contenteditable='true']");
+      if (
+        ((e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) || (e.key === "/" && ctrl && !e.altKey)) &&
+        !typing
+      ) {
+        e.preventDefault();
+        setShortcutsOpen(true);
         return;
       }
       const key = e.key.toLowerCase();
@@ -613,8 +632,13 @@ export default function App() {
           setHistoryFor(volumes.find((v) => v.available)?.path ?? "");
         }}
         onSettings={() => {
+          if (notice) {
+            setSettingsSection("updates");
+          }
           setSettingsOpen(true);
         }}
+        settingsBadge={<UpdateBadge status={updateStatus} />}
+        settingsNotice={notice?.text}
         tabs={
           <TabStrip
             tabs={items}
@@ -628,7 +652,14 @@ export default function App() {
           />
         }
       />
-      <UpdateBanner status={updateStatus} activeGeneration={activeState?.generation ?? 0} />
+      <UpdateBanner status={updateStatus} activeGeneration={activeState?.generation ?? 0} badged />
+      {shortcutsOpen && (
+        <ShortcutsDialog
+          onClose={() => {
+            setShortcutsOpen(false);
+          }}
+        />
+      )}
       {dropError && (
         <div
           role="alert"
@@ -673,6 +704,7 @@ export default function App() {
                 onOpenInNewTab={onOpenInNewTab}
                 onHistory={onHistory}
                 onHealth={onHealth}
+                onOpenSettings={onOpenSettings}
                 sameRoot={sameRoot}
               />
             </div>
@@ -700,7 +732,7 @@ export default function App() {
           recording={(settings?.integration.historyMinutes ?? 0) > 0}
           onOpenSettings={() => {
             setHistoryFor(null);
-            setSettingsSection("integration");
+            setSettingsSection("history");
             setSettingsOpen(true);
           }}
           onClose={() => {

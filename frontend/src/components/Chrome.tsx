@@ -269,6 +269,8 @@ interface ToolbarProps {
   onSettings: () => void;
   /** Shown on the settings button: an update is ready (UpdateBanner.tsx). */
   settingsBadge?: ReactNode;
+  /** What the badge says, for the button's name and tooltip. */
+  settingsNotice?: string;
   /** The tab strip (TabStrip.tsx): the open scans, between the app mark and the global controls. */
   tabs: ReactNode;
 }
@@ -327,8 +329,8 @@ export function Toolbar({ tabs, ...p }: ToolbarProps) {
           />
           <button
             className="no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
-            title={`Settings (${isMac ? "⌘" : "Ctrl+"},)`}
-            aria-label="Settings"
+            title={`Settings (${isMac ? "⌘" : "Ctrl+"},)${p.settingsNotice ? ` · ${p.settingsNotice}` : ""}`}
+            aria-label={p.settingsNotice ? `Settings — ${p.settingsNotice}` : "Settings"}
             aria-haspopup="dialog"
             onClick={p.onSettings}
           >
@@ -359,6 +361,8 @@ export function StatusBar({
   onStopWatching,
   onDismissError,
   onShowErrors,
+  onOpenLiveSettings,
+  onRescan,
 }: {
   progress: Progress | null;
   mode: Mode;
@@ -372,6 +376,10 @@ export function StatusBar({
   onDismissError: () => void;
   /** Lists the folders that could not be read (a search for is:error). */
   onShowErrors?: () => void;
+  /** Opens Settings › Scanning (live refresh is off). */
+  onOpenLiveSettings?: () => void;
+  /** Scans the folder again (live refresh stopped). */
+  onRescan?: () => void;
 }) {
   let content: ReactNode = "Ready";
   const total = progress && (mode === "alloc" ? `${formatBytes(progress.alloc)} on disk` : formatBytes(progress.bytes));
@@ -440,7 +448,14 @@ export function StatusBar({
     <footer className="flex h-7 shrink-0 items-center overflow-hidden border-t border-line bg-canvas px-3 text-[12px] text-fg-muted">
       {content}
       <span className="ml-auto flex shrink-0 items-center gap-2 pl-3">
-        {progress?.done && <LiveIndicator live={live ?? null} onStopWatching={onStopWatching} />}
+        {progress?.done && (
+          <LiveIndicator
+            live={live ?? null}
+            onStopWatching={onStopWatching}
+            onOpenSettings={onOpenLiveSettings}
+            onRescan={onRescan}
+          />
+        )}
         {badge && (
           <span
             className="shrink-0 rounded bg-amber-100 px-1.5 py-px text-[11px] font-semibold text-amber-800 dark:bg-amber-900/60 dark:text-amber-200"
