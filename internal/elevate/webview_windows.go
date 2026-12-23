@@ -11,10 +11,18 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// adminOnlySDDL protects the elevated instance's WebView2 data folder:
-// owned by the Administrators, full control for SYSTEM and the
-// Administrators only, nothing inherited from the user's profile.
-const adminOnlySDDL = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+// dataDirSDDL is the security descriptor of the elevated instance's
+// WebView2 data folder: owned by the Administrators, full control for
+// SYSTEM, the Administrators and the account DiskVis runs as, nothing
+// inherited from the profile. WebView2 needs the account itself: a folder
+// for SYSTEM and the Administrators alone fails with "Microsoft Edge
+// cannot read and write to its data directory" (its browser process does
+// not use the Administrators group). That also means a folder only
+// elevated processes can write is not possible, so the folder is guarded
+// against links and foreign owners, not against the user's own programs.
+func dataDirSDDL(user *windows.SID) string {
+	return "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + user.String() + ")"
+}
 
 // heldDirs keeps the handles of the folders secureDir checked open for
 // the life of the process, so that they cannot be renamed or replaced
@@ -138,7 +146,22 @@ func anySID(sid *windows.SID, list []*windows.SID) bool {
 	return false
 }
 
-// adminSIDs are the accounts trusted with the elevated instance's data:
+// dataDirSIDs are the accounts trusted with the elevated instance's data:
+// SYSTEM, the Administrators and the account DiskVis runs as. The latter
+// is returned separately for dataDirSDDL.
+func dataDirSIDs() (trusted []*windows.SID, user *windows.SID, err error) {
+	admins, err := adminSIDs()
+	if err != nil {
+		return nil, nil, err
+	}
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(admins, u.User.Sid), u.User.Sid, nil
+}
+
+// adminSIDs are SYSTEM and the Administrators:
 // SYSTEM and the Administrators group.
 func adminSIDs() ([]*windows.SID, error) {
 	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
