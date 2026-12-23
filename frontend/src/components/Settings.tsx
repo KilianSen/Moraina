@@ -46,6 +46,7 @@ import { errorText } from "../lib/errors";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
 import { Segmented } from "./Segmented";
+import { ConfirmDialog } from "./ContextMenu";
 
 export type SectionId =
   "scan" | "snapshots" | "display" | "cleanup" | "duplicates" | "files" | "elevation" | "integration" | "updates";
@@ -91,6 +92,8 @@ interface Props {
  */
 export function SettingsSheet({ state, platform, onRescan, onClose, initialSection, activeGeneration = 0 }: Props) {
   const [section, setSection] = useState<SectionId>(initialSection ?? "scan");
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const titleId = useId();
   const { ref: modalRef, onKeyDown: onModalKey } = useModal({ onClose });
 
@@ -145,14 +148,6 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
             </span>
           )}
           <div className="flex-1" />
-          <SmallButton
-            onClick={() => {
-              void state.reset();
-            }}
-            title="Restore every setting to its default"
-          >
-            <RotateCcw className="size-3.5" /> Reset to defaults
-          </SmallButton>
           <button
             className="flex size-8 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
             title="Close (Esc)"
@@ -209,7 +204,38 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
             {section === "updates" && <UpdatesSection s={s} update={update} activeGeneration={activeGeneration} />}
           </div>
         </div>
+        {/* Far from Close, and confirmed: it undoes every choice at once. */}
+        <footer className="flex h-12 shrink-0 items-center gap-2 border-t border-line bg-surface px-4">
+          <SmallButton
+            onClick={() => {
+              setConfirmReset(true);
+            }}
+            title="Restore every setting to its default"
+          >
+            <RotateCcw className="size-3.5" /> Reset to defaults…
+          </SmallButton>
+        </footer>
       </div>
+      {confirmReset && (
+        <ConfirmDialog
+          title="Reset every setting to its default?"
+          confirmLabel="Reset"
+          busy={resetting}
+          onCancel={() => {
+            setConfirmReset(false);
+          }}
+          onConfirm={() => {
+            setResetting(true);
+            void state.reset().finally(() => {
+              setResetting(false);
+              setConfirmReset(false);
+            });
+          }}
+        >
+          Your exclusions, protected paths, hidden matches, alert thresholds and every other choice here are replaced by
+          the defaults. This cannot be undone.
+        </ConfirmDialog>
+      )}
     </div>,
     document.body,
   );
