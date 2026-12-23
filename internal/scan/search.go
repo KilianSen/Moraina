@@ -55,6 +55,10 @@ type SearchResult struct {
 	Error     *QueryError `json:"error,omitempty"`
 	Visited   int         `json:"visited"`
 	ElapsedMs float64     `json:"elapsedMs"`
+	// SkippedHidden counts the hidden items (with everything inside them)
+	// left out because the tree hides hidden items and the query does not
+	// ask for them with is:hidden.
+	SkippedHidden int `json:"skippedHidden"`
 }
 
 const (
@@ -125,6 +129,7 @@ type searcher struct {
 	reverse  bool
 	byPath   bool
 	needPath bool
+	hide     bool // leave hidden items and what is inside them out
 	h        *pqueue[hit]
 	// buf holds the path below the root of the node being visited, if
 	// needPath.
@@ -171,6 +176,7 @@ func (t *Tree) Search(ctx context.Context, req SearchRequest, now time.Time) (Se
 		return SearchResult{Error: &QueryError{Msg: "too many in: and path: terms"}, Terms: []QueryTerm{}, Items: []SearchItem{}}, nil
 	}
 	s := newSearcher(q, req)
+	s.hide = t.hideHidden.Load() && !q.wantsHidden
 
 	r := t.rlock()
 	scope := t.lookup(req.Scope)
@@ -238,6 +244,11 @@ func (s *searcher) scopeFrame(scope *Node) searchFrame {
 // visit tests c, a child of the directory f walks, and returns the frame
 // that walks c's children if they are to be walked.
 func (s *searcher) visit(f *searchFrame, c *Node) (searchFrame, bool) {
+	if s.hide && c.has(flagHidden) {
+		// As in the views: neither it nor anything inside it is shown.
+		s.res.SkippedHidden++
+		return searchFrame{}, false
+	}
 	if s.needPath {
 		s.buf = s.buf[:f.pathLen]
 		if len(s.buf) > 0 {

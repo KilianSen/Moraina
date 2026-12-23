@@ -291,3 +291,36 @@ func BenchmarkSearch(b *testing.B) {
 		})
 	}
 }
+
+func TestSearchHidden(t *testing.T) {
+	tr := searchTree(t)
+	findNode(t, tr, "proj/node_modules").setFlag(flagHidden)
+	findNode(t, tr, "Downloads/setup.exe").setFlag(flagHidden)
+	q := func(query string) SearchResult {
+		return search(t, tr, SearchRequest{Query: query, Scope: tr.Root.ID})
+	}
+	// Shown: hidden items are searched like the others.
+	if got := names(q("*.exe").Items); !slices.Equal(got, []string{"setup.exe"}) {
+		t.Errorf("shown: *.exe = %q", got)
+	}
+	// Hidden: they and everything inside them are left out, and counted.
+	tr.SetShowHidden(false)
+	if res := q("*.exe"); len(res.Items) != 0 || res.SkippedHidden != 2 {
+		t.Errorf("hidden: *.exe = %q, skipped %d", names(res.Items), res.SkippedHidden)
+	}
+	if got := names(q("in:node_modules").Items); len(got) != 0 {
+		t.Errorf("hidden: in:node_modules = %q", got)
+	}
+	// is:hidden asks for them.
+	if got := names(q("is:hidden").Items); !slices.Equal(got, []string{"setup.exe", "node_modules"}) &&
+		!slices.Equal(got, []string{"node_modules", "setup.exe"}) {
+		t.Errorf("is:hidden = %q", got)
+	}
+	if got := names(q("index.js is:hidden").Items); len(got) != 0 {
+		t.Errorf("index.js is:hidden = %q (not hidden itself)", got)
+	}
+	// -is:hidden does not.
+	if res := q("-is:hidden *.exe"); len(res.Items) != 0 {
+		t.Errorf("-is:hidden *.exe = %q", names(res.Items))
+	}
+}

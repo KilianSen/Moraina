@@ -23,11 +23,15 @@ import (
 //	report             name contains "report" (case-insensitive)
 //	*.iso  IMG_????.*  name matches the glob (* ? [a-z] [!0-9])
 //	re:^img_\d+        name matches the regular expression (case-insensitive)
-//	is:file is:folder  kind; also is:tagged, is:empty, is:link, is:error, is:cloud
+//	is:file is:folder  kind; also is:tagged, is:empty, is:link, is:error, is:cloud,
+//	                   is:hidden (also searches hidden items while the views
+//	                   hide them), is:excluded
 //	type:video         a group of extensions: video, image, audio, archive,
 //	                   disk-image, document, code, installer (also file, substring)
 //	ext:iso,img        extension, one of a comma-separated list
-//	size>1GB           size in the current mode; >, >=, <, <=, =, size:1GB..4GB
+//	size>1GB           size in the current mode; >, >=, <, <=, =, size:1GB..4GB.
+//	                   Units are always binary (1 GB = 1 GiB = 1024³ bytes),
+//	                   whatever units the app shows sizes in
 //	modified<2025-01-01 / modified>2025-06 / modified:2025
 //	                   modification time before, after or within a date
 //	age>1y  age<30d    older or newer than (d, w, mo, y; also h)
@@ -74,6 +78,9 @@ type Query struct {
 	// kind is set when every match must be a file (or a substring), so that
 	// the walk can skip the other kind cheaply.
 	kind Kind
+	// wantsHidden: the query asks for hidden items (is:hidden), so they
+	// are searched even while the tree hides them.
+	wantsHidden bool
 }
 
 // pred tests one node. size is the node's size in the query's mode.
@@ -391,8 +398,13 @@ func (q *Query) addType(term *QueryTerm, key, value string) (Kind, error) {
 			f, term.Label = flagErr, "Unreadable"
 		case "cloud":
 			f, term.Label = flagCloud, "Cloud only"
+		case "hidden":
+			f, term.Label = flagHidden, "Hidden"
+			q.wantsHidden = q.wantsHidden || !term.Negated
+		case "excluded":
+			f, term.Label = flagExcluded, "Excluded"
 		default:
-			return kindAny, fmt.Errorf("unknown is:%s (try file, folder, tagged, empty, link, error, cloud)", value)
+			return kindAny, fmt.Errorf("unknown is:%s (try file, folder, tagged, empty, link, error, cloud, hidden)", value)
 		}
 		q.add(term, func(n *Node, _ int64) bool { return n.has(f) })
 		return kindAny, nil
@@ -447,7 +459,9 @@ func (q *Query) addExt(term *QueryTerm, value string) error {
 }
 
 // ParseSize parses "1.5GB", "200 MB", "10k" or "4096" (bytes). Units are
-// binary, like the sizes the app shows: 1 KB = 1024 bytes.
+// always binary, whether written KB or KiB and whatever units the app
+// shows sizes in (Settings > Display): 1 KB = 1 KiB = 1024 bytes. One rule
+// keeps a saved query meaning the same thing everywhere.
 func ParseSize(s string) (int64, error) {
 	s = strings.TrimSpace(strings.ToLower(s))
 	i := 0
@@ -473,9 +487,10 @@ func ParseSize(s string) (int64, error) {
 	return int64(v), nil
 }
 
-// FormatSize formats a byte count like the frontend does, for labels.
+// FormatSize formats a byte count for labels, in the binary units the
+// query uses (KiB, GiB), so that a label says what a term means.
 func FormatSize(n int64) string {
-	units := []string{"B", "KB", "MB", "GB", "TB", "PB"}
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB"}
 	v, i := float64(n), 0
 	for v >= 1024 && i < len(units)-1 {
 		v /= 1024

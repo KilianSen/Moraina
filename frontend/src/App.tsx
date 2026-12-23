@@ -977,6 +977,7 @@ export default function App() {
                   focusId={focusId}
                   focusName={crumbs?.[crumbs.length - 1]?.name ?? ""}
                   mode={mode}
+                  showHidden={showHidden}
                   tick={tick}
                   query={query}
                   onQuery={onQuery}

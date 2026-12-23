@@ -157,6 +157,8 @@ interface Props {
   focusId: number;
   focusName: string;
   mode: Mode;
+  /** Hidden items are listed (Settings > Display); off, they are not searched unless the query says is:hidden. */
+  showHidden: boolean;
   /** Changes while a scan runs: the results are refreshed now and then. */
   tick: number;
   query: string;
@@ -174,7 +176,7 @@ type Result = SearchResult & { items: SearchItem[]; query: string };
 
 /** The Search tab: filters, a summary and the results. */
 export function Search(p: Props) {
-  const { generation, query, onQuery, mode, sel } = p;
+  const { generation, query, onQuery, mode, sel, showHidden } = p;
   const [scopeAll, setScopeAll] = useState(true);
   const [sortKey, setSortKey] = useState<SortKey>("size");
   const [limit, setLimit] = useState(PAGE);
@@ -211,7 +213,7 @@ export function Search(p: Props) {
           setPending(false);
         });
     },
-    [generation, debounced, scope, mode, sort, reverse, limit],
+    [generation, debounced, scope, mode, sort, reverse, limit, showHidden],
     p.tick,
     2500,
     generation,
@@ -335,6 +337,15 @@ export function Search(p: Props) {
               {shown.total > shown.items.length && (
                 <span className="text-fg-subtle"> · showing {formatCount(shown.items.length)}</span>
               )}
+              {shown.skippedHidden > 0 && (
+                <span
+                  className="text-fg-subtle"
+                  title="Hidden items are not shown (Settings > Display), so they are not searched either. is:hidden finds them."
+                >
+                  {" "}
+                  · {formatCount(shown.skippedHidden)} hidden not searched
+                </span>
+              )}
               <span className="text-fg-subtle"> · {formatDuration(shown.elapsedMs)}</span>
             </>
           ) : (
@@ -430,7 +441,13 @@ function Help({ onQuery }: { onQuery: (q: string) => void }) {
         Also: <code className="font-mono">ext:iso,img</code> · <code className="font-mono">size:1GB..4GB</code> ·{" "}
         <code className="font-mono">age&lt;30d</code> · <code className="font-mono">modified:2024</code> ·{" "}
         <code className="font-mono">is:empty</code> · <code className="font-mono">is:error</code> ·{" "}
-        <code className="font-mono">path:&quot;Program Files&quot;</code>
+        <code className="font-mono">is:hidden</code> · <code className="font-mono">path:&quot;Program Files&quot;</code>
+      </p>
+      <p className="mt-2 text-fg-subtle">
+        Sizes in a search are always binary, whatever units sizes are shown in:{" "}
+        <code className="font-mono">size&gt;1GB</code> means over 1 GiB (1024³ bytes), and KB and KiB are the same.
+        While hidden items are not shown (Settings › Display), they are not searched; add{" "}
+        <code className="font-mono">is:hidden</code> to find them.
       </p>
     </div>
   );

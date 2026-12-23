@@ -342,6 +342,13 @@ export interface SearchResult {
     "error"?: QueryError | null;
     "visited": number;
     "elapsedMs": number;
+
+    /**
+     * SkippedHidden counts the hidden items (with everything inside them)
+     * left out because the tree hides hidden items and the query does not
+     * ask for them with is:hidden.
+     */
+    "skippedHidden": number;
 }
 
 /**
