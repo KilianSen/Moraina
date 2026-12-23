@@ -155,8 +155,10 @@ func (s *Scan) Cancel() {
 	s.stop()
 }
 
-// Done is closed when the scan has finished or was cancelled. After that
-// the counters and the tree no longer change.
+// Done is closed when the scan has finished or was cancelled. After a
+// cancel, results of directories still being read are dropped, so the
+// totals stay as reported (a directory that was already being added to
+// the tree at that moment may still complete).
 func (s *Scan) Done() <-chan struct{} { return s.done }
 
 // Idle is closed when all workers have returned. After Cancel this can be
