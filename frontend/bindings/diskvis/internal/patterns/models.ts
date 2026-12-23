@@ -18,6 +18,14 @@ export interface Rule {
      * its index inconsistent.
      */
     "command"?: string;
+
+    /**
+     * ContentsOnly is set for folders that must stay while their contents
+     * go (Temp, Windows Update downloads, crash dump folders): clean up by
+     * emptying a matched directory, never by removing it. It does not
+     * apply to file matches.
+     */
+    "contentsOnly": boolean;
 }
 
 /**

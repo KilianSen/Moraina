@@ -4,15 +4,54 @@
     "name": "node_modules",
     "category": "dependencies",
     "safety": "rebuildable",
-    "description": "JavaScript packages installed for a project. Reinstall with npm install, pnpm install or yarn.",
-    "match": { "dirs": ["node_modules"], "markers": ["package.json"] }
+    "description": "JavaScript packages installed for a project with a lockfile or Git repository. Reinstall with npm install, pnpm install or yarn.",
+    "match": {
+      "dirs": ["node_modules"],
+      "markers": ["package.json"],
+      "evidence": ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", ".git"],
+      "project": true
+    }
+  },
+  {
+    "id": "node-modules-unlocked",
+    "name": "node_modules (no lockfile)",
+    "category": "dependencies",
+    "safety": "review",
+    "description": "JavaScript packages beside a package.json without a lockfile or Git repository (for example a package in a monorepo, or files an app ships). If it is your project, npm install restores it, possibly with newer versions.",
+    "match": { "dirs": ["node_modules"], "markers": ["package.json"], "project": true }
   },
   {
     "id": "python-venv",
     "name": "Python virtualenv",
     "category": "dependencies",
     "safety": "rebuildable",
-    "description": "A Python virtual environment. Recreate it with python -m venv (or uv venv) and reinstall the requirements.",
+    "description": "A Python virtual environment of a project. Recreate it with python -m venv (or uv venv) and reinstall the requirements.",
+    "match": {
+      "dirs": [".venv", "venv", "env", ".env"],
+      "inside": ["pyvenv.cfg"],
+      "markers": [
+        "pyproject.toml",
+        "requirements.txt",
+        "requirements-dev.txt",
+        "requirements_dev.txt",
+        "dev-requirements.txt",
+        "setup.py",
+        "setup.cfg",
+        "Pipfile",
+        "poetry.lock",
+        "uv.lock",
+        "manage.py",
+        ".git"
+      ],
+      "project": true
+    }
+  },
+  {
+    "id": "python-venv-other",
+    "name": "Python environment",
+    "category": "dependencies",
+    "safety": "review",
+    "description": "A Python virtual environment with no project file beside it. Applications (AI tools, launchers, uv itself) often keep their runtime in one: deleting it can break the application until it reinstalls.",
     "match": { "dirs": [".venv", "venv", "env", ".env"], "inside": ["pyvenv.cfg"] }
   },
   {
@@ -22,7 +61,7 @@
     "safety": "rebuildable",
     "description": "Compiled artifacts of a Cargo project. The next cargo build recreates them.",
     "command": "cargo clean",
-    "match": { "dirs": ["target"], "markers": ["Cargo.toml"] }
+    "match": { "dirs": ["target"], "markers": ["Cargo.toml"], "project": true }
   },
   {
     "id": "maven-target",
@@ -31,7 +70,7 @@
     "safety": "rebuildable",
     "description": "Compiled artifacts of a Maven project. The next build recreates them.",
     "command": "mvn clean",
-    "match": { "dirs": ["target"], "markers": ["pom.xml"] }
+    "match": { "dirs": ["target"], "markers": ["pom.xml"], "project": true }
   },
   {
     "id": "dotnet-build",
@@ -40,14 +79,14 @@
     "safety": "rebuildable",
     "description": "bin and obj folders of a .NET project. The next build recreates them.",
     "command": "dotnet clean",
-    "match": { "dirs": ["bin", "obj"], "markers": ["*.csproj", "*.fsproj", "*.vbproj"] }
+    "match": { "dirs": ["bin", "obj"], "markers": ["*.csproj", "*.fsproj", "*.vbproj"], "project": true }
   },
   {
     "id": "build-output",
     "name": "Build output",
     "category": "build-output",
     "safety": "rebuildable",
-    "description": "A build or dist folder next to a project file. Rebuilding the project recreates it.",
+    "description": "A build, out or dist folder that the project's .gitignore lists as generated. Rebuilding the project recreates it.",
     "match": {
       "dirs": ["build", "dist", "out"],
       "markers": [
@@ -59,7 +98,54 @@
         "setup.py",
         "meson.build",
         "tsconfig.json"
-      ]
+      ],
+      "gitignored": true,
+      "project": true
+    }
+  },
+  {
+    "id": "dist-output",
+    "name": "Distribution build",
+    "category": "build-output",
+    "safety": "rebuildable",
+    "description": "A dist folder of a JavaScript or Python project with a lockfile or Git repository. Building or packaging the project recreates it.",
+    "match": {
+      "dirs": ["dist"],
+      "markers": ["package.json", "tsconfig.json", "pyproject.toml", "setup.py"],
+      "evidence": [
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "bun.lock",
+        "bun.lockb",
+        "poetry.lock",
+        "uv.lock",
+        "Pipfile.lock",
+        "pdm.lock",
+        ".git"
+      ],
+      "project": true
+    }
+  },
+  {
+    "id": "build-folder",
+    "name": "Possible build output",
+    "category": "build-output",
+    "safety": "review",
+    "description": "A build, out or dist folder beside a project file, but not listed in a .gitignore beside it. It is often build output, yet some projects keep hand-written files there (icons, Dockerfiles, scripts): check before deleting.",
+    "match": {
+      "dirs": ["build", "dist", "out"],
+      "markers": [
+        "package.json",
+        "build.gradle",
+        "build.gradle.kts",
+        "CMakeLists.txt",
+        "pyproject.toml",
+        "setup.py",
+        "meson.build",
+        "tsconfig.json"
+      ],
+      "project": true
     }
   },
   {
@@ -68,15 +154,32 @@
     "category": "build-output",
     "safety": "rebuildable",
     "description": "Build output and caches of Next.js, Nuxt, SvelteKit, Turborepo, Parcel or Angular. The dev server or next build recreates them.",
-    "match": { "dirs": [".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", ".angular"] }
+    "match": { "dirs": [".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", ".angular"], "project": true }
   },
   {
     "id": "gradle",
-    "name": "Gradle cache",
+    "name": "Gradle project cache",
     "category": "build-output",
     "safety": "rebuildable",
-    "description": "Gradle's per-project or per-user cache of dependencies and build state. Gradle downloads and rebuilds what it needs.",
-    "match": { "dirs": [".gradle"] }
+    "description": "Gradle's per-project build state. Gradle recreates it on the next build.",
+    "match": {
+      "dirs": [".gradle"],
+      "markers": ["settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"],
+      "project": true
+    }
+  },
+  {
+    "id": "gradle-cache",
+    "name": "Gradle cache",
+    "category": "package-cache",
+    "safety": "rebuildable",
+    "description": "Dependencies and Gradle distributions downloaded to the Gradle user home. Gradle downloads what it needs again; stop running daemons first (gradle --stop). The rest of the Gradle home (gradle.properties, init scripts) holds settings and credentials and is not included.",
+    "match": {
+      "paths": {
+        "windows": ["~/.gradle/caches", "~/.gradle/wrapper/dists", "${GRADLE_USER_HOME}/caches", "${GRADLE_USER_HOME}/wrapper/dists"],
+        "unix": ["~/.gradle/caches", "~/.gradle/wrapper/dists", "${GRADLE_USER_HOME}/caches", "${GRADLE_USER_HOME}/wrapper/dists"]
+      }
+    }
   },
   {
     "id": "terraform",
@@ -84,7 +187,7 @@
     "category": "dependencies",
     "safety": "rebuildable",
     "description": "Providers and modules downloaded by terraform init.",
-    "match": { "dirs": [".terraform"] }
+    "match": { "dirs": [".terraform"], "project": true }
   },
   {
     "id": "python-caches",
@@ -101,7 +204,12 @@
     "safety": "safe",
     "description": "npm's download cache. Packages are downloaded again when needed.",
     "command": "npm cache clean --force",
-    "match": { "paths": { "windows": ["${LOCALAPPDATA}/npm-cache"], "unix": ["~/.npm/_cacache"] } }
+    "match": {
+      "paths": {
+        "windows": ["${LOCALAPPDATA}/npm-cache", "${npm_config_cache}/_cacache"],
+        "unix": ["~/.npm/_cacache", "${npm_config_cache}/_cacache"]
+      }
+    }
   },
   {
     "id": "yarn-cache",
@@ -112,8 +220,10 @@
     "command": "yarn cache clean",
     "match": {
       "paths": {
-        "windows": ["${LOCALAPPDATA}/Yarn/Cache"],
-        "unix": ["~/.cache/yarn", "~/.yarn/berry/cache"]
+        "windows": ["${LOCALAPPDATA}/Yarn/Cache", "${YARN_CACHE_FOLDER}"],
+        "linux": ["~/.cache/yarn", "${XDG_CACHE_HOME}/yarn"],
+        "darwin": ["~/Library/Caches/Yarn"],
+        "unix": ["~/.yarn/berry/cache", "${YARN_CACHE_FOLDER}"]
       }
     }
   },
@@ -126,9 +236,9 @@
     "command": "pnpm store prune",
     "match": {
       "paths": {
-        "windows": ["${LOCALAPPDATA}/pnpm/store"],
-        "linux": ["~/.local/share/pnpm/store"],
-        "darwin": ["~/Library/pnpm/store"]
+        "windows": ["${LOCALAPPDATA}/pnpm/store", "${PNPM_HOME}/store"],
+        "linux": ["~/.local/share/pnpm/store", "${XDG_DATA_HOME}/pnpm/store", "${PNPM_HOME}/store"],
+        "darwin": ["~/Library/pnpm/store", "${PNPM_HOME}/store"]
       }
     }
   },
@@ -139,7 +249,14 @@
     "safety": "safe",
     "description": "pip's download and wheel cache. Packages are downloaded again when needed.",
     "command": "pip cache purge",
-    "match": { "paths": { "windows": ["${LOCALAPPDATA}/pip/Cache"], "linux": ["~/.cache/pip"] } }
+    "match": {
+      "paths": {
+        "windows": ["${LOCALAPPDATA}/pip/Cache", "${PIP_CACHE_DIR}"],
+        "linux": ["~/.cache/pip", "${XDG_CACHE_HOME}/pip"],
+        "darwin": ["~/Library/Caches/pip"],
+        "unix": ["${PIP_CACHE_DIR}"]
+      }
+    }
   },
   {
     "id": "uv-cache",
@@ -148,7 +265,12 @@
     "safety": "safe",
     "description": "uv's package cache. Packages are downloaded again when needed.",
     "command": "uv cache clean",
-    "match": { "paths": { "windows": ["${LOCALAPPDATA}/uv/cache"], "linux": ["~/.cache/uv"] } }
+    "match": {
+      "paths": {
+        "windows": ["${LOCALAPPDATA}/uv/cache", "${UV_CACHE_DIR}"],
+        "unix": ["~/.cache/uv", "${XDG_CACHE_HOME}/uv", "${UV_CACHE_DIR}"]
+      }
+    }
   },
   {
     "id": "conda-pkgs",
@@ -171,7 +293,14 @@
     "safety": "safe",
     "description": "Go's compiled package cache. The go command rebuilds what it needs.",
     "command": "go clean -cache",
-    "match": { "paths": { "windows": ["${LOCALAPPDATA}/go-build"], "linux": ["~/.cache/go-build"] } }
+    "match": {
+      "paths": {
+        "windows": ["${LOCALAPPDATA}/go-build", "${GOCACHE}"],
+        "linux": ["~/.cache/go-build", "${XDG_CACHE_HOME}/go-build"],
+        "darwin": ["~/Library/Caches/go-build"],
+        "unix": ["${GOCACHE}"]
+      }
+    }
   },
   {
     "id": "go-mod-cache",
@@ -180,16 +309,26 @@
     "safety": "safe",
     "description": "Downloaded Go modules. The go command downloads them again when needed.",
     "command": "go clean -modcache",
-    "match": { "paths": { "windows": ["~/go/pkg/mod"], "unix": ["~/go/pkg/mod"] } }
+    "match": {
+      "paths": {
+        "windows": ["${GOMODCACHE}", "${GOPATH}/pkg/mod", "~/go/pkg/mod"],
+        "unix": ["${GOMODCACHE}", "${GOPATH}/pkg/mod", "~/go/pkg/mod"]
+      }
+    }
   },
   {
     "id": "cargo-registry",
     "name": "Cargo registry",
     "category": "package-cache",
     "safety": "safe",
-    "description": "Downloaded crates and their sources. Cargo downloads them again when needed; cargo-cache can trim it selectively.",
+    "description": "Downloaded crates and their sources. Cargo downloads them again when needed, and since Rust 1.88 drops long-unused downloads by itself. The command uses the third-party cargo-cache tool to trim it (cargo install cargo-cache).",
     "command": "cargo cache --autoclean",
-    "match": { "paths": { "windows": ["~/.cargo/registry"], "unix": ["~/.cargo/registry"] } }
+    "match": {
+      "paths": {
+        "windows": ["${CARGO_HOME}/registry", "~/.cargo/registry"],
+        "unix": ["${CARGO_HOME}/registry", "~/.cargo/registry"]
+      }
+    }
   },
   {
     "id": "nuget-packages",
@@ -198,7 +337,12 @@
     "safety": "safe",
     "description": "NuGet's global package folder. Packages are restored again when needed.",
     "command": "dotnet nuget locals all --clear",
-    "match": { "paths": { "windows": ["~/.nuget/packages"], "unix": ["~/.nuget/packages"] } }
+    "match": {
+      "paths": {
+        "windows": ["${NUGET_PACKAGES}", "~/.nuget/packages"],
+        "unix": ["${NUGET_PACKAGES}", "~/.nuget/packages"]
+      }
+    }
   },
   {
     "id": "xcode-derived-data",
@@ -209,16 +353,60 @@
     "match": { "os": ["darwin"], "paths": { "darwin": ["~/Library/Developer/Xcode/DerivedData"] } }
   },
   {
+    "id": "xcode-device-support",
+    "name": "Xcode device support",
+    "category": "build-output",
+    "safety": "safe",
+    "description": "Debug symbols Xcode copied from connected iPhones, iPads and watches, one folder per OS version. Xcode copies them again when such a device connects, which takes a while.",
+    "match": {
+      "os": ["darwin"],
+      "paths": {
+        "darwin": [
+          "~/Library/Developer/Xcode/iOS DeviceSupport",
+          "~/Library/Developer/Xcode/watchOS DeviceSupport",
+          "~/Library/Developer/Xcode/tvOS DeviceSupport"
+        ]
+      }
+    }
+  },
+  {
+    "id": "xcode-simulators",
+    "name": "iOS simulators",
+    "category": "vm-disk",
+    "safety": "review",
+    "description": "Simulator devices with their installed apps and data. Delete simulators for runtimes you no longer have with the command, or others in Xcode's Devices window.",
+    "command": "xcrun simctl delete unavailable",
+    "match": { "os": ["darwin"], "paths": { "darwin": ["~/Library/Developer/CoreSimulator/Devices"] } }
+  },
+  {
     "id": "huggingface-cache",
     "name": "Hugging Face cache",
     "category": "ml-cache",
     "safety": "rebuildable",
-    "description": "Downloaded models and datasets. They are downloaded again on use, which can take long for large models.",
+    "description": "Downloaded models and datasets. They are downloaded again on use, which can take long for large models. Your access token lives beside them and is not included.",
     "command": "huggingface-cli delete-cache",
     "match": {
       "paths": {
-        "windows": ["~/.cache/huggingface"],
-        "unix": ["~/.cache/huggingface"]
+        "windows": [
+          "~/.cache/huggingface/hub",
+          "~/.cache/huggingface/datasets",
+          "${HF_HOME}/hub",
+          "${HF_HOME}/datasets",
+          "${HF_HUB_CACHE}",
+          "${HF_DATASETS_CACHE}",
+          "${XDG_CACHE_HOME}/huggingface/hub",
+          "${XDG_CACHE_HOME}/huggingface/datasets"
+        ],
+        "unix": [
+          "~/.cache/huggingface/hub",
+          "~/.cache/huggingface/datasets",
+          "${HF_HOME}/hub",
+          "${HF_HOME}/datasets",
+          "${HF_HUB_CACHE}",
+          "${HF_DATASETS_CACHE}",
+          "${XDG_CACHE_HOME}/huggingface/hub",
+          "${XDG_CACHE_HOME}/huggingface/datasets"
+        ]
       }
     }
   },
@@ -228,7 +416,12 @@
     "category": "ml-cache",
     "safety": "safe",
     "description": "Model weights downloaded by torch.hub and torchvision. They are downloaded again on use.",
-    "match": { "paths": { "windows": ["~/.cache/torch"], "unix": ["~/.cache/torch"] } }
+    "match": {
+      "paths": {
+        "windows": ["~/.cache/torch", "${TORCH_HOME}", "${XDG_CACHE_HOME}/torch"],
+        "unix": ["~/.cache/torch", "${TORCH_HOME}", "${XDG_CACHE_HOME}/torch"]
+      }
+    }
   },
   {
     "id": "ollama-models",
@@ -244,12 +437,21 @@
     "name": "Docker disk image",
     "category": "vm-disk",
     "safety": "review",
-    "description": "The virtual disk holding Docker's images, containers and volumes. Prune unused data inside Docker; the file only shrinks after compacting it.",
-    "command": "docker system prune -a",
+    "description": "The virtual disk holding Docker's images, containers and volumes. The command removes stopped containers (and their data), unused networks, dangling images and build cache; docker builder prune removes only build cache, and -a would also remove every image no container uses. The file only shrinks after compacting it.",
+    "command": "docker system prune",
     "match": {
       "files": ["docker_data.vhdx", "Docker.raw"],
       "paths": { "windows": ["${LOCALAPPDATA}/Docker/wsl/data/ext4.vhdx"] }
     }
+  },
+  {
+    "id": "docker-data",
+    "name": "Docker data",
+    "category": "vm-disk",
+    "safety": "review",
+    "description": "Docker's images, containers, volumes and build cache. Never delete files here directly: the command removes stopped containers (and their data), unused networks, dangling images and build cache; docker builder prune removes only build cache.",
+    "command": "docker system prune",
+    "match": { "os": ["linux"], "paths": { "linux": ["/var/lib/docker"] } }
   },
   {
     "id": "wsl-disk",
@@ -273,22 +475,37 @@
     "name": "Temporary files",
     "category": "os-temp",
     "safety": "safe",
-    "description": "The system's temporary folder. Files in use cannot be deleted and are skipped.",
-    "match": {
-      "paths": {
-        "windows": ["${LOCALAPPDATA}/Temp", "${SystemRoot}/Temp"],
-        "linux": ["/tmp", "/var/tmp"],
-        "darwin": ["${TMPDIR}"]
-      }
-    }
+    "description": "The Windows temporary folder. Empty it rather than deleting it; files still in use cannot be deleted and are skipped.",
+    "contentsOnly": true,
+    "match": { "os": ["windows"], "paths": { "windows": ["${LOCALAPPDATA}/Temp", "${SystemRoot}/Temp"] } }
+  },
+  {
+    "id": "unix-temp",
+    "name": "Temporary files",
+    "category": "os-temp",
+    "safety": "review",
+    "description": "The system's temporary folder. Running programs keep sockets and session files here (X11, tmux, ssh-agent, systemd), and deleting those breaks them; /var/tmp also survives reboots on purpose. Prefer a reboot, or delete only old files you recognize.",
+    "contentsOnly": true,
+    "match": { "os": ["unix"], "paths": { "linux": ["/tmp", "/var/tmp"], "darwin": ["${TMPDIR}"] } }
+  },
+  {
+    "id": "apt-cache",
+    "name": "APT package cache",
+    "category": "package-cache",
+    "safety": "safe",
+    "description": "Debian and Ubuntu packages APT downloaded and already installed.",
+    "command": "sudo apt-get clean",
+    "contentsOnly": true,
+    "match": { "os": ["linux"], "paths": { "linux": ["/var/cache/apt/archives"] } }
   },
   {
     "id": "windows-update-cache",
     "name": "Windows Update downloads",
     "category": "os-temp",
     "safety": "safe",
-    "description": "Update packages Windows already installed. Disk Cleanup (Clean up system files) removes them properly.",
-    "command": "cleanmgr /d C:",
+    "description": "Update packages Windows downloaded. Windows Update may still be using them: remove them with Disk Cleanup (Clean up system files), or stop the Windows Update service (net stop wuauserv) before emptying the folder.",
+    "command": "cleanmgr /d ${SystemDrive}",
+    "contentsOnly": true,
     "match": { "os": ["windows"], "paths": { "windows": ["${SystemRoot}/SoftwareDistribution/Download"] } }
   },
   {
@@ -297,10 +514,20 @@
     "category": "dump/log",
     "safety": "safe",
     "description": "Memory dumps written when programs or Windows crashed. Only needed to debug that crash.",
+    "contentsOnly": true,
     "match": {
       "files": ["*.dmp", "*.mdmp", "*.hdmp"],
-      "paths": { "windows": ["${LOCALAPPDATA}/CrashDumps", "${SystemRoot}/Minidump"] }
+      "parents": ["CrashDumps", "Minidump", "minidumps"],
+      "paths": { "windows": ["${LOCALAPPDATA}/CrashDumps", "${SystemRoot}/Minidump", "${SystemRoot}/MEMORY.DMP"] }
     }
+  },
+  {
+    "id": "dump-files",
+    "name": "Dump files",
+    "category": "dump/log",
+    "safety": "review",
+    "description": "Dump files outside the usual crash-dump folders. Crash dumps are only needed to debug a crash, but .dmp is also the format of database exports (Oracle Data Pump and others): check what a file is before deleting it.",
+    "match": { "files": ["*.dmp", "*.mdmp", "*.hdmp"] }
   },
   {
     "id": "large-logs",
@@ -335,7 +562,7 @@
     "category": "browser-cache",
     "safety": "safe",
     "description": "Web cache of a Chromium-based browser, Electron app or Firefox. It is refilled as pages load; close the app before deleting.",
-    "match": { "dirs": ["Cache", "cache2"], "inside": ["Cache_Data", "entries"] }
+    "match": { "dirs": ["Cache", "cache2"], "inside": ["Cache_Data", "entries", "data_0"] }
   },
   {
     "id": "chromium-code-cache",
@@ -350,8 +577,8 @@
     "name": "Application caches",
     "category": "os-temp",
     "safety": "safe",
-    "description": "Per-user application caches on macOS. Apps recreate them; quit an app before removing its cache.",
-    "match": { "os": ["darwin"], "paths": { "darwin": ["~/Library/Caches"] } }
+    "description": "An app's cache folder in ~/Library/Caches. Apps recreate them; quit an app before removing its cache.",
+    "match": { "os": ["darwin"], "childrenOf": { "darwin": ["~/Library/Caches"] } }
   },
   {
     "id": "recycle-bin",
@@ -360,6 +587,7 @@
     "safety": "review",
     "description": "Files you deleted earlier. Emptying the Recycle Bin removes them for good.",
     "command": "Clear-RecycleBin -Force",
+    "contentsOnly": true,
     "match": { "os": ["windows"], "dirs": ["$Recycle.Bin"] }
   },
   {
@@ -368,6 +596,7 @@
     "category": "os-temp",
     "safety": "review",
     "description": "Files you deleted earlier. Emptying the Trash removes them for good.",
+    "contentsOnly": true,
     "match": { "os": ["unix"], "paths": { "linux": ["~/.local/share/Trash"], "darwin": ["~/.Trash"] } }
   },
   {
@@ -375,8 +604,8 @@
     "name": "Previous Windows installation",
     "category": "os-temp",
     "safety": "review",
-    "description": "The Windows installation before the last upgrade, kept for rolling back. Disk Cleanup removes it properly.",
-    "command": "cleanmgr /d C:",
+    "description": "The Windows installation before the last upgrade, kept for rolling back. Disk Cleanup (Clean up system files, Previous Windows installations) removes it properly.",
+    "command": "cleanmgr /d ${SystemDrive}",
     "match": { "os": ["windows"], "dirs": ["Windows.old"] }
   },
   {

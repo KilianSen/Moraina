@@ -10,12 +10,15 @@ import (
 func TestCleanup(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "web", "package.json"), 10)
+	write(t, filepath.Join(root, "web", "package-lock.json"), 10)
 	write(t, filepath.Join(root, "web", "node_modules", "a", "index.js"), 1_000)
 	// A nested node_modules is part of the outer match, not a match of its own.
 	write(t, filepath.Join(root, "web", "node_modules", "a", "package.json"), 10)
 	write(t, filepath.Join(root, "web", "node_modules", "a", "node_modules", "b", "index.js"), 2_000)
 	write(t, filepath.Join(root, "old", "package.json"), 10)
+	write(t, filepath.Join(root, "old", "yarn.lock"), 10)
 	write(t, filepath.Join(root, "old", "node_modules", "c", "index.js"), 500)
+	write(t, filepath.Join(root, "py", "requirements.txt"), 10)
 	write(t, filepath.Join(root, "py", ".venv", "pyvenv.cfg"), 100)
 	write(t, filepath.Join(root, "py", ".venv", "lib", "x.py"), 400)
 	write(t, filepath.Join(root, "dl", "bvh.zip"), 3_000)
