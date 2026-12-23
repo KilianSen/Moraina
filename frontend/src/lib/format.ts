@@ -1,34 +1,51 @@
-const UNITS = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+/** How byte counts are shown: powers of 1024 (KiB) or of 1000 (kB). */
+export type Units = "binary" | "decimal";
+
+const UNITS: Record<Units, { base: number; names: readonly string[] }> = {
+  binary: { base: 1024, names: ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] },
+  decimal: { base: 1000, names: ["B", "kB", "MB", "GB", "TB", "PB", "EB"] },
+};
+
+let currentUnits: Units = "binary";
+
+/** The units formatBytes uses by default. */
+export const getUnits = (): Units => currentUnits;
+
+/** Sets the units formatBytes uses by default (from the settings). */
+export function setUnits(units: Units) {
+  currentUnits = units;
+}
 
 /** Digits after the point for a value shown with three significant figures. */
 const decimals = (v: number) => (v >= 100 ? 0 : v >= 10 ? 1 : 2);
 
-/** Formats a byte count with binary units, the way Windows Explorer does. */
-export function formatBytes(n: number): string {
+/** Formats a byte count with three significant figures, in the units set by setUnits. */
+export function formatBytes(n: number, units: Units = currentUnits): string {
   if (!Number.isFinite(n)) {
     return "–";
   }
   if (n < 0) {
-    return `-${formatBytes(-n)}`;
+    return `-${formatBytes(-n, units)}`;
   }
-  if (n < 1024) {
+  const { base, names } = UNITS[units];
+  if (n < base) {
     return `${Math.round(n)} B`;
   }
   let v = n;
   let i = 0;
-  while (v >= 1024 && i < UNITS.length - 1) {
-    v /= 1024;
+  while (v >= base && i < names.length - 1) {
+    v /= base;
     i++;
   }
   // Rounding can carry into the next digit (99.996 → "100.00") or the next
-  // unit (1023.9 KB → "1024 KB"): choose the digits from the rounded value.
+  // unit (1023.9 KiB → "1024 KiB"): choose the digits from the rounded value.
   let rounded = Number(v.toFixed(decimals(v)));
-  if (rounded >= 1024 && i < UNITS.length - 1) {
-    v /= 1024;
+  if (rounded >= base && i < names.length - 1) {
+    v /= base;
     i++;
     rounded = Number(v.toFixed(decimals(v)));
   }
-  return `${v.toFixed(decimals(rounded))} ${UNITS[i] ?? ""}`;
+  return `${v.toFixed(decimals(rounded))} ${names[i] ?? ""}`;
 }
 
 const countFormat = new Intl.NumberFormat();

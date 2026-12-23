@@ -3,7 +3,7 @@ import { hierarchy, treemap, treemapSquarify, type HierarchyRectangularNode } fr
 import type { TMNode } from "../lib/api";
 import { hueAt } from "../lib/colors";
 import { FolderOpen } from "lucide-react";
-import { formatBytes, formatPercent } from "../lib/format";
+import { formatBytes, formatPercent, getUnits } from "../lib/format";
 import { EmptyState } from "./EmptyState";
 import { useDarkMode, useDevicePixelRatio, useSize, useThrottled } from "../lib/hooks";
 
@@ -128,6 +128,8 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
   const tooltipRef = useRef<HTMLDivElement>(null);
   const dark = useDarkMode();
   const dpr = useDevicePixelRatio();
+  // The labels are drawn in these units: draw again when the setting changes.
+  const units = getUnits();
   // The hovered node belongs to one layout: a refresh makes it stale.
   const [hovered, setHovered] = useState<{ root: Rect; node: Rect; x: number; y: number } | null>(null);
 
@@ -263,7 +265,7 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
         drawLabel(ctx, d.name, node.x0 + 4, node.y0 + h / 2 + 0.5, w - 8, theme.text);
       }
     }
-  }, [root, width, height, dark, dpr]);
+  }, [root, width, height, dark, dpr, units]);
 
   // Overlay: hover and selection outlines, redrawn without touching the map.
   const hoverNode = hover?.node;

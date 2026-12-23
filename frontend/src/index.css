@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+/*
+ * The theme is the data-theme attribute on <html>: "light" or "dark", set
+ * before the first paint (index.html) and then from the settings
+ * (lib/settings.ts), which resolve "system" with prefers-color-scheme.
+ * dark: variants follow it, not the media query.
+ */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 @theme {
   --font-sans:
     "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, "Inter", "Cantarell", "Ubuntu",
@@ -22,7 +30,7 @@
 
 /*
  * Semantic colors (bg-surface, text-fg-muted, border-line, …). Each one
- * switches with the system theme, so components need no dark: variants
+ * switches with the theme (data-theme), so components need no dark: variants
  * for them. Text colors meet WCAG AA on canvas, surface and raised.
  */
 @theme inline {
@@ -58,6 +66,7 @@
 }
 
 :root {
+  color-scheme: light;
   --dv-canvas: #f3f3f3;
   --dv-surface: #ffffff;
   --dv-raised: #ffffff;
@@ -85,34 +94,33 @@
   --dv-folder: #e0a526;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --dv-canvas: #202020;
-    --dv-surface: #1a1a1a;
-    --dv-raised: #2c2c2c;
-    --dv-sunken: #262626;
-    --dv-line: #313131;
-    --dv-line-strong: #474747;
-    --dv-fg: #ececec;
-    --dv-fg-muted: #b8b8b8;
-    --dv-fg-subtle: #9c9c9c;
-    --dv-hover: rgb(255 255 255 / 0.055);
-    --dv-pressed: rgb(255 255 255 / 0.085);
-    --dv-accent: #60cdff;
-    --dv-accent-hover: #56b9e6;
-    --dv-on-accent: #000000;
-    --dv-accent-text: #6cceff;
-    --dv-select: rgb(96 205 255 / 0.11);
-    --dv-select-focus: rgb(96 205 255 / 0.19);
-    --dv-track: rgb(255 255 255 / 0.08);
-    --dv-bar: #4aa8e0;
-    --dv-danger: #c42b1c;
-    --dv-danger-hover: #d13a2a;
-    --dv-danger-text: #ff9a8f;
-    --dv-warn: #f2b33d;
-    --dv-warn-text: #f5c25c;
-    --dv-folder: #e8b53a;
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --dv-canvas: #202020;
+  --dv-surface: #1a1a1a;
+  --dv-raised: #2c2c2c;
+  --dv-sunken: #262626;
+  --dv-line: #313131;
+  --dv-line-strong: #474747;
+  --dv-fg: #ececec;
+  --dv-fg-muted: #b8b8b8;
+  --dv-fg-subtle: #9c9c9c;
+  --dv-hover: rgb(255 255 255 / 0.055);
+  --dv-pressed: rgb(255 255 255 / 0.085);
+  --dv-accent: #60cdff;
+  --dv-accent-hover: #56b9e6;
+  --dv-on-accent: #000000;
+  --dv-accent-text: #6cceff;
+  --dv-select: rgb(96 205 255 / 0.11);
+  --dv-select-focus: rgb(96 205 255 / 0.19);
+  --dv-track: rgb(255 255 255 / 0.08);
+  --dv-bar: #4aa8e0;
+  --dv-danger: #c42b1c;
+  --dv-danger-hover: #d13a2a;
+  --dv-danger-text: #ff9a8f;
+  --dv-warn: #f2b33d;
+  --dv-warn-text: #f5c25c;
+  --dv-folder: #e8b53a;
 }
 
 /* A keyboard focus ring that fits both themes. */
@@ -132,7 +140,6 @@ body,
 
 body {
   @apply overflow-hidden bg-canvas text-[13px] text-fg antialiased select-none;
-  color-scheme: light dark;
 }
 
 /*

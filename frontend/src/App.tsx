@@ -25,6 +25,8 @@ import { TopFiles } from "./components/TopFiles";
 import { FileTypes } from "./components/FileTypes";
 import { Cleanup } from "./components/Cleanup";
 import { ElevationBanner } from "./components/ElevationBanner";
+import { SettingsSheet } from "./components/Settings";
+import { Density, ElevationOffer, SizeMode, modeOf, useSettingsState } from "./lib/settings";
 
 type Tab = "map" | "files" | "types" | "cleanup";
 
@@ -35,7 +37,6 @@ const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "cleanup", label: "Cleanup", icon: Sparkles },
 ];
 const TAB_IDS = TABS.map((t) => t.id);
-const MODES: readonly Mode[] = ["size", "alloc"];
 
 /** The split between the tree and the right-hand panel. */
 const MIN_LEFT = 420;
@@ -90,8 +91,24 @@ export default function App() {
   const [starting, setStarting] = useState(false);
   const [tick, setTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useStored<Mode>("diskvis.mode", "size", MODES);
   const [tab, setTab] = useStored<Tab>("diskvis.tab", "map", TAB_IDS);
+  // The settings (Settings.tsx); the size mode is one of them, so the
+  // toolbar switch is remembered there.
+  const prefs = useSettingsState();
+  const settings = prefs.settings;
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const mode = modeOf(settings);
+  const { update: updateSettings } = prefs;
+  const setMode = useCallback(
+    (m: Mode) => {
+      void updateSettings((s) => ({
+        ...s,
+        display: { ...s.display, sizeMode: m === "alloc" ? SizeMode.SizeOnDisk : SizeMode.SizeLogical },
+      }));
+    },
+    [updateSettings],
+  );
+  const dense = settings?.display.density === Density.DensityCompact;
 
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   // selectedId: highlighted in the tree and treemap. focusId: the directory
@@ -124,16 +141,17 @@ export default function App() {
   }, []);
   useEffect(refreshVolumes, [refreshVolumes]);
 
-  // The cleanup rules never change while the app runs; tree rows refer to
-  // them by tag.
+  // The cleanup rules the shown scan was tagged with (each scan takes them
+  // from the settings when it starts); tree rows refer to them by tag.
   const [rules, setRules] = useState<Rule[]>([]);
+  const rulesGen = scan?.generation ?? 0;
   useEffect(() => {
     Disk.Rules()
       .then((r) => {
         setRules(r ?? []);
       })
       .catch(console.error);
-  }, []);
+  }, [rulesGen]);
 
   useEffect(
     () =>
@@ -238,11 +256,13 @@ export default function App() {
   }, [startScan]);
 
   const gen = scan?.generation ?? 0;
+  // Whether hidden items are listed changes what the backend returns.
+  const showHidden = prefs.stored?.display.showHidden ?? true;
   // Each view passes `gen` as its reset key: node ids are reused by the next
   // scan, so the old scan's data is cleared as soon as a new one starts.
   const rows = useLive(
     () => (scan ? Disk.Rows([...expanded], mode).then((r) => r ?? []) : null),
-    [gen, expanded, mode],
+    [gen, expanded, mode, showHidden],
     tick,
     400,
     gen,
@@ -257,14 +277,14 @@ export default function App() {
   );
   const treemapData = useLive(
     () => (scan && tab === "map" ? Disk.Treemap(focusId, mode).then((t) => t ?? undefined) : null),
-    [gen, focusId, mode, tab],
+    [gen, focusId, mode, tab, showHidden],
     tick,
     1500,
     gen,
   );
   const topFiles = useLive(
     () => (scan && tab === "files" ? Disk.TopFiles(focusId, 1000, mode).then((f) => f ?? []) : null),
-    [gen, focusId, mode, tab],
+    [gen, focusId, mode, tab, showHidden],
     tick,
     2000,
     gen,
@@ -276,9 +296,15 @@ export default function App() {
     2000,
     gen,
   );
+  // Ignored matches and the staleness threshold change what the backend
+  // returns: fetch again when they change.
+  const confirmed = prefs.stored;
+  const cleanupKey = confirmed
+    ? `${confirmed.cleanup.staleMonths}|${(confirmed.cleanup.ignored ?? []).join("\n")}`
+    : "";
   const cleanup = useLive(
     () => (scan && tab === "cleanup" ? Disk.Cleanup(focusId, mode).then((g) => g ?? []) : null),
-    [gen, focusId, mode, tab],
+    [gen, focusId, mode, tab, cleanupKey],
     tick,
     2000,
     gen,
@@ -375,6 +401,7 @@ export default function App() {
     [crumbs, rows, focusId],
   );
   const fileActions = useFileActions({
+    confirmSingleFile: settings?.fileActions.confirmSingleFile ?? true,
     generation: gen,
     rootId: scan?.rootId ?? 0,
     scanning,
@@ -449,6 +476,30 @@ export default function App() {
 
   const parentCrumb = crumbs && crumbs.length > 1 ? crumbs[crumbs.length - 2] : null;
 
+  const ignoreMatch = useCallback(
+    (path: string) => {
+      void updateSettings((s) => ({
+        ...s,
+        cleanup: { ...s.cleanup, ignored: [...(s.cleanup.ignored ?? []), path] },
+      }));
+    },
+    [updateSettings],
+  );
+
+  // Ctrl+, (Cmd+, on macOS) opens the settings, as in most desktop apps.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "," && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        setSettingsOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
   return (
     <div className="flex h-full flex-col">
       <Toolbar
@@ -463,6 +514,9 @@ export default function App() {
         onStop={() => {
           void Disk.CancelScan();
         }}
+        onSettings={() => {
+          setSettingsOpen(true);
+        }}
       />
       <ProgressLine active={scanning || starting} />
       <ElevationBanner
@@ -470,6 +524,7 @@ export default function App() {
         startup={startup}
         progress={scan ? progress : null}
         rootPath={scan?.rootPath ?? null}
+        offer={settings?.elevation.offer !== ElevationOffer.ElevationNever}
         onRescan={() => {
           if (scan) {
             startScan(scan.rootPath);
@@ -500,6 +555,7 @@ export default function App() {
               onTrash={(item) => {
                 trash([item.id]);
               }}
+              dense={dense}
             />
           </section>
           <div
@@ -585,6 +641,7 @@ export default function App() {
                   onTrash={(id) => {
                     trash([id]);
                   }}
+                  dense={dense}
                 />
               )}
               {tab === "types" && <FileTypes stats={fileTypes} mode={mode} />}
@@ -600,6 +657,8 @@ export default function App() {
                   onTrash={trash}
                   onEmpty={emptyContents}
                   onError={setError}
+                  onIgnore={ignoreMatch}
+                  staleMonths={settings?.cleanup.staleMonths ?? 6}
                 />
               )}
             </div>
@@ -616,6 +675,23 @@ export default function App() {
         }}
       />
       {fileActions.element}
+      {settingsOpen && settings && (
+        <SettingsSheet
+          state={{ ...prefs, settings }}
+          platform={startup?.platform ?? ""}
+          onRescan={
+            scan && !scanning
+              ? () => {
+                  setSettingsOpen(false);
+                  startScan(scan.rootPath);
+                }
+              : undefined
+          }
+          onClose={() => {
+            setSettingsOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

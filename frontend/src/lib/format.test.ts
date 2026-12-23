@@ -1,23 +1,49 @@
-import { describe, expect, it } from "vitest";
-import { formatAge, formatAgo, formatBytes, formatDuration, formatPercent, middleEllipsis } from "./format";
+import { afterEach, describe, expect, it } from "vitest";
+import { formatAge, formatAgo, formatBytes, formatDuration, formatPercent, middleEllipsis, setUnits } from "./format";
 
 describe("formatBytes", () => {
   it.each([
     [0, "0 B"],
     [1023, "1023 B"],
-    [1024, "1.00 KB"],
-    [1536, "1.50 KB"],
-    [10239, "10.0 KB"],
-    [102399, "100 KB"],
-    [1048575, "1.00 MB"],
-    [1048576, "1.00 MB"],
-    [1073741823, "1.00 GB"],
-    [5.5 * 1024 ** 4, "5.50 TB"],
-    [-2048, "-2.00 KB"],
+    [1024, "1.00 KiB"],
+    [1536, "1.50 KiB"],
+    [10239, "10.0 KiB"],
+    [102399, "100 KiB"],
+    [1048575, "1.00 MiB"],
+    [1048576, "1.00 MiB"],
+    [1073741823, "1.00 GiB"],
+    [5.5 * 1024 ** 4, "5.50 TiB"],
+    [-2048, "-2.00 KiB"],
     [Number.NaN, "–"],
     [Number.POSITIVE_INFINITY, "–"],
-  ])("%d → %s", (n, want) => {
-    expect(formatBytes(n)).toBe(want);
+  ])("binary: %d → %s", (n, want) => {
+    expect(formatBytes(n, "binary")).toBe(want);
+  });
+
+  it.each([
+    [0, "0 B"],
+    [999, "999 B"],
+    [1000, "1.00 kB"],
+    [1024, "1.02 kB"],
+    [1500, "1.50 kB"],
+    [99_999, "100 kB"],
+    [999_499, "999 kB"],
+    [999_999, "1.00 MB"],
+    [1_048_576, "1.05 MB"],
+    [5.5e12, "5.50 TB"],
+    [-2000, "-2.00 kB"],
+    [Number.NaN, "–"],
+  ])("decimal: %d → %s", (n, want) => {
+    expect(formatBytes(n, "decimal")).toBe(want);
+  });
+
+  afterEach(() => {
+    setUnits("binary");
+  });
+  it("uses the units set by setUnits", () => {
+    expect(formatBytes(2000)).toBe("1.95 KiB");
+    setUnits("decimal");
+    expect(formatBytes(2000)).toBe("2.00 kB");
   });
 });
 

@@ -5,7 +5,9 @@ import { type Item, type Mode, type Rule, sizeOf } from "../lib/api";
 import { formatBytes, formatCount, formatDate, formatPercent } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 
+/** Row heights for the comfortable and compact densities (Settings > Display). */
 const ROW_HEIGHT = 26;
+const ROW_HEIGHT_COMPACT = 22;
 const HEADER_HEIGHT = 30;
 const COLUMNS = "grid-cols-[minmax(180px,1fr)_84px_132px_76px_96px]";
 /** The columns' minimum widths plus padding: narrower panes scroll sideways. */
@@ -24,6 +26,8 @@ interface Props {
   onContextMenu: (e: React.MouseEvent, item: Item) => void;
   /** Delete (Cmd+Backspace on macOS) on the selected row. */
   onTrash: (item: Item) => void;
+  /** Compact rows (Settings > Display > Row density). */
+  dense?: boolean;
 }
 
 export function TreeView({
@@ -36,17 +40,23 @@ export function TreeView({
   onToggle,
   onContextMenu,
   onTrash,
+  dense = false,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const rowHeight = dense ? ROW_HEIGHT_COMPACT : ROW_HEIGHT;
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 16,
     // The sticky header sits above the rows inside the scroll container.
     paddingStart: HEADER_HEIGHT,
     scrollPaddingStart: HEADER_HEIGHT,
   });
+
+  useEffect(() => {
+    virtualizer.measure(); // the row height changed
+  }, [rowHeight, virtualizer]);
 
   const selectedIndex = rows.findIndex((r) => r.id === selectedId && r.more === 0);
 
@@ -183,6 +193,7 @@ export function TreeView({
               mode={mode}
               selected={row.id === selectedId && !row.more}
               top={v.start}
+              height={rowHeight}
               onSelect={onSelect}
               onToggle={onToggle}
               onContextMenu={onContextMenu}
@@ -202,12 +213,13 @@ interface RowProps {
   mode: Mode;
   selected: boolean;
   top: number;
+  height: number;
   onSelect: (item: Item) => void;
   onToggle: (item: Item) => void;
   onContextMenu: (e: React.MouseEvent, item: Item) => void;
 }
 
-function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu }: RowProps) {
+function Row({ row, rule, mode, selected, top, height, onSelect, onToggle, onContextMenu }: RowProps) {
   const size = sizeOf(row, mode);
   const fraction = row.parentSize > 0 ? size / row.parentSize : 0;
   const indent = row.depth * 16;
@@ -220,7 +232,7 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
         aria-disabled
         aria-selected={false}
         className={`absolute left-0 grid w-full ${COLUMNS} items-center px-2 text-fg-subtle`}
-        style={{ top, height: ROW_HEIGHT }}
+        style={{ top, height }}
         onContextMenu={(e) => {
           e.preventDefault();
         }}
@@ -238,6 +250,8 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
   }
 
   const Icon = row.depth === 0 ? HardDrive : row.link ? Link2 : row.isDir ? (row.expanded ? FolderOpen : Folder) : File;
+  // No size: links not followed, mount points, excluded folders.
+  const sizeless = (row.link && !row.followed) || (row.isDir && row.mount) || row.excluded;
   const iconColor =
     row.depth === 0
       ? "text-fg-muted"
@@ -259,7 +273,7 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
           ? "bg-select group-focus:bg-select-focus group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]"
           : "hover:bg-hover"
       }`}
-      style={{ top, height: ROW_HEIGHT }}
+      style={{ top, height }}
       onMouseDown={() => {
         onSelect(row);
       }}
@@ -289,9 +303,11 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
         >
           <ChevronRight className={`size-3.5 transition-transform duration-100 ${row.expanded ? "rotate-90" : ""}`} />
         </button>
-        <Icon className={`size-4 shrink-0 ${iconColor}`} strokeWidth={1.75} />
+        <Icon className={`size-4 shrink-0 ${iconColor} ${row.hidden ? "opacity-55" : ""}`} strokeWidth={1.75} />
         <span
-          className={`truncate ${row.link || row.mount ? "text-fg-subtle" : ""}`}
+          className={`truncate ${(row.link && !row.followed) || row.mount || row.excluded ? "text-fg-subtle" : ""} ${
+            row.hidden ? "opacity-70" : ""
+          }`}
           title={row.linkTarget ? `${row.name} → ${row.linkTarget}` : row.name}
         >
           <bdi>{row.name}</bdi>
@@ -301,6 +317,14 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
             </span>
           )}
         </span>
+        {row.excluded && (
+          <span
+            className="shrink-0 rounded bg-sunken px-1.5 text-[11px] leading-4 text-fg-muted"
+            title="Excluded from scans (Settings > Scanning): not read, not counted"
+          >
+            excluded
+          </span>
+        )}
         {rule && (
           <span
             className={`shrink-0 truncate rounded px-1.5 text-[11px] leading-4 ${SAFETY[rule.safety].chip}`}
@@ -315,14 +339,8 @@ function Row({ row, rule, mode, selected, top, onSelect, onToggle, onContextMenu
           </span>
         )}
       </div>
-      <div className="tabular text-right font-medium">
-        {row.link || (row.isDir && row.mount) ? "" : formatBytes(size)}
-      </div>
-      {row.link || (row.isDir && row.mount) ? (
-        <div />
-      ) : (
-        <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} />
-      )}
+      <div className="tabular text-right font-medium">{sizeless ? "" : formatBytes(size)}</div>
+      {sizeless ? <div /> : <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} />}
       <div className="tabular text-right text-fg-muted">{row.isDir ? formatCount(row.files) : ""}</div>
       <div className="tabular pr-1 text-right text-fg-muted">{formatDate(row.mtime)}</div>
     </div>

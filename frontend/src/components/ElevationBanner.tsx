@@ -22,6 +22,7 @@ export function ElevationBanner({
   progress,
   rootPath,
   onRescan,
+  offer,
 }: {
   startup: StartupInfo | null;
   /** The progress of the scan shown, or null. */
@@ -29,6 +30,8 @@ export function ElevationBanner({
   rootPath: string | null;
   /** Scans rootPath again (after granting access). */
   onRescan: () => void;
+  /** False when the user turned the offer off (Settings > Permissions). */
+  offer: boolean;
 }) {
   const generation = progress?.generation ?? 0;
   const stopped = !!progress?.done;
@@ -59,7 +62,7 @@ export function ElevationBanner({
   }, [generation, stopped, denied]);
 
   const d = info?.generation === generation ? info.denied : null;
-  if (!startup || !rootPath || !stopped || !d || d.count === 0 || dismissed) {
+  if (!offer || !startup || !rootPath || !stopped || !d || d.count === 0 || dismissed) {
     return null;
   }
 
