@@ -129,7 +129,9 @@ diskvis-cli version
 
 Flags: `--depth N` (-1 = everything), `--top N` per folder, `--min-size 100MB`,
 `--files N` largest files, `--mode size|alloc`, `--one-file-system=false`,
-`--quiet`. Run `diskvis-cli scan -h` for all.
+`--exclude node_modules` (repeatable; names, `*.tmp` patterns or absolute
+paths), `--follow-links`, `--read-cloud`, `--quiet`. Run
+`diskvis-cli scan -h` for all.
 
 - Output is streamed, so `--depth -1` works on very large trees.
 - In CSV, names and paths starting with `= + - @`, tab or CR get a leading

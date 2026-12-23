@@ -32,7 +32,7 @@ func runCompare(ctx context.Context, root string, opts scan.Options, limit int, 
 
 	c := scan.CompareTrees(listing.Tree, mft.Tree, limit)
 	w := &errWriter{w: stdout}
-	w.printf("%s\n", listing.Tree.RootPath)
+	w.printf("%s\n", escapeControl(listing.Tree.RootPath))
 	w.printf("  listing:           %s files, %s dirs, %s (on disk %s), %d errors in %v\n",
 		thousands(c.A.Files), thousands(c.A.Dirs), humanSize(c.A.Size), humanSize(c.A.Alloc), listing.Progress().Errors, tList.Round(time.Millisecond))
 	w.printf("  master file table: %s files, %s dirs, %s (on disk %s) in %v\n",
