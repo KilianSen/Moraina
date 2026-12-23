@@ -1,0 +1,188 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"diskvis/internal/scan"
+	"diskvis/internal/snapshot"
+)
+
+func writeFile(t *testing.T, path string, size int) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, make([]byte, size), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// finishedScan scans root to the end and makes it the service's scan.
+func (s *DiskService) testScan(t *testing.T, root string) *scan.Scan {
+	t.Helper()
+	s.mu.Lock()
+	s.generation++
+	gen := s.generation
+	s.mu.Unlock()
+	sc, err := scan.Start(root, gen, scan.Options{Workers: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-sc.Idle()
+	s.mu.Lock()
+	s.scan = sc
+	s.mu.Unlock()
+	return sc
+}
+
+func TestAutosaveAndCompare(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv(envConfigDir, cfg)
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a", "one.bin"), 1000)
+	s := &DiskService{}
+	s.SetSnapshotSettings(SnapshotSettings{Autosave: true, AutosaveKeep: 2})
+
+	if _, err := s.Compare(""); err == nil {
+		t.Fatal("compare without a scan")
+	}
+	first := s.testScan(t, root)
+	if _, err := s.autosave(first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Compare(""); err == nil || !strings.Contains(err.Error(), "no earlier scan") {
+		t.Fatalf("compare with only its own autosave: %v", err)
+	}
+
+	time.Sleep(5 * time.Millisecond) // a later start time, so a later file name
+	writeFile(t, filepath.Join(root, "a", "two.bin"), 5000)
+	second := s.testScan(t, root)
+	if _, err := s.autosave(second); err != nil {
+		t.Fatal(err)
+	}
+	if b := s.Baselines(); len(b) != 1 || b[0].TakenAt != first.StartedAt().UnixMilli() {
+		t.Fatalf("baselines = %+v", b)
+	}
+	info, err := s.Compare("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Change.Size != 5000 || !info.SameRoot || info.Generation != second.Generation {
+		t.Fatalf("compare = %+v", info)
+	}
+	rows, err := s.CompareRows([]uint32{second.Tree.Root.ID}, "size", true)
+	if err != nil || len(rows) < 2 || rows[1].Name != "a" || rows[1].Change == nil || rows[1].Change.Size != 5000 {
+		t.Fatalf("compare rows = %+v, %v", rows, err)
+	}
+	grew, err := s.GrewMost(second.Tree.Root.ID, 10, "size")
+	if err != nil || len(grew) != 1 || grew[0].Name != "two.bin" {
+		t.Fatalf("grew most = %+v, %v", grew, err)
+	}
+
+	// A third scan: only the newest two autosaves of the folder are kept.
+	time.Sleep(5 * time.Millisecond)
+	third := s.testScan(t, root)
+	if _, err := s.CompareRows(nil, "size", false); !errors.Is(err, errNoCompare) {
+		t.Fatalf("rows of the old comparison after a new scan: %v", err)
+	}
+	if _, err := s.autosave(third); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(filepath.Join(cfg, "scans"))
+	if len(entries) != 2 {
+		t.Fatalf("%d autosaves kept, want 2", len(entries))
+	}
+	if r := s.RecentScans(10); len(r) != 1 || !r[0].Autosave || r[0].Remote {
+		t.Fatalf("recent = %+v", r)
+	}
+}
+
+func TestOpenScan(t *testing.T) {
+	t.Setenv(envConfigDir, t.TempDir())
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "f.bin"), 100)
+	s := &DiskService{}
+	sc := s.testScan(t, root)
+
+	local := filepath.Join(t.TempDir(), "local"+snapshot.Ext)
+	if err := s.SaveScanTo(local); err != nil {
+		t.Fatal(err)
+	}
+	info, err := s.OpenScan(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Snapshot == nil || info.Snapshot.Remote || info.Generation <= sc.Generation {
+		t.Fatalf("open = %+v", info)
+	}
+	rows, _ := s.Rows([]uint32{info.RootID}, "size")
+	if len(rows) != 2 || rows[1].Name != "f.bin" {
+		t.Fatalf("rows = %+v", rows)
+	}
+	// The file is still there and unchanged: it may be moved to the trash.
+	cand, err := s.PrepareTrash(info.Generation, []uint32{rows[1].ID})
+	if err != nil || len(cand) != 1 || cand[0].Refused != "" || cand[0].Snapshot == 0 {
+		t.Fatalf("prepare trash = %+v, %v", cand, err)
+	}
+	// Once it changed, it may not.
+	writeFile(t, filepath.Join(root, "f.bin"), 200)
+	if cand, _ := s.PrepareTrash(info.Generation, []uint32{rows[1].ID}); len(cand) != 1 || cand[0].Refused == "" {
+		t.Fatalf("prepare trash of a changed file = %+v", cand)
+	}
+	if r := s.RecentScans(10); len(r) != 1 || r[0].Path != local {
+		t.Fatalf("recent = %+v", r)
+	}
+
+	// A scan from another computer: no file actions.
+	tr, meta, err := snapshot.LoadFile(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.Host = "elsewhere"
+	remote := filepath.Join(t.TempDir(), "remote"+snapshot.Ext)
+	if err := snapshot.WriteFile(context.Background(), remote, tr, meta); err != nil {
+		t.Fatal(err)
+	}
+	info, err = s.OpenScan(remote)
+	if err != nil || !info.Snapshot.Remote || info.Snapshot.Host != "elsewhere" {
+		t.Fatalf("open remote = %+v, %v", info, err)
+	}
+	rows, _ = s.Rows([]uint32{info.RootID}, "size")
+	if err := s.Reveal(info.Generation, rows[1].ID); !errors.Is(err, errRemote) {
+		t.Fatalf("reveal on a remote scan: %v", err)
+	}
+	if err := s.Open(info.Generation, rows[1].ID); !errors.Is(err, errRemote) {
+		t.Fatalf("open on a remote scan: %v", err)
+	}
+	if cand, _ := s.PrepareTrash(info.Generation, []uint32{rows[1].ID}); len(cand) != 1 || cand[0].Refused == "" {
+		t.Fatalf("prepare trash on a remote scan = %+v", cand)
+	}
+	if res := s.Trash(info.Generation, []uint32{rows[1].ID}); res[0].OK {
+		t.Fatal("trash on a remote scan succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(root, "f.bin")); err != nil {
+		t.Fatal("the file is gone")
+	}
+
+	// Not a snapshot at all.
+	bogus := filepath.Join(t.TempDir(), "x"+snapshot.Ext)
+	writeFile(t, bogus, 10)
+	if _, err := s.OpenScan(bogus); !errors.Is(err, errNoSnapshot) {
+		t.Fatalf("open a bogus file: %v", err)
+	}
+}
+
+func TestRootKey(t *testing.T) {
+	if rootKey(`C:\Users`) == rootKey(`D:\Users`) {
+		t.Error("different folders share a key")
+	}
+	if strings.ContainsAny(rootKey(`C:\`), `\:`) {
+		t.Errorf("key %q has path characters", rootKey(`C:\`))
+	}
+}

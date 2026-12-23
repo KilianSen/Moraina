@@ -5,6 +5,7 @@
 //	diskvis-cli scan --depth 2 --top 10 C:\Users
 //	diskvis-cli scan --json --files 20 /home > report.json
 //	diskvis-cli bench /usr
+//	ssh nas diskvis-cli scan --snapshot - /data > nas.diskvis  (open it in DiskVis)
 //
 // It is a separate binary because the GUI is linked as a Windows GUI
 // program, which cannot write to a console.

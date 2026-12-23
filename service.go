@@ -29,6 +29,10 @@ type DiskService struct {
 	generation int
 	// startPath is the folder to scan at startup (the command line's).
 	startPath string
+	// openPath is the saved scan to open at startup (the command line's).
+	openPath string
+	// snap holds saved scans and the comparison (snapshots.go).
+	snap snapshots
 }
 
 // ScanInfo identifies a started scan. Node IDs belong to one generation.
@@ -36,6 +40,8 @@ type ScanInfo struct {
 	Generation int    `json:"generation"`
 	RootID     uint32 `json:"rootId"`
 	RootPath   string `json:"rootPath"`
+	// Snapshot is set for a saved scan that was opened (OpenScan).
+	Snapshot *scan.Origin `json:"snapshot,omitempty"`
 }
 
 var errNoScan = errors.New("no scan")
@@ -115,6 +121,7 @@ func (s *DiskService) reportProgress(sc *scan.Scan) {
 		select {
 		case <-sc.Done():
 			app.Event.Emit(EventProgress, sc.Progress())
+			s.scanFinished(sc)
 			return
 		case <-tick.C:
 			app.Event.Emit(EventProgress, sc.Progress())
@@ -249,7 +256,7 @@ func (s *DiskService) path(generation int, id uint32) (string, error) {
 
 // Reveal shows the node selected in Explorer, Finder or the file manager.
 func (s *DiskService) Reveal(generation int, id uint32) error {
-	p, err := s.path(generation, id)
+	p, err := s.localPath(generation, id)
 	if err != nil {
 		return err
 	}
@@ -258,7 +265,7 @@ func (s *DiskService) Reveal(generation int, id uint32) error {
 
 // Open opens the node with its default application.
 func (s *DiskService) Open(generation int, id uint32) error {
-	p, err := s.path(generation, id)
+	p, err := s.localPath(generation, id)
 	if err != nil {
 		return err
 	}
@@ -290,6 +297,9 @@ type TrashCandidate struct {
 	Unreadable bool `json:"unreadable"`
 	// Refused says why the item cannot be moved to the trash; "" if it can.
 	Refused string `json:"refused,omitempty"`
+	// Snapshot is when the saved scan the item comes from was made (unix
+	// ms), 0 for a live scan: the folder may have changed since.
+	Snapshot int64 `json:"snapshot,omitempty"`
 }
 
 // PrepareTrash describes the nodes for the confirmation dialog, with
@@ -308,7 +318,7 @@ func (s *DiskService) PrepareTrash(generation int, ids []uint32) ([]TrashCandida
 		if !ok {
 			return nil, scan.ErrUnknownNode
 		}
-		c := TrashCandidate{Item: it, Path: sc.Tree.Path(id)}
+		c := TrashCandidate{Item: it, Path: sc.Tree.Path(id), Snapshot: takenAtOf(sc)}
 		info, _ := sc.Tree.Subtree(id)
 		c.Unscanned, c.Unreadable = info.Unscanned, info.Unreadable
 		if err := canTrashNode(sc, id); err != nil {
@@ -429,6 +439,9 @@ func expect(it scan.Item) fileops.Expect {
 // moving them would move the mounted drive's contents with them.
 func checkNode(sc *scan.Scan, id uint32) (scan.Item, error) {
 	it, ok := sc.Tree.Node(id)
+	if err := checkLocal(sc); err != nil {
+		return it, err
+	}
 	switch {
 	case !ok:
 		return it, scan.ErrUnknownNode

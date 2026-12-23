@@ -36,3 +36,31 @@ func TestParseArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestParseArgsOpen(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "nas.diskvis")
+	for _, tc := range []struct {
+		args       []string
+		open, scan string
+	}{
+		{[]string{"--open", file}, file, ""},
+		{[]string{"--open=" + file}, file, ""},
+		{[]string{file}, file, ""},
+		{[]string{filepath.Join(filepath.Dir(file), "NAS.DiskVis")}, filepath.Join(filepath.Dir(file), "NAS.DiskVis"), ""},
+		{[]string{"--open", file, "--scan", "x"}, file, mustAbs(t, "x")},
+	} {
+		got := parseArgs(tc.args)
+		if got.openPath != tc.open || got.scanPath != tc.scan {
+			t.Errorf("parseArgs(%q) = open %q scan %q, want %q, %q", tc.args, got.openPath, got.scanPath, tc.open, tc.scan)
+		}
+	}
+}
+
+func mustAbs(t *testing.T, p string) string {
+	t.Helper()
+	a, err := filepath.Abs(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}

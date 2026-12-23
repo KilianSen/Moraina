@@ -13,6 +13,8 @@ declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "scan:progress": scan$0.Progress;
+            "snapshots:changed": string;
+            "window:files-dropped": string[] | null;
         }
     }
 }

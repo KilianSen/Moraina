@@ -7,8 +7,11 @@ export {
 };
 
 export type {
+    CompareInfo,
     DeniedInfo,
+    RecentScan,
     ScanInfo,
+    SnapshotSettings,
     StartupInfo,
     TrashCandidate,
     TrashResult

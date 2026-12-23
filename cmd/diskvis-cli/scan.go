@@ -28,6 +28,8 @@ type scanFlags struct {
 	bom     bool
 	quiet   bool
 	scan    scan.Options
+	// snapshot is where to save the scan for the GUI, "-" for stdout.
+	snapshot string
 }
 
 func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -44,6 +46,7 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	fs.BoolVar(&f.csv, "csv", false, "print CSV, one row per entry (names starting with = + - @ get a leading ')")
 	fs.BoolVar(&f.bom, "bom", false, "with -csv, start with a UTF-8 byte order mark so Excel reads the file as UTF-8")
 	fs.BoolVar(&f.quiet, "quiet", false, "no progress on stderr")
+	fs.StringVar(&f.snapshot, "snapshot", "", "save the scan to `FILE` (.diskvis) for the DiskVis app to open; - writes it to stdout instead of the report")
 	addScanOptionFlags(fs, &f.scan)
 	root, err := cmd.parse(args)
 	if err != nil {
@@ -59,6 +62,14 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	s, err := runScanner(ctx, root, f.scan, !f.quiet && isTerminal(stderr), stderr)
 	if err != nil {
 		return err
+	}
+	if f.snapshot != "" {
+		if err := saveSnapshot(ctx, s, f.snapshot, stdout); err != nil {
+			return err
+		}
+		if f.snapshot == "-" {
+			return nil
+		}
 	}
 	r := buildReport(s, f.report)
 	switch {
@@ -84,6 +95,9 @@ func (f *scanFlags) validate() error {
 		f.report.mode = scan.ParseMode(f.mode)
 	default:
 		return usagef("-mode must be size or alloc, not %q", f.mode)
+	}
+	if f.snapshot == "-" && (f.json || f.csv) {
+		return usagef("-snapshot - writes to stdout and cannot be combined with -json or -csv")
 	}
 	if f.json && f.csv {
 		return usagef("-json and -csv cannot be combined")

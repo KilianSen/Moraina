@@ -49,6 +49,7 @@ func openMainWindow(app *application.App) {
 			}
 		}
 		w := app.Window.NewWithOptions(opts)
+		watchDrops(w)
 		if opts.Hidden {
 			w.Maximise()
 			w.Show()
@@ -84,6 +85,8 @@ func windowOptions(bounds winstate.Rect) application.WebviewWindowOptions {
 			TitleBar: application.MacTitleBarHiddenInset,
 		},
 		BackgroundColour: application.NewRGB(113, 113, 122),
+		// Saved scans (and folders) can be dropped onto the window.
+		EnableFileDrop: true,
 	}
 
 	// The frontend learns how the window is framed from the URL.

@@ -30,7 +30,7 @@ func main() {
 		Name:        "DiskVis",
 		Description: "See what takes up space on your disks (version " + version + ")",
 		Services: []application.Service{
-			application.NewService(&DiskService{startPath: launch.scanPath}),
+			application.NewService(&DiskService{startPath: launch.scanPath, openPath: launch.openPath}),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

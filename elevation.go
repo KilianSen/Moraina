@@ -15,6 +15,8 @@ type StartupInfo struct {
 	// ScanPath is the folder given on the command line to scan at once,
 	// "" for the welcome screen.
 	ScanPath string `json:"scanPath"`
+	// OpenPath is the saved scan given on the command line to open at once.
+	OpenPath string `json:"openPath,omitempty"`
 	// Elevated: running as administrator (Windows) or root.
 	Elevated bool `json:"elevated"`
 	// Elevation is the help offered for folders a scan was denied: "admin"
@@ -32,6 +34,7 @@ type StartupInfo struct {
 func (s *DiskService) Startup() StartupInfo {
 	return StartupInfo{
 		ScanPath:  s.startPath,
+		OpenPath:  s.openPath,
 		Elevated:  elevate.IsElevated(),
 		Elevation: elevate.Offered(),
 		AdminUser: elevate.AdminUser(),

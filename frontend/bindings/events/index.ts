@@ -13,3 +13,13 @@ import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
  */
 export const ScanProgress = "scan:progress";
 
+/**
+ * Name of the custom event "snapshots:changed".
+ */
+export const SnapshotsChanged = "snapshots:changed";
+
+/**
+ * Name of the custom event "window:files-dropped".
+ */
+export const WindowFilesDropped = "window:files-dropped";
+
