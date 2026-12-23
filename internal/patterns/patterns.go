@@ -10,8 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -44,22 +43,42 @@ type Rule struct {
 	// "docker system prune"); deleting files behind a tool's back can leave
 	// its index inconsistent.
 	Command string `json:"command,omitempty"`
+	// ContentsOnly is set for folders that must stay while their contents
+	// go (Temp, Windows Update downloads, crash dump folders): clean up by
+	// emptying a matched directory, never by removing it. It does not
+	// apply to file matches.
+	ContentsOnly bool `json:"contentsOnly"`
 }
 
 // spec is how a rule matches. A rule matches an entry if any of its kinds
-// (dirs, paths, files, heuristic) matches.
+// (dirs, paths, childrenOf, files, heuristic) matches.
 type spec struct {
 	// OS restricts the rule to these GOOS values ("unix" = linux and darwin).
 	OS []string `json:"os"`
 	// Dirs are directory names. Markers, if given, must exist beside the
-	// directory (a name or "*.ext"); Inside, if given, must exist in it.
-	Dirs    []string `json:"dirs"`
-	Markers []string `json:"markers"`
-	Inside  []string `json:"inside"`
+	// directory (a name or "*.ext"), and so must one of Evidence, if given.
+	// Inside, if given, must exist in it; combined with Inside, Markers are
+	// looked up in the parent directory on disk.
+	Dirs     []string `json:"dirs"`
+	Markers  []string `json:"markers"`
+	Evidence []string `json:"evidence"`
+	Inside   []string `json:"inside"`
+	// Project rules recognize parts of a software project (dependencies,
+	// build output). They never match inside installed software, package
+	// stores or IDE plugins, which look like projects but are not
+	// rebuildable by the user (see appTree).
+	Project bool `json:"project"`
+	// Gitignored requires the .gitignore beside the directory to list it,
+	// as evidence that it is generated.
+	Gitignored bool `json:"gitignored"`
 	// Paths are absolute paths per OS key (windows, darwin, linux, unix) of
 	// files or directories. "~" is the home directory and ${VAR} expands an
-	// environment variable; a path with an unset variable is dropped.
+	// environment variable (the first element of a path list); a path with
+	// an unset variable is dropped.
 	Paths map[string][]string `json:"paths"`
+	// ChildrenOf are directories, keyed and expanded like Paths, whose
+	// every entry matches unless a more specific rule claims it.
+	ChildrenOf map[string][]string `json:"childrenOf"`
 	// Files are file names or "*.ext" patterns, optionally only at least
 	// MinSize bytes large or only directly inside a directory named one of
 	// Parents.
@@ -83,12 +102,9 @@ type Env struct {
 	GOOS   string
 	Home   string
 	Getenv func(string) string
-}
-
-// HostEnv is the environment of the running process.
-func HostEnv() Env {
-	home, _ := os.UserHomeDir()
-	return Env{GOOS: runtime.GOOS, Home: home, Getenv: os.Getenv}
+	// Aliases, if set, returns other spellings of an absolute path (symlinks
+	// resolved, short names expanded) that are registered too.
+	Aliases func(string) []string
 }
 
 // Default returns the built-in rules compiled for this machine.
@@ -103,9 +119,12 @@ var Default = sync.OnceValue(func() *Matcher {
 
 // dirRule is a directory-name rule with its optional confirmations.
 type dirRule struct {
-	tag     Tag
-	markers matchSet
-	inside  matchSet
+	tag        Tag
+	markers    matchSet
+	evidence   matchSet
+	inside     matchSet
+	project    bool
+	gitignored bool
 }
 
 // fileRule is a file-pattern rule with its optional conditions.
@@ -126,15 +145,19 @@ func (s matchSet) empty() bool { return len(s.names) == 0 && len(s.exts) == 0 }
 // Matcher is a compiled set of rules. It is safe for concurrent use.
 type Matcher struct {
 	rules []Rule
+	os    osPath
 	// fold makes matching case-insensitive (Windows and macOS file systems).
 	fold bool
 
 	dirs      map[string][]dirRule // by name, for rules without Inside
 	selfDirs  map[string][]dirRule // by name, for rules with Inside
 	paths     map[string]map[string]Tag
+	childOf   map[string]Tag // by folded directory
 	fileNames map[string][]fileRule
 	fileExts  map[string][]fileRule
 	archive   Tag // the extracted-archive heuristic, 0 if absent
+
+	app appTree
 }
 
 // Rules returns the rules in tag order: Rules()[t-1] has tag t.
@@ -154,11 +177,16 @@ func Compile(data []byte, env Env) (*Matcher, error) {
 	if err := json.Unmarshal(data, &files); err != nil {
 		return nil, fmt.Errorf("parse rules: %w", err)
 	}
+	if env.Getenv == nil {
+		env.Getenv = func(string) string { return "" }
+	}
 	m := &Matcher{
+		os:        osPath{windows: env.GOOS == "windows"},
 		fold:      env.GOOS == "windows" || env.GOOS == "darwin",
 		dirs:      map[string][]dirRule{},
 		selfDirs:  map[string][]dirRule{},
 		paths:     map[string]map[string]Tag{},
+		childOf:   map[string]Tag{},
 		fileNames: map[string][]fileRule{},
 		fileExts:  map[string][]fileRule{},
 	}
@@ -172,12 +200,30 @@ func Compile(data []byte, env Env) (*Matcher, error) {
 			continue
 		}
 		f.Tag = Tag(len(m.rules) + 1)
+		f.Command = expandCommand(f.Command, env)
 		m.rules = append(m.rules, f.Rule)
 		if err := m.add(f.Tag, &f.Match, env); err != nil {
 			return nil, fmt.Errorf("rule %s: %w", f.ID, err)
 		}
 	}
+	m.app = m.newAppTree(env)
 	return m, nil
+}
+
+// expandCommand fills in ${SystemDrive}, the only placeholder commands use,
+// so that Windows commands name the system drive rather than assuming C:.
+func expandCommand(cmd string, env Env) string {
+	if !strings.Contains(cmd, "${SystemDrive}") {
+		return cmd
+	}
+	drive := env.Getenv("SystemDrive")
+	if root := env.Getenv("SystemRoot"); drive == "" && len(root) >= 2 && root[1] == ':' {
+		drive = root[:2]
+	}
+	if drive == "" {
+		drive = "C:"
+	}
+	return strings.ReplaceAll(cmd, "${SystemDrive}", drive)
 }
 
 func (f *ruleFile) check(seen map[string]bool) error {
@@ -216,7 +262,17 @@ func (m *Matcher) add(tag Tag, s *spec, env Env) error {
 	if err := m.addDirs(tag, s); err != nil {
 		return err
 	}
-	for key, list := range s.Paths {
+	if err := m.addPaths(tag, s.Paths, env, false); err != nil {
+		return err
+	}
+	if err := m.addPaths(tag, s.ChildrenOf, env, true); err != nil {
+		return err
+	}
+	return m.addFiles(tag, s)
+}
+
+func (m *Matcher) addPaths(tag Tag, byOS map[string][]string, env Env, children bool) error {
+	for key, list := range byOS {
 		if key != "windows" && key != "darwin" && key != "linux" && key != "unix" {
 			return fmt.Errorf("unknown OS %q in paths", key)
 		}
@@ -224,36 +280,48 @@ func (m *Matcher) add(tag Tag, s *spec, env Env) error {
 			continue
 		}
 		for _, p := range list {
-			m.addPath(tag, p, env)
+			for _, abs := range m.expand(p, env) {
+				if children {
+					if _, taken := m.childOf[m.key(abs)]; !taken {
+						m.childOf[m.key(abs)] = tag
+					}
+					continue
+				}
+				m.addPath(tag, abs)
+			}
 		}
 	}
-	return m.addFiles(tag, s)
+	return nil
 }
 
 func (m *Matcher) addDirs(tag Tag, s *spec) error {
-	if len(s.Dirs) > 0 {
+	if len(s.Dirs) == 0 {
+		return nil
+	}
+	if len(s.Inside) > 0 && (len(s.Evidence) > 0 || s.Gitignored) {
 		// A directory recognized by its contents is matched while its own
 		// listing is read, when its siblings are no longer at hand.
-		if len(s.Markers) > 0 && len(s.Inside) > 0 {
-			return errors.New("markers and inside cannot be combined")
-		}
-		markers, err := m.newSet(s.Markers)
-		if err != nil {
-			return err
-		}
-		inside, err := m.newSet(s.Inside)
-		if err != nil {
-			return err
-		}
-		r := dirRule{tag: tag, markers: markers, inside: inside}
-		target := m.dirs
-		if !inside.empty() {
-			target = m.selfDirs
-		}
-		for _, d := range s.Dirs {
-			k := m.key(d)
-			target[k] = append(target[k], r)
-		}
+		return errors.New("inside cannot be combined with evidence or gitignored")
+	}
+	var r dirRule
+	var err error
+	r.tag, r.project, r.gitignored = tag, s.Project, s.Gitignored
+	if r.markers, err = m.newSet(s.Markers); err != nil {
+		return err
+	}
+	if r.evidence, err = m.newSet(s.Evidence); err != nil {
+		return err
+	}
+	if r.inside, err = m.newSet(s.Inside); err != nil {
+		return err
+	}
+	target := m.dirs
+	if !r.inside.empty() {
+		target = m.selfDirs
+	}
+	for _, d := range s.Dirs {
+		k := m.key(d)
+		target[k] = append(target[k], r)
 	}
 	return nil
 }
@@ -315,13 +383,16 @@ func (m *Matcher) newSet(patterns []string) (matchSet, error) {
 	return s, nil
 }
 
-// addPath registers an absolute path under its folded parent directory, so
-// that a directory listing needs one lookup to find path rules for its
-// entries. The first rule to claim a path keeps it.
-func (m *Matcher) addPath(tag Tag, p string, env Env) {
+// expand expands "~" and ${VAR} in the rule path p and returns it cleaned
+// for the target OS, followed by its aliases; nil if a variable is unset or
+// the result is not absolute.
+func (m *Matcher) expand(p string, env Env) []string {
 	unset := false
 	p = os.Expand(p, func(v string) string {
 		val := env.Getenv(v)
+		if i := strings.IndexByte(val, m.listSep()); i >= 0 {
+			val = val[:i] // GOPATH and friends may be lists
+		}
 		if val == "" {
 			unset = true
 		}
@@ -329,16 +400,41 @@ func (m *Matcher) addPath(tag Tag, p string, env Env) {
 	})
 	if strings.HasPrefix(p, "~") {
 		if env.Home == "" {
-			return
+			return nil
 		}
 		p = env.Home + p[1:]
 	}
 	if unset {
-		return
+		return nil
 	}
-	p = filepath.Clean(filepath.FromSlash(p))
-	parent, name := filepath.Dir(p), filepath.Base(p)
-	if parent == p || !filepath.IsAbs(p) {
+	p, abs := m.os.clean(p)
+	if !abs {
+		return nil
+	}
+	out := []string{p}
+	if env.Aliases != nil {
+		for _, a := range env.Aliases(p) {
+			if a, abs := m.os.clean(a); abs && !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+func (m *Matcher) listSep() byte {
+	if m.os.windows {
+		return ';'
+	}
+	return ':'
+}
+
+// addPath registers the clean absolute path p under its folded parent
+// directory, so that a directory listing needs one lookup to find path
+// rules for its entries. The first rule to claim a path keeps it.
+func (m *Matcher) addPath(tag Tag, p string) {
+	parent, name, ok := m.os.split(p)
+	if !ok {
 		return
 	}
 	children := m.paths[m.key(parent)]

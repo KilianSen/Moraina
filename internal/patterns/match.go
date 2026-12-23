@@ -2,7 +2,6 @@ package patterns
 
 import (
 	"bytes"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 )
@@ -30,22 +29,29 @@ var archiveSuffixes = [][]byte{
 //
 // Match is called for every directory a scan reads, so the common case
 // (nothing matches) costs a folded copy of each name into a stack buffer
-// and one or two map lookups, without allocating.
+// and one or two map lookups, without allocating. Conditions that cost more
+// (the path check of project rules, reading a .gitignore or the parent
+// directory) run only for entries that already fit a rule otherwise.
 func (m *Matcher) Match(dir string, l Listing) (self Tag, tags []Tag) {
 	var buf [256]byte
 	ctx := listingCtx{m: m, dir: dir, l: l}
 	if len(m.selfDirs) > 0 {
-		if rules := m.selfDirs[string(m.foldTo(buf[:0], filepath.Base(dir)))]; rules != nil {
-			for _, r := range rules {
-				if ctx.has(r.inside) {
-					return r.tag, nil
+		if rules := m.selfDirs[string(m.foldTo(buf[:0], m.os.base(dir)))]; rules != nil {
+			for i := range rules {
+				if ctx.has(rules[i].inside) && ctx.confirmSelf(&rules[i]) {
+					return rules[i].tag, nil
 				}
 			}
 		}
 	}
 
 	var pathBuf [512]byte
-	children := m.paths[string(m.foldTo(pathBuf[:0], dir))]
+	dk := m.foldTo(pathBuf[:0], dir)
+	children := m.paths[string(dk)]
+	var childTag Tag
+	if len(m.childOf) > 0 {
+		childTag = m.childOf[string(dk)]
+	}
 	n := l.Len()
 	for i := range n {
 		k := m.foldTo(buf[:0], l.Name(i))
@@ -56,6 +62,9 @@ func (m *Matcher) Match(dir string, l Listing) (self Tag, tags []Tag) {
 			} else {
 				t = m.matchFile(k, i, &ctx)
 			}
+		}
+		if t == 0 {
+			t = childTag
 		}
 		if t != 0 {
 			if tags == nil {
@@ -70,18 +79,25 @@ func (m *Matcher) Match(dir string, l Listing) (self Tag, tags []Tag) {
 // MatchPath recognizes a single absolute path by the path rules only. The
 // scanner uses it for the scan root, which no listing contains.
 func (m *Matcher) MatchPath(path string) Tag {
-	path = filepath.Clean(path)
-	parent := filepath.Dir(path)
-	if parent == path {
+	path, abs := m.os.clean(path)
+	if !abs {
 		return 0
 	}
-	return m.paths[m.key(parent)][m.key(filepath.Base(path))]
+	parent, name, ok := m.os.split(path)
+	if !ok {
+		return 0
+	}
+	if t := m.paths[m.key(parent)][m.key(name)]; t != 0 {
+		return t
+	}
+	return m.childOf[m.key(parent)]
 }
 
 func (m *Matcher) matchDir(k []byte, ctx *listingCtx) Tag {
-	for _, r := range m.dirs[string(k)] {
-		if r.markers.empty() || ctx.has(r.markers) {
-			return r.tag
+	rules := m.dirs[string(k)]
+	for i := range rules {
+		if ctx.confirm(&rules[i], k) {
+			return rules[i].tag
 		}
 	}
 	return 0
@@ -141,6 +157,60 @@ type listingCtx struct {
 	dirNames map[string]bool // folded names of the subdirectories
 	base     string          // folded name of dir
 	haveBase bool
+	inApp    int8            // 0 unknown, 1 no, 2 yes
+	ignored  map[string]bool // folded names the .gitignore beside lists
+	readIgn  bool
+}
+
+// confirm checks the conditions of the directory rule r for the entry
+// named k (folded) of this listing.
+func (c *listingCtx) confirm(r *dirRule, k []byte) bool {
+	switch {
+	case !r.markers.empty() && !c.has(r.markers):
+		return false
+	case !r.evidence.empty() && !c.has(r.evidence):
+		return false
+	case r.project && c.inSoftware():
+		return false
+	case r.gitignored && !c.gitignores(k):
+		return false
+	}
+	return true
+}
+
+// confirmSelf checks the conditions of the rule r, whose Inside the
+// listing has, for the listed directory itself.
+func (c *listingCtx) confirmSelf(r *dirRule) bool {
+	if r.project && c.inSoftware() {
+		return false
+	}
+	return r.markers.empty() || c.m.parentHas(c.dir, r.markers)
+}
+
+// inSoftware reports whether the listed directory lies inside installed
+// software (see appTree).
+func (c *listingCtx) inSoftware() bool {
+	if c.inApp == 0 {
+		var buf [512]byte
+		c.inApp = 1
+		if c.m.inApp(c.m.foldTo(buf[:0], c.dir)) {
+			c.inApp = 2
+		}
+	}
+	return c.inApp == 2
+}
+
+// gitignores reports whether the .gitignore in the listed directory lists
+// the entry k, read once per listing and only for candidates.
+func (c *listingCtx) gitignores(k []byte) bool {
+	if !c.readIgn {
+		c.readIgn = true
+		c.index()
+		if c.names[".gitignore"] {
+			c.ignored = c.m.readGitignore(c.m.os.join(c.dir, ".gitignore"))
+		}
+	}
+	return c.ignored[string(k)]
 }
 
 func (c *listingCtx) index() {
@@ -192,7 +262,7 @@ func (c *listingCtx) fileRule(rules []fileRule, i int) Tag {
 		}
 		if r.parents != nil {
 			if !c.haveBase {
-				c.base, c.haveBase = c.m.key(filepath.Base(c.dir)), true
+				c.base, c.haveBase = c.m.key(c.m.os.base(c.dir)), true
 			}
 			if !r.parents[c.base] {
 				continue
