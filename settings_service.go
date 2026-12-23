@@ -78,6 +78,7 @@ func (s *DiskService) settingsChanged(v settings.Settings) {
 	if sc := s.current(); sc != nil {
 		sc.Tree.SetShowHidden(v.Display.ShowHidden)
 	}
+	s.applyLive(v)
 	if app := application.Get(); app != nil {
 		app.Event.Emit(EventSettings, v)
 	}

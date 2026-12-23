@@ -153,6 +153,12 @@ export interface Scan {
      * SetSettings ignores it.
      */
     "lastPath": string;
+
+    /**
+     * Live keeps a finished scan up to date while files change on disk,
+     * without scanning again. Unlike the others it applies at once.
+     */
+    "live": boolean;
 }
 
 /**

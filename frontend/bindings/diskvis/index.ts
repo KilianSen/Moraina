@@ -6,9 +6,15 @@ export {
     DiskService
 };
 
+export {
+    LiveState
+} from "./models.js";
+
 export type {
     CompareInfo,
     DeniedInfo,
+    LiveChange,
+    LiveStatus,
     RecentScan,
     RulesInfo,
     ScanInfo,

@@ -7,6 +7,7 @@ import {
   Disk,
   Elevation,
   type Item,
+  type LiveChange,
   type Mode,
   type Progress,
   type Rule,
@@ -20,6 +21,7 @@ import {
 } from "./lib/api";
 import { formatBytes, formatCount } from "./lib/format";
 import { useLive, useStored, useWindowWidth } from "./lib/hooks";
+import { useLiveRefresh } from "./lib/live";
 import { useFileActions } from "./lib/fileActions";
 import type { MenuItem } from "./components/ContextMenu";
 import { ProgressLine, StatusBar, Toolbar, Welcome } from "./components/Chrome";
@@ -420,6 +422,32 @@ export default function App() {
   }, [startScan]);
 
   const gen = scan?.generation ?? 0;
+  // Live refresh after the scan: new totals, refetch every view (tick), and
+  // move off folders that are gone.
+  const onLiveChange = (c: LiveChange) => {
+    setProgress((prev) => newerProgress(prev, c.progress));
+    setTick((t) => t + 1);
+    if ((c.removed ?? []).length === 0) {
+      return;
+    }
+    const shown = focusId;
+    Disk.Nearest(c.generation, shown)
+      .then((id) => {
+        if (id !== shown && generation.current === c.generation) {
+          setFocusId(id);
+        }
+      })
+      .catch(console.error);
+    const cursor = sel.cursor;
+    Disk.Nearest(c.generation, cursor)
+      .then((id) => {
+        if (id !== cursor && generation.current === c.generation) {
+          sel.without(new Set([cursor]), id);
+        }
+      })
+      .catch(console.error);
+  };
+  const { live, flash } = useLiveRefresh(gen, !!progress?.done, onLiveChange);
   // Whether hidden items are listed changes what the backend returns.
   const showHidden = prefs.stored?.display.showHidden ?? true;
   // Each view passes `gen` as its reset key: node ids are reused by the next
@@ -880,6 +908,7 @@ export default function App() {
               sortByChange={sortByChange}
               onSortByChange={setSortByChange}
               dense={dense}
+              flash={flash}
             />
           </section>
           <div
@@ -1044,6 +1073,7 @@ export default function App() {
         mode={mode}
         error={error}
         badge={startup?.elevated ? (startup.platform === "windows" ? "Administrator" : "root") : null}
+        live={live}
         onDismissError={() => {
           setError(null);
         }}
