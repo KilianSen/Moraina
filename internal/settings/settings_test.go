@@ -285,7 +285,7 @@ func TestTreemapColoring(t *testing.T) {
 
 func TestNormalizeIntegration(t *testing.T) {
 	in := Defaults()
-	if in.Integration.Tray || in.Integration.Alerts || in.Integration.HistoryMinutes != 0 ||
+	if in.Integration.Tray || in.Integration.Alerts || in.Integration.HealthAlerts || in.Integration.HistoryMinutes != 0 ||
 		in.Integration.AlertPercent != 10 || in.Integration.AlertGB != 10 {
 		t.Fatalf("defaults: %+v", in.Integration)
 	}
@@ -318,8 +318,8 @@ func TestNormalizeIntegration(t *testing.T) {
 	if !reflect.DeepEqual(got.Drives, want) {
 		t.Errorf("drives %+v, want %+v", got.Drives, want)
 	}
-	in.Integration = Integration{Tray: true, CloseToTray: true, HistoryMinutes: 15}
-	if got := Normalize(in).Integration; !got.CloseToTray || got.HistoryMinutes != 15 || got.Drives == nil {
+	in.Integration = Integration{Tray: true, CloseToTray: true, HistoryMinutes: 15, HealthAlerts: true}
+	if got := Normalize(in).Integration; !got.CloseToTray || got.HistoryMinutes != 15 || got.Drives == nil || !got.HealthAlerts {
 		t.Errorf("valid values changed: %+v", got)
 	}
 }
@@ -354,5 +354,19 @@ func TestUpdatesMode(t *testing.T) {
 	s, _, _, err := Decode([]byte(`{"version":1,"display":{"theme":"dark"}}`))
 	if err != nil || s.Updates.Mode != UpdatesAuto {
 		t.Errorf("old file: %q, %v", s.Updates.Mode, err)
+	}
+}
+
+func TestHealthAlertsDecode(t *testing.T) {
+	got, _, _, err := Decode([]byte(`{"integration":{"healthAlerts":true,"alerts":true}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Integration.HealthAlerts || !got.Integration.Alerts {
+		t.Errorf("healthAlerts not read: %+v", got.Integration)
+	}
+	got, _, _, _ = Decode([]byte(`{"integration":{"healthAlerts":"yes"}}`))
+	if got.Integration.HealthAlerts {
+		t.Error("a value of the wrong type turned health alerts on")
 	}
 }

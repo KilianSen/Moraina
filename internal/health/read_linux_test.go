@@ -1,0 +1,95 @@
+package health
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"diskvis/internal/drive"
+)
+
+func writeFile(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func fakeSys(t *testing.T) {
+	t.Helper()
+	root := t.TempDir()
+	oldSys, oldDev, oldByID := sysBlock, devDir, byIDDir
+	t.Cleanup(func() { sysBlock, devDir, byIDDir = oldSys, oldDev, oldByID })
+	sysBlock = filepath.Join(root, "sys", "block")
+	devDir = filepath.Join(root, "dev")
+	byIDDir = filepath.Join(devDir, "disk", "by-id")
+
+	nvme := filepath.Join(sysBlock, "nvme0n1")
+	writeFile(t, filepath.Join(nvme, "size"), "1953525168\n")
+	writeFile(t, filepath.Join(nvme, "device", "model"), "Samsung SSD 980 PRO 1TB                 \n")
+	writeFile(t, filepath.Join(nvme, "device", "serial"), "S5GX123     \n")
+	writeFile(t, filepath.Join(nvme, "device", "firmware_rev"), "5B2QGXA7\n")
+	writeFile(t, filepath.Join(nvme, "device", "hwmon1", "temp1_input"), "41850\n")
+	// Not devices: the ioctl fails as it would on a non-NVMe file.
+	writeFile(t, filepath.Join(devDir, "nvme0"), "")
+	writeFile(t, filepath.Join(devDir, "nvme0n1"), "")
+
+	sda := filepath.Join(sysBlock, "sda")
+	writeFile(t, filepath.Join(sda, "size"), "1953525168\n")
+	writeFile(t, filepath.Join(sda, "device", "vendor"), "ATA     \n")
+	writeFile(t, filepath.Join(sda, "device", "model"), "Samsung SSD 870 \n")
+	writeFile(t, filepath.Join(sda, "device", "rev"), "2B6Q\n")
+	writeFile(t, filepath.Join(sda, "device", "hwmon", "hwmon3", "temp1_input"), "34000\n")
+	writeFile(t, filepath.Join(devDir, "sda"), "")
+	if err := os.MkdirAll(byIDDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{
+		"ata-Samsung_SSD_870_S6PT999":       "../../sda",
+		"ata-Samsung_SSD_870_S6PT999-part1": "../../sda1",
+		"wwn-0x5002538f00000000":            "../../sda",
+	} {
+		if err := os.Symlink(target, filepath.Join(byIDDir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLinuxSysfsNVMe(t *testing.T) {
+	fakeSys(t)
+	h := readNative(Device{Path: "/dev/nvme0n1"})
+	if h.Model != "Samsung SSD 980 PRO 1TB" || h.Serial != "S5GX123" || h.Firmware != "5B2QGXA7" || h.Capacity != 1953525168*512 {
+		t.Errorf("identity: %+v", h)
+	}
+	if h.Temperature == nil || *h.Temperature != 42 || h.Protocol != ProtocolNVMe || h.Source != SourceNative {
+		t.Errorf("temperature %v protocol %s source %q", h.Temperature, h.Protocol, h.Source)
+	}
+	if len(h.Notes) == 0 {
+		t.Error("the failed log read is not explained")
+	}
+}
+
+func TestLinuxSysfsATA(t *testing.T) {
+	fakeSys(t)
+	h := readNative(Device{Path: "/dev/sda", Info: drive.Info{Bus: "SATA"}})
+	if h.Model != "Samsung SSD 870" || h.Serial != "S6PT999" || h.Firmware != "2B6Q" || h.Protocol != ProtocolATA {
+		t.Errorf("identity: %+v", h)
+	}
+	if h.Temperature == nil || *h.Temperature != 34 {
+		t.Errorf("temperature %v", h.Temperature)
+	}
+	if h.NeedsAdmin != (os.Geteuid() != 0) {
+		t.Errorf("needs admin %v", h.NeedsAdmin)
+	}
+}
+
+func TestVPDSerial(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "device", "vpd_pg80"), "\x00\x80\x00\x08ABCD1234")
+	if got := vpdSerial(dir); got != "ABCD1234" {
+		t.Errorf("vpdSerial = %q", got)
+	}
+}

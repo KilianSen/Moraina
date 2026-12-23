@@ -210,6 +210,10 @@ type Integration struct {
 	AlertGB      int `json:"alertGB"`
 	// Drives overrides the threshold of single drives.
 	Drives []DriveAlert `json:"drives"`
+	// HealthAlerts shows a notification when a drive's health gets worse:
+	// it reports failing, its spare blocks run out, more bad sectors, wear
+	// crossing 80, 90 or 100% of its rating. Each change is told once.
+	HealthAlerts bool `json:"healthAlerts"`
 }
 
 // DriveAlert is the low-space threshold of one drive.
