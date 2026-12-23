@@ -109,6 +109,11 @@ func addScanOptionFlags(fs *flag.FlagSet, o *scan.Options) {
 	fs.IntVar(&o.Workers, "workers", 0, "folders read in parallel (0 = 2 per CPU, 8 to 64)")
 	fs.BoolVar(&o.OneFileSystem, "one-file-system", true, "stay on the filesystem of the path; -one-file-system=false crosses mount points")
 	fs.BoolVar(&o.StdLister, "std-lister", false, "use the portable standard-library lister instead of the native one")
+	fs.Func("method", "how to read the tree: `auto` (the NTFS master file table when run as administrator on a local NTFS volume, else listing), mft or listing", func(s string) error {
+		m, err := scan.ParseMethod(s)
+		o.Method = m
+		return err
+	})
 }
 
 // runScanner scans root to the end, showing progress on stderr if asked.

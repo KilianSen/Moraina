@@ -24,6 +24,10 @@ type Options struct {
 	// StdLister uses the portable standard-library directory lister instead
 	// of the platform one (for benchmarking).
 	StdLister bool
+	// Method picks how the tree is read: by listing folders, or (on
+	// Windows, as administrator, on a local NTFS volume) from the master file
+	// table. The default, MethodAuto, uses the MFT when it can. See mft.go.
+	Method Method
 
 	list lister // set by Start; tests replace it to simulate slow directories
 }
@@ -47,6 +51,9 @@ type Progress struct {
 	Done      bool   `json:"done"`
 	Cancelled bool   `json:"cancelled"`
 	Current   string `json:"current"`
+	// Method is how the tree is read: "listing" (folder by folder) or "mft"
+	// (from the NTFS master file table, much faster).
+	Method string `json:"method"`
 }
 
 // Scan is one scan of a directory tree.
@@ -83,6 +90,8 @@ type Scan struct {
 
 	deniedMu    sync.Mutex
 	deniedPaths []string // the first maxDeniedPaths folders denied
+
+	mft mftState // see mft.go
 }
 
 // maxDeniedPaths is how many denied folders a scan remembers by path.
@@ -113,6 +122,7 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 	if opts.Workers <= 0 {
 		opts.Workers = min(max(8, 2*runtime.NumCPU()), 64)
 	}
+	testLister := opts.list != nil
 	if opts.list == nil {
 		opts.list = listDir
 		if opts.StdLister {
@@ -142,12 +152,24 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 	}
 	s.q = newQueue(item{node: s.Tree.Root, path: abs, dev: s.rootDev})
 
+	if ok, err := s.startMFT(abs, testLister); err != nil {
+		cancel()
+		return nil, err
+	} else if ok {
+		return s, nil
+	}
+	s.startListing()
+	return s, nil
+}
+
+// startListing reads the tree folder by folder with the platform lister.
+func (s *Scan) startListing() {
 	// Each worker hands its listing calls to a goroutine of its own. When
 	// the scan is cancelled while a call hangs (a dead network share), the
 	// worker returns at once and only that goroutine stays blocked, holding
 	// a path but not the tree, which can then be freed.
 	workers, listers := new(sync.WaitGroup), new(sync.WaitGroup)
-	for range opts.Workers {
+	for range s.opts.Workers {
 		workers.Go(func() {
 			l := startLister(s.opts.list, s.vol, listers)
 			defer l.close()
@@ -173,7 +195,6 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 		listers.Wait()
 		close(idle)
 	}()
-	return s, nil
 }
 
 // firmlinksUnder keeps the firmlinks whose path lies inside the scan root:
@@ -244,6 +265,7 @@ func (s *Scan) Progress() Progress {
 		Errors:     s.errs.Load(),
 		Denied:     s.denied.Load(),
 		ElapsedMs:  time.Since(s.start).Milliseconds(),
+		Method:     s.mft.methodName(),
 	}
 	select {
 	case <-s.done:

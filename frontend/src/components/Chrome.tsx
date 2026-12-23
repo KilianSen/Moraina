@@ -330,7 +330,7 @@ export function StatusBar({
         <LoaderCircle className="size-3.5 shrink-0 animate-spin text-accent" />
         {/* Fixed-width numbers: the line does not wobble while they count up. */}
         <span className="tabular flex shrink-0 items-baseline gap-1 whitespace-nowrap">
-          <span className="font-medium text-fg">Scanning</span>
+          <span className="font-medium text-fg">{progress.method === "mft" ? "Fast scan (MFT)" : "Scanning"}</span>
           <Count value={formatCount(progress.files)} width="min-w-[7ch]" /> files ·
           <Count value={formatCount(progress.dirs)} width="min-w-[6ch]" /> folders ·
           <Count value={total ?? ""} width="min-w-[7ch]" /> ·
@@ -346,6 +346,7 @@ export function StatusBar({
       <span className="tabular flex min-w-0 items-center gap-1.5 truncate">
         {progress.cancelled ? "Stopped. Partial results:" : "Scanned"} {formatCount(progress.files)} files and{" "}
         {formatCount(progress.dirs)} folders ({total}) in {formatDuration(progress.elapsedMs)}
+        {progress.method === "mft" && <span title="Read from the NTFS master file table">· Fast scan (MFT)</span>}
         {progress.errors > 0 && (
           <span
             className="flex items-center gap-1 text-warn-text"

@@ -147,6 +147,12 @@ export interface Progress {
     "done": boolean;
     "cancelled": boolean;
     "current": string;
+
+    /**
+     * Method is how the tree is read: "listing" (folder by folder) or "mft"
+     * (from the NTFS master file table, much faster).
+     */
+    "method": string;
 }
 
 /**

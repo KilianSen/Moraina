@@ -305,3 +305,25 @@ func BenchmarkParse(b *testing.B) {
 	}
 	b.ReportMetric(float64(v.Records())*float64(b.N)/b.Elapsed().Seconds(), "records/s")
 }
+
+// BenchmarkParseChunk parses the MFT of the largest fixture on one core,
+// without I/O: the parser's own speed.
+func BenchmarkParseChunk(b *testing.B) {
+	v, err := Open(bytes.NewReader(image(b, "c512")))
+	if err != nil {
+		b.Fatal(err)
+	}
+	mft := make([]byte, v.MFTSize)
+	if err := v.readVirtual(mft, 0); err != nil {
+		b.Fatal(err)
+	}
+	buf := make([]byte, len(mft))
+	used := 0
+	b.ReportAllocs()
+	for b.Loop() {
+		copy(buf, mft) // parsing undoes the fixups in place
+		used = len(v.parseChunk(buf, 0, v.MFTSize).Records)
+	}
+	b.ReportMetric(float64(v.Records())*float64(b.N)/b.Elapsed().Seconds(), "records/s")
+	b.ReportMetric(float64(used), "used")
+}
