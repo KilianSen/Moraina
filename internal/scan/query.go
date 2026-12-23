@@ -38,6 +38,8 @@ type Item struct {
 	Expanded   bool         `json:"expanded"`
 	ParentSize int64        `json:"parentSize"` // in the requested mode, for percent bars
 	More       int          `json:"more"`
+	// Change is set while the scan is compared with a baseline (Diff.Rows).
+	Change *Change `json:"change,omitempty"`
 }
 
 // item describes n. Caller holds t.mu.

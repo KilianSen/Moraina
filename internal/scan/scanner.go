@@ -47,6 +47,8 @@ type Progress struct {
 	Done      bool   `json:"done"`
 	Cancelled bool   `json:"cancelled"`
 	Current   string `json:"current"`
+	// Snapshot is set for a scan read back from a saved snapshot.
+	Snapshot *Origin `json:"snapshot,omitempty"`
 }
 
 // Scan is one scan of a directory tree.
@@ -83,6 +85,8 @@ type Scan struct {
 
 	deniedMu    sync.Mutex
 	deniedPaths []string // the first maxDeniedPaths folders denied
+
+	origin *Origin // set for a scan read back from a snapshot; see Loaded
 }
 
 // maxDeniedPaths is how many denied folders a scan remembers by path.
@@ -244,6 +248,7 @@ func (s *Scan) Progress() Progress {
 		Errors:     s.errs.Load(),
 		Denied:     s.denied.Load(),
 		ElapsedMs:  time.Since(s.start).Milliseconds(),
+		Snapshot:   s.origin,
 	}
 	select {
 	case <-s.done:
