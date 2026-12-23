@@ -46,10 +46,11 @@ package scan
 // allocation: $J is sparse and logically huge), as that is where their
 // space is.
 //
-// Memory: the table needs about 48 bytes per MFT record plus 32 bytes and
-// the name per name (about 400 MB for a volume with 4 million files),
-// freed once the tree is built; the tree itself costs what the lister's
-// does.
+// Memory: the table takes 56 bytes per MFT record and 32 bytes plus the
+// name itself per name, and the folder index 24 bytes per name and 4 per
+// record: about 600 MB at the peak for a volume of 4.5 million records,
+// freed once the tree is built (the names are shared with the tree, which
+// itself costs what the lister's does).
 //
 // Options the MFT path cannot honour make it fall back (see mftUsable):
 // the standard-library lister, a test lister. Options added later
