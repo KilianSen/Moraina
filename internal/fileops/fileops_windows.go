@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -79,6 +80,9 @@ const (
 // Bin, a file too large for it); FOF_WANTNUKEWARNING makes Windows ask the
 // user first in that case, and "No" is reported as cancelled.
 func trash(path string) error {
+	if err := recyclable(path); err != nil {
+		return err
+	}
 	from, err := windows.UTF16FromString(path)
 	if err != nil {
 		return err
@@ -130,6 +134,42 @@ func shellError(code uint32) error {
 		return fmt.Errorf("the shell failed (error 0x%X)", code)
 	}
 	return syscall.Errno(code)
+}
+
+// errNotRecyclable is returned for items SHFileOperationW cannot reliably
+// move to the Recycle Bin: in those cases it either deletes permanently while
+// reporting success, or acts on a different item.
+var errNotRecyclable = errors.New("cannot be moved to the Recycle Bin safely; delete it in Explorer instead")
+
+// recyclable refuses paths that SHFileOperationW would mishandle:
+//   - paths of MAX_PATH or more: it deletes them permanently, with no prompt,
+//     and reports success;
+//   - names ending in "." or " " (reachable only through \\?\ paths, which
+//     the scanner uses): Win32 normalization strips them, so a sibling
+//     without the dot or space would be recycled instead;
+//   - anything not on a local fixed drive: network shares and most removable
+//     drives have no Recycle Bin, so the item would be deleted permanently.
+func recyclable(path string) error {
+	if len(path) >= windows.MAX_PATH {
+		return fmt.Errorf("path is too long (%d characters): %w", len(path), errNotRecyclable)
+	}
+	for part := range strings.SplitSeq(strings.TrimPrefix(path, filepath.VolumeName(path)), `\`) {
+		if strings.HasSuffix(part, ".") && part != "." && part != ".." || strings.HasSuffix(part, " ") {
+			return fmt.Errorf("name %q ends in a dot or space: %w", part, errNotRecyclable)
+		}
+	}
+	vol := filepath.VolumeName(path)
+	if len(vol) != 2 || vol[1] != ':' {
+		return fmt.Errorf("not on a local drive: %w", errNotRecyclable)
+	}
+	root, err := windows.UTF16PtrFromString(vol + `\`)
+	if err != nil {
+		return err
+	}
+	if t := windows.GetDriveType(root); t != windows.DRIVE_FIXED {
+		return fmt.Errorf("not on a local fixed drive (type %d): %w", t, errNotRecyclable)
+	}
+	return nil
 }
 
 // withCOM runs fn on a thread with COM initialized for a single-threaded
