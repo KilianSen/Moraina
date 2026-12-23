@@ -39,7 +39,8 @@ func TestDeniedByACL(t *testing.T) {
 		t.Skip("the deny entry does not apply (elevated with backup privilege?)")
 	}
 
-	s, err := Start(root, 1, Options{Workers: 2})
+	// Listing: the MFT (used when elevated) does not go through ACLs.
+	s, err := Start(root, 1, Options{Workers: 2, Method: MethodListing})
 	if err != nil {
 		t.Fatal(err)
 	}

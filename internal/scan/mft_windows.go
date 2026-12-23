@@ -80,3 +80,11 @@ func flushVolume(device *uint16) {
 	_ = windows.FlushFileBuffers(h)
 	_ = windows.CloseHandle(h)
 }
+
+// isVolumeRoot reports whether abs is the root of a local volume ("C:\" or
+// a volume mounted in a folder), after resolving junctions.
+func isVolumeRoot(abs string) bool {
+	abs = localFinalPath(abs)
+	root := volumeRoot(abs)
+	return root != "" && strings.EqualFold(strings.TrimSuffix(abs, `\`), strings.TrimSuffix(root, `\`))
+}

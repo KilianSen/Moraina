@@ -146,9 +146,11 @@ func TestHardLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Which link of a stands for the file depends on the listing order.
 	got := names(res.Groups)
 	want := [][]string{{"a[a-link]", "copy"}}
-	if !slices.EqualFunc(got, want, slices.Equal) {
+	alt := [][]string{{"a-link[a]", "copy"}}
+	if !slices.EqualFunc(got, want, slices.Equal) && !slices.EqualFunc(got, alt, slices.Equal) {
 		t.Fatalf("groups = %v, want %v", got, want)
 	}
 	if res.Links != 2 {

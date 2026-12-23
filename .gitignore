@@ -6,3 +6,6 @@ frontend/node_modules
 .claude/worktrees/
 build/linux/diskvis.desktop
 build/linux/appimage/build/
+/diskvis.exe
+/diskvis-cli.exe
+*.stackdump

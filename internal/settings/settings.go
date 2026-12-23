@@ -33,6 +33,7 @@ type Settings struct {
 	Treemap     Treemap     `json:"treemap"`
 	Integration Integration `json:"integration"`
 	Duplicates  Duplicates  `json:"duplicates"`
+	Updates     Updates     `json:"updates"`
 }
 
 // Scan settings apply to the next scan started.
@@ -230,6 +231,26 @@ type Duplicates struct {
 	MinSize int64 `json:"minSize"`
 }
 
+// UpdateMode is what DiskVis does about new releases.
+type UpdateMode string
+
+// The update modes.
+const (
+	// UpdatesAuto downloads a new release in the background; it is
+	// installed when DiskVis restarts (or at once with "Restart now").
+	UpdatesAuto UpdateMode = "auto"
+	// UpdatesNotify only says that a new release is out.
+	UpdatesNotify UpdateMode = "notify"
+	// UpdatesOff never checks on its own ("Check now" still does).
+	UpdatesOff UpdateMode = "off"
+)
+
+// Updates settings. When GitHub was last asked and the version the user
+// skipped are kept by the updater, not here.
+type Updates struct {
+	Mode UpdateMode `json:"mode"`
+}
+
 // Limits on what is kept.
 const (
 	MaxWorkers     = 64
@@ -285,6 +306,7 @@ func Defaults() Settings {
 			Drives:       []DriveAlert{},
 		},
 		Duplicates: Duplicates{MinSize: DefaultDupMinSize},
+		Updates:    Updates{Mode: UpdatesAuto},
 	}
 }
 
@@ -325,6 +347,7 @@ func Normalize(s Settings) Settings {
 		s.Duplicates.MinSize = d.Duplicates.MinSize
 	}
 	s.Duplicates.MinSize = min(s.Duplicates.MinSize, MaxDupMinSize)
+	s.Updates.Mode = oneOf(s.Updates.Mode, d.Updates.Mode, UpdatesNotify, UpdatesOff)
 	return s
 }
 

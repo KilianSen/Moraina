@@ -37,7 +37,19 @@ var insightNow = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 // sizes summed up to the root.
 func buildInsightTree(t testing.TB, kids ...ifake) *Tree {
 	t.Helper()
-	tree := newTree(filepath.Join("C:", "root"))
+	return buildInsightTreeWith(t, patterns.Default(), kids...)
+}
+
+// windowsRules are the built-in rules as compiled on Windows, for findings
+// about Windows-only rules (WSL disks) on any test machine.
+func windowsRules() *patterns.Matcher {
+	env := patterns.Env{GOOS: "windows", Home: `C:\Users\u`}
+	return patterns.CompileSet(nil, nil, env).Matcher
+}
+
+func buildInsightTreeWith(t testing.TB, rules *patterns.Matcher, kids ...ifake) *Tree {
+	t.Helper()
+	tree := newTreeWith(filepath.Join("C:", "root"), rules)
 	tags := map[string]patterns.Tag{}
 	for _, r := range tree.Rules() {
 		tags[r.ID] = r.Tag
@@ -357,7 +369,7 @@ func TestInsightStaleProjects(t *testing.T) {
 }
 
 func TestInsightVMDisk(t *testing.T) {
-	tree := buildInsightTree(t,
+	tree := buildInsightTreeWith(t, windowsRules(),
 		idir("AppData", idir("wsl", ifile("ext4.vhdx", 40*gb).tagged("wsl-disk"))),
 		idir("Docker", ifile("docker_data.vhdx", 20*gb).tagged("docker-disk")),
 	)
@@ -677,7 +689,7 @@ func TestInsightCompressionExclusions(t *testing.T) {
 }
 
 func TestInsightVMDiskAppManaged(t *testing.T) {
-	tree := buildInsightTree(t,
+	tree := buildInsightTreeWith(t, windowsRules(),
 		idir("Docker", idir("wsl", idir("main", ifile("ext4.vhdx", 2*gb).tagged("wsl-disk")))),
 		idir("wsl", idir("Ubuntu", ifile("ext4.vhdx", 40*gb).tagged("wsl-disk"))),
 	)

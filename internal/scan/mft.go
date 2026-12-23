@@ -142,6 +142,13 @@ type mftSource struct {
 	rel    []string // the scan root's path below the volume root
 }
 
+// autoMFTRoot reports whether MethodAuto reads root from the MFT: only a
+// whole volume. The MFT describes the whole volume and is read whole, which
+// takes seconds on a big disk, while listing a folder takes milliseconds to
+// a few seconds; for a folder MethodMFT forces it. Tests reading images
+// replace it.
+var autoMFTRoot = isVolumeRoot
+
 // openMFTHook opens the volume of a scan root; tests replace it to read
 // an image.
 var openMFTHook = openMFT
@@ -160,6 +167,9 @@ func (s *Scan) startMFT(abs string, testLister bool) (bool, error) {
 		if s.opts.Method == MethodMFT {
 			return false, fmt.Errorf("%w: the options need the folder lister", ErrMFTUnavailable)
 		}
+		return false, nil
+	}
+	if s.opts.Method == MethodAuto && !autoMFTRoot(abs) {
 		return false, nil
 	}
 	src, err := openMFTHook(abs)

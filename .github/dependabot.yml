@@ -1,9 +1,11 @@
 # Weekly dependency updates. Actions are pinned by commit SHA with the
-# version in a comment; Dependabot updates both.
+# version in a comment; Dependabot updates both. Updates go to staging:
+# master only takes merges from staging, and each merge is a release.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    target-branch: staging
     schedule:
       interval: weekly
     groups:
@@ -12,6 +14,7 @@ updates:
 
   - package-ecosystem: gomod
     directory: /
+    target-branch: staging
     schedule:
       interval: weekly
     groups:
@@ -20,6 +23,7 @@ updates:
 
   - package-ecosystem: npm
     directory: /frontend
+    target-branch: staging
     schedule:
       interval: weekly
     groups:

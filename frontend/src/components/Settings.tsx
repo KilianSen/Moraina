@@ -3,10 +3,13 @@ import { createPortal } from "react-dom";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
 import {
   Brush,
+  CircleArrowUp,
   CopyCheck,
+  ExternalLink,
   FileCog,
   History,
   FolderSearch,
+  LoaderCircle,
   Plug,
   Plus,
   RefreshCw,
@@ -19,7 +22,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { Disk, Integration, type IntegrationStatus, type Rule, type Volume } from "../lib/api";
+import { Disk, Integration, type IntegrationStatus, type Rule, Updates, type Volume } from "../lib/api";
 import type { RulesInfo } from "../../bindings/diskvis/models";
 import { SAFETY } from "../lib/safety";
 import type { DriveAlert } from "../../bindings/diskvis/internal/settings/models";
@@ -36,11 +39,14 @@ import {
 } from "../lib/settings";
 import { formatBytes } from "../lib/format";
 import { MIN_SIZE_PRESETS } from "../lib/duplicates";
+import { UpdateMode } from "../../bindings/diskvis/internal/settings/models";
+import { kindLabel, percent, UpdateState, useUpdateStatus, whenText } from "../lib/updates";
 
 const isWindows = navigator.userAgent.includes("Windows");
 const trashName = isWindows ? "Recycle Bin" : "Trash";
 
-type SectionId = "scan" | "snapshots" | "display" | "cleanup" | "duplicates" | "files" | "elevation" | "integration";
+export type SectionId =
+  "scan" | "snapshots" | "display" | "cleanup" | "duplicates" | "files" | "elevation" | "integration" | "updates";
 
 /**
  * The sections, in order. To add one:
@@ -60,6 +66,7 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: "files", label: "File actions", icon: Trash2 },
   { id: "elevation", label: "Permissions", icon: ShieldAlert },
   { id: "integration", label: "Integration", icon: Plug },
+  { id: "updates", label: "Updates", icon: CircleArrowUp },
 ];
 
 function errorText(e: unknown): string {
@@ -75,6 +82,8 @@ interface Props {
   onClose: () => void;
   /** The section shown first, "scan" by default. */
   initialSection?: SectionId;
+  /** The scan of the tab shown, shown again after restarting to update; 0 for none. */
+  activeGeneration?: number;
 }
 
 /**
@@ -82,7 +91,7 @@ interface Props {
  * behind it is inert while it is open; Escape closes it and focus returns to
  * where it was.
  */
-export function SettingsSheet({ state, platform, onRescan, onClose, initialSection }: Props) {
+export function SettingsSheet({ state, platform, onRescan, onClose, initialSection, activeGeneration = 0 }: Props) {
   const [section, setSection] = useState<SectionId>(initialSection ?? "scan");
   const titleId = useId();
   const { ref: modalRef, onKeyDown: onModalKey } = useModal({ onClose });
@@ -199,6 +208,7 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
             {section === "files" && <FilesSection s={s} update={update} />}
             {section === "elevation" && <ElevationSection s={s} update={update} platform={platform} />}
             {section === "integration" && <IntegrationSection s={s} update={update} platform={platform} />}
+            {section === "updates" && <UpdatesSection s={s} update={update} activeGeneration={activeGeneration} />}
           </div>
         </div>
       </div>
@@ -663,6 +673,196 @@ function ElevationSection({ s, update, platform }: SectionProps & { platform: st
         />
       </Row>
     </Group>
+  );
+}
+
+function UpdatesSection({ s, update, activeGeneration }: SectionProps & { activeGeneration: number }) {
+  const status = useUpdateStatus();
+  const [busy, setBusy] = useState<"check" | "restart" | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const run = (what: "check" | "restart", call: () => Promise<unknown>) => {
+    setBusy(what);
+    setMessage(null);
+    call()
+      .catch((e: unknown) => {
+        setMessage(errorText(e));
+      })
+      .finally(() => {
+        setBusy(null);
+      });
+  };
+  const openNotes = () => {
+    Updates.OpenReleasePage().catch((e: unknown) => {
+      setMessage(errorText(e));
+    });
+  };
+  if (!status) {
+    return null;
+  }
+  const st = status;
+  const disabled = st.state === UpdateState.StateDisabled;
+  const newer = st.state === UpdateState.StateAvailable || st.state === UpdateState.StateReady;
+  const working = st.state === UpdateState.StateChecking || st.state === UpdateState.StateDownloading;
+
+  let line: ReactNode = null;
+  switch (st.state) {
+    case UpdateState.StateChecking:
+      line = (
+        <>
+          <LoaderCircle className="size-3.5 animate-spin" /> Checking for updates…
+        </>
+      );
+      break;
+    case UpdateState.StateDownloading:
+      line = (
+        <>
+          <LoaderCircle className="size-3.5 animate-spin" /> Downloading DiskVis {st.latest}… {percent(st)}
+        </>
+      );
+      break;
+    case UpdateState.StateReady:
+      line = (
+        <span className="font-medium text-fg">DiskVis {st.latest} is downloaded and verified: restart to update.</span>
+      );
+      break;
+    case UpdateState.StateAvailable:
+      line = (
+        <span className="font-medium text-fg">
+          DiskVis {st.latest} is available{st.skipped ? " (skipped)" : ""}.
+        </span>
+      );
+      break;
+    case UpdateState.StateUpToDate:
+      line = "DiskVis is up to date.";
+      break;
+    case UpdateState.StateError:
+      line = <span className="text-danger-text">Could not update: {st.error}</span>;
+      break;
+    case UpdateState.StateIdle:
+      line = "Not checked yet.";
+      break;
+    case UpdateState.StateUnavailable:
+      line = "No published release can be seen.";
+      break;
+    case UpdateState.StateDisabled:
+    case UpdateState.$zero:
+      break;
+  }
+
+  return (
+    <>
+      <Group title="Version">
+        <div className="flex items-start gap-4 border-b border-line py-3">
+          <CircleArrowUp className="mt-0.5 size-8 shrink-0 text-accent-text" strokeWidth={1.5} aria-hidden />
+          <div className="min-w-0 flex-1">
+            <div className="text-[15px] font-semibold">DiskVis {st.current}</div>
+            <div className="mt-0.5 text-[12px] text-fg-muted">
+              {[kindLabel(st.kind), disabled ? "" : `Last checked ${whenText(st.lastCheck)}`]
+                .filter(Boolean)
+                .join(" · ")}
+            </div>
+            {line && (
+              <div role="status" className="mt-2 flex items-center gap-1.5 text-[12px] text-fg-muted">
+                {line}
+              </div>
+            )}
+            {st.note && (newer || disabled || st.state === UpdateState.StateUnavailable) && (
+              <div className="mt-1 text-[12px] leading-relaxed text-fg-muted">{st.note}</div>
+            )}
+            {message && (
+              <div role="alert" className="mt-1 text-[12px] font-medium text-danger-text">
+                {message}
+              </div>
+            )}
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-1.5">
+            {!disabled && (
+              <SmallButton
+                disabled={busy !== null || working}
+                onClick={() => {
+                  run("check", () => Updates.CheckNow());
+                }}
+              >
+                {busy === "check" ? (
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="size-3.5" />
+                )}
+                Check now
+              </SmallButton>
+            )}
+            {st.state === UpdateState.StateReady && (
+              <button
+                disabled={busy !== null}
+                onClick={() => {
+                  run("restart", () => Updates.RestartToUpdate(activeGeneration));
+                }}
+                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 font-medium text-on-accent shadow-sm focus-ring hover:bg-accent-hover disabled:opacity-60"
+              >
+                {busy === "restart" ? (
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="size-3.5" />
+                )}
+                Restart now
+              </button>
+            )}
+            {st.state === UpdateState.StateAvailable && st.canInstall && (
+              <SmallButton
+                onClick={() => {
+                  run("check", () => Updates.Download());
+                }}
+                disabled={busy !== null}
+              >
+                <CircleArrowUp className="size-3.5" /> Download
+              </SmallButton>
+            )}
+            {st.releaseUrl && (
+              <SmallButton onClick={openNotes} title="Open the release page in the browser">
+                <ExternalLink className="size-3.5" /> {newer ? "Release notes" : "Releases"}
+              </SmallButton>
+            )}
+          </div>
+        </div>
+        {st.skipped && (
+          <div className="flex items-center gap-2 py-2 text-[12px] text-fg-muted">
+            <span className="min-w-0 flex-1">You skipped DiskVis {st.latest}: it is not announced.</span>
+            <SmallButton
+              onClick={() => {
+                void Updates.SkipVersion("");
+              }}
+            >
+              Announce it again
+            </SmallButton>
+          </div>
+        )}
+      </Group>
+      {!disabled && (
+        <Group title="Updates">
+          <Row
+            label="New versions"
+            description={
+              s.updates.mode === UpdateMode.UpdatesAuto
+                ? "Downloaded in the background and checked against the release's signed checksums, then installed when DiskVis restarts. DiskVis looks once a day."
+                : s.updates.mode === UpdateMode.UpdatesNotify
+                  ? "DiskVis looks once a day and tells you when a new version is out; nothing is downloaded until you choose to."
+                  : "DiskVis never looks on its own; Check now still does."
+            }
+          >
+            <Segmented
+              label="New versions"
+              value={s.updates.mode}
+              options={[
+                [UpdateMode.UpdatesAuto, "Automatic"],
+                [UpdateMode.UpdatesNotify, "Notify only"],
+                [UpdateMode.UpdatesOff, "Off"],
+              ]}
+              onChange={(mode) => update((v) => ({ ...v, updates: { ...v.updates, mode } }))}
+            />
+          </Row>
+        </Group>
+      )}
+    </>
   );
 }
 

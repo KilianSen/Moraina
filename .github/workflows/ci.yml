@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, staging]
   pull_request:
+    branches: [master, staging]
   workflow_dispatch:
 
 permissions:
@@ -83,7 +84,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: go test
-        run: go test ${{ matrix.race }} ./internal/... ./cmd/...
+        run: go test ${{ matrix.race }} ./internal/... ./cmd/... ./tools/...
       - name: CLI smoke test
         shell: bash
         run: |
@@ -148,7 +149,10 @@ jobs:
         run: go build -trimpath -ldflags "-s -w -X main.version=ci-${GITHUB_SHA::7}" -o "bin/diskvis-cli$(go env GOEXE)" ./cmd/diskvis-cli
       - name: Run diskvis-cli
         run: bin/diskvis-cli --version && bin/diskvis-cli scan --top 3 .
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # Only on request: artifact storage is shared by all private
+      # repositories of the account. Releases carry the real builds.
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: diskvis-${{ matrix.name }}
           path: |
@@ -157,4 +161,4 @@ jobs:
             bin/diskvis-cli
             bin/diskvis-cli.exe
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3

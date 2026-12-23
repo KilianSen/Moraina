@@ -1,0 +1,85 @@
+name: Auto release
+
+# Every push to master (a merged pull request from staging) becomes a
+# release: this tags it with the next CalVer version and has release.yml
+# build, sign and publish it.
+#
+# Versions are YYYY.M.N (UTC month, no leading zeros; N counts the month's
+# releases from 0): 2026.12.0, 2026.12.1, ... 2027.1.0. tools/nextversion
+# computes the next one from the existing v* tags. The tag is pushed with
+# GITHUB_TOKEN, which does not trigger other workflows, so release.yml is
+# called directly (workflow_call) rather than through its tag trigger.
+#
+# Repository setup (Settings on GitHub, not in this file):
+#   - Protect master so that it only changes through pull requests, ideally
+#     only from staging: a branch ruleset with "Require a pull request",
+#     "Block force pushes", "Restrict deletions" and the CI checks (and
+#     "Source branch" from branch-policy.yml) as required status checks.
+#   - Settings > Actions > General > Workflow permissions: "Read and write"
+#     (or keep "Read" — the jobs below ask for contents: write themselves).
+#   - The secret UPDATE_SIGNING_KEY and the matching public key in
+#     internal/update/pubkey.go (go run ./tools/updatekey generate). Without
+#     them releases still publish, unsigned, and DiskVis only announces them.
+#   - The updater reads releases without signing in: it sees them only
+#     while the repository is public.
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+# One release at a time, so that two merges in quick succession cannot get
+# the same version. A queued run waits for the running one (GitHub keeps one
+# queued run: a third merge replaces it, and its release then includes the
+# second merge too).
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag the next version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compute and push the tag
+        id: next
+        run: |
+          git fetch --force --tags origin
+          existing=$(git tag --points-at HEAD --list 'v*' | head -n 1)
+          if [ -n "$existing" ]; then
+            echo "HEAD is already tagged $existing: nothing to release."
+            exit 0
+          fi
+          version=$(git tag --list 'v*' | go run ./tools/nextversion)
+          echo "Releasing $version"
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag -a "v$version" -m "DiskVis $version"
+          git push origin "refs/tags/v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Build and publish
+    needs: tag
+    if: needs.tag.outputs.version != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ needs.tag.outputs.version }}
+    secrets:
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}

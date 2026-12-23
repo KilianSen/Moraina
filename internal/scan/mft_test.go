@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -50,11 +51,12 @@ func mftImage(t testing.TB, name string) []byte {
 // rel below the image's root, until the test ends.
 func useImage(t *testing.T, r io.ReaderAt, rel ...string) {
 	t.Helper()
-	old := openMFTHook
+	old, oldRoot := openMFTHook, autoMFTRoot
 	openMFTHook = func(string) (*mftSource, error) {
 		return &mftSource{r: r, close: func() {}, device: "image", rel: rel}, nil
 	}
-	t.Cleanup(func() { openMFTHook = old })
+	autoMFTRoot = func(string) bool { return true }
+	t.Cleanup(func() { openMFTHook, autoMFTRoot = old, oldRoot })
 }
 
 // scanImage scans an image to the end and returns the scan.
@@ -342,11 +344,12 @@ func TestMFTCancel(t *testing.T) {
 
 func BenchmarkMFTScan(b *testing.B) {
 	img := mftImage(b, "c4k")
-	old := openMFTHook
-	defer func() { openMFTHook = old }()
+	old, oldRoot := openMFTHook, autoMFTRoot
+	defer func() { openMFTHook, autoMFTRoot = old, oldRoot }()
 	openMFTHook = func(string) (*mftSource, error) {
 		return &mftSource{r: bytes.NewReader(img), close: func() {}, device: "image"}, nil
 	}
+	autoMFTRoot = func(string) bool { return true }
 	root := b.TempDir()
 	b.ReportAllocs()
 	for b.Loop() {
@@ -391,7 +394,13 @@ func TestMFTExclude(t *testing.T) {
 	var small string
 	s := scanImageWith(t, func(root string) Options {
 		small = filepath.Join(root, "small")
-		return Options{Exclude: NewExcluder([]string{"DEEP", "*.txt", small})}
+		// Names match case-insensitively where the platform does
+		// (NewExcluder folds on Windows and macOS only).
+		deep := "deep"
+		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+			deep = "DEEP"
+		}
+		return Options{Exclude: NewExcluder([]string{deep, "*.txt", small})}
 	}, "c4k")
 	if p := s.Progress(); p.Method != "mft" {
 		t.Fatalf("method %q, fallback %q", p.Method, s.MFTFallback())

@@ -336,3 +336,23 @@ func TestDuplicatesMinSize(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdatesMode(t *testing.T) {
+	if got := Defaults().Updates.Mode; got != UpdatesAuto {
+		t.Errorf("default mode %q", got)
+	}
+	for in, want := range map[UpdateMode]UpdateMode{
+		"": UpdatesAuto, "bogus": UpdatesAuto, UpdatesNotify: UpdatesNotify, UpdatesOff: UpdatesOff,
+	} {
+		s := Defaults()
+		s.Updates.Mode = in
+		if got := Normalize(s).Updates.Mode; got != want {
+			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// A settings file from before the updates section gets the default.
+	s, _, _, err := Decode([]byte(`{"version":1,"display":{"theme":"dark"}}`))
+	if err != nil || s.Updates.Mode != UpdatesAuto {
+		t.Errorf("old file: %q, %v", s.Updates.Mode, err)
+	}
+}

@@ -15,7 +15,9 @@ import { formatBytes } from "./lib/format";
 import { Toolbar } from "./components/Chrome";
 import { type ScanRequest, ScanView, type TabState } from "./components/ScanView";
 import { type TabItem, TabStrip } from "./components/TabStrip";
-import { SettingsSheet } from "./components/Settings";
+import { SettingsSheet, type SectionId } from "./components/Settings";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { useUpdateStatus } from "./lib/updates";
 import { SizeMode, modeOf, useSettingsState } from "./lib/settings";
 import { baseName, formatTaken, isSnapshotPath, useRecentScans } from "./lib/snapshots";
 import { HistorySheet } from "./components/History";
@@ -66,7 +68,8 @@ export default function App() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   // The settings section to open with (the history's "Turn it on").
-  const [settingsSection, setSettingsSection] = useState<"integration" | undefined>();
+  const [settingsSection, setSettingsSection] = useState<SectionId | undefined>();
+  const updateStatus = useUpdateStatus();
   // "Free space over time" (History.tsx), open for a drive.
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const mode = modeOf(settings);
@@ -512,6 +515,7 @@ export default function App() {
           }}
         />
       )}
+      <UpdateBanner status={updateStatus} activeGeneration={activeState?.generation ?? 0} />
       {dropError && (
         <div
           role="alert"
@@ -581,6 +585,7 @@ export default function App() {
       {settingsOpen && settings && (
         <SettingsSheet
           initialSection={settingsSection}
+          activeGeneration={activeState?.generation ?? 0}
           state={{ ...prefs, settings }}
           platform={startup?.platform ?? ""}
           onRescan={
