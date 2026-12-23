@@ -393,6 +393,14 @@ export function TreemapAges(id: number, mode: string): $CancellablePromise<scan$
 }
 
 /**
+ * TypeGroups lists the extension groups of the search's type: filter
+ * (video, image, …), which the treemap also colors files by.
+ */
+export function TypeGroups(): $CancellablePromise<{ [_ in string]?: string[] | null } | null> {
+    return $Call.ByID(3925885148);
+}
+
+/**
  * Volumes lists the drives or mount points that can be scanned.
  */
 export function Volumes(): $CancellablePromise<volumes$0.Volume[] | null> {

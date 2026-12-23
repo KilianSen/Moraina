@@ -27,3 +27,9 @@ func (s *DiskService) TreemapAges(id uint32, mode string) (*scan.TMNode, error) 
 	}
 	return sc.Tree.TreemapAges(id, scan.ParseMode(mode)), nil
 }
+
+// TypeGroups lists the extension groups of the search's type: filter
+// (video, image, …), which the treemap also colors files by.
+func (s *DiskService) TypeGroups() map[string][]string {
+	return scan.TypeGroups()
+}

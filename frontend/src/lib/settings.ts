@@ -8,11 +8,12 @@ import {
   type Settings,
   SizeMode,
   Theme,
+  TreemapColoring,
   Units,
 } from "../../bindings/diskvis/internal/settings/models";
 import { setUnits } from "./format";
 
-export { Density, ElevationOffer, type Settings, SizeMode, Theme, Units };
+export { Density, ElevationOffer, type Settings, SizeMode, Theme, TreemapColoring, Units };
 
 /** Where the chosen theme is kept for the first paint (read in index.html). */
 const THEME_KEY = "diskvis.theme";

@@ -5,7 +5,22 @@ import { GrowthLegend, TooltipChange } from "./CompareTreemap";
 import { growthColor } from "../lib/snapshots";
 import { hueAt } from "../lib/colors";
 import { FolderOpen } from "lucide-react";
-import { formatBytes, formatPercent, getUnits } from "../lib/format";
+import { formatAgo, formatBytes, formatPercent, getUnits } from "../lib/format";
+import {
+  AGE_BUCKETS,
+  COLORINGS,
+  type Coloring,
+  OTHER_TYPE,
+  TYPE_GROUPS,
+  UNKNOWN_AGE,
+  ageBounds,
+  ageBucket,
+  ageColor,
+  inkOn,
+  typeColor,
+  typeOf,
+  useTypeGroups,
+} from "../lib/treemapColors";
 import { EmptyState } from "./EmptyState";
 import { useDarkMode, useDevicePixelRatio, useSize, useThrottled } from "../lib/hooks";
 
@@ -18,6 +33,8 @@ const FONT_BOLD = `600 11px ${FAMILY}`;
 const TOOLTIP_WIDTH = 260;
 /** At most one relayout per this many ms while the pane is being resized. */
 const RESIZE_THROTTLE = 100;
+/** How long opening a folder or going up zooms, in ms. */
+const ZOOM_MS = 150;
 
 /** A color in a branch's hue; nodes outside every branch (hue null) are gray. */
 function hsl(hue: number | null, sat: number, light: number) {
@@ -121,20 +138,38 @@ interface Props {
   /** While comparing: color tiles by how much they grew or shrank instead of by folder. */
   changes?: Map<number, Change> | null;
   mode?: Mode;
+  /** What the colors show when not comparing; "age" needs data from Disk.TreemapAges. */
+  coloring?: Coloring;
+  /** Shows the coloring chooser in the legend. */
+  onColoring?: (c: Coloring) => void;
 }
 
-export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu, changes, mode = "size" }: Props) {
+export function Treemap({
+  data,
+  selectedId,
+  onSelect,
+  onOpen,
+  onContextMenu,
+  changes,
+  mode = "size",
+  coloring = "folder",
+  onColoring,
+}: Props) {
   const [boxRef, liveSize] = useSize<HTMLDivElement>();
   // Dragging the splitter changes the size every frame; a full relayout and
   // redraw each time would make the drag stutter.
   const { width, height } = useThrottled(liveSize, RESIZE_THROTTLE);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const layerRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const dark = useDarkMode();
   const dpr = useDevicePixelRatio();
   // The labels are drawn in these units: draw again when the setting changes.
   const units = getUnits();
+  // Comparing colors by growth; otherwise by the chosen coloring.
+  const paint: Coloring | "growth" = changes ? "growth" : coloring;
+  const groups = useTypeGroups(paint === "type");
   // The hovered node belongs to one layout: a refresh makes it stale.
   const [hovered, setHovered] = useState<{ root: Rect; node: Rect; x: number; y: number } | null>(null);
 
@@ -203,8 +238,21 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu, cha
       base = big;
     }
     const branchHue = new Map<Rect, number>();
-    base.children?.forEach((c, i) => branchHue.set(c, hueAt(i)));
+    if (paint === "folder") {
+      base.children?.forEach((c, i) => branchHue.set(c, hueAt(i)));
+    }
     const hatch = hatchPattern(ctx, theme.hatch);
+    const bounds = ageBounds(Date.now());
+    // Tiles colored by type or age have their own label inks.
+    const inks = new Map<string, ReturnType<typeof inkOn>>();
+    const inkFor = (fill: string) => {
+      let ink = inks.get(fill);
+      if (!ink) {
+        ink = inkOn(fill);
+        inks.set(fill, ink);
+      }
+      return ink;
+    };
 
     for (const node of root.descendants()) {
       if (node.depth === 0) {
@@ -219,7 +267,7 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu, cha
       while (top.parent && top.parent !== base) {
         top = top.parent;
       }
-      const hue = changes ? null : (branchHue.get(top) ?? null);
+      const hue = branchHue.get(top) ?? null;
       const d = node.data;
       const depth = Math.min(node.depth, 6);
 
@@ -251,8 +299,20 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu, cha
       // a full cushion; tiny tiles skip it.
       const sat = d.dir ? theme.dirSat : theme.fileSat;
       const light = theme.leafLight(depth);
+      let text = theme.text;
+      let muted = theme.textMuted;
+      // Flat fills where the color is the data: the legend's colors, exactly.
+      const flat =
+        paint === "age"
+          ? ageColor(ageBucket(d.t, bounds), dark)
+          : paint === "type" && !d.dir
+            ? typeColor(typeOf(d.name, groups), dark)
+            : null;
       if (changes) {
         ctx.fillStyle = growthColor(changes.get(d.id), d.v, mode, dark);
+      } else if (flat) {
+        ctx.fillStyle = flat;
+        ({ text, muted } = inkFor(flat));
       } else if (w > 6 && h > 6) {
         const grad = ctx.createLinearGradient(0, node.y0, 0, node.y1);
         grad.addColorStop(0, hsl(hue, sat, light + theme.shade));
@@ -264,15 +324,66 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu, cha
       ctx.fillRect(node.x0, node.y0, w, h);
       if (w > 56 && h > 34) {
         ctx.font = FONT_BOLD;
-        drawLabel(ctx, d.name, node.x0 + 5, node.y0 + 11, w - 10, theme.text);
+        drawLabel(ctx, d.name, node.x0 + 5, node.y0 + 11, w - 10, text);
         ctx.font = FONT;
-        drawLabel(ctx, formatBytes(d.v), node.x0 + 5, node.y0 + 25, w - 10, theme.textMuted);
+        drawLabel(ctx, formatBytes(d.v), node.x0 + 5, node.y0 + 25, w - 10, muted);
       } else if (w > 40 && h > 16) {
         ctx.font = FONT;
-        drawLabel(ctx, d.name, node.x0 + 4, node.y0 + h / 2 + 0.5, w - 8, theme.text);
+        drawLabel(ctx, d.name, node.x0 + 4, node.y0 + h / 2 + 0.5, w - 8, text);
       }
     }
-  }, [root, width, height, dark, dpr, changes, mode, units]);
+  }, [root, width, height, dark, dpr, changes, mode, units, paint, groups]);
+
+  // Opening a folder or going up: zoom the new map from the folder's tile
+  // to the whole canvas (or from the whole canvas into the tile the old
+  // folder now is). The drawn bitmap is scaled by the compositor, so the
+  // ~12k tiles are not laid out or drawn again per frame. It runs in the
+  // same flush as the drawing above, so the new map never shows unzoomed.
+  const shown = useRef<{ root: Rect; byId: Map<number, Rect> } | null>(null);
+  useEffect(() => {
+    const prev = shown.current;
+    shown.current = root ? { root, byId } : null;
+    const layer = layerRef.current;
+    if (!root || !prev || !layer || prev.root.data.id === root.data.id) {
+      return;
+    }
+    if (prev.root.x1 !== root.x1 || prev.root.y1 !== root.y1) {
+      return; // resized meanwhile: the old rectangles mean nothing now
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
+    const into = prev.byId.get(root.data.id); // opened: the new folder was a tile
+    const outOf = into ? undefined : byId.get(prev.root.data.id); // went up: the old one is a tile
+    const tile = into ?? outOf;
+    if (!tile) {
+      return;
+    }
+    const tw = tile.x1 - tile.x0;
+    const th = tile.y1 - tile.y0;
+    if (tw < 2 || th < 2) {
+      return;
+    }
+    const sx = tw / width;
+    const sy = th / height;
+    const from = into
+      ? `translate(${tile.x0}px, ${tile.y0}px) scale(${sx}, ${sy})`
+      : `scale(${1 / sx}, ${1 / sy}) translate(${-tile.x0}px, ${-tile.y0}px)`;
+    const anim = layer.animate([{ transform: from }, { transform: "none" }], {
+      duration: ZOOM_MS,
+      easing: "cubic-bezier(0.2, 0, 0, 1)",
+    });
+    // The outlines belong to the final layout: show them once it is reached.
+    const overlay = overlayRef.current;
+    if (overlay) {
+      overlay.style.opacity = "0";
+      const show = () => {
+        overlay.style.opacity = "";
+      };
+      anim.onfinish = show;
+      anim.oncancel = show;
+    }
+  }, [root, byId, width, height]);
 
   // Overlay: hover and selection outlines, redrawn without touching the map.
   const hoverNode = hover?.node;
@@ -305,7 +416,9 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu, cha
   return (
     <div className="flex h-full w-full flex-col">
       <div ref={boxRef} className="relative min-h-0 flex-1 overflow-hidden">
-        <canvas ref={canvasRef} className="absolute inset-0" />
+        <div ref={layerRef} className="absolute inset-0 origin-top-left">
+          <canvas ref={canvasRef} className="absolute inset-0" />
+        </div>
         <canvas
           ref={overlayRef}
           className="absolute inset-0"
@@ -376,39 +489,143 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu, cha
             node={hover.node}
             change={changes && !hover.node.data.other ? changes.get(hover.node.data.id) : undefined}
             mode={mode}
+            paint={paint}
+            groups={groups}
             total={root.value ?? 0}
             position={tooltipPosition(hover.x, hover.y, width, height)}
           />
         )}
       </div>
-      {changes ? <GrowthLegend dark={dark} /> : <Legend dark={dark} />}
+      {changes ? (
+        <GrowthLegend dark={dark} />
+      ) : (
+        <Legend dark={dark} coloring={coloring} root={root} groups={groups} onColoring={onColoring} />
+      )}
     </div>
   );
 }
 
-/** What the colors and the striped tiles mean, and how to navigate. */
-function Legend({ dark }: { dark: boolean }) {
+/** What the colors and the striped tiles mean, and the coloring chooser. */
+function Legend({
+  dark,
+  coloring,
+  root,
+  groups,
+  onColoring,
+}: {
+  dark: boolean;
+  coloring: Coloring;
+  root: Rect | null;
+  groups: Map<string, number> | null;
+  onColoring?: (c: Coloring) => void;
+}) {
   const theme = dark ? DARK : LIGHT;
+  // By type, only the groups this map shows, in their fixed order.
+  const present = useMemo(() => {
+    const seen = new Set<number>();
+    if (coloring === "type" && root) {
+      for (const n of root.leaves()) {
+        if (!n.data.dir && !n.data.other) {
+          seen.add(typeOf(n.data.name, groups));
+        }
+      }
+    }
+    return seen;
+  }, [coloring, root, groups]);
+  const swatch = (color: string) => <span className="size-3 shrink-0 rounded-[3px]" style={{ background: color }} />;
   return (
-    <div className="flex h-7 shrink-0 items-center gap-4 overflow-hidden border-t border-line bg-canvas px-3 text-[12px] whitespace-nowrap text-fg-muted">
-      <span className="flex items-center gap-1.5">
-        <span className="flex overflow-hidden rounded-[3px]">
-          {[0, 1, 2].map((i) => (
-            <span key={i} className="size-3" style={{ background: hsl(hueAt(i), theme.fileSat, theme.leafLight(1)) }} />
-          ))}
+    <div className="flex h-7 shrink-0 items-center gap-4 border-t border-line bg-canvas pr-1.5 pl-3 text-[12px] whitespace-nowrap text-fg-muted">
+      <div className="flex min-w-0 flex-1 items-center gap-4 overflow-hidden">
+        {coloring === "folder" && (
+          <span className="flex items-center gap-1.5">
+            <span className="flex overflow-hidden rounded-[3px]">
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  className="size-3"
+                  style={{ background: hsl(hueAt(i), theme.fileSat, theme.leafLight(1)) }}
+                />
+              ))}
+            </span>
+            One color per subfolder
+          </span>
+        )}
+        {coloring === "type" && (
+          <>
+            {TYPE_GROUPS.map((g, i) =>
+              present.has(i) ? (
+                <span key={g.id} className="flex items-center gap-1.5">
+                  {swatch(typeColor(i, dark))}
+                  {g.label}
+                </span>
+              ) : null,
+            )}
+            {present.has(OTHER_TYPE) && (
+              <span className="flex items-center gap-1.5">
+                {swatch(typeColor(OTHER_TYPE, dark))}
+                Other files
+              </span>
+            )}
+            <span className="flex items-center gap-1.5">
+              {swatch(hsl(null, theme.dirSat, theme.leafLight(1)))}
+              Folders
+            </span>
+          </>
+        )}
+        {coloring === "age" && (
+          <span
+            className="flex items-center gap-1.5"
+            title="Folders show their newest file. Last-access times are not recorded."
+          >
+            <span>Modified</span>
+            {AGE_BUCKETS.map((b, i) => (
+              <span key={b.key} className="flex items-center gap-1">
+                {swatch(ageColor(i, dark))}
+                {b.short}
+              </span>
+            ))}
+            <span className="flex items-center gap-1">
+              {swatch(ageColor(UNKNOWN_AGE, dark))}
+              Unknown
+            </span>
+          </span>
+        )}
+        <span className={`items-center gap-1.5 ${coloring === "folder" ? "flex" : "hidden 2xl:flex"}`}>
+          <span
+            className="size-3 rounded-[3px] border border-line-strong"
+            style={{
+              background: `repeating-linear-gradient(135deg, ${theme.hatchStrong} 0 1px, transparent 1px 3px), ${hsl(null, theme.otherSat, theme.otherLight)}`,
+            }}
+          />
+          Small items, grouped
         </span>
-        One color per subfolder
-      </span>
-      <span className="flex items-center gap-1.5">
-        <span
-          className="size-3 rounded-[3px] border border-line-strong"
-          style={{
-            background: `repeating-linear-gradient(135deg, ${theme.hatchStrong} 0 1px, transparent 1px 3px), ${hsl(null, theme.otherSat, theme.otherLight)}`,
-          }}
-        />
-        Small items, grouped
-      </span>
-      <span className="ml-auto hidden xl:inline">Double-click a folder to open it</span>
+        {coloring === "folder" && <span className="ml-auto hidden xl:inline">Double-click a folder to open it</span>}
+      </div>
+      {onColoring && (
+        <div role="radiogroup" aria-label="Color by" className="flex shrink-0 items-center gap-1.5">
+          <span className="hidden lg:inline">Color by</span>
+          <div className="flex rounded-md border border-line-strong bg-sunken p-px">
+            {COLORINGS.map((c) => {
+              const on = c.id === coloring;
+              return (
+                <button
+                  key={c.id}
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => {
+                    onColoring(c.id);
+                  }}
+                  className={`h-[20px] rounded-[5px] px-2 text-[12px] font-medium focus-ring ${
+                    on ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg"
+                  }`}
+                >
+                  {c.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -418,6 +635,8 @@ function Tooltip({
   node,
   change,
   mode,
+  paint,
+  groups,
   total,
   position,
 }: {
@@ -425,6 +644,8 @@ function Tooltip({
   node: Rect;
   change: Change | undefined;
   mode: Mode;
+  paint: Coloring | "growth";
+  groups: Map<string, number> | null;
   total: number;
   position: { left: number; top: number };
 }) {
@@ -453,6 +674,17 @@ function Tooltip({
         <span className="text-[12px] text-fg-muted">{formatPercent(node.value ?? 0, total)} of this view</span>
       </div>
       {change && <TooltipChange change={change} mode={mode} />}
+      {paint === "type" && !node.data.dir && !node.data.other && (
+        <div className="mt-0.5 text-[12px] text-fg-muted">
+          {TYPE_GROUPS[typeOf(node.data.name, groups)]?.label ?? "Other file type"}
+        </div>
+      )}
+      {paint === "age" && !node.data.other && !node.children && (
+        <div className="mt-0.5 text-[12px] text-fg-muted">
+          {node.data.dir ? "Newest file modified " : "Modified "}
+          {node.data.t ? formatAgo(node.data.t) : "at an unknown time"}
+        </div>
+      )}
       {node.data.dir && !node.data.other && (
         <div className="mt-0.5 text-[12px] text-fg-subtle">Double-click to open</div>
       )}

@@ -1,0 +1,174 @@
+import { CalendarClock, Folder, Search as SearchIcon } from "lucide-react";
+import type { AgeReport } from "../../bindings/diskvis/internal/scan/models";
+import { type Mode, sizeOf } from "../lib/api";
+import { formatAgo, formatBytes, formatCount, formatPercent } from "../lib/format";
+import { useDarkMode } from "../lib/hooks";
+import { ageColor } from "../lib/treemapColors";
+import { EmptyState } from "./EmptyState";
+
+const COLUMNS = "grid-cols-[minmax(110px,1fr)_minmax(80px,1.3fr)_76px_68px_20px]";
+
+interface Props {
+  report: AgeReport | undefined;
+  mode: Mode;
+  rootPath: string;
+  selectedId: number;
+  /** The Cleanup tab's staleness threshold, which Oldest is measured by. */
+  staleMonths: number;
+  /** Runs a search (the bucket's query) in the Search tab. */
+  onSearch: (query: string) => void;
+  onSelect: (id: number) => void;
+  onContextMenu: (e: React.MouseEvent, id: number) => void;
+}
+
+/**
+ * How old the files in the focused folder are: space by when it was last
+ * modified, and the largest folders nothing in which changed for a long time.
+ */
+export function Age({ report, mode, rootPath, selectedId, staleMonths, onSearch, onSelect, onContextMenu }: Props) {
+  const dark = useDarkMode();
+  if (!report) {
+    return null;
+  }
+  const buckets = report.buckets ?? [];
+  const total = buckets.reduce((sum, b) => sum + sizeOf(b, mode), 0);
+  const files = buckets.reduce((sum, b) => sum + b.files, 0);
+  if (files === 0) {
+    return <EmptyState icon={CalendarClock} title="No files in this folder" />;
+  }
+  const oldest = report.oldest ?? [];
+
+  return (
+    <div className="flex h-full flex-col overflow-auto">
+      <div className="flex h-7 shrink-0 items-center border-b border-line bg-canvas px-3 text-[12px] text-fg-muted">
+        <span className="truncate">
+          By last modified. Last-accessed times are not read: Windows and Linux often do not keep them up to date.
+        </span>
+      </div>
+
+      {/* The buckets as one stacked bar, newest to oldest. */}
+      <div className="shrink-0 px-4 pt-4 pb-4">
+        <div className="flex h-3 gap-px overflow-hidden rounded-full bg-track" role="img" aria-label="Space by age">
+          {buckets.map((b, i) =>
+            sizeOf(b, mode) > 0 ? (
+              <div
+                key={b.key}
+                title={`${b.label}: ${formatBytes(sizeOf(b, mode))}`}
+                style={{ width: `${(sizeOf(b, mode) / total) * 100}%`, background: ageColor(i, dark) }}
+              />
+            ) : null,
+          )}
+        </div>
+      </div>
+      <div
+        className={`grid shrink-0 ${COLUMNS} h-[30px] items-center gap-3 border-y border-line px-4 text-[12px] text-fg-muted`}
+      >
+        <span className="pl-5">Last modified</span>
+        <span>Share</span>
+        <span className="text-right">{mode === "alloc" ? "On disk" : "Size"}</span>
+        <span className="text-right">Files</span>
+        <span />
+      </div>
+      <div className="shrink-0">
+        {buckets.map((b, i) => {
+          const size = sizeOf(b, mode);
+          const color = ageColor(i, dark);
+          return (
+            <button
+              key={b.key}
+              disabled={!b.query || b.files === 0}
+              title={b.query ? `Search: ${b.query}` : "The search cannot select files without a date"}
+              onClick={() => {
+                onSearch(b.query);
+              }}
+              className={`group grid w-full ${COLUMNS} h-[28px] items-center gap-3 px-4 text-left focus-ring enabled:hover:bg-hover disabled:cursor-default`}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="size-2.5 shrink-0 rounded-full" style={{ background: color }} />
+                <span className={`truncate ${b.files === 0 ? "text-fg-subtle" : ""}`}>{b.label}</span>
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-track">
+                  <span
+                    className="block h-full rounded-full"
+                    style={{ width: `${total ? (size / total) * 100 : 0}%`, background: color }}
+                  />
+                </span>
+                <span className="tabular w-10 text-right text-[12px] text-fg-muted">{formatPercent(size, total)}</span>
+              </span>
+              <span className="tabular text-right font-medium">{formatBytes(size)}</span>
+              <span className="tabular text-right text-fg-muted">{formatCount(b.files)}</span>
+              <SearchIcon
+                aria-hidden
+                className="size-3.5 text-fg-subtle opacity-0 group-focus-visible:opacity-100 group-enabled:group-hover:opacity-100"
+              />
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mt-4 flex shrink-0 items-baseline gap-2 border-y border-line px-4 py-1.5">
+        <span className="font-semibold">Oldest large folders</span>
+        <span className="truncate text-[12px] text-fg-muted">
+          Nothing inside changed for {staleMonths} {staleMonths === 1 ? "month" : "months"} (the Cleanup setting)
+        </span>
+      </div>
+      {oldest.length === 0 ? (
+        <div className="px-4 py-3 text-fg-muted">No folder here is that old.</div>
+      ) : (
+        <div role="listbox" aria-label="Oldest large folders" className="shrink-0 pb-2">
+          {oldest.map((f) => {
+            const rel = f.path.startsWith(rootPath) ? f.path.slice(rootPath.length).replace(/^[\\/]/, "") : f.path;
+            const cut = Math.max(rel.lastIndexOf("\\"), rel.lastIndexOf("/"));
+            const name = cut >= 0 ? rel.slice(cut + 1) : rel;
+            const parent = cut >= 0 ? rel.slice(0, cut) : "";
+            const on = f.id === selectedId;
+            return (
+              <div
+                key={f.id}
+                role="option"
+                aria-selected={on}
+                tabIndex={0}
+                title={`${f.path}\nClick to show it in the tree`}
+                className={`relative flex h-[40px] cursor-default items-center gap-3 px-4 focus-ring ${
+                  on ? "bg-select" : "hover:bg-hover"
+                }`}
+                onClick={() => {
+                  onSelect(f.id);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelect(f.id);
+                  }
+                }}
+                onContextMenu={(e) => {
+                  onContextMenu(e, f.id);
+                }}
+              >
+                {on && <span aria-hidden className="absolute top-2 bottom-2 left-0.5 w-[3px] rounded-full bg-accent" />}
+                <Folder className="size-4 shrink-0 fill-folder/25 text-folder" strokeWidth={1.75} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate">
+                    <bdi>{name}</bdi>
+                  </div>
+                  {parent && (
+                    <div className="truncate text-[12px] text-fg-muted">
+                      <bdi>{parent}</bdi>
+                    </div>
+                  )}
+                </div>
+                <div className="tabular shrink-0 text-right">
+                  <div className="font-medium">{formatBytes(sizeOf(f, mode))}</div>
+                  <div className="text-[12px] text-fg-muted">
+                    {formatCount(f.files)} {f.files === 1 ? "file" : "files"} · newest {formatAgo(f.newest)}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
