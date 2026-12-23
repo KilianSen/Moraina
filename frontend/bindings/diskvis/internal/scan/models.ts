@@ -6,6 +6,25 @@
 import * as patterns$0 from "../patterns/models.js";
 
 /**
+ * Change is how a node differs from the baseline it is compared with.
+ */
+export interface Change {
+    "size": number;
+    "alloc": number;
+    "files": number;
+
+    /**
+     * New: the node is not in the baseline.
+     */
+    "new"?: boolean;
+
+    /**
+     * Removed: the node is only in the baseline; its sizes are negative.
+     */
+    "removed"?: boolean;
+}
+
+/**
  * CleanupGroup sums up the matches of one rule.
  */
 export interface CleanupGroup {
@@ -75,6 +94,23 @@ export interface FileItem {
 }
 
 /**
+ * GrowthItem is an entry of the list of what grew most.
+ */
+export interface GrowthItem {
+    "id": number;
+    "name": string;
+
+    /**
+     * the folder it is in
+     */
+    "dir": string;
+    "isDir": boolean;
+    "size": number;
+    "alloc": number;
+    "change": Change;
+}
+
+/**
  * Item describes one node for the UI. Rows of the tree view also carry
  * their depth and whether they are expanded; a row with More > 0 stands for
  * the smaller siblings that were left out.
@@ -123,6 +159,35 @@ export interface Item {
      */
     "parentSize": number;
     "more": number;
+
+    /**
+     * Change is set while the scan is compared with a baseline (Diff.Rows).
+     */
+    "change"?: Change | null;
+}
+
+/**
+ * Origin tells where a scan read back from a snapshot comes from.
+ */
+export interface Origin {
+    /**
+     * File is the snapshot file it was read from.
+     */
+    "file": string;
+
+    /**
+     * TakenAt is when the scan was made, in unix milliseconds.
+     */
+    "takenAt": number;
+    "host": string;
+    "os": string;
+
+    /**
+     * Remote: made on another computer (or the host is unknown). Its paths
+     * do not name files on this one, so file actions other than copying
+     * the path are refused.
+     */
+    "remote": boolean;
 }
 
 /**
@@ -153,6 +218,11 @@ export interface Progress {
      * (from the NTFS master file table, much faster).
      */
     "method": string;
+
+    /**
+     * Snapshot is set for a scan read back from a saved snapshot.
+     */
+    "snapshot"?: Origin | null;
 }
 
 /**

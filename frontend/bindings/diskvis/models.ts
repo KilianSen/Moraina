@@ -9,6 +9,40 @@ import * as elevate$0 from "./internal/elevate/models.js";
 import * as scan$0 from "./internal/scan/models.js";
 
 /**
+ * CompareInfo describes the comparison of the current scan with a baseline.
+ */
+export interface CompareInfo {
+    /**
+     * Generation is the scan the comparison belongs to.
+     */
+    "generation": number;
+    "file": string;
+    "rootPath": string;
+    "host": string;
+
+    /**
+     * TakenAt is when the baseline was made, in unix milliseconds.
+     */
+    "takenAt": number;
+
+    /**
+     * SameRoot: the baseline is of the same folder. Comparing others
+     * works by relative path (a copy, the same share on another computer).
+     */
+    "sameRoot": boolean;
+
+    /**
+     * Change is the change of the whole scan.
+     */
+    "change": scan$0.Change;
+
+    /**
+     * Cancelled: the baseline scan was stopped, so it lacks some items.
+     */
+    "cancelled": boolean;
+}
+
+/**
  * DeniedInfo describes the folders a scan could not read for lack of
  * permission.
  */
@@ -33,12 +67,65 @@ export interface DeniedInfo {
 }
 
 /**
+ * RecentScan describes a saved scan for the lists of recent scans and
+ * baselines.
+ */
+export interface RecentScan {
+    "path": string;
+    "rootPath": string;
+    "host": string;
+    "os": string;
+
+    /**
+     * TakenAt is when the scan was made, in unix milliseconds.
+     */
+    "takenAt": number;
+    "files": number;
+    "dirs": number;
+    "bytes": number;
+    "alloc": number;
+    "cancelled": boolean;
+
+    /**
+     * Autosave: saved automatically, in the config dir.
+     */
+    "autosave": boolean;
+
+    /**
+     * Remote: made on another computer.
+     */
+    "remote": boolean;
+}
+
+/**
  * ScanInfo identifies a started scan. Node IDs belong to one generation.
  */
 export interface ScanInfo {
     "generation": number;
     "rootId": number;
     "rootPath": string;
+
+    /**
+     * Snapshot is set for a saved scan that was opened (OpenScan).
+     */
+    "snapshot"?: scan$0.Origin | null;
+}
+
+/**
+ * SnapshotSettings are the options of saved scans. They belong in the
+ * settings store: it calls SetSnapshotSettings at startup and on change.
+ */
+export interface SnapshotSettings {
+    /**
+     * Autosave saves every scan that finishes (not stopped ones, not
+     * opened ones) to the config dir, for Recent scans and comparing.
+     */
+    "autosave": boolean;
+
+    /**
+     * AutosaveKeep is how many autosaved scans are kept per folder.
+     */
+    "autosaveKeep": number;
 }
 
 /**
@@ -50,6 +137,11 @@ export interface StartupInfo {
      * "" for the welcome screen.
      */
     "scanPath": string;
+
+    /**
+     * OpenPath is the saved scan given on the command line to open at once.
+     */
+    "openPath"?: string;
 
     /**
      * Elevated: running as administrator (Windows) or root.
@@ -99,6 +191,12 @@ export interface TrashCandidate {
      * Refused says why the item cannot be moved to the trash; "" if it can.
      */
     "refused"?: string;
+
+    /**
+     * Snapshot is when the saved scan the item comes from was made (unix
+     * ms), 0 for a live scan: the folder may have changed since.
+     */
+    "snapshot"?: number;
 }
 
 /**

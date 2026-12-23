@@ -32,6 +32,14 @@ export function Ancestors(id: number): $CancellablePromise<number[] | null> {
 }
 
 /**
+ * Baselines lists the saved scans of the current scan's folder that it can
+ * be compared with, newest first, without the current scan's own file.
+ */
+export function Baselines(): $CancellablePromise<$models.RecentScan[] | null> {
+    return $Call.ByID(3199668672);
+}
+
+/**
  * Breadcrumbs returns the path from the scan root to id.
  */
 export function Breadcrumbs(id: number): $CancellablePromise<scan$0.Crumb[] | null> {
@@ -46,10 +54,33 @@ export function CancelScan(): $CancellablePromise<void> {
 }
 
 /**
+ * Changes returns the changes of the given nodes (for the treemap).
+ */
+export function Changes(ids: number[] | null): $CancellablePromise<scan$0.Change[] | null> {
+    return $Call.ByID(3366060685, ids);
+}
+
+/**
  * Cleanup groups the cleanup-rule matches under id by rule, largest first.
  */
 export function Cleanup(id: number, mode: string): $CancellablePromise<scan$0.CleanupGroup[] | null> {
     return $Call.ByID(1306586320, id, mode);
+}
+
+/**
+ * Compare compares the current scan with the saved scan at path, by
+ * default ("") with the newest earlier scan of the same folder.
+ */
+export function Compare(path: string): $CancellablePromise<$models.CompareInfo> {
+    return $Call.ByID(3596698187, path);
+}
+
+/**
+ * CompareRows is Rows while comparing: every row carries its change, and
+ * items that are gone are listed with no size. byChange sorts by growth.
+ */
+export function CompareRows(expanded: number[] | null, mode: string, byChange: boolean): $CancellablePromise<scan$0.Item[] | null> {
+    return $Call.ByID(2372331238, expanded, mode, byChange);
 }
 
 /**
@@ -93,6 +124,20 @@ export function Extensions(id: number, mode: string): $CancellablePromise<scan$0
 }
 
 /**
+ * GrewMost lists what grew most below id.
+ */
+export function GrewMost(id: number, limit: number, mode: string): $CancellablePromise<scan$0.GrowthItem[] | null> {
+    return $Call.ByID(963594270, id, limit, mode);
+}
+
+/**
+ * IsDir reports whether path is a folder (for dropped paths).
+ */
+export function IsDir(path: string): $CancellablePromise<boolean> {
+    return $Call.ByID(1772107691, path);
+}
+
+/**
  * Node returns one node.
  */
 export function Node(id: number): $CancellablePromise<scan$0.Item> {
@@ -115,6 +160,16 @@ export function OpenFullDiskAccess(): $CancellablePromise<void> {
 }
 
 /**
+ * OpenScan shows the saved scan at path instead of the current scan. Its
+ * paths are checked against the disk before any file action, and file
+ * actions other than copying a path are refused for a scan made on another
+ * computer.
+ */
+export function OpenScan(path: string): $CancellablePromise<$models.ScanInfo> {
+    return $Call.ByID(37281309, path);
+}
+
+/**
  * Path returns the absolute path of a node.
  */
 export function Path(id: number): $CancellablePromise<string> {
@@ -126,6 +181,13 @@ export function Path(id: number): $CancellablePromise<string> {
  */
 export function PickFolder(): $CancellablePromise<string> {
     return $Call.ByID(1020805645);
+}
+
+/**
+ * PickSnapshot asks for a snapshot file and returns its path, or "".
+ */
+export function PickSnapshot(): $CancellablePromise<string> {
+    return $Call.ByID(1574734877);
 }
 
 /**
@@ -141,6 +203,14 @@ export function PrepareTrash(generation: number, ids: number[] | null): $Cancell
  */
 export function Progress(): $CancellablePromise<scan$0.Progress> {
     return $Call.ByID(674721655);
+}
+
+/**
+ * RecentScans lists saved scans, newest first: at most limit, and of each
+ * folder only the newest (the others are offered as baselines).
+ */
+export function RecentScans(limit: number): $CancellablePromise<$models.RecentScan[] | null> {
+    return $Call.ByID(66262343, limit);
 }
 
 /**
@@ -176,6 +246,21 @@ export function Rules(): $CancellablePromise<patterns$0.Rule[] | null> {
 }
 
 /**
+ * SaveScan asks where to save the current scan and saves it there. It
+ * returns the path, or "" if the user cancelled.
+ */
+export function SaveScan(): $CancellablePromise<string> {
+    return $Call.ByID(1506210036);
+}
+
+/**
+ * SaveScanTo saves the current scan to path.
+ */
+export function SaveScanTo(path: string): $CancellablePromise<void> {
+    return $Call.ByID(4051989021, path);
+}
+
+/**
  * Search finds the nodes of the given scan generation that match the
  * query. A search still running when the next one starts is cancelled
  * and fails with "context canceled".
@@ -193,6 +278,21 @@ export function Selection(generation: number, ids: number[] | null): $Cancellabl
 }
 
 /**
+ * SetSnapshotSettings changes the options of saved scans. AutosaveKeep is
+ * clamped to 1..1000.
+ */
+export function SetSnapshotSettings(v: $models.SnapshotSettings): $CancellablePromise<void> {
+    return $Call.ByID(1877348781, v);
+}
+
+/**
+ * SnapshotSettings returns the options of saved scans.
+ */
+export function SnapshotSettings(): $CancellablePromise<$models.SnapshotSettings> {
+    return $Call.ByID(3569945061);
+}
+
+/**
  * StartScan starts scanning path and then cancels the scan it replaces. If
  * path cannot be scanned, the running scan goes on. The path is checked
  * without holding s.mu: on a dead network share that can take a minute,
@@ -207,6 +307,13 @@ export function StartScan(path: string): $CancellablePromise<$models.ScanInfo> {
  */
 export function Startup(): $CancellablePromise<$models.StartupInfo> {
     return $Call.ByID(1992260125);
+}
+
+/**
+ * StopCompare ends the comparison.
+ */
+export function StopCompare(): $CancellablePromise<void> {
+    return $Call.ByID(1665923411);
 }
 
 /**

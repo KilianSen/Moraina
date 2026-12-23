@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { hierarchy, treemap, treemapSquarify, type HierarchyRectangularNode } from "d3-hierarchy";
-import type { TMNode } from "../lib/api";
+import type { Change, Mode, TMNode } from "../lib/api";
+import { GrowthLegend, TooltipChange } from "./CompareTreemap";
+import { growthColor } from "../lib/snapshots";
 import { hueAt } from "../lib/colors";
 import { FolderOpen } from "lucide-react";
 import { formatBytes, formatPercent } from "../lib/format";
@@ -116,9 +118,12 @@ interface Props {
   onSelect: (id: number) => void;
   onOpen: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, id: number) => void;
+  /** While comparing: color tiles by how much they grew or shrank instead of by folder. */
+  changes?: Map<number, Change> | null;
+  mode?: Mode;
 }
 
-export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: Props) {
+export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu, changes, mode = "size" }: Props) {
   const [boxRef, liveSize] = useSize<HTMLDivElement>();
   // Dragging the splitter changes the size every frame; a full relayout and
   // redraw each time would make the drag stutter.
@@ -212,7 +217,7 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
       while (top.parent && top.parent !== base) {
         top = top.parent;
       }
-      const hue = branchHue.get(top) ?? null;
+      const hue = changes ? null : (branchHue.get(top) ?? null);
       const d = node.data;
       const depth = Math.min(node.depth, 6);
 
@@ -244,7 +249,9 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
       // a full cushion; tiny tiles skip it.
       const sat = d.dir ? theme.dirSat : theme.fileSat;
       const light = theme.leafLight(depth);
-      if (w > 6 && h > 6) {
+      if (changes) {
+        ctx.fillStyle = growthColor(changes.get(d.id), d.v, mode, dark);
+      } else if (w > 6 && h > 6) {
         const grad = ctx.createLinearGradient(0, node.y0, 0, node.y1);
         grad.addColorStop(0, hsl(hue, sat, light + theme.shade));
         grad.addColorStop(1, hsl(hue, sat, light - theme.shade));
@@ -263,7 +270,7 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
         drawLabel(ctx, d.name, node.x0 + 4, node.y0 + h / 2 + 0.5, w - 8, theme.text);
       }
     }
-  }, [root, width, height, dark, dpr]);
+  }, [root, width, height, dark, dpr, changes, mode]);
 
   // Overlay: hover and selection outlines, redrawn without touching the map.
   const hoverNode = hover?.node;
@@ -365,12 +372,14 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
           <Tooltip
             ref={tooltipRef}
             node={hover.node}
+            change={changes && !hover.node.data.other ? changes.get(hover.node.data.id) : undefined}
+            mode={mode}
             total={root.value ?? 0}
             position={tooltipPosition(hover.x, hover.y, width, height)}
           />
         )}
       </div>
-      <Legend dark={dark} />
+      {changes ? <GrowthLegend dark={dark} /> : <Legend dark={dark} />}
     </div>
   );
 }
@@ -405,11 +414,15 @@ function Legend({ dark }: { dark: boolean }) {
 function Tooltip({
   ref,
   node,
+  change,
+  mode,
   total,
   position,
 }: {
   ref: React.Ref<HTMLDivElement>;
   node: Rect;
+  change: Change | undefined;
+  mode: Mode;
   total: number;
   position: { left: number; top: number };
 }) {
@@ -437,6 +450,7 @@ function Tooltip({
         <span className="font-semibold">{formatBytes(node.data.v)}</span>
         <span className="text-[12px] text-fg-muted">{formatPercent(node.value ?? 0, total)} of this view</span>
       </div>
+      {change && <TooltipChange change={change} mode={mode} />}
       {node.data.dir && !node.data.other && (
         <div className="mt-0.5 text-[12px] text-fg-subtle">Double-click to open</div>
       )}

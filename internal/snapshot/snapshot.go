@@ -1,0 +1,148 @@
+// Package snapshot saves a scan to a file and reads it back, so that it can
+// be opened later without scanning again, compared with a later scan of the
+// same folder, or made on another computer (diskvis-cli scan --snapshot)
+// and opened in the GUI.
+//
+// # File format (version 1)
+//
+// A .diskvis file is a header followed by a gzip stream:
+//
+//	magic    8 bytes  "DiskVis\x1a"
+//	major    uint16   little endian; readers refuse a major they do not know
+//	minor    uint16   little endian; additions that older readers can skip
+//	metaLen  uint32   little endian, at most 1 MiB
+//	meta     metaLen bytes of JSON (Meta); unknown fields are ignored
+//	body     gzip (one member): the records, then the trailer
+//
+// The body holds one record per node in pre-order: a directory, then its
+// children (each followed by its subtree), sorted by scan.NameOrder. Integers
+// are varints (encoding/binary; "zigzag" = signed varint):
+//
+//	bits     uvarint: bits 0-7 the scan.Rec* flags (unknown ones are
+//	         ignored), bit 8 a tag follows, bit 9 a link target follows;
+//	         higher bits are ignored
+//	name     uvarint length + bytes (the root's is unused)
+//	mtime    zigzag: modification time (unix seconds) minus the previous
+//	         record's
+//	tag      uvarint, if bit 8: the cleanup rule that matched (patterns.Tag)
+//	target   uvarint length + bytes, if bit 9: where a link points
+//	then, for a directory (RecDir):
+//	children uvarint: how many child records follow
+//	or for anything else:
+//	size     uvarint: logical size in bytes
+//	alloc    zigzag: allocated size minus size
+//
+// A directory's totals are not stored; they are the sums over its subtree.
+// The trailer is the number of records as a uvarint and the 4 bytes
+// "\x00END". Anything after the gzip member, a record count that does not
+// match, or a gzip checksum error makes the file corrupt.
+//
+// New flags that add no fields may be given to unused bits without a new
+// version; anything that adds a field needs a new minor version if old
+// readers can skip it, else a new major.
+package snapshot
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"strings"
+
+	"diskvis/internal/scan"
+)
+
+// Ext is the extension of snapshot files.
+const Ext = ".diskvis"
+
+const (
+	magic        = "DiskVis\x1a"
+	major        = 1
+	minor        = 0
+	maxMeta      = 1 << 20
+	maxName      = 1 << 14
+	maxTarget    = 1 << 15
+	bitTag       = 1 << 8
+	bitTarget    = 1 << 9
+	recFlagsMask = 0xff
+	trailerMark  = "\x00END"
+)
+
+// ErrCorrupt is returned for files that are damaged or truncated.
+var ErrCorrupt = scan.ErrCorrupt
+
+// ErrNotSnapshot is returned for files that are not snapshots at all.
+var ErrNotSnapshot = errors.New("not a DiskVis snapshot")
+
+// Meta describes the scan a snapshot holds. It is stored as JSON, so
+// fields can be added freely.
+type Meta struct {
+	RootPath string `json:"rootPath"`
+	// Host is the computer's name, OS its runtime.GOOS.
+	Host string `json:"host"`
+	OS   string `json:"os"`
+	// Method is how the folder was read (e.g. "mft"), "" for the default.
+	Method string `json:"method,omitempty"`
+	// TakenAt is when the scan started, in unix milliseconds.
+	TakenAt   int64 `json:"takenAt"`
+	ElapsedMs int64 `json:"elapsedMs"`
+	Files     int64 `json:"files"`
+	Dirs      int64 `json:"dirs"`
+	Bytes     int64 `json:"bytes"`
+	Alloc     int64 `json:"alloc"`
+	Errors    int64 `json:"errors"`
+	Denied    int64 `json:"denied"`
+	// Cancelled: the scan was stopped before it finished, so the totals
+	// are too small.
+	Cancelled   bool     `json:"cancelled"`
+	DeniedPaths []string `json:"deniedPaths,omitempty"`
+	// Generator names the program that wrote the file.
+	Generator string `json:"generator,omitempty"`
+}
+
+// Progress returns the totals as a finished scan reports them.
+func (m *Meta) Progress() scan.Progress {
+	return scan.Progress{
+		RootPath: m.RootPath, Files: m.Files, Dirs: m.Dirs, Bytes: m.Bytes, Alloc: m.Alloc,
+		Errors: m.Errors, Denied: m.Denied, ElapsedMs: m.ElapsedMs, Done: true, Cancelled: m.Cancelled,
+	}
+}
+
+// Hostname is this computer's name, "" if unknown.
+func Hostname() string {
+	h, _ := os.Hostname()
+	return h
+}
+
+// IsLocal reports whether a snapshot made on host was made on this computer.
+// An unknown host is not.
+func IsLocal(host string) bool {
+	return host != "" && strings.EqualFold(host, Hostname())
+}
+
+// FoldCase reports whether names that differ only in case are the same
+// file on os (a runtime.GOOS): Windows, and macOS by default.
+func FoldCase(goos string) bool {
+	return goos == "windows" || goos == "darwin"
+}
+
+// MetaFor describes a finished scan for saving it. A scan read back from a
+// snapshot keeps its origin's host, system and time.
+func MetaFor(sc *scan.Scan, generator string) Meta {
+	p := sc.Progress()
+	m := Meta{
+		RootPath: sc.Tree.RootPath, Host: Hostname(), OS: runtime.GOOS,
+		TakenAt: sc.StartedAt().UnixMilli(), ElapsedMs: p.ElapsedMs,
+		Files: p.Files, Dirs: p.Dirs, Bytes: p.Bytes, Alloc: p.Alloc,
+		Errors: p.Errors, Denied: p.Denied, Cancelled: p.Cancelled,
+		DeniedPaths: sc.DeniedPaths(20), Generator: generator, Method: p.Method,
+	}
+	if o := sc.Origin(); o != nil {
+		m.Host, m.OS, m.TakenAt = o.Host, o.OS, o.TakenAt
+	}
+	return m
+}
+
+func corrupt(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrCorrupt, fmt.Sprintf(format, args...))
+}

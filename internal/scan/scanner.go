@@ -54,6 +54,8 @@ type Progress struct {
 	// Method is how the tree is read: "listing" (folder by folder) or "mft"
 	// (from the NTFS master file table, much faster).
 	Method string `json:"method"`
+	// Snapshot is set for a scan read back from a saved snapshot.
+	Snapshot *Origin `json:"snapshot,omitempty"`
 }
 
 // Scan is one scan of a directory tree.
@@ -91,7 +93,8 @@ type Scan struct {
 	deniedMu    sync.Mutex
 	deniedPaths []string // the first maxDeniedPaths folders denied
 
-	mft mftState // see mft.go
+	mft    mftState // see mft.go
+	origin *Origin  // set for a scan read back from a snapshot; see Loaded
 }
 
 // maxDeniedPaths is how many denied folders a scan remembers by path.
@@ -266,6 +269,7 @@ func (s *Scan) Progress() Progress {
 		Denied:     s.denied.Load(),
 		ElapsedMs:  time.Since(s.start).Milliseconds(),
 		Method:     s.mft.methodName(),
+		Snapshot:   s.origin,
 	}
 	select {
 	case <-s.done:

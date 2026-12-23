@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
-import { ArrowUp, ChartPie, Files, LayoutGrid, Search as SearchIcon, Sparkles } from "lucide-react";
+import { ArrowUp, ChartPie, Files, LayoutGrid, Search as SearchIcon, Sparkles, TrendingUp } from "lucide-react";
 import {
+  type Change,
+  type CompareInfo,
   Disk,
   Elevation,
   type Item,
@@ -11,7 +13,9 @@ import {
   type ScanInfo,
   ScanProgress,
   type StartupInfo,
+  type TMNode,
   type Volume,
+  WindowFilesDropped,
   sizeOf,
 } from "./lib/api";
 import { formatBytes, formatCount } from "./lib/format";
@@ -29,7 +33,13 @@ import { SEARCH_INPUT_ID, SEARCH_RESULTS_ID, Search, SearchBox } from "./compone
 import { SelectionBar } from "./components/SelectionBar";
 import { modsOf, useSelection } from "./lib/selection";
 
-type Tab = "map" | "files" | "types" | "cleanup" | "search";
+import { ScanMenu } from "./components/ScanMenu";
+import { RecentScansSection } from "./components/RecentScans";
+import { CompareBar, SnapshotBanner } from "./components/CompareBar";
+import { GrewMost } from "./components/GrewMost";
+import { isSnapshotPath, useRecentScans } from "./lib/snapshots";
+
+type Tab = "map" | "files" | "types" | "cleanup" | "search" | "grew";
 
 const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "map", label: "Treemap", icon: LayoutGrid },
@@ -38,7 +48,9 @@ const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "cleanup", label: "Cleanup", icon: Sparkles },
   { id: "search", label: "Search", icon: SearchIcon },
 ];
-const TAB_IDS = TABS.map((t) => t.id);
+/** Shown while comparing with a baseline. */
+const GREW_TAB = { id: "grew" as const, label: "Grew most", icon: TrendingUp };
+const TAB_IDS = [...TABS.map((t) => t.id), GREW_TAB.id];
 const MODES: readonly Mode[] = ["size", "alloc"];
 
 /** The split between the tree and the right-hand panel. */
@@ -95,7 +107,13 @@ export default function App() {
   const [tick, setTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useStored<Mode>("diskvis.mode", "size", MODES);
-  const [tab, setTab] = useStored<Tab>("diskvis.tab", "map", TAB_IDS);
+  const [storedTab, setTab] = useStored<Tab>("diskvis.tab", "map", TAB_IDS);
+  // The comparison with a baseline, for the scan of its generation.
+  const [compare, setCompare] = useState<CompareInfo | null>(null);
+  const [comparing, setComparing] = useState(false); // a Compare call is running
+  const [sortByChange, setSortByChange] = useState(false);
+  const [treemapByChange, setTreemapByChange] = useState(true);
+  const [recentScans] = useRecentScans(6);
 
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   // The selection: one or more nodes; its cursor (selectedId) is highlighted
@@ -121,6 +139,13 @@ export default function App() {
   // a small folder the final "done" event can arrive before that.
   const early = useRef<Progress | null>(null);
   const scanning = !!scan && !progress?.done;
+  const activeCompare = compare && compare.generation === scan?.generation ? compare : null;
+  const tab: Tab = storedTab === "grew" && !activeCompare ? "map" : storedTab;
+  const tabs = activeCompare ? [...TABS, GREW_TAB] : TABS;
+  const tabIds = tabs.map((t) => t.id);
+  // A saved scan to compare with once the scan of this generation finished
+  // ("Rescan and compare").
+  const compareWhenDone = useRef<{ generation: number; file: string } | null>(null);
 
   const refreshVolumes = useCallback(() => {
     Disk.Volumes()
@@ -161,15 +186,19 @@ export default function App() {
     [],
   );
 
-  const startScan = useCallback((path: string) => {
+  /**
+   * Shows the scan a StartScan or OpenScan call returned, unless a later call
+   * took over; returns whether it did.
+   */
+  const begin = useCallback((call: Promise<ScanInfo>): Promise<ScanInfo | null> => {
     setError(null);
     setStarting(true);
     const my = ++startSeq.current;
-    Disk.StartScan(path)
+    return call
       .then((info) => {
         // A scan started after this one owns the UI (clicking C:, then D:).
         if (my !== startSeq.current || info.generation < generation.current) {
-          return;
+          return null;
         }
         generation.current = info.generation;
         const buffered = early.current?.generation === info.generation ? early.current : null;
@@ -181,6 +210,8 @@ export default function App() {
         setProgress(buffered);
         setExpanded(new Set([info.rootId]));
         setFocusId(info.rootId);
+        setCompare(null);
+        setSortByChange(false);
         // In case no event arrives any more (the scan finished in between).
         Disk.Progress()
           .then((p) => {
@@ -191,15 +222,139 @@ export default function App() {
           .catch(() => {
             // No scan: nothing to show.
           });
+        return info;
       })
       .catch((e: unknown) => {
-        if (my !== startSeq.current) {
-          return;
+        if (my === startSeq.current) {
+          setStarting(false);
+          setError(errorText(e));
         }
-        setStarting(false);
-        setError(errorText(e));
+        return null;
       });
   }, []);
+
+  const startScan = useCallback(
+    (path: string) => {
+      void begin(Disk.StartScan(path));
+    },
+    [begin],
+  );
+
+  /** Shows a saved scan instead of scanning. */
+  const openScan = useCallback(
+    (path: string) => {
+      void begin(Disk.OpenScan(path));
+    },
+    [begin],
+  );
+
+  /** Compares the scan with a saved one; "" for the previous scan of the folder. */
+  const compareWith = useCallback(
+    (path: string) => {
+      const g = generation.current;
+      setComparing(true);
+      setError(null);
+      Disk.Compare(path)
+        .then((info) => {
+          if (info.generation === generation.current) {
+            setCompare(info);
+            setTab("grew");
+          }
+        })
+        .catch((e: unknown) => {
+          if (g === generation.current) {
+            setError(errorText(e));
+          }
+        })
+        .finally(() => {
+          setComparing(false);
+        });
+    },
+    [setTab],
+  );
+
+  const stopCompare = useCallback(() => {
+    setCompare(null);
+    setSortByChange(false);
+    void Disk.StopCompare();
+  }, []);
+
+  const pickAndOpenScan = useCallback(() => {
+    Disk.PickSnapshot()
+      .then((path) => {
+        if (path) {
+          openScan(path);
+        }
+      })
+      .catch((e: unknown) => {
+        setError(errorText(e));
+      });
+  }, [openScan]);
+
+  const pickAndCompare = useCallback(() => {
+    Disk.PickSnapshot()
+      .then((path) => {
+        if (path) {
+          compareWith(path);
+        }
+      })
+      .catch((e: unknown) => {
+        setError(errorText(e));
+      });
+  }, [compareWith]);
+
+  const saveScan = useCallback(() => {
+    Disk.SaveScan().catch((e: unknown) => {
+      setError(errorText(e));
+    });
+  }, []);
+
+  // "Rescan and compare": once the new scan finished, compare it with the saved one.
+  useEffect(() => {
+    const want = compareWhenDone.current;
+    if (want && progress?.done && progress.generation === want.generation) {
+      compareWhenDone.current = null;
+      if (!progress.cancelled) {
+        compareWith(want.file);
+      }
+    }
+  }, [progress, compareWith]);
+
+  const rescanAndCompare = useCallback(
+    (root: string, file: string) => {
+      void begin(Disk.StartScan(root)).then((info) => {
+        if (info) {
+          compareWhenDone.current = { generation: info.generation, file };
+        }
+      });
+    },
+    [begin],
+  );
+
+  // Files dropped onto the window: a saved scan opens, a folder is scanned.
+  useEffect(
+    () =>
+      Events.On(WindowFilesDropped, (ev) => {
+        const path = ev.data?.[0];
+        if (!path) {
+          return;
+        }
+        if (isSnapshotPath(path)) {
+          openScan(path);
+          return;
+        }
+        Disk.IsDir(path)
+          .then((dir) => {
+            if (dir) {
+              startScan(path);
+            } else {
+              setError("Drop a folder to scan it, or a saved scan (.diskvis) to open it.");
+            }
+          })
+          .catch(console.error);
+      }),
+    [openScan, startScan],
+  );
 
   // How the app was started: a folder to scan at once (--scan), and whether
   // it runs as administrator. Until known, neither the welcome screen nor a
@@ -211,7 +366,9 @@ export default function App() {
       .then((info) => {
         if (live) {
           setStartup(info);
-          if (info.scanPath) {
+          if (info.openPath) {
+            openScan(info.openPath);
+          } else if (info.scanPath) {
             startScan(info.scanPath);
           }
         }
@@ -229,7 +386,7 @@ export default function App() {
     return () => {
       live = false;
     };
-  }, [startScan]);
+  }, [startScan, openScan]);
 
   const pickFolder = useCallback(() => {
     Disk.PickFolder()
@@ -247,8 +404,13 @@ export default function App() {
   // Each view passes `gen` as its reset key: node ids are reused by the next
   // scan, so the old scan's data is cleared as soon as a new one starts.
   const rows = useLive(
-    () => (scan ? Disk.Rows([...expanded], mode).then((r) => r ?? []) : null),
-    [gen, expanded, mode],
+    () =>
+      scan
+        ? (activeCompare ? Disk.CompareRows([...expanded], mode, sortByChange) : Disk.Rows([...expanded], mode)).then(
+            (r) => r ?? [],
+          )
+        : null,
+    [gen, expanded, mode, activeCompare, sortByChange],
     tick,
     400,
     gen,
@@ -282,6 +444,47 @@ export default function App() {
     2000,
     gen,
   );
+  const grewMost = useLive(
+    () => (scan && activeCompare && tab === "grew" ? Disk.GrewMost(focusId, 1000, mode).then((g) => g ?? []) : null),
+    [gen, focusId, mode, tab, activeCompare],
+    0,
+    0,
+    gen,
+  );
+  // The treemap's tiles by change, while it is colored by change.
+  const treemapChanges = useLive(
+    () => {
+      if (!activeCompare || !treemapByChange || !treemapData || tab !== "map") {
+        return null;
+      }
+      const ids: number[] = [];
+      const walk = (n: TMNode) => {
+        if (!n.other) {
+          ids.push(n.id);
+        }
+        n.c?.forEach((c) => {
+          if (c) {
+            walk(c);
+          }
+        });
+      };
+      walk(treemapData);
+      return Disk.Changes(ids).then((changes) => {
+        const map = new Map<number, Change>();
+        (changes ?? []).forEach((c, i) => {
+          const id = ids[i];
+          if (id !== undefined) {
+            map.set(id, c);
+          }
+        });
+        return map;
+      });
+    },
+    [treemapData, activeCompare, treemapByChange, tab],
+    0,
+    0,
+    gen,
+  );
   const cleanup = useLive(
     () => (scan && tab === "cleanup" ? Disk.Cleanup(focusId, mode).then((g) => g ?? []) : null),
     [gen, focusId, mode, tab],
@@ -293,7 +496,10 @@ export default function App() {
   const selectRow = useCallback(
     (item: Item) => {
       selectOnly(item.id);
-      setFocusId(item.isDir ? item.id : item.parent);
+      // An item that is gone (comparing) has no folder to show on the right.
+      if (!item.change?.removed) {
+        setFocusId(item.isDir ? item.id : item.parent);
+      }
     },
     [selectOnly],
   );
@@ -386,10 +592,12 @@ export default function App() {
     },
     [crumbs, rows, focusId, sel],
   );
+  const origin = progress?.snapshot ?? scan?.snapshot ?? null;
   const fileActions = useFileActions({
     generation: gen,
     rootId: scan?.rootId ?? 0,
     scanning,
+    remote: !!origin?.remote,
     mode,
     onTrashed,
     onError: setError,
@@ -484,12 +692,12 @@ export default function App() {
   };
 
   const onTabKey = (e: React.KeyboardEvent) => {
-    const i = TAB_IDS.indexOf(tab);
+    const i = tabIds.indexOf(tab);
     const next =
       e.key === "ArrowRight"
-        ? TAB_IDS[(i + 1) % TAB_IDS.length]
+        ? tabIds[(i + 1) % tabIds.length]
         : e.key === "ArrowLeft"
-          ? TAB_IDS[(i - 1 + TAB_IDS.length) % TAB_IDS.length]
+          ? tabIds[(i - 1 + tabIds.length) % tabIds.length]
           : undefined;
     if (next) {
       e.preventDefault();
@@ -501,7 +709,7 @@ export default function App() {
   const parentCrumb = crumbs && crumbs.length > 1 ? crumbs[crumbs.length - 2] : null;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col" data-file-drop-target>
       <Toolbar
         volumes={volumes}
         rootPath={scan?.rootPath ?? null}
@@ -528,12 +736,43 @@ export default function App() {
             />
           )
         }
+        recentScans={recentScans}
+        onOpenScan={openScan}
+        scanMenu={
+          <ScanMenu
+            hasScan={!!scan}
+            finished={!!scan && !scanning}
+            comparing={!!activeCompare}
+            onOpenFile={pickAndOpenScan}
+            onSave={saveScan}
+            onCompare={compareWith}
+            onCompareFile={pickAndCompare}
+            onStopCompare={stopCompare}
+          />
+        }
       />
-      <ProgressLine active={scanning || starting} />
+      <ProgressLine active={scanning || starting || comparing} />
+      {scan && origin && !activeCompare && (
+        <SnapshotBanner
+          origin={origin}
+          onRescan={() => {
+            rescanAndCompare(scan.rootPath, origin.file);
+          }}
+        />
+      )}
+      {activeCompare && (
+        <CompareBar
+          info={activeCompare}
+          mode={mode}
+          treemapByChange={treemapByChange}
+          onTreemapByChange={setTreemapByChange}
+          onStop={stopCompare}
+        />
+      )}
       <ElevationBanner
         key={scan?.generation ?? 0}
         startup={startup}
-        progress={scan ? progress : null}
+        progress={scan && !origin ? progress : null}
         rootPath={scan?.rootPath ?? null}
         onRescan={() => {
           if (scan) {
@@ -544,8 +783,14 @@ export default function App() {
 
       {!scan ? (
         <div className="min-h-0 flex-1">
-          {startup && !(starting && startup.scanPath) && (
-            <Welcome volumes={volumes} onScan={startScan} onRefresh={refreshVolumes} onPickFolder={pickFolder} />
+          {startup && !(starting && (startup.scanPath || startup.openPath)) && (
+            <Welcome
+              volumes={volumes}
+              onScan={startScan}
+              onRefresh={refreshVolumes}
+              onPickFolder={pickFolder}
+              recent={<RecentScansSection scans={recentScans} onOpen={openScan} />}
+            />
           )}
         </div>
       ) : (
@@ -561,11 +806,20 @@ export default function App() {
               onSelect={selectRow}
               onToggle={toggle}
               onContextMenu={(e, item) => {
+                if (item.change?.removed) {
+                  e.preventDefault(); // gone: nothing to act on
+                  return;
+                }
                 openMenu(e, item.id);
               }}
               onTrash={(item) => {
-                trashFrom(item.id);
+                if (!item.change?.removed) {
+                  trashFrom(item.id);
+                }
               }}
+              comparing={!!activeCompare}
+              sortByChange={sortByChange}
+              onSortByChange={setSortByChange}
             />
           </section>
           <div
@@ -611,7 +865,7 @@ export default function App() {
               className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-line px-2"
               onKeyDown={onTabKey}
             >
-              {TABS.map(({ id, label, icon: Icon }) => (
+              {tabs.map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
                   id={`tab-${id}`}
@@ -638,6 +892,8 @@ export default function App() {
                   onSelect={reveal}
                   onOpen={openDir}
                   onContextMenu={openMenu}
+                  changes={activeCompare && treemapByChange ? treemapChanges : null}
+                  mode={mode}
                 />
               )}
               {tab === "files" && (
@@ -668,6 +924,16 @@ export default function App() {
                   onOpen={reveal}
                   onContextMenu={openMenu}
                   onTrash={trashFrom}
+                />
+              )}
+              {tab === "grew" && (
+                <GrewMost
+                  items={grewMost}
+                  mode={mode}
+                  rootPath={scan.rootPath}
+                  selectedId={selectedId}
+                  onSelect={reveal}
+                  onContextMenu={openMenu}
                 />
               )}
               {tab === "cleanup" && (

@@ -5,12 +5,16 @@ import { type Item, type Mode, type Rule, sizeOf } from "../lib/api";
 import { formatBytes, formatCount, formatDate, formatPercent } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
+import { CHANGE_WIDTH, ChangeCell, NewChip, RemovedChip } from "./CompareCells";
 
 const ROW_HEIGHT = 26;
 const HEADER_HEIGHT = 30;
 const COLUMNS = "grid-cols-[minmax(180px,1fr)_84px_132px_76px_96px]";
 /** The columns' minimum widths plus padding: narrower panes scroll sideways. */
 const MIN_WIDTH = 180 + 84 + 132 + 76 + 96 + 16;
+/** While comparing scans, a Change column follows the size. */
+// (Spelled out for Tailwind; the third width is CHANGE_WIDTH.)
+const COLUMNS_COMPARE = "grid-cols-[minmax(180px,1fr)_84px_92px_132px_76px_96px]";
 
 interface Props {
   rows: Item[];
@@ -28,6 +32,11 @@ interface Props {
   onContextMenu: (e: React.MouseEvent, item: Item) => void;
   /** Delete (Cmd+Backspace on macOS) on the selected row. */
   onTrash: (item: Item) => void;
+  /** Comparing with a baseline: rows carry a change, shown in a Change column. */
+  comparing?: boolean;
+  /** Whether rows are sorted by growth (Change column) instead of size. */
+  sortByChange?: boolean;
+  onSortByChange?: (byChange: boolean) => void;
 }
 
 export function TreeView({
@@ -41,7 +50,11 @@ export function TreeView({
   onToggle,
   onContextMenu,
   onTrash,
+  comparing = false,
+  sortByChange = false,
+  onSortByChange,
 }: Props) {
+  const columns = comparing ? COLUMNS_COMPARE : COLUMNS;
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -167,16 +180,36 @@ export function TreeView({
       onKeyDown={onKeyDown}
       className="group h-full overflow-auto outline-none"
     >
-      <div className="relative" style={{ height: virtualizer.getTotalSize(), minWidth: MIN_WIDTH }}>
+      <div
+        className="relative"
+        style={{ height: virtualizer.getTotalSize(), minWidth: MIN_WIDTH + (comparing ? CHANGE_WIDTH : 0) }}
+      >
         {/* Inside the scroll container, so it scrolls sideways with the rows
             and leaves the same room for the scrollbar. */}
         <div
-          aria-hidden
-          className={`sticky top-0 z-10 grid ${COLUMNS} items-center border-b border-line bg-surface px-2 text-[12px] text-fg-muted group-focus-visible:border-accent`}
+          aria-hidden={!comparing}
+          className={`sticky top-0 z-10 grid ${columns} items-center border-b border-line bg-surface px-2 text-[12px] text-fg-muted group-focus-visible:border-accent`}
           style={{ height: HEADER_HEIGHT }}
         >
           <div className="pl-[26px]">Name</div>
-          <div className="text-right">{mode === "alloc" ? "On disk" : "Size"}</div>
+          {comparing ? (
+            <>
+              <SortHeader
+                label={mode === "alloc" ? "On disk" : "Size"}
+                active={!sortByChange}
+                title="Sort by size"
+                onClick={() => onSortByChange?.(false)}
+              />
+              <SortHeader
+                label="Change"
+                active={sortByChange}
+                title="Sort by growth: what grew most first, what shrank or went last"
+                onClick={() => onSortByChange?.(true)}
+              />
+            </>
+          ) : (
+            <div className="text-right">{mode === "alloc" ? "On disk" : "Size"}</div>
+          )}
           <div className="pl-4">% of parent</div>
           <div className="text-right">Files</div>
           <div className="pr-1 text-right">Modified</div>
@@ -192,6 +225,8 @@ export function TreeView({
               row={row}
               rule={row.tag ? rules[row.tag - 1] : undefined}
               mode={mode}
+              columns={columns}
+              comparing={comparing}
               selected={sel.ids.has(row.id) && !row.more}
               cursor={row.id === selectedId && !row.more}
               top={v.start}
@@ -224,6 +259,8 @@ interface RowProps {
   row: Item;
   rule: Rule | undefined;
   mode: Mode;
+  columns: string;
+  comparing: boolean;
   selected: boolean;
   /** The row the keyboard is on. */
   cursor: boolean;
@@ -233,7 +270,19 @@ interface RowProps {
   onContextMenu: (e: React.MouseEvent, item: Item) => void;
 }
 
-function Row({ row, rule, mode, selected, cursor, top, onSelect, onToggle, onContextMenu }: RowProps) {
+function Row({
+  row,
+  rule,
+  mode,
+  columns,
+  comparing,
+  selected,
+  cursor,
+  top,
+  onSelect,
+  onToggle,
+  onContextMenu,
+}: RowProps) {
   const size = sizeOf(row, mode);
   const fraction = row.parentSize > 0 ? size / row.parentSize : 0;
   const indent = row.depth * 16;
@@ -245,7 +294,7 @@ function Row({ row, rule, mode, selected, cursor, top, onSelect, onToggle, onCon
         aria-level={row.depth + 1}
         aria-disabled
         aria-selected={false}
-        className={`absolute left-0 grid w-full ${COLUMNS} items-center px-2 text-fg-subtle`}
+        className={`absolute left-0 grid w-full ${columns} items-center px-2 text-fg-subtle`}
         style={{ top, height: ROW_HEIGHT }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -256,6 +305,7 @@ function Row({ row, rule, mode, selected, cursor, top, onSelect, onToggle, onCon
           <span className="truncate">{formatCount(row.more)} smaller items</span>
         </div>
         <div className="tabular text-right">{formatBytes(size)}</div>
+        {comparing && <ChangeCell change={row.change} mode={mode} />}
         <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} muted />
         <div className="tabular text-right">{row.files ? formatCount(row.files) : ""}</div>
         <div />
@@ -263,6 +313,7 @@ function Row({ row, rule, mode, selected, cursor, top, onSelect, onToggle, onCon
     );
   }
 
+  const removed = !!row.change?.removed;
   const Icon = row.depth === 0 ? HardDrive : row.link ? Link2 : row.isDir ? (row.expanded ? FolderOpen : Folder) : File;
   const iconColor =
     row.depth === 0
@@ -280,7 +331,7 @@ function Row({ row, rule, mode, selected, cursor, top, onSelect, onToggle, onCon
       aria-level={row.depth + 1}
       aria-selected={selected}
       aria-expanded={row.hasChildren ? row.expanded : undefined}
-      className={`absolute left-0 grid w-full ${COLUMNS} cursor-default items-center px-2 ${
+      className={`absolute left-0 grid w-full ${columns} cursor-default items-center px-2 ${
         selected ? "bg-select group-focus:bg-select-focus" : "hover:bg-hover"
       } ${cursor ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""}`}
       style={{ top, height: ROW_HEIGHT }}
@@ -317,7 +368,7 @@ function Row({ row, rule, mode, selected, cursor, top, onSelect, onToggle, onCon
         </button>
         <Icon className={`size-4 shrink-0 ${iconColor}`} strokeWidth={1.75} />
         <span
-          className={`truncate ${row.link || row.mount ? "text-fg-subtle" : ""}`}
+          className={`truncate ${row.link || row.mount || removed ? "text-fg-subtle" : ""} ${removed ? "line-through decoration-fg-subtle/60" : ""}`}
           title={row.linkTarget ? `${row.name} → ${row.linkTarget}` : row.name}
         >
           <bdi>{row.name}</bdi>
@@ -327,6 +378,8 @@ function Row({ row, rule, mode, selected, cursor, top, onSelect, onToggle, onCon
             </span>
           )}
         </span>
+        {row.change?.new && row.depth > 0 && <NewChip />}
+        {removed && <RemovedChip />}
         {rule && (
           <span
             className={`shrink-0 truncate rounded px-1.5 text-[11px] leading-4 ${SAFETY[rule.safety].chip}`}
@@ -341,9 +394,10 @@ function Row({ row, rule, mode, selected, cursor, top, onSelect, onToggle, onCon
           </span>
         )}
       </div>
-      <div className="tabular text-right font-medium">
+      <div className={`tabular text-right font-medium ${removed ? "text-fg-subtle" : ""}`}>
         {row.link || (row.isDir && row.mount) ? "" : formatBytes(size)}
       </div>
+      {comparing && <ChangeCell change={row.change} mode={mode} />}
       {row.link || (row.isDir && row.mount) ? (
         <div />
       ) : (
@@ -367,5 +421,36 @@ function ShareBar({ fraction, label, muted }: { fraction: number; label: string;
       </div>
       <span className="tabular w-10 shrink-0 text-right text-[12px] text-fg-muted">{label}</span>
     </div>
+  );
+}
+
+/** A column header that sorts the tree while comparing. */
+function SortHeader({
+  label,
+  active,
+  title,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  title: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      className={`no-drag -mr-1 truncate rounded px-1 text-right focus-ring hover:bg-hover hover:text-fg ${
+        active ? "font-semibold text-fg" : ""
+      }`}
+      title={title}
+      aria-pressed={active}
+      onMouseDown={(e) => {
+        // Keep the tree's keyboard focus where it is.
+        e.preventDefault();
+      }}
+      onClick={onClick}
+    >
+      {label}
+      {active && " ↓"}
+    </button>
   );
 }

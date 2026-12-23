@@ -12,6 +12,7 @@ const revealLabel = isMac ? "Show in Finder" : isWindows ? "Show in Explorer" : 
 const ROOT_BLOCKED = `The scanned folder itself cannot be moved to the ${trashName}.`;
 const SCAN_BLOCKED = `Wait for the scan to finish before moving items to the ${trashName}.`;
 const STALE = "The folder was rescanned since this was shown; try again.";
+const REMOTE = "This saved scan was made on another computer: its files are not here.";
 
 /** How many items the confirmation lists by name. */
 const LISTED = 6;
@@ -25,6 +26,8 @@ interface Options {
   generation: number;
   rootId: number;
   scanning: boolean;
+  /** A saved scan made on another computer: only copying paths works. */
+  remote?: boolean;
   mode: Mode;
   /** Called with the items that were moved to the trash. */
   onTrashed: (items: Item[]) => void;
@@ -48,7 +51,15 @@ export interface FileActions {
 }
 
 /** The right-click menu and the move-to-trash flow, shared by all views. */
-export function useFileActions({ generation, rootId, scanning, mode, onTrashed, onError }: Options): FileActions {
+export function useFileActions({
+  generation,
+  rootId,
+  scanning,
+  remote = false,
+  mode,
+  onTrashed,
+  onError,
+}: Options): FileActions {
   // Both remember the generation their IDs came from: IDs are reused by every scan.
   const [menu, setMenu] = useState<{ x: number; y: number; id: number; ids: number[]; generation: number } | null>(
     null,
@@ -75,6 +86,10 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
         return; // a confirmation is open: never replace it behind the user's back
       }
       const wanted = ids.filter((id) => id !== rootId);
+      if (remote) {
+        onError(REMOTE);
+        return;
+      }
       if (wanted.length === 0) {
         onError(ROOT_BLOCKED);
         return;
@@ -110,7 +125,7 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
           onError(errorText(e));
         });
     },
-    [pending, generation, rootId, scanning, onError],
+    [pending, generation, rootId, scanning, remote, onError],
   );
 
   const report = (p: Promise<void>) => {
@@ -208,11 +223,13 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
       ];
     }
     const trashBlocked =
-      gen !== generation ? STALE : id === rootId ? ROOT_BLOCKED : scanning ? SCAN_BLOCKED : undefined;
+      gen !== generation ? STALE : remote ? REMOTE : id === rootId ? ROOT_BLOCKED : scanning ? SCAN_BLOCKED : undefined;
     return [
       {
         label: revealLabel,
         icon: FolderSearch,
+        disabled: remote,
+        hint: remote ? REMOTE : undefined,
         onSelect: () => {
           report(Disk.Reveal(gen, id));
         },
@@ -220,6 +237,8 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
       {
         label: "Open",
         icon: ExternalLink,
+        disabled: remote,
+        hint: remote ? REMOTE : undefined,
         onSelect: () => {
           report(Disk.Open(gen, id));
         },
@@ -249,6 +268,7 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
   const total = items.reduce((sum, i) => sum + sizeOf(i, mode), 0);
   const unscanned = confirm?.candidates.some((c) => c.unscanned) ?? false;
   const unreadable = confirm?.candidates.some((c) => c.unreadable) ?? false;
+  const savedAt = confirm?.candidates.find((c) => c.snapshot)?.snapshot ?? 0;
   const path = confirm?.candidates.length === 1 ? (confirm.candidates[0]?.path ?? "") : "";
   const element = (
     <>
@@ -303,6 +323,15 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
                     ? "the scan was stopped before all of it was read"
                     : "some folders in it could not be read"}
                 . It may hold much more than shown.
+              </span>
+            </div>
+          )}
+          {savedAt > 0 && (
+            <div className="mt-3 flex gap-2 rounded-md border border-line bg-sunken px-3 py-2 text-[12px] text-fg-muted">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
+              <span>
+                From a saved scan of {new Date(savedAt).toLocaleString()}: a folder may hold more or less now than
+                shown. Files are only moved if they are unchanged.
               </span>
             </div>
           )}

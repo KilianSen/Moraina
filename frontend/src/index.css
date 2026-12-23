@@ -55,6 +55,9 @@
   --color-warn: var(--dv-warn);
   --color-warn-text: var(--dv-warn-text);
   --color-folder: var(--dv-folder);
+  /* Comparing scans: what grew, what shrank or went. */
+  --color-grow: var(--dv-grow);
+  --color-shrink: var(--dv-shrink);
 }
 
 :root {
@@ -83,6 +86,8 @@
   --dv-warn: #d97706;
   --dv-warn-text: #8a5200;
   --dv-folder: #e0a526;
+  --dv-grow: #b42318;
+  --dv-shrink: #167a3e;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -112,6 +117,8 @@
     --dv-warn: #f2b33d;
     --dv-warn-text: #f5c25c;
     --dv-folder: #e8b53a;
+    --dv-grow: #ff8f80;
+    --dv-shrink: #6fd398;
   }
 }
 

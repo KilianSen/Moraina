@@ -58,7 +58,7 @@ link it meets first.
 }
 
 // describe sums up one difference.
-func describe(d scan.Diff) string {
+func describe(d scan.PathDiff) string {
 	switch {
 	case d.A.Kind == "":
 		return fmt.Sprintf("only in MFT: %s %s", d.B.Kind, humanSize(d.B.Size))

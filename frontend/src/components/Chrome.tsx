@@ -10,10 +10,11 @@ import {
   Square,
   TriangleAlert,
 } from "lucide-react";
-import { type Mode, type Progress, type Volume } from "../lib/api";
+import { type Mode, type Progress, type RecentScan, type Volume } from "../lib/api";
 import { formatBytes, formatCount, formatDuration, middleEllipsis } from "../lib/format";
 import { customWindowButtons, titleBarInset, useWindowTitle } from "../lib/window";
 import { AppMark, WindowButtons } from "./TitleBar";
+import { RecentScansMenuItems } from "./RecentScans";
 
 export function Button({
   children,
@@ -90,10 +91,14 @@ function VolumeMenu({
   volumes,
   onRefresh,
   onScan,
+  recentScans,
+  onOpenScan,
 }: {
   volumes: Volume[];
   onRefresh: () => void;
   onScan: (path: string) => void;
+  recentScans?: RecentScan[];
+  onOpenScan?: (path: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -198,6 +203,15 @@ function VolumeMenu({
               {v.available && <UsageBar total={v.total} free={v.free} />}
             </button>
           ))}
+          {recentScans && onOpenScan && (
+            <RecentScansMenuItems
+              scans={recentScans}
+              onOpen={(path) => {
+                setOpen(false);
+                onOpenScan(path);
+              }}
+            />
+          )}
         </div>
       )}
     </div>
@@ -216,6 +230,11 @@ interface ToolbarProps {
   onStop: () => void;
   /** The search box, once there is a scan to search. */
   search?: ReactNode;
+  /** Saved scans, listed in the Drives menu. */
+  recentScans?: RecentScan[];
+  onOpenScan?: (path: string) => void;
+  /** The menu for saved scans (ScanMenu). */
+  scanMenu?: ReactNode;
 }
 
 /** The toolbar is also the window's title bar (see TitleBar.tsx). */
@@ -232,7 +251,13 @@ export function Toolbar(p: ToolbarProps) {
         <AppMark />
         DiskVis
       </div>
-      <VolumeMenu volumes={p.volumes} onRefresh={p.onRefreshVolumes} onScan={p.onScan} />
+      <VolumeMenu
+        volumes={p.volumes}
+        onRefresh={p.onRefreshVolumes}
+        onScan={p.onScan}
+        recentScans={p.recentScans}
+        onOpenScan={p.onOpenScan}
+      />
       <Button onClick={p.onPickFolder}>
         <FolderSearch className="size-4" /> Folder…
       </Button>
@@ -251,6 +276,7 @@ export function Toolbar(p: ToolbarProps) {
             <RefreshCw className="size-3.5" /> Rescan
           </Button>
         ))}
+      {p.scanMenu}
       {p.rootPath && (
         <span
           className="min-w-0 truncate px-1 font-mono text-[12px] text-zinc-600 dark:text-zinc-400"
@@ -387,11 +413,14 @@ export function Welcome({
   onScan,
   onRefresh,
   onPickFolder,
+  recent,
 }: {
   volumes: Volume[];
   onScan: (path: string) => void;
   onRefresh: () => void;
   onPickFolder: () => void;
+  /** Saved scans to open without scanning (RecentScansSection). */
+  recent?: ReactNode;
 }) {
   return (
     <div className="flex h-full overflow-auto bg-canvas">
@@ -442,6 +471,7 @@ export function Welcome({
             <span className="font-semibold">Choose a folder…</span>
           </button>
         </div>
+        {recent}
       </div>
     </div>
   );
