@@ -119,11 +119,34 @@ export function CopyPaths(generation: number, ids: number[] | null): $Cancellabl
 }
 
 /**
+ * CopyTreeText puts the tree below the node id, depth levels deep, on the
+ * clipboard as indented text and returns it.
+ */
+export function CopyTreeText(generation: number, id: number, depth: number, mode: string): $CancellablePromise<string> {
+    return $Call.ByID(449557402, generation, id, depth, mode);
+}
+
+/**
  * Denied describes the folders the given scan could not read for lack of
  * permission.
  */
 export function Denied(generation: number): $CancellablePromise<$models.DeniedInfo> {
     return $Call.ByID(131635543, generation);
+}
+
+/**
+ * ExportReport asks where to save the report of the node id and writes it
+ * there. It returns the path, or "" if the user cancelled.
+ */
+export function ExportReport(generation: number, id: number, opts: $models.ExportOptions): $CancellablePromise<string> {
+    return $Call.ByID(3637022960, generation, id, opts);
+}
+
+/**
+ * ExportReportTo writes the report of the node id to path.
+ */
+export function ExportReportTo(generation: number, id: number, opts: $models.ExportOptions, path: string): $CancellablePromise<void> {
+    return $Call.ByID(259628921, generation, id, opts, path);
 }
 
 /**
@@ -145,6 +168,14 @@ export function GetSettings(): $CancellablePromise<settings$0.Settings> {
  */
 export function GrewMost(id: number, limit: number, mode: string): $CancellablePromise<scan$0.GrowthItem[] | null> {
     return $Call.ByID(963594270, id, limit, mode);
+}
+
+/**
+ * Insights returns the insights for the subtree of id; mode is "size" or
+ * "alloc". While the scan runs it only says they are pending.
+ */
+export function Insights(id: number, mode: string): $CancellablePromise<$models.InsightsInfo> {
+    return $Call.ByID(20717785, id, mode);
 }
 
 /**

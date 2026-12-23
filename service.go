@@ -39,6 +39,8 @@ type DiskService struct {
 	prefs     *settings.Store
 	prefsOnce sync.Once
 	rules     ruleCache
+	// insights caches the cleanup heuristics (insights.go).
+	insights insightCache
 }
 
 // ScanInfo identifies a started scan. Node IDs belong to one generation.

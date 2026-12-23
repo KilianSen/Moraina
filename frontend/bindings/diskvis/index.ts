@@ -9,6 +9,8 @@ export {
 export type {
     CompareInfo,
     DeniedInfo,
+    ExportOptions,
+    InsightsInfo,
     RecentScan,
     RulesInfo,
     ScanInfo,
