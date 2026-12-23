@@ -23,6 +23,7 @@ type Item struct {
 	MTime       int64  `json:"mtime"`
 	Error       bool   `json:"error"`
 	Link        bool   `json:"link"`
+	LinkTarget  string `json:"linkTarget"` // where a link points, if known
 	Mount       bool   `json:"mount"`
 	HasChildren bool   `json:"hasChildren"`
 	Depth       int    `json:"depth"`
@@ -31,6 +32,7 @@ type Item struct {
 	More        int    `json:"more"`
 }
 
+// item describes n. Caller holds t.mu.
 func (t *Tree) item(n *Node) Item {
 	parent := n.ID
 	if n.Parent != nil {
@@ -48,6 +50,7 @@ func (t *Tree) item(n *Node) Item {
 		MTime:       n.MTime,
 		Error:       n.has(flagErr),
 		Link:        n.has(flagLink),
+		LinkTarget:  t.linkTargets[n.ID],
 		Mount:       n.has(flagMount),
 		HasChildren: len(n.children) > 0,
 	}
@@ -99,10 +102,11 @@ func (t *Tree) Rows(expanded map[uint32]bool, m Mode, limit int) []Item {
 	walk = func(n *Node, depth int) {
 		parentSize := n.sizeBy(m)
 		kids := t.sortedChildren(n, m)
-		for i, k := range kids {
+		for i := range kids {
 			if i == limit {
 				rest := Item{ID: n.ID, Name: fmt.Sprintf("%d more items", len(kids)-limit), Depth: depth, ParentSize: parentSize, More: len(kids) - limit}
-				for _, r := range kids[limit:] {
+				for j := range kids[limit:] {
+					r := &kids[limit+j]
 					rest.Size += r.Size
 					rest.Alloc += r.Alloc
 					rest.Files += r.Files
@@ -110,10 +114,11 @@ func (t *Tree) Rows(expanded map[uint32]bool, m Mode, limit int) []Item {
 				rows = append(rows, rest)
 				break
 			}
+			k := &kids[i]
 			k.Depth = depth
 			k.ParentSize = parentSize
 			k.Expanded = k.HasChildren && expanded[k.ID]
-			rows = append(rows, k)
+			rows = append(rows, *k)
 			if k.Expanded {
 				walk(t.nodes[k.ID], depth+1)
 			}
@@ -198,7 +203,9 @@ func (t *Tree) Treemap(id uint32, m Mode) *TMNode {
 		}
 		var restSize int64
 		var restCount int
-		for _, k := range t.sortedChildren(p.n, m) {
+		kids := t.sortedChildren(p.n, m)
+		for i := range kids {
+			k := &kids[i]
 			s := k.sizeBy(m)
 			if s <= 0 {
 				continue

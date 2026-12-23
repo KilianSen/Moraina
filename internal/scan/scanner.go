@@ -21,7 +21,11 @@ type Options struct {
 	// StdLister uses the portable standard-library directory lister instead
 	// of the platform one (for benchmarking).
 	StdLister bool
+
+	list lister // set by Start; tests replace it to simulate slow directories
 }
+
+type lister func(path string, v *volInfo) ([]entry, error)
 
 // Progress is a snapshot of a running or finished scan.
 type Progress struct {
@@ -30,6 +34,7 @@ type Progress struct {
 	Files      int64  `json:"files"`
 	Dirs       int64  `json:"dirs"`
 	Bytes      int64  `json:"bytes"`
+	Alloc      int64  `json:"alloc"`
 	Errors     int64  `json:"errors"`
 	ElapsedMs  int64  `json:"elapsedMs"`
 	Done       bool   `json:"done"`
@@ -45,15 +50,21 @@ type Scan struct {
 	opts    Options
 	vol     *volInfo
 	rootDev uint64
-	ctx     context.Context
-	cancel  context.CancelFunc
-	q       *queue
+	// dataDev and firmlinks make a scan of the macOS system volume include
+	// the data volume exactly once; see macDataVolume.
+	dataDev   uint64
+	firmlinks map[string]string
+	ctx       context.Context
+	cancel    context.CancelFunc
+	q         *queue
 
-	files, dirs, bytes, errs atomic.Int64
-	current                  atomic.Pointer[string]
-	start                    time.Time
-	elapsed                  atomic.Int64 // set when finished, in ms
-	done                     chan struct{}
+	files, dirs, bytes, alloc, errs atomic.Int64
+	current                         atomic.Pointer[string]
+	start                           time.Time
+	elapsed                         atomic.Int64 // set when stopped, in ms
+	stopOnce                        sync.Once
+	done                            chan struct{} // finished or cancelled
+	idle                            chan struct{} // all workers returned
 
 	linkMu sync.Mutex
 	links  map[[2]uint64]struct{} // hard links already counted (dev, ino)
@@ -80,6 +91,12 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 	if opts.Workers <= 0 {
 		opts.Workers = min(max(8, 2*runtime.NumCPU()), 64)
 	}
+	if opts.list == nil {
+		opts.list = listDir
+		if opts.StdLister {
+			opts.list = listDirStd
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Scan{
 		Tree:       newTree(abs),
@@ -90,10 +107,12 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 		cancel:     cancel,
 		start:      time.Now(),
 		done:       make(chan struct{}),
+		idle:       make(chan struct{}),
 		links:      make(map[[2]uint64]struct{}),
 	}
 	s.Tree.Root.MTime = fi.ModTime().Unix()
 	s.rootDev = devOf(fi)
+	s.dataDev, s.firmlinks = macDataVolume(s.rootDev)
 	s.q = newQueue(item{s.Tree.Root, abs})
 
 	var wg sync.WaitGroup
@@ -113,20 +132,38 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 	}
 	go func() {
 		wg.Wait()
-		s.elapsed.Store(time.Since(s.start).Milliseconds())
-		close(s.done)
+		s.stop()
+		close(s.idle)
 	}()
 	return s, nil
 }
 
-// Cancel stops the scan; what was read so far stays queryable.
+// stop records the elapsed time and closes Done, once.
+func (s *Scan) stop() {
+	s.stopOnce.Do(func() {
+		s.elapsed.Store(time.Since(s.start).Milliseconds())
+		close(s.done)
+	})
+}
+
+// Cancel stops the scan; what was read so far stays queryable. It takes
+// effect at once: a worker stuck in a slow call (a stalled network share)
+// finishes in the background and its result is dropped.
 func (s *Scan) Cancel() {
 	s.cancel()
 	s.q.close()
+	s.stop()
 }
 
-// Done is closed when all workers have stopped.
+// Done is closed when the scan has finished or was cancelled. After a
+// cancel, results of directories still being read are dropped, so the
+// totals stay as reported (a directory that was already being added to
+// the tree at that moment may still complete).
 func (s *Scan) Done() <-chan struct{} { return s.done }
+
+// Idle is closed when all workers have returned. After Cancel this can be
+// much later than Done if a worker is stuck in a slow system call.
+func (s *Scan) Idle() <-chan struct{} { return s.idle }
 
 // Progress returns a snapshot of the scan's counters.
 func (s *Scan) Progress() Progress {
@@ -136,6 +173,7 @@ func (s *Scan) Progress() Progress {
 		Files:      s.files.Load(),
 		Dirs:       s.dirs.Load(),
 		Bytes:      s.bytes.Load(),
+		Alloc:      s.alloc.Load(),
 		Errors:     s.errs.Load(),
 		ElapsedMs:  time.Since(s.start).Milliseconds(),
 	}
@@ -156,11 +194,10 @@ func (s *Scan) scanDir(it item) {
 	dir := it.node
 	s.current.Store(&it.path)
 
-	list := listDir
-	if s.opts.StdLister {
-		list = listDirStd
+	entries, err := s.opts.list(it.path, s.vol)
+	if s.ctx.Err() != nil {
+		return // cancelled while listing: Progress already reported the totals
 	}
-	entries, err := list(it.path, s.vol)
 	if err != nil {
 		dir.setFlag(flagErr)
 		s.errs.Add(1)
@@ -168,6 +205,7 @@ func (s *Scan) scanDir(it item) {
 
 	kids := make([]*Node, 0, len(entries))
 	var sub []item
+	var links []linkTarget
 	var size, alloc, nfiles int64
 	for i := range entries {
 		e := &entries[i]
@@ -177,12 +215,20 @@ func (s *Scan) scanDir(it item) {
 			// Symlinks and junctions are listed but never followed, so nothing
 			// is counted twice and loops are impossible.
 			n.setFlag(flagLink)
+			if target, err := os.Readlink(filepath.Join(it.path, e.name)); err == nil {
+				links = append(links, linkTarget{n, target})
+			}
 		case e.dir:
+			path := filepath.Join(it.path, n.Name)
+			if source, ok := s.firmlinks[path]; ok {
+				s.skipFirmlinked(n, source, &links)
+				break
+			}
 			n.setFlag(flagDir)
-			if s.opts.OneFileSystem && e.dev != s.rootDev {
+			if s.opts.OneFileSystem && s.otherFS(e.dev) {
 				n.setFlag(flagMount)
 			} else {
-				sub = append(sub, item{n, filepath.Join(it.path, n.Name)})
+				sub = append(sub, item{n, path})
 			}
 		default:
 			if e.nlink > 1 && !s.firstLink(e.dev, e.ino) {
@@ -197,6 +243,7 @@ func (s *Scan) scanDir(it item) {
 		kids = append(kids, n)
 	}
 	s.Tree.attach(dir, kids)
+	s.Tree.setLinkTargets(links)
 
 	ndirs := int64(len(sub))
 	for p := dir; p != nil; p = p.Parent {
@@ -208,7 +255,26 @@ func (s *Scan) scanDir(it item) {
 	s.files.Add(nfiles)
 	s.dirs.Add(ndirs)
 	s.bytes.Add(size)
+	s.alloc.Add(alloc)
 	s.q.push(sub)
+}
+
+// otherFS reports whether a directory on dev is a mount point to stop at.
+func (s *Scan) otherFS(dev uint64) bool {
+	return dev != s.rootDev && (s.dataDev == 0 || dev != s.dataDev)
+}
+
+// skipFirmlinked records a directory of the macOS data volume that is
+// already counted where its firmlink points (e.g. /Users), so it is not
+// counted twice. It is shown as a link to that path; with no known path
+// (see macDataVolume) as a mount point.
+func (s *Scan) skipFirmlinked(n *Node, source string, links *[]linkTarget) {
+	if source == "" {
+		n.setFlag(flagDir | flagMount)
+		return
+	}
+	n.setFlag(flagLink)
+	*links = append(*links, linkTarget{n, source})
 }
 
 func (s *Scan) firstLink(dev, ino uint64) bool {

@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, FolderSearch, HardDrive, LoaderCircle, RefreshCw, Square, TriangleAlert } from "lucide-react";
+import {
+  ChevronDown,
+  FolderSearch,
+  HardDrive,
+  LoaderCircle,
+  Network,
+  RefreshCw,
+  Square,
+  TriangleAlert,
+} from "lucide-react";
 import { type Mode, type Progress, type Volume, isMac } from "../lib/api";
 import { formatBytes, formatCount, formatDuration, middleEllipsis } from "../lib/format";
 
@@ -41,6 +50,27 @@ function UsageBar({ total, free, className = "" }: { total: number; free: number
 
 function volumeName(v: Volume) {
   return v.label && v.label !== v.path ? `${v.label} (${v.path.replace(/\\$/, "")})` : v.path;
+}
+
+function VolumeIcon({ volume, className }: { volume: Volume; className: string }) {
+  return volume.network ? <Network className={className} /> : <HardDrive className={className} />;
+}
+
+/** The size line of a volume, or why it is unavailable. */
+function volumeDetail(v: Volume) {
+  if (!v.available) {
+    return v.reason === "not responding" ? "Not responding" : "Unavailable";
+  }
+  return `${formatBytes(v.free)} free of ${formatBytes(v.total)}`;
+}
+
+// An unavailable volume is not scanned when clicked: the scan would stall
+// on the same unresponsive share. Clicking it checks the volumes again.
+function volumeHint(v: Volume) {
+  if (!v.available) {
+    return `${v.reason || "Unavailable"}. Click to check again.`;
+  }
+  return v.network ? "Network drive: scanning is slower than on a local disk" : undefined;
 }
 
 function VolumeMenu({
@@ -86,19 +116,33 @@ function VolumeMenu({
           {volumes.map((v) => (
             <button
               key={v.path}
-              className="flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-700"
+              title={volumeHint(v)}
+              className={`flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-700 ${
+                v.available ? "" : "opacity-60"
+              }`}
               onClick={() => {
-                setOpen(false);
-                onScan(v.path);
+                if (v.available) {
+                  setOpen(false);
+                  onScan(v.path);
+                } else {
+                  onRefresh();
+                }
               }}
             >
               <div className="flex w-full items-center justify-between gap-2">
-                <span className="truncate font-medium">{volumeName(v)}</span>
-                <span className="tabular shrink-0 text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {formatBytes(v.free)} free of {formatBytes(v.total)}
+                <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                  {v.network && <Network className="size-3.5 shrink-0 text-zinc-400" />}
+                  <span className="truncate">{volumeName(v)}</span>
+                </span>
+                <span
+                  className={`tabular shrink-0 text-[11px] ${
+                    v.available ? "text-zinc-500 dark:text-zinc-400" : "text-amber-600 dark:text-amber-400"
+                  }`}
+                >
+                  {volumeDetail(v)}
                 </span>
               </div>
-              <UsageBar total={v.total} free={v.free} />
+              {v.available && <UsageBar total={v.total} free={v.free} />}
             </button>
           ))}
         </div>
@@ -193,8 +237,9 @@ export function ProgressLine({ active }: { active: boolean }) {
   );
 }
 
-export function StatusBar({ progress, error }: { progress: Progress | null; error: string | null }) {
+export function StatusBar({ progress, mode, error }: { progress: Progress | null; mode: Mode; error: string | null }) {
   let content: ReactNode = "Ready";
+  const total = progress && (mode === "alloc" ? `${formatBytes(progress.alloc)} on disk` : formatBytes(progress.bytes));
   if (error) {
     content = (
       <span className="flex items-center gap-1.5 text-red-600 dark:text-red-400">
@@ -206,8 +251,8 @@ export function StatusBar({ progress, error }: { progress: Progress | null; erro
       <span className="flex min-w-0 items-center gap-2">
         <LoaderCircle className="size-3.5 shrink-0 animate-spin text-sky-500" />
         <span className="tabular shrink-0">
-          Scanning… {formatCount(progress.files)} files · {formatCount(progress.dirs)} folders ·{" "}
-          {formatBytes(progress.bytes)} · {formatDuration(progress.elapsedMs)}
+          Scanning… {formatCount(progress.files)} files · {formatCount(progress.dirs)} folders · {total} ·{" "}
+          {formatDuration(progress.elapsedMs)}
         </span>
         <span className="min-w-0 truncate font-mono text-[11px] text-zinc-400">
           {middleEllipsis(progress.current, 120)}
@@ -218,7 +263,7 @@ export function StatusBar({ progress, error }: { progress: Progress | null; erro
     content = (
       <span className="tabular flex items-center gap-1.5">
         {progress.cancelled ? "Stopped. Partial results:" : "Scanned"} {formatCount(progress.files)} files and{" "}
-        {formatCount(progress.dirs)} folders ({formatBytes(progress.bytes)}) in {formatDuration(progress.elapsedMs)}
+        {formatCount(progress.dirs)} folders ({total}) in {formatDuration(progress.elapsedMs)}
         {progress.errors > 0 && (
           <span
             className="flex items-center gap-1 text-amber-600 dark:text-amber-400"
@@ -241,10 +286,12 @@ export function StatusBar({ progress, error }: { progress: Progress | null; erro
 export function Welcome({
   volumes,
   onScan,
+  onRefresh,
   onPickFolder,
 }: {
   volumes: Volume[];
   onScan: (path: string) => void;
+  onRefresh: () => void;
   onPickFolder: () => void;
 }) {
   return (
@@ -256,24 +303,36 @@ export function Welcome({
           {volumes.map((v) => (
             <button
               key={v.path}
+              title={volumeHint(v)}
               onClick={() => {
-                onScan(v.path);
+                if (v.available) {
+                  onScan(v.path);
+                } else {
+                  onRefresh();
+                }
               }}
-              className="group flex flex-col gap-2 rounded-xl border border-zinc-200 bg-white p-4 text-left shadow-xs transition hover:border-sky-400 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-800/60 dark:hover:border-sky-500"
+              className={`group flex flex-col gap-2 rounded-xl border border-zinc-200 bg-white p-4 text-left shadow-xs transition hover:border-sky-400 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-800/60 dark:hover:border-sky-500 ${
+                v.available ? "" : "opacity-60"
+              }`}
             >
               <div className="flex items-center gap-3">
                 <div className="flex size-9 items-center justify-center rounded-lg bg-zinc-100 text-zinc-500 group-hover:bg-sky-500/10 group-hover:text-sky-600 dark:bg-zinc-700/60 dark:text-zinc-300">
-                  <HardDrive className="size-5" />
+                  <VolumeIcon volume={v} className="size-5" />
                 </div>
                 <div className="min-w-0">
                   <div className="truncate font-medium text-zinc-900 dark:text-zinc-100">{volumeName(v)}</div>
-                  <div className="tabular text-[12px] text-zinc-500 dark:text-zinc-400">
-                    {formatBytes(v.free)} free of {formatBytes(v.total)}
+                  <div
+                    className={`tabular text-[12px] ${
+                      v.available ? "text-zinc-500 dark:text-zinc-400" : "text-amber-600 dark:text-amber-400"
+                    }`}
+                  >
+                    {volumeDetail(v)}
                     {v.fs && ` · ${v.fs}`}
+                    {v.network && " · network, slower to scan"}
                   </div>
                 </div>
               </div>
-              <UsageBar total={v.total} free={v.free} />
+              {v.available && <UsageBar total={v.total} free={v.free} />}
             </button>
           ))}
           <button

@@ -2,7 +2,9 @@ package scan
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -101,8 +103,83 @@ func TestCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Cancel()
-	<-s.Done()
+	<-s.Idle()
 	if !s.Progress().Done {
 		t.Fatal("not done after cancel")
 	}
+}
+
+func TestCancelStuckWorker(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "fast", "a.bin"), 100)
+	write(t, filepath.Join(root, "slow", "b.bin"), 100)
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	slow := func(path string, v *volInfo) ([]entry, error) {
+		if filepath.Base(path) == "slow" {
+			close(entered)
+			<-release // a stalled network share
+		}
+		return listDirStd(path, v)
+	}
+	s, err := Start(root, 1, Options{Workers: 2, list: slow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	s.Cancel()
+
+	p := s.Progress()
+	if !p.Done || !p.Cancelled {
+		t.Fatalf("progress right after cancel = %+v, want done and cancelled", p)
+	}
+	select {
+	case <-s.Done():
+	default:
+		t.Fatal("Done not closed after cancel")
+	}
+	select {
+	case <-s.Idle():
+		t.Fatal("Idle closed while a worker is stuck")
+	default:
+	}
+
+	close(release)
+	<-s.Idle()
+	if after := s.Progress(); after != p {
+		t.Fatalf("progress changed after cancel: %+v, then %+v", p, after)
+	}
+}
+
+func TestLinkTarget(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "real")
+	write(t, filepath.Join(target, "f.bin"), 1_000)
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(target, link); err != nil {
+		// Windows needs developer mode for symlinks; a junction works without.
+		if runtime.GOOS != "windows" || exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", link, target).Run() != nil {
+			t.Skipf("cannot create a link: %v", err)
+		}
+	}
+
+	s, err := Start(root, 1, Options{Workers: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-s.Idle()
+	if p := s.Progress(); p.Bytes != 1_000 || p.Alloc < p.Bytes {
+		t.Fatalf("progress = %+v, want the file counted once, with alloc", p)
+	}
+	rows := s.Tree.Rows(map[uint32]bool{0: true}, ModeSize, 100)
+	for _, r := range rows[1:] {
+		if r.Name != "link" {
+			continue
+		}
+		if !r.Link || r.LinkTarget != target {
+			t.Fatalf("link row = %+v, want target %q", r, target)
+		}
+		return
+	}
+	t.Fatalf("no link row in %+v", rows)
 }

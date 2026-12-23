@@ -52,6 +52,11 @@ export interface Item {
     "mtime": number;
     "error": boolean;
     "link": boolean;
+
+    /**
+     * where a link points, if known
+     */
+    "linkTarget": string;
     "mount": boolean;
     "hasChildren": boolean;
     "depth": number;
@@ -73,6 +78,7 @@ export interface Progress {
     "files": number;
     "dirs": number;
     "bytes": number;
+    "alloc": number;
     "errors": number;
     "elapsedMs": number;
     "done": boolean;

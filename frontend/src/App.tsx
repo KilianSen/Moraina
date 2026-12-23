@@ -197,7 +197,7 @@ export default function App() {
 
       {!scan ? (
         <div className="min-h-0 flex-1">
-          <Welcome volumes={volumes} onScan={startScan} onPickFolder={pickFolder} />
+          <Welcome volumes={volumes} onScan={startScan} onRefresh={refreshVolumes} onPickFolder={pickFolder} />
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
@@ -294,7 +294,7 @@ export default function App() {
           </section>
         </div>
       )}
-      <StatusBar progress={scan ? progress : null} error={error} />
+      <StatusBar progress={scan ? progress : null} mode={mode} error={error} />
     </div>
   );
 }
