@@ -479,6 +479,9 @@ func trashTarget(sc *scan.Scan, id uint32) (string, fileops.Expect, error) {
 	if err != nil {
 		return "", fileops.Expect{}, err
 	}
+	if err := checkNoTrash(sc, id, it); err != nil {
+		return "", fileops.Expect{}, err
+	}
 	if err := elevate.CheckTrash(); err != nil {
 		return "", fileops.Expect{}, err
 	}
