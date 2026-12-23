@@ -107,8 +107,8 @@
     "id": "dist-output",
     "name": "Distribution build",
     "category": "build-output",
-    "safety": "rebuildable",
-    "description": "A dist folder of a JavaScript or Python project with a lockfile or Git repository. Building or packaging the project recreates it.",
+    "safety": "review",
+    "description": "A dist folder of a JavaScript or Python project with a lockfile or Git repository, not listed in a .gitignore beside it. It is usually what building or packaging the project creates, but some projects commit it (published packages, GitHub Pages, firmware images): check with git status before deleting.",
     "match": {
       "dirs": ["dist"],
       "markers": ["package.json", "tsconfig.json", "pyproject.toml", "setup.py"],
@@ -223,7 +223,21 @@
         "windows": ["${LOCALAPPDATA}/Yarn/Cache", "${YARN_CACHE_FOLDER}"],
         "linux": ["~/.cache/yarn", "${XDG_CACHE_HOME}/yarn"],
         "darwin": ["~/Library/Caches/Yarn"],
-        "unix": ["~/.yarn/berry/cache", "${YARN_CACHE_FOLDER}"]
+        "unix": ["${YARN_CACHE_FOLDER}"]
+      }
+    }
+  },
+  {
+    "id": "yarn-berry-cache",
+    "name": "Yarn global cache",
+    "category": "package-cache",
+    "safety": "rebuildable",
+    "description": "The global package cache of Yarn 2 and later. Projects that use Plug'n'Play load their packages straight from these archives, so they stop working until yarn install has run in each of them again.",
+    "command": "yarn cache clean --mirror",
+    "match": {
+      "paths": {
+        "windows": ["${LOCALAPPDATA}/Yarn/Berry/cache"],
+        "unix": ["~/.yarn/berry/cache"]
       }
     }
   },
@@ -374,7 +388,8 @@
     "name": "iOS simulators",
     "category": "vm-disk",
     "safety": "review",
-    "description": "Simulator devices with their installed apps and data. Delete simulators for runtimes you no longer have with the command, or others in Xcode's Devices window.",
+    "description": "Simulator devices with their installed apps and data. Delete simulators for runtimes you no longer have with the command, or others in Xcode's Devices window, never by deleting their folders.",
+    "noTrash": true,
     "command": "xcrun simctl delete unavailable",
     "match": { "os": ["darwin"], "paths": { "darwin": ["~/Library/Developer/CoreSimulator/Devices"] } }
   },
@@ -383,7 +398,7 @@
     "name": "Hugging Face cache",
     "category": "ml-cache",
     "safety": "rebuildable",
-    "description": "Downloaded models and datasets. They are downloaded again on use, which can take long for large models. Your access token lives beside them and is not included.",
+    "description": "Downloaded models and datasets. They are downloaded again on use, which can take long for large models. Your access token lives beside them and is not included. The command picks what to delete interactively; huggingface_hub 0.34 and later call the tool hf instead (see hf cache --help).",
     "command": "huggingface-cli delete-cache",
     "match": {
       "paths": {
@@ -428,8 +443,9 @@
     "name": "Ollama models",
     "category": "ml-cache",
     "safety": "review",
-    "description": "Local LLM weights pulled with Ollama. Remove models you no longer use with ollama rm.",
-    "command": "ollama list && ollama rm <model>",
+    "description": "Local LLM weights pulled with Ollama. Model files are shared between models, so never delete them directly: list the models with the command, then remove those you no longer use with ollama rm followed by the model's name.",
+    "command": "ollama list",
+    "noTrash": true,
     "match": { "paths": { "windows": ["~/.ollama/models"], "unix": ["~/.ollama/models"] } }
   },
   {
@@ -437,8 +453,9 @@
     "name": "Docker disk image",
     "category": "vm-disk",
     "safety": "review",
-    "description": "The virtual disk holding Docker's images, containers and volumes. The command removes stopped containers (and their data), unused networks, dangling images and build cache; docker builder prune removes only build cache, and -a would also remove every image no container uses. The file only shrinks after compacting it.",
+    "description": "The virtual disk holding Docker's images, containers and volumes. The command removes stopped containers (and their data), unused networks, dangling images and build cache; docker builder prune removes only build cache, and -a would also remove every image no container uses. The file only shrinks after compacting it. Never delete it directly: that loses every image, container and volume.",
     "command": "docker system prune",
+    "noTrash": true,
     "match": {
       "files": ["docker_data.vhdx", "Docker.raw"],
       "paths": { "windows": ["${LOCALAPPDATA}/Docker/wsl/data/ext4.vhdx"] }
@@ -451,6 +468,7 @@
     "safety": "review",
     "description": "Docker's images, containers, volumes and build cache. Never delete files here directly: the command removes stopped containers (and their data), unused networks, dangling images and build cache; docker builder prune removes only build cache.",
     "command": "docker system prune",
+    "noTrash": true,
     "match": { "os": ["linux"], "paths": { "linux": ["/var/lib/docker"] } }
   },
   {
@@ -458,8 +476,9 @@
     "name": "WSL disk image",
     "category": "vm-disk",
     "safety": "review",
-    "description": "The virtual disk of a WSL distribution. It never shrinks by itself: free space inside the distribution, then compact the disk.",
-    "command": "wsl --shutdown; wsl --manage <distro> --set-sparse true",
+    "description": "The virtual disk of a WSL distribution, or of an app that runs on WSL (Docker Desktop, Rancher Desktop, Podman). It never shrinks by itself: free space inside it, then compact it. Remove a distribution you no longer need with wsl --unregister, never by deleting the file. The command compacts a distribution after wsl --shutdown; replace DISTRO_NAME with a name wsl --list --verbose shows.",
+    "command": "wsl --manage DISTRO_NAME --compact",
+    "noTrash": true,
     "match": { "os": ["windows"], "files": ["ext4.vhdx"] }
   },
   {
@@ -467,7 +486,8 @@
     "name": "Virtual machine disk",
     "category": "vm-disk",
     "safety": "review",
-    "description": "A virtual machine disk image. Delete VMs from their hypervisor rather than the file alone.",
+    "description": "A virtual machine disk image. Delete VMs from their hypervisor (Hyper-V Manager, VirtualBox, VMware) rather than the file alone, which leaves the VM broken and its snapshots behind.",
+    "noTrash": true,
     "match": { "files": ["*.vmdk", "*.vdi", "*.qcow2", "*.vhd", "*.vhdx"] }
   },
   {
@@ -475,8 +495,9 @@
     "name": "Temporary files",
     "category": "os-temp",
     "safety": "safe",
-    "description": "The Windows temporary folder. Empty it rather than deleting it; files still in use cannot be deleted and are skipped.",
+    "description": "The Windows temporary folder. What has not been touched for a week is safe to delete, as Disk Cleanup does; newer files may belong to an installer or program that is running. Emptying it moves only the older entries; files still in use cannot be deleted and are skipped.",
     "contentsOnly": true,
+    "olderThanDays": 7,
     "match": { "os": ["windows"], "paths": { "windows": ["${LOCALAPPDATA}/Temp", "${SystemRoot}/Temp"] } }
   },
   {
@@ -585,9 +606,10 @@
     "name": "Recycle Bin",
     "category": "os-temp",
     "safety": "review",
-    "description": "Files you deleted earlier. Emptying the Recycle Bin removes them for good.",
-    "command": "Clear-RecycleBin -Force",
+    "description": "Files you deleted earlier. Emptying the Recycle Bin removes them for good: right-click it on the desktop, or run the command in PowerShell, which asks before it empties the bin of the drives listed.",
+    "command": "Clear-RecycleBin -DriveLetter ${DriveLetter}",
     "contentsOnly": true,
+    "noTrash": true,
     "match": { "os": ["windows"], "dirs": ["$Recycle.Bin"] }
   },
   {
@@ -595,8 +617,9 @@
     "name": "Trash",
     "category": "os-temp",
     "safety": "review",
-    "description": "Files you deleted earlier. Emptying the Trash removes them for good.",
+    "description": "Files you deleted earlier. Emptying the Trash removes them for good: empty it from the file manager (Finder > Empty Trash).",
     "contentsOnly": true,
+    "noTrash": true,
     "match": { "os": ["unix"], "paths": { "linux": ["~/.local/share/Trash"], "darwin": ["~/.Trash"] } }
   },
   {
@@ -604,8 +627,9 @@
     "name": "Previous Windows installation",
     "category": "os-temp",
     "safety": "review",
-    "description": "The Windows installation before the last upgrade, kept for rolling back. Disk Cleanup (Clean up system files, Previous Windows installations) removes it properly.",
+    "description": "The Windows installation before the last upgrade, kept for rolling back. Disk Cleanup (Clean up system files, Previous Windows installations) removes it properly; its files are owned by the system and cannot be moved to the Recycle Bin.",
     "command": "cleanmgr /d ${SystemDrive}",
+    "noTrash": true,
     "match": { "os": ["windows"], "dirs": ["Windows.old"] }
   },
   {

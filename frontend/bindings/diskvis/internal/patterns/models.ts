@@ -28,6 +28,20 @@ export interface Rule {
     "contentsOnly": boolean;
 
     /**
+     * OlderThanDays, with ContentsOnly, limits emptying the folder to the
+     * entries untouched for that many days (temp folders: what was written
+     * in the last days may belong to a running installer or program).
+     */
+    "olderThanDays": number;
+
+    /**
+     * NoTrash marks matches that must not be moved to the trash at all,
+     * only cleaned up with the rule's Command or the steps its
+     * Description gives (virtual disks, Docker data, the Recycle Bin).
+     */
+    "noTrash": boolean;
+
+    /**
      * User marks a rule from the user's own rules file.
      */
     "user"?: boolean;

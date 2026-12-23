@@ -150,9 +150,13 @@ func (t *Tree) CleanupWith(id uint32, m Mode, now time.Time, opts CleanupOptions
 		}
 		slices.SortFunc(items, bySize)
 		g.Items = items[:min(len(items), maxCleanupItems)]
+		paths := make([]string, len(g.Items))
 		for i := range g.Items {
 			g.Items[i].Path = t.Path(g.Items[i].ID)
+			paths[i] = g.Items[i].Path
 		}
+		// The command may name the matches' drives (the Recycle Bin).
+		g.Rule.Command = g.Rule.CommandFor(paths)
 		groups = append(groups, g)
 	}
 	slices.SortFunc(groups, func(a, b CleanupGroup) int {

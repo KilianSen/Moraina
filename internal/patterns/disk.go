@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io"
 	"os"
+	"path"
 	"strings"
 )
 
@@ -15,19 +16,55 @@ import (
 const maxGitignore = 256 << 10
 
 // readGitignore returns the folded names of the plain entries of the
-// .gitignore at path ("build", "/build", "build/", "**/build", "build/*"
-// all list "build"). Patterns with wildcards or inner slashes and negations
-// are ignored: they only make DiskVis less sure, never wrongly sure.
-func (m *Matcher) readGitignore(path string) map[string]bool {
-	f, err := os.Open(path) //nolint:gosec // the .gitignore of a directory being scanned
+// .gitignore file ("build", "/build", "build/", "**/build", "build/*"
+// all list "build"). Other patterns with wildcards or inner slashes are
+// left out, which only makes DiskVis less sure.
+//
+// Negations work the other way, so they are not left out: an entry that a
+// negation names ("!build/") is not ignored, nor one whose contents a
+// negation may bring back ("build/*" with "!build/icons/" or "!.gitkeep":
+// Git keeps those files, and deleting the folder loses them). Only when the
+// folder itself is ignored ("build/") can nothing inside it come back.
+func (m *Matcher) readGitignore(file string) map[string]bool {
+	f, err := os.Open(file) //nolint:gosec // the .gitignore of a directory being scanned
 	if err != nil {
 		return nil
 	}
 	defer func() { _ = f.Close() }()
-	names := map[string]bool{}
+	type entry struct{ whole bool } // whole: the folder itself is ignored, not only its contents
+	listed := map[string]*entry{}
+	var negs []negation
 	sc := bufio.NewScanner(io.LimitReader(f, maxGitignore))
 	for sc.Scan() {
-		if n := gitignoreName(sc.Text()); n != "" {
+		line := strings.TrimSpace(sc.Text())
+		if neg, ok := strings.CutPrefix(line, "!"); ok {
+			if n, ok := parseNegation(neg); ok {
+				negs = append(negs, n)
+			}
+			continue
+		}
+		n := gitignoreName(line)
+		if n == "" {
+			continue
+		}
+		e := listed[n]
+		if e == nil {
+			e = &entry{}
+			listed[n] = e
+		}
+		e.whole = e.whole || (!strings.HasSuffix(line, "/*") && !strings.HasSuffix(line, "/**"))
+	}
+	names := map[string]bool{}
+	for n, e := range listed {
+		ignored := true
+		for _, neg := range negs {
+			self, inside := neg.reaches(n)
+			if self || (inside && !e.whole) {
+				ignored = false
+				break
+			}
+		}
+		if ignored {
 			names[m.key(n)] = true
 		}
 	}
@@ -35,6 +72,7 @@ func (m *Matcher) readGitignore(path string) map[string]bool {
 }
 
 // gitignoreName returns the directory name a .gitignore line lists, or "".
+// Negations are handled by readGitignore.
 func gitignoreName(line string) string {
 	line = strings.TrimSpace(line)
 	if line == "" || line[0] == '#' || line[0] == '!' {
@@ -49,6 +87,51 @@ func gitignoreName(line string) string {
 		return ""
 	}
 	return line
+}
+
+// negation is a "!" line of a .gitignore, split into path elements.
+type negation struct {
+	elems []string
+	// anywhere: the pattern matches at any depth (no slash but at the end,
+	// or a leading "**/"), not only beside the .gitignore.
+	anywhere bool
+}
+
+// parseNegation parses the pattern p of a negation (the line after "!").
+func parseNegation(p string) (negation, bool) {
+	p = strings.TrimPrefix(strings.TrimSpace(p), `\`)
+	p = strings.TrimRight(p, "/")
+	rooted := strings.HasPrefix(p, "/")
+	p = strings.TrimLeft(p, "/")
+	if p == "" {
+		return negation{}, false
+	}
+	n := negation{elems: strings.Split(p, "/")}
+	switch {
+	case n.elems[0] == "**":
+		n.elems, n.anywhere = n.elems[1:], true
+	case len(n.elems) == 1 && !rooted:
+		n.anywhere = true
+	}
+	return n, len(n.elems) > 0
+}
+
+// reaches reports whether the negation may match the entry name beside the
+// .gitignore itself (self), or something inside it (inside). Patterns
+// that cannot be told apart count as matching.
+func (n negation) reaches(name string) (self, inside bool) {
+	first, err := path.Match(n.elems[0], name)
+	if err != nil {
+		return true, true
+	}
+	if n.anywhere {
+		// It may match at every depth below any entry.
+		return first && len(n.elems) == 1, true
+	}
+	if !first {
+		return false, false
+	}
+	return len(n.elems) == 1, len(n.elems) > 1
 }
 
 // parentHas reports whether the directory containing dir has an entry that

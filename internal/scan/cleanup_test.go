@@ -3,6 +3,7 @@ package scan
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -98,4 +99,22 @@ func TestCleanup(t *testing.T) {
 	if tagged != 1 {
 		t.Fatalf("%d tagged rows, want 1", tagged)
 	}
+}
+
+// TestCleanupRecycleBinCommand checks that the Recycle Bin's command
+// empties the bins of the drives matched, not of every drive.
+func TestCleanupRecycleBinCommand(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the Recycle Bin rule is Windows-only")
+	}
+	tree := buildInsightTree(t, idir("$Recycle.Bin", ifile("x", 10)).tagged("recycle-bin"))
+	for _, g := range tree.Cleanup(tree.Root.ID, ModeSize, insightNow) {
+		if g.Rule.ID == "recycle-bin" {
+			if g.Rule.Command != "Clear-RecycleBin -DriveLetter C" || !g.Rule.NoTrash {
+				t.Fatalf("recycle-bin = %+v", g.Rule)
+			}
+			return
+		}
+	}
+	t.Fatal("no recycle-bin group")
 }

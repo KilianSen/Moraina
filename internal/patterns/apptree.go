@@ -28,6 +28,11 @@ var appNames = []string{
 	".cursor", ".cursor-server", ".windsurf", ".windsurf-server", ".positron",
 	"JetBrains", ".nvm", ".pyenv", ".rbenv", ".rustup", ".cargo", ".m2", ".gradle",
 	".conda", "miniconda3", "anaconda3", "miniforge3", ".bun", ".deno",
+	// Homes of tools that install plugins, extensions or runtimes there.
+	".lmstudio", ".ollama", ".continue", ".codeium", ".kiro", ".trae", ".zed", ".antigravity",
+	".dotnet", ".android", ".pub-cache", ".sdkman", ".volta", ".fnm", ".rye", ".pixi",
+	".julia", ".juliaup", ".ghcup", ".stack", ".elan", ".opam", ".platformio", ".arduino15",
+	".espressif", ".nimble",
 }
 
 // appPrefixes are the software locations per OS key; "~" and ${VAR} expand
@@ -76,6 +81,14 @@ func (m *Matcher) newAppTree(env Env) appTree {
 	}
 	a.prefixes, a.allow = collect(appPrefixes), collect(appAllow)
 	return a
+}
+
+// InSoftware reports whether the absolute path p lies inside installed
+// software, package stores or IDE plugins, where copies and version folders
+// side by side are how the software is meant to be (see appTree).
+func (m *Matcher) InSoftware(p string) bool {
+	var buf [512]byte
+	return m.inApp(m.foldTo(buf[:0], p))
 }
 
 // inApp reports whether dir (a folded absolute path) lies inside software.
