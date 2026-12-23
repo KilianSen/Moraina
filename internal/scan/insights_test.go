@@ -35,7 +35,7 @@ var insightNow = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
 // buildInsightTree builds a tree in memory the way the scanner would, with
 // sizes summed up to the root.
-func buildInsightTree(t *testing.T, kids ...ifake) *Tree {
+func buildInsightTree(t testing.TB, kids ...ifake) *Tree {
 	t.Helper()
 	tree := newTree(filepath.Join("C:", "root"))
 	tags := map[string]patterns.Tag{}
@@ -338,18 +338,21 @@ func TestInsightStaleProjects(t *testing.T) {
 		),
 	)
 	g := insights(t, tree, InsightOptions{StaleAfter: 180 * 24 * time.Hour})[InsightStale]
-	if g.Safety != patterns.Rebuildable || g.Count != 2 {
+	// The active project (its Cargo.toml changed two days ago) is not
+	// listed, nor counted in the group's total.
+	if g.Safety != patterns.Rebuildable || g.Count != 1 || g.Size != 200*mb {
 		t.Fatalf("group = %+v", g)
 	}
-	first, second := g.Findings[0], g.Findings[1]
+	first := g.Findings[0]
 	if first.Title != filepath.Join("old-site", "node_modules") || first.Newest != ancient.Unix() || !strings.Contains(first.Note, "3 years ago") {
 		t.Fatalf("first = %+v", first)
 	}
-	if second.Title != filepath.Join("active", "target") || second.Newest != recent.Unix() || strings.Contains(second.Note, "Nobody") {
-		t.Fatalf("second = %+v", second)
-	}
 	if first.Items[0].Role != RoleRedundant || first.Items[1].Role != RoleInfo {
 		t.Fatalf("roles = %+v", first.Items)
+	}
+	// With a longer setting, the old project is not stale either.
+	if g := insights(t, tree, InsightOptions{StaleAfter: 4 * 366 * 24 * time.Hour})[InsightStale]; g.Count != 0 {
+		t.Fatalf("stale after 4 years = %v", titles(g))
 	}
 }
 
@@ -482,5 +485,221 @@ func TestSequenceKey(t *testing.T) {
 	}
 	if got := stripCopyNumber("bvh (12)"); got != "bvh" {
 		t.Errorf("stripCopyNumber = %q", got)
+	}
+}
+
+// pack is n files of 10 MB each, named prefix0 … prefixN.
+func pack(prefix string, n int) []ifake {
+	out := make([]ifake, n)
+	for i := range out {
+		out[i] = ifile(fmt.Sprintf("%s%d", prefix, i), 10*mb)
+	}
+	return out
+}
+
+// TestInsightDuplicatesInSoftware checks the false positives seen on a real
+// machine: the same runtime or plugin in two installed programs is not a
+// copy to delete.
+func TestInsightDuplicatesInSoftware(t *testing.T) {
+	jbr := func() ifake { return idir("jbr", ifile("lib.so", 30*mb), ifile("java.exe", 1*mb)) }
+	plugin := func() ifake { return idir("vuejs", ifile("vue.jar", 25*mb), ifile("x.jar", 1*mb)) }
+	bin := func() ifake { return idir("bin", ifile("cargo.exe", 20*mb), ifile("rustc.exe", 10*mb)) }
+	tree := buildInsightTree(t,
+		idir("Program Files", idir("WebStorm", jbr()), idir("PyCharm", jbr())),
+		idir("JetBrains", idir("PyCharm2026.3", idir("plugins", plugin())), idir("WebStorm2026.3", idir("plugins", plugin()))),
+		idir(".cargo", bin()),
+		idir("Documents", idir("tools", bin())), // one copy outside: no pair left
+		idir("photos", idir("2024", pack("a", 3)...)),
+		idir("backup", idir("2024", pack("a", 3)...)),
+	)
+	g := insights(t, tree, InsightOptions{})[InsightDuplicates]
+	// photos and backup are equal (a folder's own name is not compared).
+	if g.Count != 1 || g.Findings[0].Title != "photos" {
+		t.Fatalf("duplicates = %v", titles(g))
+	}
+}
+
+// TestInsightDuplicatesOverlap checks that copies inside a reported copy
+// do not count again: four copies of texcache each hold the folder 95,
+// and a fifth 95 lies elsewhere.
+func TestInsightDuplicatesOverlap(t *testing.T) {
+	cache := func() ifake {
+		return idir("texcache", idir("95", pack("t", 4)...), ifile("index", 5*mb), ifile("meta", 1*mb))
+	}
+	tree := buildInsightTree(t,
+		idir("a", cache()), idir("b", cache()), idir("c", cache()), idir("d", cache()),
+		idir("e", idir("old", idir("95", pack("t", 4)...))),
+	)
+	g := insights(t, tree, InsightOptions{})[InsightDuplicates]
+	if g.Count != 2 {
+		t.Fatalf("duplicates = %v", titles(g))
+	}
+	big, small := g.Findings[0], g.Findings[1]
+	if big.Title != "a" || big.Count != 4 || big.Size != 3*46*mb {
+		t.Fatalf("texcache = %+v", big)
+	}
+	// The fifth 95 is a copy of the 95 in a texcache copy: one more copy,
+	// shown with one of those for reference, not with all four.
+	if small.Title != "95" || small.Count != 2 || small.Size != 40*mb || len(small.Items) != 2 || small.Items[1].Role != RoleInfo {
+		t.Fatalf("95 = %+v", small)
+	}
+	if g.Size != big.Size+small.Size || g.Size != 178*mb {
+		t.Fatalf("group size = %d", g.Size)
+	}
+}
+
+// TestInsightVersionsFalsePositives checks folders that look like versions
+// by name but are not: runtime variants and bit widths a program needs side
+// by side, version folders inside installed software, and bare "old" or
+// "backup" folders that only share their kind of name.
+func TestInsightVersionsFalsePositives(t *testing.T) {
+	old := insightNow.Add(-400 * 24 * time.Hour)
+	tree := buildInsightTree(t,
+		idir("ollama", idir("lib", // cuda_v12 and cuda_v13 with the same file names
+			idir("cuda_v12", ifile("ggml-cuda.dll", 300*mb), ifile("cublas.dll", 100*mb)),
+			idir("cuda_v13", ifile("ggml-cuda.dll", 310*mb), ifile("cublas.dll", 100*mb)),
+		)),
+		idir("rustlib", idir("arch",
+			idir("x86", ifile("libstd.rlib", 60*mb), ifile("libcore.rlib", 10*mb)),
+			idir("x86_64", ifile("libstd.rlib", 70*mb), ifile("libcore.rlib", 10*mb)),
+		)),
+		idir("Program Files", idir("Tool", // versions an installed launcher picks from
+			idir("app-1.0", ifile("app.exe", 80*mb).at(old)).at(old),
+			idir("app-1.1", ifile("app.exe", 85*mb)),
+		)),
+		idir(".lmstudio", idir("extensions", idir("backends",
+			idir("llama.cpp-win-x86_64-avx2-2.39.0", ifile("llama.dll", 100*mb)),
+			idir("llama.cpp-win-x86_64-avx2-2.41.0", ifile("llama.dll", 100*mb)),
+		))),
+		idir("D", // a backup and an unrelated old folder
+			idir("Backup", ifile("system.img", 200*mb)),
+			idir("old", ifile("game.iso", 180*mb)).at(old),
+		),
+	)
+	if g := insights(t, tree, InsightOptions{})[InsightVersions]; g.Count != 0 {
+		t.Fatalf("version groups = %v", titles(g))
+	}
+
+	// Bare copy folders with the same contents are reported, but the
+	// backup is never marked for moving with the others at once, nor
+	// counted as space to free.
+	tree = buildInsightTree(t, idir("E",
+		idir("Backup", ifile("thesis.tex", 80*mb), ifile("data.csv", 20*mb)).at(old),
+		idir("old", ifile("thesis.tex", 79*mb), ifile("data.csv", 20*mb)),
+	))
+	g := insights(t, tree, InsightOptions{})[InsightVersions]
+	if g.Count != 1 {
+		t.Fatalf("version groups = %v", titles(g))
+	}
+	for _, it := range g.Findings[0].Items {
+		if it.Role == RoleRedundant {
+			t.Fatalf("bare backup marked redundant: %+v", g.Findings[0].Items)
+		}
+	}
+	if g.Findings[0].Size != 0 {
+		t.Fatalf("size to free = %d", g.Findings[0].Size)
+	}
+}
+
+func TestVersionBaseVariants(t *testing.T) {
+	for _, name := range []string{"x86_64", "x86", "lib_32", "lib-64", "cuda_v12", "cuda_v13", "rocm-6.1", "vulkan_1", "cpu_avx2", "arm64", "amd64", "i386"} {
+		if _, kind := versionBase(name); kind != versionNone {
+			t.Errorf("versionBase(%q) = %d, want none", name, kind)
+		}
+	}
+	if base, kind := versionBase("app-2.41.0"); base != "app" || kind != versionNumber {
+		t.Errorf("versionBase(app-2.41.0) = %q, %d", base, kind)
+	}
+}
+
+// TestInsightTinyFilesOrdinary checks that folders of ordinary files, which
+// lose a little in every last cluster, are not called heaps of tiny files.
+func TestInsightTinyFilesOrdinary(t *testing.T) {
+	many := func(n int, size, alloc int64) []ifake {
+		out := make([]ifake, n)
+		for i := range out {
+			out[i] = ifile(fmt.Sprintf("f%06d", i), size).onDisk(alloc)
+		}
+		return out
+	}
+	tree := buildInsightTree(t,
+		// 50,000 files of 200 KB, 2.5 KB lost each: 125 MB but 1.2%.
+		idir("Roaming", many(50_000, 200<<10, 200<<10+2560)...),
+		// 20,000 files of 40 KB taking 64 KB each: a third lost.
+		idir("thumbs", many(20_000, 40<<10, 64<<10)...),
+	)
+	g := insights(t, tree, InsightOptions{})[InsightTinyFiles]
+	if got := strings.Join(titles(g), ","); got != "thumbs" {
+		t.Fatalf("tiny = %s", got)
+	}
+}
+
+func TestInsightRotatedLogs(t *testing.T) {
+	recent := insightNow.Add(-time.Hour)
+	tree := buildInsightTree(t, idir("srv",
+		ifile("server.log.1", 300*mb).at(recent),
+		ifile("server.log", 100*mb).at(recent),
+	))
+	g := insights(t, tree, InsightOptions{})[InsightLogs]
+	notes := map[string]string{}
+	for _, f := range g.Findings {
+		notes[f.Title] = f.Note
+	}
+	if strings.Contains(notes["server.log.1"], "still logging") || !strings.Contains(notes["server.log.1"], "rotated") {
+		t.Errorf("rotated log note = %q", notes["server.log.1"])
+	}
+	if !strings.Contains(notes["server.log"], "still logging") {
+		t.Errorf("current log note = %q", notes["server.log"])
+	}
+}
+
+func TestInsightCompressionExclusions(t *testing.T) {
+	tree := buildInsightTree(t,
+		idir("vms", ifile("dump.csv", 3*gb), ifile("disk.vhdx", 2*gb)),
+		idir("db", ifile("export.json", 3*gb), ifile("app.sqlite", 1*gb)),
+		idir("game", ifile("assets.dat", 3*gb)),
+		idir("text", ifile("big.csv", 2*gb)),
+	)
+	g := insights(t, tree, InsightOptions{Windows: true})[InsightCompression]
+	if got := strings.Join(titles(g), ","); got != "text" {
+		t.Fatalf("compression = %s", got)
+	}
+	cmd := g.Findings[0].Commands[0]
+	if !strings.HasPrefix(cmd.Command, `compact /c /s:"`) || !strings.Contains(cmd.Label, "files added to it later") {
+		t.Fatalf("command = %+v", cmd)
+	}
+	if got := compactCommand(`D:\`); got != `compact /c /s:D:\ /i /q` {
+		t.Errorf("root command = %s", got)
+	}
+	if got := compactCommand(`D:\My Data`); got != `compact /c /s:"D:\My Data" /i /q` {
+		t.Errorf("command = %s", got)
+	}
+}
+
+func TestInsightVMDiskAppManaged(t *testing.T) {
+	tree := buildInsightTree(t,
+		idir("Docker", idir("wsl", idir("main", ifile("ext4.vhdx", 2*gb).tagged("wsl-disk")))),
+		idir("wsl", idir("Ubuntu", ifile("ext4.vhdx", 40*gb).tagged("wsl-disk"))),
+	)
+	g := insights(t, tree, InsightOptions{Windows: true})[InsightVMDisks]
+	if g.Count != 2 {
+		t.Fatalf("group = %+v", g)
+	}
+	for _, f := range g.Findings {
+		var all []string
+		for _, c := range f.Commands {
+			all = append(all, c.Label+": "+c.Command)
+		}
+		text := strings.Join(all, "\n")
+		docker := strings.Contains(f.Items[0].Path, "Docker")
+		if docker == strings.Contains(text, "fstrim") {
+			t.Errorf("%s: fstrim step = %v:\n%s", f.Title, !docker, text)
+		}
+		if docker != strings.Contains(text, "docker system prune") {
+			t.Errorf("%s: docker step:\n%s", f.Title, text)
+		}
+		if !docker && !strings.Contains(text, "wsl --manage DISTRO_NAME --compact") {
+			t.Errorf("%s: no wsl --manage step:\n%s", f.Title, text)
+		}
 	}
 }

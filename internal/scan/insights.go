@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"hash/maphash"
@@ -145,6 +146,8 @@ const (
 	logMinSize         = 50 * mb
 	tinyMinFiles       = 10_000
 	tinyMinWaste       = 100 * mb
+	tinyMaxAvg         = 16 << 10 // files average at most this, or
+	tinyMinWasteShare  = 4        // cluster waste is at least 1/4 of their size
 	compressedMinSaved = 256 * mb
 	compressibleMin    = 1 * gb
 	compressFileMin    = 64 << 10
@@ -174,6 +177,8 @@ func (t *Tree) Insights(id uint32, m Mode, now time.Time, opts InsightOptions) *
 		wantNewest: map[*Node]bool{},
 		newestOf:   map[*Node]int64{},
 		names:      map[*Node]map[string]bool{},
+		soft:       map[*Node]bool{},
+		seq:        seqState{idx: map[uint64]int{}},
 	}
 	for _, r := range t.rules.Rules() {
 		switch {
@@ -225,6 +230,9 @@ type insightWalk struct {
 	wantNewest map[*Node]bool // version candidates whose newest time is needed
 	newestOf   map[*Node]int64
 	names      map[*Node]map[string]bool // child names of numbered version candidates
+	soft       map[*Node]bool            // whether a candidate lies in installed software
+
+	seq seqState // reused by sequences
 
 	found map[string][]Insight
 }
@@ -239,12 +247,15 @@ type frame struct {
 	// newest is the latest modification time in the folder, leaving out
 	// rebuildable folders (node_modules, target, ...).
 	newest int64
-	// Files and cluster waste of tiny-file hotspots reported below.
-	repFiles, repWaste int64
+	// Files, size and cluster waste of tiny-file hotspots reported below.
+	repFiles, repSize, repWaste int64
 	// Bytes NTFS compression saves (and saves in reported folders below),
 	// and bytes that would compress well but are not compressed.
 	saved, repSaved   int64
 	packable, repPack int64
+	// noCompress is set if the folder holds files NTFS compression must
+	// not be suggested for (virtual disks, databases).
+	noCompress bool
 	// matches are the rebuildable folders directly in this folder.
 	matches []*Node
 	// versions are groups of version folders to judge once their newest
@@ -324,7 +335,9 @@ func (w *insightWalk) walk(root *Node) {
 			p.addSig(w.childSig(done.n, sig))
 			p.newest = max(p.newest, done.newest)
 			p.repFiles += done.repFiles
+			p.repSize += done.repSize
 			p.repWaste += done.repWaste
+			p.noCompress = p.noCompress || done.noCompress
 			p.saved += done.saved
 			p.repSaved += done.repSaved
 			p.packable += done.packable
@@ -358,10 +371,11 @@ func (w *insightWalk) leaf(f *frame, c *Node) {
 		if c.tag() != 0 {
 			// A rule match is not walked, but its totals tell whether it
 			// is a heap of tiny files (node_modules often is).
-			files, waste := c.files.Load(), c.Alloc()-c.Size()
-			if files >= tinyMinFiles && waste >= tinyMinWaste {
-				w.tinyInsight(c, files, waste, 0)
+			files, size, waste := c.files.Load(), c.Size(), c.Alloc()-c.Size()
+			if tinyHotspot(files, size, waste) {
+				w.tinyInsight(c, files, size, waste, 0)
 				f.repFiles += files
+				f.repSize += size
 				f.repWaste += waste
 			}
 		}
@@ -372,9 +386,11 @@ func (w *insightWalk) leaf(f *frame, c *Node) {
 	}
 	size, alloc := c.Size(), c.Alloc()
 	if size >= compressFileMin {
+		ext := strings.ToLower(filepath.Ext(c.Name))
+		f.noCompress = f.noCompress || noCompress[ext]
 		if alloc < size-size/10 {
 			f.saved += size - alloc
-		} else if compressible[strings.ToLower(filepath.Ext(c.Name))] {
+		} else if compressible[ext] {
 			f.packable += size
 		}
 	}
@@ -399,7 +415,11 @@ func (w *insightWalk) enter(d *Node, quiet bool) frame {
 	if files >= 3 {
 		w.sequences(d, kids)
 	}
-	f.versions = w.versionCandidates(kids)
+	f.versions = w.versionCandidates(d, kids)
+	// The passes above read every child (more than once): count them, so
+	// that a folder of a million files does not hold off writers until
+	// the walk reaches its children one by one.
+	w.r.visited(3 * len(kids))
 	return f
 }
 
@@ -442,7 +462,10 @@ func (w *insightWalk) archivesAndLogs(d *Node, kids []*Node) {
 			continue
 		}
 		size := c.Size()
-		if stem := archiveStem(c.Name); stem != "" && size >= archiveMinSize {
+		if size < archiveMinSize {
+			continue // smaller than both an archive and a log worth naming
+		}
+		if stem := archiveStem(c.Name); stem != "" {
 			if folder := extractedTo(stem, dirByName); folder != nil {
 				w.archiveInsight(c, folder)
 			}
@@ -476,10 +499,10 @@ func (w *insightWalk) finish(f *frame) uint64 {
 	}
 	// Tiny files: report the folder if what it holds beyond the hotspots
 	// already reported below it is a hotspot itself.
-	files, waste := d.files.Load(), d.Alloc()-d.Size()
-	if files-f.repFiles >= tinyMinFiles && waste-f.repWaste >= tinyMinWaste {
-		w.tinyInsight(d, files, waste, f.repWaste)
-		f.repFiles, f.repWaste = files, waste
+	files, size, waste := d.files.Load(), d.Size(), d.Alloc()-d.Size()
+	if tinyHotspot(files-f.repFiles, size-f.repSize, waste-f.repWaste) {
+		w.tinyInsight(d, files, size, waste, f.repWaste)
+		f.repFiles, f.repSize, f.repWaste = files, size, waste
 	}
 	// Compression: report folders where it matters, not every ancestor
 	// of scattered files: what is not reported below must be a large part
@@ -488,7 +511,7 @@ func (w *insightWalk) finish(f *frame) uint64 {
 		w.compressionInsight(d, f.saved, false)
 		f.repSaved = f.saved
 	}
-	if w.opts.Windows && f.packable-f.repPack >= compressibleMin && (f.packable-f.repPack)*2 >= d.Size()-f.repPack {
+	if w.opts.Windows && !f.noCompress && f.packable-f.repPack >= compressibleMin && (f.packable-f.repPack)*2 >= d.Size()-f.repPack {
 		w.compressionInsight(d, f.packable, true)
 		f.repPack = f.packable
 	}
@@ -524,7 +547,9 @@ func (w *insightWalk) archiveInsight(archive, folder *Node) {
 
 func (w *insightWalk) logInsight(c *Node) {
 	note := "A large log file. Logs can usually be deleted or truncated once nothing is investigating them."
-	if w.now.Sub(time.Unix(c.MTime, 0)) < recentlyWritten {
+	if rotatedLog(c.Name) {
+		note = "A large rotated log: the program has moved on to a newer file, so this one is only kept for looking back."
+	} else if w.now.Sub(time.Unix(c.MTime, 0)) < recentlyWritten {
 		note = "A large log file that was written to in the last week: something is still logging to it, so it may keep growing. Truncate it rather than delete it while the program runs."
 	}
 	w.add(InsightLogs, Insight{
@@ -535,16 +560,52 @@ func (w *insightWalk) logInsight(c *Node) {
 }
 
 type seqAgg struct {
-	count       int
+	key         []byte // the sequence key, in a buffer reused across folders
+	members     []*Node
 	size, alloc int64
 	newest      int64
 	log         bool
 }
 
+// seqState is what sequences reuses from folder to folder, so that the
+// millions of folders a walk enters cost no allocations: groups by the
+// hash of their key, and the groups themselves with their buffers.
+type seqState struct {
+	idx  map[uint64]int
+	aggs []seqAgg
+}
+
+// group returns the group of key in the folder being looked at, adding it
+// if it is new.
+func (st *seqState) group(seed maphash.Seed, key []byte) *seqAgg {
+	h := maphash.Bytes(seed, key)
+	for {
+		i, ok := st.idx[h]
+		if !ok {
+			break
+		}
+		if g := &st.aggs[i]; bytes.Equal(g.key, key) {
+			return g
+		}
+		h++ // a hash collision: probe the next slot
+	}
+	st.idx[h] = len(st.aggs)
+	if len(st.aggs) < cap(st.aggs) {
+		st.aggs = st.aggs[:len(st.aggs)+1]
+	} else {
+		st.aggs = append(st.aggs, seqAgg{})
+	}
+	g := &st.aggs[len(st.aggs)-1]
+	*g = seqAgg{key: append(g.key[:0], key...), members: g.members[:0]}
+	return g
+}
+
 // sequences finds numbered runs of files in one folder.
 func (w *insightWalk) sequences(d *Node, kids []*Node) {
 	var buf [256]byte
-	groups := map[string]*seqAgg{}
+	st := &w.seq
+	clear(st.idx)
+	st.aggs = st.aggs[:0]
 	for _, c := range kids {
 		if c.IsDir() || c.has(flagLink) || (w.hide && c.has(flagHidden)) {
 			continue
@@ -553,35 +614,32 @@ func (w *insightWalk) sequences(d *Node, kids []*Node) {
 		if !ok {
 			continue
 		}
-		g := groups[string(key)]
-		if g == nil {
-			g = &seqAgg{log: logExt(c.Name) || strings.Contains(string(key), ".log.")}
-			groups[string(key)] = g
+		g := st.group(w.seed, key)
+		if len(g.members) == 0 {
+			g.log = logExt(c.Name) || bytes.Contains(key, []byte(".log."))
 		}
-		g.count++
+		g.members = append(g.members, c)
 		g.size += c.Size()
 		g.alloc += c.Alloc()
 		g.newest = max(g.newest, c.MTime)
 	}
-	for key, g := range groups {
+	for i := range st.aggs {
+		g := &st.aggs[i]
 		size := sizeIn(w.m, g.size, g.alloc)
-		long := g.count >= sequenceMinCount && size >= sequenceMinSize
-		logs := g.log && g.count >= 3 && size >= logSequenceMinSize
+		long := len(g.members) >= sequenceMinCount && size >= sequenceMinSize
+		logs := g.log && len(g.members) >= 3 && size >= logSequenceMinSize
 		if long || logs {
-			w.sequenceInsight(d, kids, key, g)
+			w.sequenceInsight(d, g)
 		}
+		clear(g.members) // drop the references to nodes until reused
 	}
 }
 
-// sequenceInsight reports the files of d whose sequence key is key.
-func (w *insightWalk) sequenceInsight(d *Node, kids []*Node, key string, g *seqAgg) {
-	var buf [256]byte
-	var members []*Node
-	for _, c := range kids {
-		if c.IsDir() || c.has(flagLink) || !w.shown(c) {
-			continue
-		}
-		if k, ok := sequenceKey(c.Name, buf[:]); ok && string(k) == key {
+// sequenceInsight reports the files of the sequence g in d.
+func (w *insightWalk) sequenceInsight(d *Node, g *seqAgg) {
+	members := make([]*Node, 0, len(g.members))
+	for _, c := range g.members {
+		if w.shown(c) {
 			members = append(members, c)
 		}
 	}
@@ -615,11 +673,13 @@ func (w *insightWalk) sequenceInsight(d *Node, kids []*Node, key string, g *seqA
 	})
 }
 
-// versionCandidates groups the child folders that look like versions or
-// copies of one another by what they are versions of. Their newest times
-// are needed to tell which one to keep, so they are only judged when the
-// parent folder is finished.
-func (w *insightWalk) versionCandidates(kids []*Node) []versionGroup {
+// versionCandidates groups the child folders of d that look like versions
+// or copies of one another by what they are versions of. Their newest
+// times are needed to tell which one to keep, so they are only judged when
+// the parent folder is finished. Inside installed software, versions side
+// by side are how the software works (runtimes, plugins, backends a
+// launcher picks from), so they are not looked at there.
+func (w *insightWalk) versionCandidates(d *Node, kids []*Node) []versionGroup {
 	var byBase map[string]*versionGroup
 	var plain map[string]*Node
 	for _, c := range kids {
@@ -643,14 +703,16 @@ func (w *insightWalk) versionCandidates(kids []*Node) []versionGroup {
 			byBase[base] = g
 		}
 		g.members = append(g.members, c)
-		g.strong = g.strong || kind == versionCopy
+		// Only a copy marker that names what it is a copy of is strong
+		// evidence: "old" and "backup" beside each other may hold anything.
+		g.strong = g.strong || (kind == versionCopy && base != "")
 	}
 	var out []versionGroup
 	for base, g := range byBase {
 		if orig := plain[base]; base != "" && orig != nil {
 			g.members = append(g.members, orig)
 		}
-		if len(g.members) >= 2 && w.total(g.members) >= versionMinSize {
+		if len(g.members) >= 2 && w.total(g.members) >= versionMinSize && !w.inSoftware(d) {
 			w.needNewest(g.members)
 			out = append(out, *g)
 		}
@@ -691,8 +753,9 @@ func (w *insightWalk) versionInsight(g versionGroup) {
 		}
 	}
 	if !g.strong {
-		// Numbered folders must also share most of their contents' names:
-		// Photos/2021 and Photos/2022 are not versions of each other.
+		// Numbered folders and bare "old" or "backup" folders must also
+		// share most of their contents' names: Photos/2021 and Photos/2022
+		// are not versions of each other, nor is Backup a copy of old.
 		ref := w.childNames(similar[0])
 		kept := similar[:1]
 		for _, c := range similar[1:] {
@@ -715,9 +778,15 @@ func (w *insightWalk) versionInsight(g versionGroup) {
 	names := make([]string, 0, len(similar))
 	for _, c := range similar {
 		role := RoleRedundant
-		if c == keep {
+		switch {
+		case c == keep:
 			role = RoleKeep
-		} else {
+		case bareCopyName(strings.ToLower(strings.TrimSpace(c.Name))):
+			// A folder called just "Backup" may be someone's only backup:
+			// it can be moved on its own, never with the others at once,
+			// and is not counted as space to free.
+			role = RoleCopy
+		default:
 			in.Size += c.Size()
 			in.Alloc += c.Alloc()
 		}
@@ -771,11 +840,23 @@ func overlap(a, b map[string]bool) float64 {
 	return float64(n) / float64(len(a))
 }
 
+// tinyHotspot reports whether files of the given total size and cluster
+// waste are a heap of tiny files worth naming: many of them, much space
+// lost, and either small on average or losing a large share of their size.
+// Folders of ordinary files (an app's data, a project) waste some space
+// in every last cluster, which adds up without being worth acting on.
+func tinyHotspot(files, size, waste int64) bool {
+	if files < tinyMinFiles || waste < tinyMinWaste {
+		return false
+	}
+	return size/files <= tinyMaxAvg || waste*tinyMinWasteShare >= size
+}
+
 // tinyInsight reports a folder of many tiny files. below is the waste of
 // the hotspots already reported inside it, which its own finding leaves
 // out so that nothing counts twice.
-func (w *insightWalk) tinyInsight(d *Node, files, waste, below int64) {
-	avg := d.Size() / max(files, 1)
+func (w *insightWalk) tinyInsight(d *Node, files, size, waste, below int64) {
+	avg := size / max(files, 1)
 	note := fmt.Sprintf("%d files averaging %d bytes: each takes at least one disk cluster, so together they use far more disk space than their size. "+
 		"Deleting what is not needed, or packing it into an archive, frees the difference.", files, avg)
 	if below > 0 {
@@ -796,10 +877,11 @@ func (w *insightWalk) staleInsight(match, project *Node, projectNewest int64) {
 		stale = StaleAfter
 	}
 	age := w.now.Sub(time.Unix(projectNewest, 0))
-	note := fmt.Sprintf("%s of the project %s, which was last changed %s.", match.Name, project.Name, ageText(age))
-	if age >= stale {
-		note += " Nobody seems to work on it: rebuild the folder if you come back to it."
+	if age < stale {
+		return // a project in use: its folder would only be rebuilt
 	}
+	note := fmt.Sprintf("%s of the project %s, which was last changed %s. Nobody seems to work on it: rebuild the folder if you come back to it.",
+		match.Name, project.Name, ageText(age))
 	in := Insight{
 		Title: project.Name + string(filepath.Separator) + match.Name,
 		Note:  note,
@@ -825,24 +907,37 @@ func ageText(d time.Duration) string {
 	return fmt.Sprintf("%d years ago", int(float64(days)/365.25))
 }
 
-func (w *insightWalk) compressionInsight(d *Node, bytes int64, packable bool) {
+func (w *insightWalk) compressionInsight(d *Node, n int64, packable bool) {
 	in := Insight{
 		Title: d.Name, Count: 1, Newest: d.MTime,
 		Items: []InsightItem{w.item(d, RoleInfo)},
 	}
 	if packable {
 		in.Note = "Holds a lot of text, logs or uncompressed media that is not compressed. NTFS compression typically halves such files; it costs a little CPU when they are read."
-		in.Total = bytes
-		in.Size = bytes / 2 // a rough guess, shown as an estimate
+		in.Total = n
+		in.Size = n / 2 // a rough guess, shown as an estimate
 		in.Alloc = in.Size
-		in.Commands = []Command{{Label: "Compress the folder with NTFS compression (from a command prompt)", Command: `compact /c /s:"` + w.t.path(d) + `" /i /q`}}
+		in.Commands = []Command{{
+			Label:   "Compress the folder with NTFS compression (from a command prompt). /s also marks the folder so that files added to it later are compressed too; compact /u /s undoes it",
+			Command: compactCommand(w.t.path(d)),
+		}}
 	} else {
 		in.Note = "Files here take less space on disk than their size: they are compressed (NTFS compression) or sparse. Copying them elsewhere needs their full size."
-		in.Total = bytes
-		in.Size = bytes
-		in.Alloc = bytes
+		in.Total = n
+		in.Size = n
+		in.Alloc = n
 	}
 	w.add(InsightCompression, in)
+}
+
+// compactCommand is the compact.exe command line that compresses the
+// folder at path. A quoted path must not end in a backslash, which would
+// escape the closing quote, so a drive root (C:\) goes unquoted.
+func compactCommand(path string) string {
+	if strings.HasSuffix(path, `\`) || strings.HasSuffix(path, "/") {
+		return `compact /c /s:` + path + ` /i /q`
+	}
+	return `compact /c /s:"` + path + `" /i /q`
 }
 
 // vmDiskInsight explains how to compact a WSL or Docker virtual disk,
@@ -854,12 +949,18 @@ func (w *insightWalk) vmDiskInsight(c *Node, kind string) {
 	path := w.t.path(c)
 	psPath := "'" + strings.ReplaceAll(path, "'", "''") + "'"
 	steps := []Command{}
-	if kind == "docker" {
+	app := appManagedDisk(path)
+	switch {
+	case kind == "docker" || app == "Docker Desktop":
+		kind = "docker"
 		steps = append(steps,
 			Command{Label: "Free space inside Docker first (removes stopped containers, unused networks, dangling images and build cache)", Command: "docker system prune"},
 			Command{Label: "Quit Docker Desktop (its tray icon > Quit)"},
 		)
-	} else {
+	case app != "":
+		// The app runs its own distribution: nobody logs into it to trim.
+		steps = append(steps, Command{Label: "Free space in " + app + " first (remove images and containers you no longer need there), then quit it"})
+	default:
 		steps = append(steps, Command{Label: "Free space inside the distribution first, then let it hand the free blocks back (run inside WSL)", Command: "sudo fstrim -av"})
 	}
 	steps = append(steps,
@@ -867,9 +968,18 @@ func (w *insightWalk) vmDiskInsight(c *Node, kind string) {
 		Command{Label: "Compact it from an administrator PowerShell (needs the Hyper-V module)", Command: "Optimize-VHD -Path " + psPath + " -Mode Full"},
 		Command{Label: "…or, without Hyper-V, with diskpart from an administrator prompt: run diskpart, then these lines", Command: `select vdisk file="` + path + `"` + "\nattach vdisk readonly\ncompact vdisk\ndetach vdisk\nexit"},
 	)
+	if kind == "wsl" && app == "" {
+		steps = append(steps, Command{
+			Label:   "…or, with a recent WSL, let it compact the disk itself: replace DISTRO_NAME with the distribution's name from wsl --list --verbose",
+			Command: "wsl --manage DISTRO_NAME --compact",
+		})
+	}
 	name := "WSL disk"
-	if kind == "docker" {
+	switch {
+	case kind == "docker":
 		name = "Docker disk"
+	case app != "":
+		name = app + " disk"
 	}
 	w.add(InsightVMDisks, Insight{
 		Title:    name + ": " + c.Name,
@@ -882,57 +992,120 @@ func (w *insightWalk) vmDiskInsight(c *Node, kind string) {
 	})
 }
 
-// finishDuplicates reports the groups of folders with equal signatures,
-// leaving out groups that only repeat a larger duplicated pair (the
-// subfolders of two equal folders are equal too).
+// finishDuplicates reports the groups of folders with equal signatures.
+// Copies inside installed software are left out: a program that ships the
+// same runtime or plugin twice needs both, and "keep one" would break it.
+// Groups are taken largest first, and the copies inside a copy already
+// reported (the subfolders of equal folders are equal too) are not
+// reported again, so that no space counts twice.
 func (w *insightWalk) finishDuplicates() {
+	type dupGroup struct {
+		members []*Node
+		size    int64
+	}
+	var groups []dupGroup
 	for _, nodes := range w.dups {
-		if len(nodes) < 2 {
+		if members := w.dupMembers(nodes); len(members) >= 2 {
+			groups = append(groups, dupGroup{members: members, size: w.sizeOf(members[0])})
+		}
+	}
+	slices.SortFunc(groups, func(a, b dupGroup) int {
+		return cmp.Or(cmp.Compare(b.size, a.size), cmp.Compare(a.members[0].ID, b.members[0].ID))
+	})
+	reported := map[*Node]bool{}
+	within := func(n *Node) bool {
+		for p := n.Parent; p != nil; p = p.Parent {
+			if reported[p] {
+				return true
+			}
+		}
+		return false
+	}
+	for _, g := range groups {
+		var free []*Node
+		var ref *Node // a copy inside a reported copy, to show what the others copy
+		for _, n := range g.members {
+			switch {
+			case !within(n):
+				free = append(free, n)
+			case ref == nil:
+				ref = n
+			}
+		}
+		if len(free) == 0 || (len(free) == 1 && ref == nil) {
 			continue
 		}
-		nested := true
-		for _, n := range nodes {
-			ps, ok := w.dupSig[n.Parent]
-			if !ok || len(w.dups[ps]) < 2 {
-				nested = false
+		for _, n := range free {
+			reported[n] = true
+		}
+		w.duplicateInsight(free, ref)
+	}
+}
+
+// dupMembers returns the folders of nodes (of equal signatures) that may be
+// copies of one another, by ID: not inside another of them, which cannot
+// be its copy, and not inside installed software.
+func (w *insightWalk) dupMembers(nodes []*Node) []*Node {
+	if len(nodes) < 2 {
+		return nil
+	}
+	members := nodes[:0:0]
+	for _, n := range nodes {
+		inside := false
+		for _, o := range nodes {
+			if o != n && isAncestor(o, n) {
+				inside = true
 				break
 			}
 		}
-		if nested {
-			continue
+		if !inside && !w.inSoftware(n) {
+			members = append(members, n)
 		}
-		// A folder inside another member cannot be its copy.
-		members := nodes[:0:0]
-		for _, n := range nodes {
-			inside := false
-			for _, o := range nodes {
-				if o != n && isAncestor(o, n) {
-					inside = true
-					break
-				}
-			}
-			if !inside {
-				members = append(members, n)
-			}
-		}
-		if len(members) < 2 {
-			continue
-		}
-		slices.SortFunc(members, func(a, b *Node) int { return cmp.Compare(a.ID, b.ID) })
-		size, alloc := members[0].Size(), members[0].Alloc()
-		in := Insight{
-			Title: members[0].Name,
-			Note:  fmt.Sprintf("%d folders with the same names and sizes inside. Keep one; the files were not compared byte by byte.", len(members)),
-			Size:  size * int64(len(members)-1), Alloc: alloc * int64(len(members)-1),
-			Total: w.sizeOf(members[0]) * int64(len(members)),
-			Count: len(members),
-		}
-		for _, n := range members[:min(len(members), maxInsightItems)] {
-			in.Items = append(in.Items, w.item(n, RoleCopy))
-			in.Newest = max(in.Newest, n.MTime)
-		}
-		w.add(InsightDuplicates, in)
 	}
+	slices.SortFunc(members, func(a, b *Node) int { return cmp.Compare(a.ID, b.ID) })
+	return members
+}
+
+// duplicateInsight reports equal folders, copies; ref, if set, is one
+// more copy inside a folder that is reported as a copy itself.
+func (w *insightWalk) duplicateInsight(copies []*Node, ref *Node) {
+	all := len(copies)
+	if ref != nil {
+		all++
+	}
+	extra := int64(all - 1) // the copies beyond one
+	size, alloc := copies[0].Size(), copies[0].Alloc()
+	note := fmt.Sprintf("%d folders with the same names and sizes inside. Keep one; the files were not compared byte by byte.", all)
+	if ref != nil {
+		note = fmt.Sprintf("%d folders with the same names and sizes inside; one of them lies in a larger duplicated folder listed separately. The files were not compared byte by byte.", all)
+	}
+	in := Insight{
+		Title: copies[0].Name,
+		Note:  note,
+		Size:  size * extra, Alloc: alloc * extra,
+		Total: w.sizeOf(copies[0]) * int64(all),
+		Count: all,
+	}
+	for _, n := range copies[:min(len(copies), maxInsightItems)] {
+		in.Items = append(in.Items, w.item(n, RoleCopy))
+		in.Newest = max(in.Newest, n.MTime)
+	}
+	if ref != nil {
+		in.Items = append(in.Items, w.item(ref, RoleInfo))
+	}
+	w.add(InsightDuplicates, in)
+}
+
+// inSoftware reports whether the folder d lies inside installed software,
+// package stores or IDE plugins (see patterns.Matcher.InSoftware). Only
+// asked for candidates, and remembered.
+func (w *insightWalk) inSoftware(d *Node) bool {
+	soft, ok := w.soft[d]
+	if !ok {
+		soft = w.t.rules.InSoftware(w.t.path(d))
+		w.soft[d] = soft
+	}
+	return soft
 }
 
 func isAncestor(a, n *Node) bool {
@@ -950,13 +1123,13 @@ var insightInfo = []struct {
 	safety                  patterns.Safety
 	info                    bool
 }{
-	{InsightStale, "Dependencies of untouched projects", "Rebuildable folders (node_modules, build output, virtual environments) ordered by when their project was last changed, oldest first, not counting the folder itself. Old projects are the safest to clean: their folders are recreated when you build them again.", patterns.Rebuildable, false},
+	{InsightStale, "Dependencies of untouched projects", "Rebuildable folders (node_modules, build output, virtual environments) of projects nobody changed for longer than Settings > Cleanup says, oldest first, not counting the folder itself. Old projects are the safest to clean: their folders are recreated when you build them again.", patterns.Rebuildable, false},
 	{InsightDuplicates, "Duplicated folders", "Folders with the same structure, names and file sizes, found without reading any file. They are likely copies; the space of all but one could be freed.", patterns.Review, false},
 	{InsightVersions, "Version folders side by side", "Folders that look like versions or copies of one another (v1 and v2, 1.2.3, old, backup, Copy of …) and are of similar size. The most recently changed one is marked to keep.", patterns.Review, false},
 	{InsightArchives, "Archives beside their extracted folder", "Archives with a folder of the same name next to them. If the folder holds the extracted contents, the archive is a second copy; the folder's size tells how complete it is.", patterns.Review, false},
 	{InsightSequences, "Numbered sequences", "Runs of numbered files (frame_0001.png …, IMG_1234.JPG …, rotated logs app.log.1 …) shown as one item each, to see where many similar files add up. Old render frames and log rotations are often not needed; photos usually are.", patterns.Review, true},
 	{InsightLogs, "Large log files", "Large .log, .out and .err files, and text files in log folders. Those written to recently are still in use.", patterns.Review, false},
-	{InsightTinyFiles, "Millions of tiny files", "Folders of very many small files, where the space lost to cluster rounding (on disk minus size) is large.", patterns.Review, false},
+	{InsightTinyFiles, "Millions of tiny files", "Folders of very many small files, where the space lost to cluster rounding (on disk minus size) is large. Deleting or archiving what is not needed frees at least that much.", patterns.Review, false},
 	{InsightVMDisks, "Virtual disks to compact", "WSL and Docker disks keep the space once used inside them. These steps shrink them; DiskVis never runs them for you.", patterns.Review, true},
 	{InsightCompression, "Compression", "Folders where NTFS compression (or sparse files) already saves space, and folders of text or uncompressed media that would compress well.", "", true},
 }
