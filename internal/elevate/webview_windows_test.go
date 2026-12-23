@@ -95,7 +95,13 @@ func TestSecureDirReplacesPlantedFolder(t *testing.T) {
 			parent := t.TempDir()
 			dir := filepath.Join(parent, "data")
 			if plant == "" {
-				// Inherited entries include the Administrators and others.
+				// Inherited entries include the Administrators and others,
+				// untrusted only when the Administrators stand for no one
+				// here: elevated (CI runners), the profile's entries are all
+				// trusted ones.
+				if windows.GetCurrentProcessToken().IsElevated() {
+					t.Skip("elevated: the inherited entries are all trusted")
+				}
 				if err := os.Mkdir(dir, 0o700); err != nil {
 					t.Fatal(err)
 				}
