@@ -2,25 +2,45 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState, type Dependen
 
 /**
  * Fetches data when deps change, and again when `tick` changes (a running
- * scan produced new data), but at most once per `throttleMs`; a trailing
- * fetch makes sure the last tick is never lost. Out-of-order responses are
- * dropped. Return null from the fetcher to clear the data.
+ * scan produced new data), at most once per `throttleMs` after the previous
+ * fetch finished; a trailing fetch makes sure the last tick is never lost.
+ *
+ * A tick never starts a fetch while one is running: it marks the data dirty
+ * and the fetch runs when the current one completes, so slow queries neither
+ * pile up nor starve each other. A deps change always fetches at once and
+ * drops older responses. Return null from the fetcher to clear the data.
+ *
+ * When `reset` changes (a new scan), the data is cleared synchronously: node
+ * ids are reused across scans, so old data must never be shown, or clicked,
+ * against the new tree.
  */
 export function useLive<T>(
   fetcher: () => Promise<T> | null,
   deps: DependencyList,
   tick: number,
   throttleMs: number,
+  reset?: unknown,
 ): T | undefined {
   const [data, setData] = useState<T>();
+  const [lastReset, setLastReset] = useState(reset);
+  if (!Object.is(reset, lastReset)) {
+    setLastReset(reset);
+    setData(undefined);
+  }
   const seq = useRef(0);
+  const inFlight = useRef(false);
+  const dirty = useRef(false);
   const last = useRef(0);
   const timer = useRef<number | undefined>(undefined);
+  // Bumped when a fetch completes with a tick pending, to schedule it.
+  const [settled, setSettled] = useState(0);
 
-  const run = useEffectEvent(() => {
+  const fetchNow = useEffectEvent(() => {
     window.clearTimeout(timer.current);
+    timer.current = undefined;
+    dirty.current = false;
     const my = ++seq.current;
-    last.current = Date.now();
+    inFlight.current = true;
     // A null fetcher clears the data, through the same async path.
     const p: Promise<T | undefined> = fetcher() ?? Promise.resolve(undefined);
     p.then(
@@ -32,50 +52,135 @@ export function useLive<T>(
       (e: unknown) => {
         console.error(e);
       },
-    );
+    ).finally(() => {
+      if (my !== seq.current) {
+        return; // superseded: the newer fetch owns the state
+      }
+      inFlight.current = false;
+      last.current = Date.now();
+      if (dirty.current) {
+        setSettled((n) => n + 1);
+      }
+    });
+  });
+
+  // Runs a fetch for a tick, respecting the throttle and a running fetch.
+  const schedule = useEffectEvent(() => {
+    if (inFlight.current) {
+      dirty.current = true;
+      return;
+    }
+    const wait = throttleMs - (Date.now() - last.current);
+    if (wait <= 0) {
+      fetchNow();
+    } else {
+      timer.current ??= window.setTimeout(() => {
+        timer.current = undefined;
+        fetchNow();
+      }, wait);
+    }
   });
 
   useEffect(() => {
-    run();
+    fetchNow();
     // The caller lists what the fetcher depends on, like useEffect's deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
   useEffect(() => {
-    if (tick === 0) {
-      return;
+    if (tick !== 0 || settled !== 0) {
+      schedule();
     }
-    const wait = throttleMs - (Date.now() - last.current);
-    window.clearTimeout(timer.current);
-    if (wait <= 0) {
-      run();
-    } else {
-      timer.current = window.setTimeout(() => {
-        run();
-      }, wait);
-    }
-  }, [tick, throttleMs]);
+  }, [tick, settled]);
 
   useEffect(
     () => () => {
       window.clearTimeout(timer.current);
+      seq.current++; // drop responses after unmount
     },
     [],
   );
   return data;
 }
 
-/** useState backed by localStorage. */
-export function useStored<T extends string>(key: string, initial: T): [T, (v: T) => void] {
-  const [value, setValue] = useState<T>(() => (localStorage.getItem(key) as T | null) ?? initial);
+function readStored<T extends string>(key: string, allowed: readonly T[], initial: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return allowed.find((a) => a === v) ?? initial;
+  } catch {
+    return initial;
+  }
+}
+
+/** useState backed by localStorage; only values in `allowed` are restored. */
+export function useStored<T extends string>(key: string, initial: T, allowed: readonly T[]): [T, (v: T) => void] {
+  const [value, setValue] = useState<T>(() => readStored(key, allowed, initial));
   const set = useCallback(
     (v: T) => {
-      localStorage.setItem(key, v);
+      try {
+        localStorage.setItem(key, v);
+      } catch (e) {
+        console.warn("could not save setting", key, e);
+      }
       setValue(v);
     },
     [key],
   );
   return [value, set];
+}
+
+/**
+ * Follows `value`, but changes at most once per `ms` (leading and trailing):
+ * for expensive work driven by something that changes every frame.
+ */
+export function useThrottled<T>(value: T, ms: number): T {
+  const [shown, setShown] = useState(value);
+  const last = useRef(0);
+  useEffect(() => {
+    const wait = ms - (Date.now() - last.current);
+    const id = window.setTimeout(
+      () => {
+        last.current = Date.now();
+        setShown(value);
+      },
+      Math.max(0, wait),
+    );
+    return () => {
+      window.clearTimeout(id);
+    };
+  }, [value, ms]);
+  return shown;
+}
+
+/** Tracks window.devicePixelRatio (zoom, moving to another monitor). */
+export function useDevicePixelRatio(): number {
+  const [dpr, setDpr] = useState(() => window.devicePixelRatio || 1);
+  useEffect(() => {
+    const mq = window.matchMedia(`(resolution: ${dpr}dppx)`);
+    const on = () => {
+      setDpr(window.devicePixelRatio || 1);
+    };
+    mq.addEventListener("change", on);
+    return () => {
+      mq.removeEventListener("change", on);
+    };
+  }, [dpr]);
+  return dpr;
+}
+
+/** Tracks the window's inner width. */
+export function useWindowWidth(): number {
+  const [width, setWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const on = () => {
+      setWidth(window.innerWidth);
+    };
+    window.addEventListener("resize", on);
+    return () => {
+      window.removeEventListener("resize", on);
+    };
+  }, []);
+  return width;
 }
 
 /** Tracks the system color scheme. */
