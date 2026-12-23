@@ -10,6 +10,7 @@ export type {
     CompareInfo,
     DeniedInfo,
     RecentScan,
+    RulesInfo,
     ScanInfo,
     SnapshotSettings,
     StartupInfo,

@@ -6,6 +6,9 @@
 import * as elevate$0 from "./internal/elevate/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as patterns$0 from "./internal/patterns/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as scan$0 from "./internal/scan/models.js";
 
 /**
@@ -98,6 +101,31 @@ export interface RecentScan {
 }
 
 /**
+ * RulesInfo describes the cleanup rules for the settings page.
+ */
+export interface RulesInfo {
+    /**
+     * Rules lists every rule, built-in and the user's, disabled ones too.
+     */
+    "rules": patterns$0.Rule[] | null;
+
+    /**
+     * Path is the user's rules file.
+     */
+    "path": string;
+
+    /**
+     * UserRules is how many of the user's rules are valid.
+     */
+    "userRules": number;
+
+    /**
+     * Errors says what is wrong in the user's rules file.
+     */
+    "errors": string[] | null;
+}
+
+/**
  * ScanInfo identifies a started scan. Node IDs belong to one generation.
  */
 export interface ScanInfo {
@@ -133,8 +161,9 @@ export interface SnapshotSettings {
  */
 export interface StartupInfo {
     /**
-     * ScanPath is the folder given on the command line to scan at once,
-     * "" for the welcome screen.
+     * ScanPath is the folder to scan at once: the command line's, else the
+     * last one scanned if the settings say to reopen it; "" for the welcome
+     * screen.
      */
     "scanPath": string;
 

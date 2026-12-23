@@ -7,7 +7,9 @@ import { SAFETY } from "../lib/safety";
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 import { CHANGE_WIDTH, ChangeCell, NewChip, RemovedChip } from "./CompareCells";
 
+/** Row heights for the comfortable and compact densities (Settings > Display). */
 const ROW_HEIGHT = 26;
+const ROW_HEIGHT_COMPACT = 22;
 const HEADER_HEIGHT = 30;
 const COLUMNS = "grid-cols-[minmax(180px,1fr)_84px_132px_76px_96px]";
 /** The columns' minimum widths plus padding: narrower panes scroll sideways. */
@@ -37,6 +39,8 @@ interface Props {
   /** Whether rows are sorted by growth (Change column) instead of size. */
   sortByChange?: boolean;
   onSortByChange?: (byChange: boolean) => void;
+  /** Compact rows (Settings > Display > Row density). */
+  dense?: boolean;
 }
 
 export function TreeView({
@@ -53,18 +57,24 @@ export function TreeView({
   comparing = false,
   sortByChange = false,
   onSortByChange,
+  dense = false,
 }: Props) {
   const columns = comparing ? COLUMNS_COMPARE : COLUMNS;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const rowHeight = dense ? ROW_HEIGHT_COMPACT : ROW_HEIGHT;
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 16,
     // The sticky header sits above the rows inside the scroll container.
     paddingStart: HEADER_HEIGHT,
     scrollPaddingStart: HEADER_HEIGHT,
   });
+
+  useEffect(() => {
+    virtualizer.measure(); // the row height changed
+  }, [rowHeight, virtualizer]);
 
   const selectedIndex = rows.findIndex((r) => r.id === selectedId && r.more === 0);
   const order = rows.filter((r) => !r.more).map((r) => r.id);
@@ -243,6 +253,7 @@ export function TreeView({
                   onSelect(item);
                 }
               }}
+              height={rowHeight}
               onToggle={onToggle}
               onContextMenu={onContextMenu}
             />
@@ -265,6 +276,7 @@ interface RowProps {
   /** The row the keyboard is on. */
   cursor: boolean;
   top: number;
+  height: number;
   onSelect: (item: Item, e: React.MouseEvent) => void;
   onToggle: (item: Item) => void;
   onContextMenu: (e: React.MouseEvent, item: Item) => void;
@@ -279,6 +291,7 @@ function Row({
   selected,
   cursor,
   top,
+  height,
   onSelect,
   onToggle,
   onContextMenu,
@@ -295,7 +308,7 @@ function Row({
         aria-disabled
         aria-selected={false}
         className={`absolute left-0 grid w-full ${columns} items-center px-2 text-fg-subtle`}
-        style={{ top, height: ROW_HEIGHT }}
+        style={{ top, height }}
         onContextMenu={(e) => {
           e.preventDefault();
         }}
@@ -315,6 +328,8 @@ function Row({
 
   const removed = !!row.change?.removed;
   const Icon = row.depth === 0 ? HardDrive : row.link ? Link2 : row.isDir ? (row.expanded ? FolderOpen : Folder) : File;
+  // No size: links not followed, mount points, excluded folders.
+  const sizeless = (row.link && !row.followed) || (row.isDir && row.mount) || row.excluded;
   const iconColor =
     row.depth === 0
       ? "text-fg-muted"
@@ -334,7 +349,7 @@ function Row({
       className={`absolute left-0 grid w-full ${columns} cursor-default items-center px-2 ${
         selected ? "bg-select group-focus:bg-select-focus" : "hover:bg-hover"
       } ${cursor ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""}`}
-      style={{ top, height: ROW_HEIGHT }}
+      style={{ top, height }}
       onMouseDown={(e) => {
         onSelect(row, e);
       }}
@@ -366,9 +381,11 @@ function Row({
         >
           <ChevronRight className={`size-3.5 transition-transform duration-100 ${row.expanded ? "rotate-90" : ""}`} />
         </button>
-        <Icon className={`size-4 shrink-0 ${iconColor}`} strokeWidth={1.75} />
+        <Icon className={`size-4 shrink-0 ${iconColor} ${row.hidden ? "opacity-55" : ""}`} strokeWidth={1.75} />
         <span
-          className={`truncate ${row.link || row.mount || removed ? "text-fg-subtle" : ""} ${removed ? "line-through decoration-fg-subtle/60" : ""}`}
+          className={`truncate ${(row.link && !row.followed) || row.mount || row.excluded || removed ? "text-fg-subtle" : ""} ${
+            removed ? "line-through decoration-fg-subtle/60" : ""
+          } ${row.hidden ? "opacity-70" : ""}`}
           title={row.linkTarget ? `${row.name} → ${row.linkTarget}` : row.name}
         >
           <bdi>{row.name}</bdi>
@@ -380,6 +397,14 @@ function Row({
         </span>
         {row.change?.new && row.depth > 0 && <NewChip />}
         {removed && <RemovedChip />}
+        {row.excluded && (
+          <span
+            className="shrink-0 rounded bg-sunken px-1.5 text-[11px] leading-4 text-fg-muted"
+            title="Excluded from scans (Settings > Scanning): not read, not counted"
+          >
+            excluded
+          </span>
+        )}
         {rule && (
           <span
             className={`shrink-0 truncate rounded px-1.5 text-[11px] leading-4 ${SAFETY[rule.safety].chip}`}
@@ -395,14 +420,10 @@ function Row({
         )}
       </div>
       <div className={`tabular text-right font-medium ${removed ? "text-fg-subtle" : ""}`}>
-        {row.link || (row.isDir && row.mount) ? "" : formatBytes(size)}
+        {sizeless ? "" : formatBytes(size)}
       </div>
       {comparing && <ChangeCell change={row.change} mode={mode} />}
-      {row.link || (row.isDir && row.mount) ? (
-        <div />
-      ) : (
-        <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} />
-      )}
+      {sizeless ? <div /> : <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} />}
       <div className="tabular text-right text-fg-muted">{row.isDir ? formatCount(row.files) : ""}</div>
       <div className="tabular pr-1 text-right text-fg-muted">{formatDate(row.mtime)}</div>
     </div>

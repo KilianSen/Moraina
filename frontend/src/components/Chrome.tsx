@@ -7,10 +7,11 @@ import {
   LoaderCircle,
   Network,
   RefreshCw,
+  Settings,
   Square,
   TriangleAlert,
 } from "lucide-react";
-import { type Mode, type Progress, type RecentScan, type Volume } from "../lib/api";
+import { type Mode, type Progress, type RecentScan, type Volume, isMac } from "../lib/api";
 import { formatBytes, formatCount, formatDuration, middleEllipsis } from "../lib/format";
 import { customWindowButtons, titleBarInset, useWindowTitle } from "../lib/window";
 import { AppMark, WindowButtons } from "./TitleBar";
@@ -235,6 +236,7 @@ interface ToolbarProps {
   onOpenScan?: (path: string) => void;
   /** The menu for saved scans (ScanMenu). */
   scanMenu?: ReactNode;
+  onSettings: () => void;
 }
 
 /** The toolbar is also the window's title bar (see TitleBar.tsx). */
@@ -307,6 +309,15 @@ export function Toolbar(p: ToolbarProps) {
           </button>
         ))}
       </div>
+      <button
+        className="no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
+        title={`Settings (${isMac ? "⌘" : "Ctrl+"},)`}
+        aria-label="Settings"
+        aria-haspopup="dialog"
+        onClick={p.onSettings}
+      >
+        <Settings className="size-4" />
+      </button>
       <WindowButtons />
     </header>
   );

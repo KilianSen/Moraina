@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import { Check, ChevronRight, Copy, File, Folder, SearchCheck, Terminal, Trash2 } from "lucide-react";
+import { Check, ChevronRight, Copy, EyeOff, File, Folder, SearchCheck, Terminal, Trash2 } from "lucide-react";
 import { type CleanupGroup, type Mode, sizeOf } from "../lib/api";
 import { formatAge, formatAgo, formatBytes, formatCount } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
+import type { MenuItem } from "./ContextMenu";
 
 const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
 
@@ -12,12 +13,17 @@ interface Actions {
   /** True while a scan runs: nothing can be moved to the trash yet. */
   scanning: boolean;
   onSelect: (id: number) => void;
-  onContextMenu: (e: React.MouseEvent, id: number) => void;
+  /** Opens the item menu (for the selection, if the item is part of it); extra items go at its end. */
+  onContextMenu: (e: React.MouseEvent, id: number, extra?: MenuItem[]) => void;
   /** Asks for confirmation, then moves the nodes to the trash. */
   onTrash: (ids: number[]) => void;
   /** Like onTrash, but for folders that must stay: moves what is inside them. */
   onEmpty: (ids: number[]) => void;
   onError: (message: string) => void;
+  /** Hides matches from now on (Settings > Cleanup lists them). */
+  onIgnore: (paths: string[]) => void;
+  /** How long a match must be untouched to count as stale (Settings > Cleanup). */
+  staleMonths: number;
 }
 
 interface Props extends Actions {
@@ -45,6 +51,8 @@ export function Cleanup({ groups, mode, rootPath, sel, ...actions }: Props) {
   }
 
   const total = groups.reduce((sum, g) => sum + sizeOf(g, mode), 0);
+  // The paths of all listed matches, for "Don't show again" on a selection across groups.
+  const pathOf = new Map(groups.flatMap((g) => (g.items ?? []).map((it) => [it.id, it.path] as const)));
   const toggle = (id: string) => {
     setOpen((prev) => {
       const next = new Set(prev);
@@ -76,6 +84,7 @@ export function Cleanup({ groups, mode, rootPath, sel, ...actions }: Props) {
             rootPath={rootPath}
             open={open.has(g.rule.id)}
             sel={sel}
+            pathOf={pathOf}
             onToggle={() => {
               toggle(g.rule.id);
             }}
@@ -93,6 +102,8 @@ interface GroupProps extends Actions {
   rootPath: string;
   open: boolean;
   sel: Selection;
+  /** The path of every listed match by ID. */
+  pathOf: Map<number, string>;
   onToggle: () => void;
 }
 
@@ -110,6 +121,7 @@ function Group({
   rootPath,
   open,
   sel,
+  pathOf,
   onToggle,
   scanning,
   onSelect,
@@ -117,6 +129,8 @@ function Group({
   onTrash,
   onEmpty,
   onError,
+  onIgnore,
+  staleMonths,
 }: GroupProps) {
   const safety = SAFETY[g.rule.safety];
   const items = g.items ?? [];
@@ -173,8 +187,8 @@ function Group({
           {g.stale > 0 ? (
             <>
               <span className="font-medium text-fg-muted">
-                {g.stale === g.count ? "All" : `${formatCount(g.stale)} of ${formatCount(g.count)}`} untouched for 6+
-                months
+                {g.stale === g.count ? "All" : `${formatCount(g.stale)} of ${formatCount(g.count)}`} untouched for{" "}
+                {staleMonths}+ {staleMonths === 1 ? "month" : "months"}
               </span>{" "}
               ({formatBytes(staleSize)})
             </>
@@ -240,7 +254,24 @@ function Group({
                   }
                 }}
                 onContextMenu={(e) => {
-                  onContextMenu(e, it.id);
+                  // On a selection, the menu acts on all of it: so does this item.
+                  const paths =
+                    sel.multi && selected
+                      ? sel.list().flatMap((id) => {
+                          const p = pathOf.get(id);
+                          return p === undefined ? [] : [p];
+                        })
+                      : [it.path];
+                  onContextMenu(e, it.id, [
+                    {
+                      label: paths.length > 1 ? `Don't show ${formatCount(paths.length)} again` : "Don't show again",
+                      icon: EyeOff,
+                      separatorBefore: true,
+                      onSelect: () => {
+                        onIgnore(paths);
+                      },
+                    },
+                  ]);
                 }}
                 onKeyDown={(e) => {
                   if (handleSelectionKey(e, sel, order, it.id)) {
@@ -280,6 +311,17 @@ function Group({
                   {it.newest > 0 ? formatAge(it.newest) : ""}
                 </span>
                 <span className="tabular w-20 shrink-0 text-right">{formatBytes(sizeOf(it, mode))}</span>
+                <button
+                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
+                  tabIndex={-1}
+                  title="Don't show again (Settings > Cleanup lists hidden matches)"
+                  aria-label={`Don't show ${it.path} again`}
+                  onClick={() => {
+                    onIgnore([it.path]);
+                  }}
+                >
+                  <EyeOff className="size-3.5" />
+                </button>
                 <button
                   className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent disabled:hover:text-fg-subtle"
                   tabIndex={-1}

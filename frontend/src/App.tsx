@@ -21,6 +21,7 @@ import {
 import { formatBytes, formatCount } from "./lib/format";
 import { useLive, useStored, useWindowWidth } from "./lib/hooks";
 import { useFileActions } from "./lib/fileActions";
+import type { MenuItem } from "./components/ContextMenu";
 import { ProgressLine, StatusBar, Toolbar, Welcome } from "./components/Chrome";
 import { Breadcrumbs } from "./components/Breadcrumbs";
 import { TreeView } from "./components/TreeView";
@@ -32,6 +33,8 @@ import { ElevationBanner } from "./components/ElevationBanner";
 import { SEARCH_INPUT_ID, SEARCH_RESULTS_ID, Search, SearchBox } from "./components/Search";
 import { SelectionBar } from "./components/SelectionBar";
 import { modsOf, useSelection } from "./lib/selection";
+import { SettingsSheet } from "./components/Settings";
+import { Density, ElevationOffer, SizeMode, modeOf, useSettingsState } from "./lib/settings";
 
 import { ScanMenu } from "./components/ScanMenu";
 import { RecentScansSection } from "./components/RecentScans";
@@ -51,7 +54,6 @@ const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
 /** Shown while comparing with a baseline. */
 const GREW_TAB = { id: "grew" as const, label: "Grew most", icon: TrendingUp };
 const TAB_IDS = [...TABS.map((t) => t.id), GREW_TAB.id];
-const MODES: readonly Mode[] = ["size", "alloc"];
 
 /** The split between the tree and the right-hand panel. */
 const MIN_LEFT = 420;
@@ -106,7 +108,6 @@ export default function App() {
   const [starting, setStarting] = useState(false);
   const [tick, setTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useStored<Mode>("diskvis.mode", "size", MODES);
   const [storedTab, setTab] = useStored<Tab>("diskvis.tab", "map", TAB_IDS);
   // The comparison with a baseline, for the scan of its generation.
   const [compare, setCompare] = useState<CompareInfo | null>(null);
@@ -114,6 +115,23 @@ export default function App() {
   const [sortByChange, setSortByChange] = useState(false);
   const [treemapByChange, setTreemapByChange] = useState(true);
   const [recentScans] = useRecentScans(6);
+  // The settings (Settings.tsx); the size mode is one of them, so the
+  // toolbar switch is remembered there.
+  const prefs = useSettingsState();
+  const settings = prefs.settings;
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const mode = modeOf(settings);
+  const { update: updateSettings } = prefs;
+  const setMode = useCallback(
+    (m: Mode) => {
+      void updateSettings((s) => ({
+        ...s,
+        display: { ...s.display, sizeMode: m === "alloc" ? SizeMode.SizeOnDisk : SizeMode.SizeLogical },
+      }));
+    },
+    [updateSettings],
+  );
+  const dense = settings?.display.density === Density.DensityCompact;
 
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   // The selection: one or more nodes; its cursor (selectedId) is highlighted
@@ -156,16 +174,17 @@ export default function App() {
   }, []);
   useEffect(refreshVolumes, [refreshVolumes]);
 
-  // The cleanup rules never change while the app runs; tree rows refer to
-  // them by tag.
+  // The cleanup rules the shown scan was tagged with (each scan takes them
+  // from the settings when it starts); tree rows refer to them by tag.
   const [rules, setRules] = useState<Rule[]>([]);
+  const rulesGen = scan?.generation ?? 0;
   useEffect(() => {
     Disk.Rules()
       .then((r) => {
         setRules(r ?? []);
       })
       .catch(console.error);
-  }, []);
+  }, [rulesGen]);
 
   useEffect(
     () =>
@@ -401,6 +420,8 @@ export default function App() {
   }, [startScan]);
 
   const gen = scan?.generation ?? 0;
+  // Whether hidden items are listed changes what the backend returns.
+  const showHidden = prefs.stored?.display.showHidden ?? true;
   // Each view passes `gen` as its reset key: node ids are reused by the next
   // scan, so the old scan's data is cleared as soon as a new one starts.
   const rows = useLive(
@@ -410,7 +431,7 @@ export default function App() {
             (r) => r ?? [],
           )
         : null,
-    [gen, expanded, mode, activeCompare, sortByChange],
+    [gen, expanded, mode, activeCompare, sortByChange, showHidden],
     tick,
     400,
     gen,
@@ -425,14 +446,14 @@ export default function App() {
   );
   const treemapData = useLive(
     () => (scan && tab === "map" ? Disk.Treemap(focusId, mode).then((t) => t ?? undefined) : null),
-    [gen, focusId, mode, tab],
+    [gen, focusId, mode, tab, showHidden],
     tick,
     1500,
     gen,
   );
   const topFiles = useLive(
     () => (scan && tab === "files" ? Disk.TopFiles(focusId, 1000, mode).then((f) => f ?? []) : null),
-    [gen, focusId, mode, tab],
+    [gen, focusId, mode, tab, showHidden],
     tick,
     2000,
     gen,
@@ -446,7 +467,7 @@ export default function App() {
   );
   const grewMost = useLive(
     () => (scan && activeCompare && tab === "grew" ? Disk.GrewMost(focusId, 1000, mode).then((g) => g ?? []) : null),
-    [gen, focusId, mode, tab, activeCompare],
+    [gen, focusId, mode, tab, activeCompare, showHidden],
     0,
     0,
     gen,
@@ -485,9 +506,15 @@ export default function App() {
     0,
     gen,
   );
+  // Ignored matches and the staleness threshold change what the backend
+  // returns: fetch again when they change.
+  const confirmed = prefs.stored;
+  const cleanupKey = confirmed
+    ? `${confirmed.cleanup.staleMonths}|${(confirmed.cleanup.ignored ?? []).join("\n")}`
+    : "";
   const cleanup = useLive(
     () => (scan && tab === "cleanup" ? Disk.Cleanup(focusId, mode).then((g) => g ?? []) : null),
-    [gen, focusId, mode, tab],
+    [gen, focusId, mode, tab, cleanupKey],
     tick,
     2000,
     gen,
@@ -594,6 +621,7 @@ export default function App() {
   );
   const origin = progress?.snapshot ?? scan?.snapshot ?? null;
   const fileActions = useFileActions({
+    confirmSingleFile: settings?.fileActions.confirmSingleFile ?? true,
     generation: gen,
     rootId: scan?.rootId ?? 0,
     scanning,
@@ -608,9 +636,12 @@ export default function App() {
   const trashFrom = (id: number) => {
     trash(sel.multi && sel.ids.has(id) ? sel.list() : [id]);
   };
-  /** Right-click on an item: the menu acts on the whole selection if the item is part of it. */
-  const openMenu = (e: React.MouseEvent, id: number) => {
-    fileActions.openMenu(e, id, sel.multi && sel.ids.has(id) ? sel.list() : undefined);
+  /**
+   * Right-click on an item: the menu acts on the whole selection if the item
+   * is part of it; extra items (a view's own) go at its end.
+   */
+  const openMenu = (e: React.MouseEvent, id: number, extra?: MenuItem[]) => {
+    fileActions.openMenu(e, id, { ids: sel.multi && sel.ids.has(id) ? sel.list() : undefined, extra });
   };
   const selectionInfo = useLive(
     () => (scan && sel.multi ? Disk.Selection(gen, sel.list()) : null),
@@ -708,6 +739,30 @@ export default function App() {
 
   const parentCrumb = crumbs && crumbs.length > 1 ? crumbs[crumbs.length - 2] : null;
 
+  const ignoreMatch = useCallback(
+    (paths: string[]) => {
+      void updateSettings((s) => ({
+        ...s,
+        cleanup: { ...s.cleanup, ignored: [...(s.cleanup.ignored ?? []), ...paths] },
+      }));
+    },
+    [updateSettings],
+  );
+
+  // Ctrl+, (Cmd+, on macOS) opens the settings, as in most desktop apps.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "," && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        setSettingsOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
   return (
     <div className="flex h-full flex-col" data-file-drop-target>
       <Toolbar
@@ -750,6 +805,9 @@ export default function App() {
             onStopCompare={stopCompare}
           />
         }
+        onSettings={() => {
+          setSettingsOpen(true);
+        }}
       />
       <ProgressLine active={scanning || starting || comparing} />
       {scan && origin && !activeCompare && (
@@ -774,6 +832,7 @@ export default function App() {
         startup={startup}
         progress={scan && !origin ? progress : null}
         rootPath={scan?.rootPath ?? null}
+        offer={settings?.elevation.offer !== ElevationOffer.ElevationNever}
         onRescan={() => {
           if (scan) {
             startScan(scan.rootPath);
@@ -820,6 +879,7 @@ export default function App() {
               comparing={!!activeCompare}
               sortByChange={sortByChange}
               onSortByChange={setSortByChange}
+              dense={dense}
             />
           </section>
           <div
@@ -905,6 +965,7 @@ export default function App() {
                   onSelect={reveal}
                   onContextMenu={openMenu}
                   onTrash={trashFrom}
+                  dense={dense}
                 />
               )}
               {tab === "types" && <FileTypes stats={fileTypes} mode={mode} />}
@@ -948,6 +1009,8 @@ export default function App() {
                   onTrash={trash}
                   onEmpty={emptyContents}
                   onError={setError}
+                  onIgnore={ignoreMatch}
+                  staleMonths={settings?.cleanup.staleMonths ?? 6}
                 />
               )}
             </div>
@@ -985,6 +1048,23 @@ export default function App() {
         }}
       />
       {fileActions.element}
+      {settingsOpen && settings && (
+        <SettingsSheet
+          state={{ ...prefs, settings }}
+          platform={startup?.platform ?? ""}
+          onRescan={
+            scan && !scanning
+              ? () => {
+                  setSettingsOpen(false);
+                  startScan(scan.rootPath);
+                }
+              : undefined
+          }
+          onClose={() => {
+            setSettingsOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

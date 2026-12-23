@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { File, FileSearch } from "lucide-react";
 import { type FileItem, type Mode, sizeOf } from "../lib/api";
@@ -6,7 +6,9 @@ import { formatBytes, formatDate } from "../lib/format";
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
 
+/** Row heights for the comfortable and compact densities (Settings > Display). */
 const ROW_HEIGHT = 42;
+const ROW_HEIGHT_COMPACT = 34;
 
 interface Props {
   files: FileItem[] | undefined;
@@ -18,18 +20,24 @@ interface Props {
   onContextMenu: (e: React.MouseEvent, id: number) => void;
   /** Delete (Cmd+Backspace on macOS) on the selected file. */
   onTrash: (id: number) => void;
+  /** Compact rows (Settings > Display > Row density). */
+  dense?: boolean;
 }
 
-export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, onTrash }: Props) {
+export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, onTrash, dense = false }: Props) {
   const selectedId = sel.cursor;
   const scrollRef = useRef<HTMLDivElement>(null);
   const list = files ?? [];
+  const rowHeight = dense ? ROW_HEIGHT_COMPACT : ROW_HEIGHT;
   const virtualizer = useVirtualizer({
     count: list.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 10,
   });
+  useEffect(() => {
+    virtualizer.measure(); // the row height changed
+  }, [rowHeight, virtualizer]);
   const largest = list[0] ? sizeOf(list[0], mode) : 0;
 
   if (files?.length === 0) {
@@ -116,7 +124,7 @@ export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, 
               className={`absolute left-0 flex w-full cursor-default items-center gap-3 border-b border-line/60 px-3 ${
                 selected ? "bg-select group-focus:bg-select-focus" : "hover:bg-hover"
               } ${f.id === selectedId ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""}`}
-              style={{ top: v.start, height: ROW_HEIGHT }}
+              style={{ top: v.start, height: rowHeight }}
               onMouseDown={(e) => {
                 if (e.button === 2 && selected) {
                   return; // right-click on the selection: the menu acts on all of it

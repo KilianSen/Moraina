@@ -18,6 +18,9 @@ import * as patterns$0 from "./internal/patterns/models.js";
 import * as scan$0 from "./internal/scan/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as settings$0 from "./internal/settings/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as volumes$0 from "./internal/volumes/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -65,6 +68,13 @@ export function Changes(ids: number[] | null): $CancellablePromise<scan$0.Change
  */
 export function Cleanup(id: number, mode: string): $CancellablePromise<scan$0.CleanupGroup[] | null> {
     return $Call.ByID(1306586320, id, mode);
+}
+
+/**
+ * CleanupRules lists all cleanup rules and reports on the user's rules file.
+ */
+export function CleanupRules(): $CancellablePromise<$models.RulesInfo> {
+    return $Call.ByID(1939806535);
 }
 
 /**
@@ -124,6 +134,13 @@ export function Extensions(id: number, mode: string): $CancellablePromise<scan$0
 }
 
 /**
+ * GetSettings returns the current settings.
+ */
+export function GetSettings(): $CancellablePromise<settings$0.Settings> {
+    return $Call.ByID(960427765);
+}
+
+/**
  * GrewMost lists what grew most below id.
  */
 export function GrewMost(id: number, limit: number, mode: string): $CancellablePromise<scan$0.GrowthItem[] | null> {
@@ -157,6 +174,14 @@ export function Open(generation: number, id: number): $CancellablePromise<void> 
  */
 export function OpenFullDiskAccess(): $CancellablePromise<void> {
     return $Call.ByID(2125834986);
+}
+
+/**
+ * OpenRulesFile opens the user's rules file in the default editor,
+ * creating it with a commented example first if it does not exist.
+ */
+export function OpenRulesFile(): $CancellablePromise<void> {
+    return $Call.ByID(3126728829);
 }
 
 /**
@@ -224,6 +249,13 @@ export function RescanElevated(path: string): $CancellablePromise<void> {
 }
 
 /**
+ * ResetSettings restores the default settings.
+ */
+export function ResetSettings(): $CancellablePromise<settings$0.Settings> {
+    return $Call.ByID(1977422902);
+}
+
+/**
  * Reveal shows the node selected in Explorer, Finder or the file manager.
  */
 export function Reveal(generation: number, id: number): $CancellablePromise<void> {
@@ -239,7 +271,8 @@ export function Rows(expanded: number[] | null, mode: string): $CancellablePromi
 }
 
 /**
- * Rules lists the cleanup rules; Item.Tag t refers to Rules()[t-1].
+ * Rules lists the cleanup rules of the current scan (those of the next one
+ * if there is none); Item.Tag t refers to Rules()[t-1].
  */
 export function Rules(): $CancellablePromise<patterns$0.Rule[] | null> {
     return $Call.ByID(2540841699);
@@ -278,11 +311,28 @@ export function Selection(generation: number, ids: number[] | null): $Cancellabl
 }
 
 /**
+ * SetSettings changes the settings and returns them as stored: normalized,
+ * with invalid entries dropped (scan.lastPath is kept as the app set it).
+ * They apply at once; scan settings apply to the next scan.
+ */
+export function SetSettings(v: settings$0.Settings): $CancellablePromise<settings$0.Settings> {
+    return $Call.ByID(2508532537, v);
+}
+
+/**
  * SetSnapshotSettings changes the options of saved scans. AutosaveKeep is
  * clamped to 1..1000.
  */
 export function SetSnapshotSettings(v: $models.SnapshotSettings): $CancellablePromise<void> {
     return $Call.ByID(1877348781, v);
+}
+
+/**
+ * SetWindowDark gives the native window parts (the Mica backdrop, the
+ * window menu) the frontend's resolved theme.
+ */
+export function SetWindowDark(dark: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1867893972, dark);
 }
 
 /**

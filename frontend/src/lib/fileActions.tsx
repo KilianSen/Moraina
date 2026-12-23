@@ -22,6 +22,11 @@ function errorText(e: unknown): string {
 }
 
 interface Options {
+  /**
+   * Ask before moving a single file (Settings > File actions). Folders and
+   * several items are always confirmed.
+   */
+  confirmSingleFile: boolean;
   /** The scan generation the node IDs belong to; the backend refuses IDs of another one. */
   generation: number;
   rootId: number;
@@ -34,12 +39,21 @@ interface Options {
   onError: (message: string) => void;
 }
 
+/** What else a context menu shows besides the node's own items. */
+export interface MenuMore {
+  /** The selection the node is part of: the menu acts on all of it. */
+  ids?: number[];
+  /** Items added at the end of the menu. */
+  extra?: MenuItem[];
+}
+
 export interface FileActions {
   /**
-   * Opens the context menu for a node at the mouse position. With `ids`
-   * (the selection the node is part of), the menu acts on all of them.
+   * Opens the context menu for a node at the mouse position. With
+   * `more.ids` (the selection the node is part of), the menu acts on all of
+   * them; `more.extra` items go at its end.
    */
-  openMenu: (e: React.MouseEvent, id: number, ids?: number[]) => void;
+  openMenu: (e: React.MouseEvent, id: number, more?: MenuMore) => void;
   /** Asks for confirmation, then moves the nodes to the trash. */
   trash: (ids: number[]) => void;
   /** Puts the nodes' paths on the clipboard, one per line. */
@@ -52,6 +66,7 @@ export interface FileActions {
 
 /** The right-click menu and the move-to-trash flow, shared by all views. */
 export function useFileActions({
+  confirmSingleFile,
   generation,
   rootId,
   scanning,
@@ -61,9 +76,14 @@ export function useFileActions({
   onError,
 }: Options): FileActions {
   // Both remember the generation their IDs came from: IDs are reused by every scan.
-  const [menu, setMenu] = useState<{ x: number; y: number; id: number; ids: number[]; generation: number } | null>(
-    null,
-  );
+  const [menu, setMenu] = useState<{
+    x: number;
+    y: number;
+    id: number;
+    ids: number[];
+    generation: number;
+    extra?: MenuItem[];
+  } | null>(null);
   const [confirm, setConfirm] = useState<{ generation: number; candidates: TrashCandidate[] } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -72,11 +92,60 @@ export function useFileActions({
   }, []);
 
   const openMenu = useCallback(
-    (e: React.MouseEvent, id: number, ids?: number[]) => {
+    (e: React.MouseEvent, id: number, more?: MenuMore) => {
       e.preventDefault();
-      setMenu({ x: e.clientX, y: e.clientY, id, ids: ids && ids.length > 1 ? ids : [id], generation });
+      const ids = more?.ids;
+      setMenu({
+        x: e.clientX,
+        y: e.clientY,
+        id,
+        ids: ids && ids.length > 1 ? ids : [id],
+        generation,
+        extra: more?.extra,
+      });
     },
     [generation],
+  );
+
+  /** Moves the candidates to the trash: after the confirmation, or for a single file without one. */
+  const moveToTrash = useCallback(
+    (confirm: { generation: number; candidates: TrashCandidate[] }) => {
+      if (confirm.generation !== generation) {
+        setConfirm(null);
+        onError(STALE);
+        return;
+      }
+      const chosen = confirm.candidates.map((c) => c.item);
+      setBusy(true);
+      Disk.Trash(
+        confirm.generation,
+        chosen.map((i) => i.id),
+      )
+        .then((results) => {
+          const ok = new Set((results ?? []).filter((r) => r.ok).map((r) => r.id));
+          const failed = (results ?? []).filter((r) => !r.ok);
+          if (ok.size > 0) {
+            onTrashed(chosen.filter((i) => ok.has(i.id)));
+          }
+          const first = failed[0];
+          if (first) {
+            const name = chosen.find((i) => i.id === first.id)?.name ?? "";
+            onError(
+              failed.length === 1
+                ? `Could not move “${name}” to the ${trashName}: ${first.error ?? ""}`
+                : `Could not move ${failed.length} of ${chosen.length} chosen to the ${trashName}. “${name}”: ${first.error ?? ""}`,
+            );
+          }
+        })
+        .catch((e: unknown) => {
+          onError(errorText(e));
+        })
+        .finally(() => {
+          setBusy(false);
+          setConfirm(null);
+        });
+    },
+    [generation, onError, onTrashed],
   );
 
   const pending = confirm !== null || busy;
@@ -117,7 +186,13 @@ export function useFileActions({
                 : `${refused.length} items cannot be moved to the ${trashName}. “${first.item.name}”: ${first.refused ?? ""}`,
             );
           }
-          if (candidates.length > 0) {
+          const only = candidates.length === 1 ? candidates[0] : undefined;
+          if (only && !only.item.isDir && !only.snapshot && !confirmSingleFile && refused.length === 0) {
+            // A single file, and the user chose not to be asked for one. A
+            // file of a saved scan is still confirmed: the dialog warns that
+            // it may have changed since.
+            moveToTrash({ generation, candidates });
+          } else if (candidates.length > 0) {
             setConfirm({ generation, candidates });
           }
         })
@@ -125,7 +200,7 @@ export function useFileActions({
           onError(errorText(e));
         });
     },
-    [pending, generation, rootId, scanning, remote, onError],
+    [pending, generation, rootId, scanning, remote, onError, confirmSingleFile, moveToTrash],
   );
 
   const report = (p: Promise<void>) => {
@@ -135,43 +210,9 @@ export function useFileActions({
   };
 
   const doTrash = () => {
-    if (!confirm) {
-      return;
+    if (confirm) {
+      moveToTrash(confirm);
     }
-    if (confirm.generation !== generation) {
-      setConfirm(null);
-      onError(STALE);
-      return;
-    }
-    const chosen = confirm.candidates.map((c) => c.item);
-    setBusy(true);
-    Disk.Trash(
-      confirm.generation,
-      chosen.map((i) => i.id),
-    )
-      .then((results) => {
-        const ok = new Set((results ?? []).filter((r) => r.ok).map((r) => r.id));
-        const failed = (results ?? []).filter((r) => !r.ok);
-        if (ok.size > 0) {
-          onTrashed(chosen.filter((i) => ok.has(i.id)));
-        }
-        const first = failed[0];
-        if (first) {
-          const name = chosen.find((i) => i.id === first.id)?.name ?? "";
-          onError(
-            failed.length === 1
-              ? `Could not move “${name}” to the ${trashName}: ${first.error ?? ""}`
-              : `Could not move ${failed.length} of ${chosen.length} chosen to the ${trashName}. “${name}”: ${first.error ?? ""}`,
-          );
-        }
-      })
-      .catch((e: unknown) => {
-        onError(errorText(e));
-      })
-      .finally(() => {
-        setBusy(false);
-        setConfirm(null);
-      });
   };
 
   const copyPaths = useCallback(
@@ -273,7 +314,12 @@ export function useFileActions({
   const element = (
     <>
       {menu && (
-        <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.id, menu.ids, menu.generation)} onClose={closeMenu} />
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={[...menuItems(menu.id, menu.ids, menu.generation), ...(menu.extra ?? [])]}
+          onClose={closeMenu}
+        />
       )}
       {confirm && (
         <ConfirmDialog

@@ -26,6 +26,11 @@ export interface Rule {
      * apply to file matches.
      */
     "contentsOnly": boolean;
+
+    /**
+     * User marks a rule from the user's own rules file.
+     */
+    "user"?: boolean;
 }
 
 /**

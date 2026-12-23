@@ -1,0 +1,939 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import {
+  Brush,
+  FileCog,
+  FolderSearch,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  TriangleAlert,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { Disk, type Rule } from "../lib/api";
+import type { RulesInfo } from "../../bindings/diskvis/models";
+import { SAFETY } from "../lib/safety";
+import {
+  Density,
+  ElevationOffer,
+  type Settings,
+  type SettingsState,
+  type SettingsUpdate,
+  SizeMode,
+  Theme,
+  Units,
+} from "../lib/settings";
+import { formatBytes } from "../lib/format";
+
+const isWindows = navigator.userAgent.includes("Windows");
+const trashName = isWindows ? "Recycle Bin" : "Trash";
+
+type SectionId = "scan" | "display" | "cleanup" | "files" | "elevation";
+
+/**
+ * The sections, in order. Integration (context menu, tray, start with the
+ * system) and treemap colouring come later: give each an entry here, a
+ * section component below, and a struct in internal/settings.Settings (the
+ * store already keeps unknown keys, so older builds leave them alone).
+ */
+const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
+  { id: "scan", label: "Scanning", icon: FolderSearch },
+  { id: "display", label: "Display", icon: Brush },
+  { id: "cleanup", label: "Cleanup", icon: Sparkles },
+  { id: "files", label: "File actions", icon: Trash2 },
+  { id: "elevation", label: "Permissions", icon: ShieldAlert },
+];
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+interface Props {
+  state: SettingsState & { settings: Settings };
+  /** runtime.GOOS of the backend. */
+  platform: string;
+  /** Scans the shown folder again, or undefined when nothing was scanned. */
+  onRescan?: () => void;
+  onClose: () => void;
+}
+
+const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex='0']";
+
+/**
+ * The settings, in a sheet at the right. Changes apply at once. Everything
+ * behind it is inert while it is open; Escape closes it and focus returns to
+ * where it was.
+ */
+export function SettingsSheet({ state, platform, onRescan, onClose }: Props) {
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const [section, setSection] = useState<SectionId>("scan");
+  const titleId = useId();
+
+  useLayoutEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const overlay = overlayRef.current;
+    const others = [...document.body.children].filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && el !== overlay && !el.inert,
+    );
+    for (const el of others) {
+      el.inert = true;
+    }
+    sheetRef.current?.querySelector<HTMLElement>("[role='tab'][aria-selected='true']")?.focus();
+    return () => {
+      for (const el of others) {
+        el.inert = false;
+      }
+      if (previous?.isConnected) {
+        previous.focus();
+      }
+    };
+  }, []);
+
+  const trapTab = (e: React.KeyboardEvent) => {
+    const items = [...(sheetRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (!first || !last) {
+      e.preventDefault();
+      return;
+    }
+    const active = document.activeElement as HTMLElement | null;
+    const inside = !!active && items.includes(active);
+    if (e.shiftKey && (active === first || !inside)) {
+      last.focus();
+      e.preventDefault();
+    } else if (!e.shiftKey && (active === last || !inside)) {
+      first.focus();
+      e.preventDefault();
+    }
+  };
+
+  const onNavKey = (e: React.KeyboardEvent) => {
+    const ids = SECTIONS.map((s) => s.id);
+    const i = ids.indexOf(section);
+    const next =
+      e.key === "ArrowDown"
+        ? ids[(i + 1) % ids.length]
+        : e.key === "ArrowUp"
+          ? ids[(i - 1 + ids.length) % ids.length]
+          : e.key === "Home"
+            ? ids[0]
+            : e.key === "End"
+              ? ids[ids.length - 1]
+              : undefined;
+    if (next) {
+      e.preventDefault();
+      setSection(next);
+      document.getElementById(`settings-tab-${next}`)?.focus();
+    }
+  };
+
+  const { settings: s, update } = state;
+  const label = SECTIONS.find((x) => x.id === section)?.label ?? "";
+
+  return createPortal(
+    <div
+      ref={overlayRef}
+      className="no-drag fixed inset-0 z-50 flex justify-end bg-black/25 dark:bg-black/45"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onClose();
+        } else if (e.key === "Tab") {
+          trapTab(e);
+        }
+        e.stopPropagation();
+      }}
+    >
+      <div
+        ref={sheetRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="flex h-full w-[min(760px,100%)] flex-col border-l border-line bg-canvas shadow-[0_0_48px_rgb(0_0_0/0.22)]"
+      >
+        <header className="flex h-(--titlebar-height) shrink-0 items-center gap-2 border-b border-line bg-surface px-4">
+          <h2 id={titleId} className="text-[15px] font-semibold">
+            Settings
+          </h2>
+          {state.error && (
+            <span role="alert" className="ml-2 flex min-w-0 items-center gap-1 truncate text-[12px] text-danger-text">
+              <TriangleAlert className="size-3.5 shrink-0" /> {state.error}
+            </span>
+          )}
+          <div className="flex-1" />
+          <SmallButton
+            onClick={() => {
+              void state.reset();
+            }}
+            title="Restore every setting to its default"
+          >
+            <RotateCcw className="size-3.5" /> Reset to defaults
+          </SmallButton>
+          <button
+            className="flex size-8 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
+            title="Close (Esc)"
+            aria-label="Close settings"
+            onClick={onClose}
+          >
+            <X className="size-4" />
+          </button>
+        </header>
+        <div className="flex min-h-0 flex-1">
+          <nav
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label="Settings sections"
+            className="flex w-44 shrink-0 flex-col gap-0.5 border-r border-line p-2"
+            onKeyDown={onNavKey}
+          >
+            {SECTIONS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                id={`settings-tab-${id}`}
+                role="tab"
+                aria-selected={section === id}
+                aria-controls="settings-panel"
+                tabIndex={section === id ? 0 : -1}
+                onClick={() => {
+                  setSection(id);
+                }}
+                className={`relative flex h-8 items-center gap-2 rounded-md px-2.5 text-left font-medium focus-ring transition-colors ${
+                  section === id
+                    ? "bg-select text-fg before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent"
+                    : "text-fg-muted hover:bg-hover hover:text-fg"
+                }`}
+              >
+                <Icon className="size-4 shrink-0" strokeWidth={1.75} /> {label}
+              </button>
+            ))}
+          </nav>
+          <div
+            id="settings-panel"
+            role="tabpanel"
+            aria-labelledby={`settings-tab-${section}`}
+            className="min-w-0 flex-1 overflow-y-auto px-6 py-5"
+          >
+            <h3 className="mb-4 text-[20px] font-semibold tracking-tight">{label}</h3>
+            {section === "scan" && <ScanSection s={s} update={update} onRescan={onRescan} />}
+            {section === "display" && <DisplaySection s={s} update={update} />}
+            {section === "cleanup" && <CleanupSection s={s} update={update} />}
+            {section === "files" && <FilesSection s={s} update={update} />}
+            {section === "elevation" && <ElevationSection s={s} update={update} platform={platform} />}
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+interface SectionProps {
+  s: Settings;
+  update: (change: SettingsUpdate) => Promise<Settings | null>;
+}
+
+function ScanSection({ s, update, onRescan }: SectionProps & { onRescan?: () => void }) {
+  const scan = s.scan;
+  const set = (patch: Partial<Settings["scan"]>) => update((v) => ({ ...v, scan: { ...v.scan, ...patch } }));
+  return (
+    <>
+      <Note>
+        <span>These apply to the next scan.</span>
+        {onRescan && (
+          <SmallButton onClick={onRescan}>
+            <RefreshCw className="size-3.5" /> Rescan now
+          </SmallButton>
+        )}
+      </Note>
+      <Group title="Excluded files and folders">
+        <p className="mb-2 text-[12px] text-fg-muted">
+          A name or pattern skips every file and folder called that (<Code>node_modules</Code>, <Code>*.tmp</Code>; *
+          and ? are wildcards); an absolute path skips that one item. Excluded folders stay in the tree, marked
+          “excluded” and without a size; excluded files are left out. Neither counts in the totals.
+        </p>
+        <StringList
+          label="Exclusion"
+          placeholder={
+            isWindows ? "node_modules, *.tmp or C:\\path\\to\\folder" : "node_modules, *.tmp or /path/to/folder"
+          }
+          values={scan.exclude ?? []}
+          onChange={(exclude) => set({ exclude })}
+          pick={(v) => v.scan.exclude}
+          invalid="Not added: a path must be absolute."
+        />
+      </Group>
+      <Group title="Reading">
+        <SwitchRow
+          label="Cross into other drives and mounts"
+          description="Off: a scan stays on the drive it started on, and drives mounted inside the folder show as mount points."
+          checked={scan.crossFilesystems}
+          onChange={(crossFilesystems) => set({ crossFilesystems })}
+        />
+        <SwitchRow
+          label="Follow symbolic links and junctions"
+          description="Counts what links to folders outside the scanned folder point to. Each target is counted once; loops and links back into the folder are not followed, and nor are links to other drives unless crossing them is on."
+          checked={scan.followLinks}
+          onChange={(followLinks) => set({ followLinks })}
+        />
+        <SwitchRow
+          label="Skip cloud-only folders"
+          description="Folders whose contents are only in OneDrive or a similar service are not read: reading them would download their listing. Their size is missing from the totals."
+          checked={scan.skipCloud}
+          onChange={(skipCloud) => set({ skipCloud })}
+        />
+        <Row
+          label="Folders read in parallel"
+          description="Automatic suits local disks. Fewer can be kinder to network drives and old hard disks."
+        >
+          <WorkersInput value={scan.workers} onChange={(workers) => set({ workers })} />
+        </Row>
+      </Group>
+      <Group title="Startup">
+        <SwitchRow
+          label="Reopen the last scanned folder"
+          description={
+            scan.lastPath
+              ? `Scans ${scan.lastPath} when DiskVis starts. A folder given on the command line comes first.`
+              : "Scans the folder scanned last when DiskVis starts. A folder given on the command line comes first."
+          }
+          checked={scan.reopenLast}
+          onChange={(reopenLast) => set({ reopenLast })}
+        />
+      </Group>
+    </>
+  );
+}
+
+function DisplaySection({ s, update }: SectionProps) {
+  const d = s.display;
+  const set = (patch: Partial<Settings["display"]>) => update((v) => ({ ...v, display: { ...v.display, ...patch } }));
+  return (
+    <>
+      <Group title="Appearance">
+        <Row label="Theme">
+          <Segmented
+            label="Theme"
+            value={d.theme}
+            options={[
+              [Theme.ThemeSystem, "System"],
+              [Theme.ThemeLight, "Light"],
+              [Theme.ThemeDark, "Dark"],
+            ]}
+            onChange={(theme) => set({ theme })}
+          />
+        </Row>
+        <Row label="Row density" description="How tightly the tree and the lists are packed.">
+          <Segmented
+            label="Row density"
+            value={d.density}
+            options={[
+              [Density.DensityComfortable, "Comfortable"],
+              [Density.DensityCompact, "Compact"],
+            ]}
+            onChange={(density) => set({ density })}
+          />
+        </Row>
+      </Group>
+      <Group title="Sizes">
+        <Row label="Measure by" description="The toolbar switch changes this too.">
+          <Segmented
+            label="Measure by"
+            value={d.sizeMode}
+            options={[
+              [SizeMode.SizeLogical, "Size"],
+              [SizeMode.SizeOnDisk, "On disk"],
+            ]}
+            onChange={(sizeMode) => set({ sizeMode })}
+          />
+        </Row>
+        <Row
+          label="Units"
+          description={`1 GiB is 1024³ bytes (${formatBytes(1024 ** 3, "decimal")}); 1 GB is 1000³ bytes (${formatBytes(1e9, "binary")}).`}
+        >
+          <Segmented
+            label="Units"
+            value={d.units}
+            options={[
+              [Units.UnitsBinary, "KiB, MiB, GiB"],
+              [Units.UnitsDecimal, "kB, MB, GB"],
+            ]}
+            onChange={(units) => set({ units })}
+          />
+        </Row>
+      </Group>
+      <Group title="Hidden items">
+        <SwitchRow
+          label="Show hidden and system files"
+          description={
+            isWindows
+              ? "Files and folders marked hidden or system. Off, they are left out of the tree, the treemap and the largest files, but they still count in their folders' sizes and the totals."
+              : "Names starting with a dot. Off, they are left out of the tree, the treemap and the largest files, but they still count in their folders' sizes and the totals."
+          }
+          checked={d.showHidden}
+          onChange={(showHidden) => set({ showHidden })}
+        />
+      </Group>
+    </>
+  );
+}
+
+function CleanupSection({ s, update }: SectionProps) {
+  const c = s.cleanup;
+  const set = (patch: Partial<Settings["cleanup"]>) => update((v) => ({ ...v, cleanup: { ...v.cleanup, ...patch } }));
+  const [info, setInfo] = useState<RulesInfo | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const reload = useCallback(() => {
+    Disk.CleanupRules().then(setInfo, (e: unknown) => {
+      setMessage(errorText(e));
+    });
+  }, []);
+  useEffect(() => {
+    reload();
+    // The rules file is edited in another app: read it again on return.
+    window.addEventListener("focus", reload);
+    return () => {
+      window.removeEventListener("focus", reload);
+    };
+  }, [reload]);
+
+  const disabled = new Set(c.disabledRules ?? []);
+  const rules = info?.rules ?? [];
+  const errors = info?.errors ?? [];
+  const toggleRule = (r: Rule, on: boolean) =>
+    update((v) => {
+      const list = (v.cleanup.disabledRules ?? []).filter((id) => id !== r.id);
+      return { ...v, cleanup: { ...v.cleanup, disabledRules: on ? list : [...list, r.id] } };
+    });
+
+  return (
+    <>
+      <Note>Changes to the rules apply to the next scan; the staleness threshold and ignored items at once.</Note>
+      <Group title="Staleness">
+        <Row
+          label="Untouched for at least"
+          description="Matches with nothing changed for this long are called out as stale in the Cleanup tab."
+        >
+          <NumberInput
+            label="Months"
+            value={c.staleMonths}
+            min={1}
+            max={120}
+            suffix="months"
+            onChange={(staleMonths) => set({ staleMonths })}
+          />
+        </Row>
+      </Group>
+      <Group title="Your own rules">
+        <p className="mb-2 text-[12px] text-fg-muted">
+          Add rules in a file of your own; it uses the format of the built-in rules and opens with an example.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <SmallButton
+            onClick={() => {
+              setMessage(null);
+              Disk.OpenRulesFile().then(reload, (e: unknown) => {
+                setMessage(errorText(e));
+              });
+            }}
+          >
+            <FileCog className="size-3.5" /> Open rules file
+          </SmallButton>
+          <SmallButton onClick={reload}>
+            <RefreshCw className="size-3.5" /> Reload
+          </SmallButton>
+          {info && (
+            <span className="min-w-0 truncate font-mono text-[11px] text-fg-subtle select-text" title={info.path}>
+              {info.path}
+            </span>
+          )}
+        </div>
+        {message && <p className="mt-2 text-[12px] text-danger-text">{message}</p>}
+        {info && (
+          <p className="mt-2 text-[12px] text-fg-muted">
+            {info.userRules === 0 && errors.length === 0
+              ? "No rules of your own yet."
+              : `${info.userRules} ${info.userRules === 1 ? "rule" : "rules"} of your own in use.`}
+          </p>
+        )}
+        {errors.length > 0 && (
+          <div
+            role="alert"
+            className="mt-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn-text"
+          >
+            <div className="mb-1 flex items-center gap-1.5 font-semibold">
+              <TriangleAlert className="size-3.5" /> Left out of your rules file:
+            </div>
+            <ul className="list-disc space-y-0.5 pl-5 select-text">
+              {errors.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Group>
+      <Group title="Rules">
+        <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+          {rules.map((r) => (
+            <li key={r.id}>
+              <label className="flex cursor-default items-start gap-3 px-3 py-2 hover:bg-hover">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 size-4 shrink-0 accent-(--color-accent)"
+                  checked={!disabled.has(r.id)}
+                  onChange={(e) => {
+                    void toggleRule(r, e.target.checked);
+                  }}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span className={`font-medium ${disabled.has(r.id) ? "text-fg-subtle" : ""}`}>{r.name}</span>
+                    <span
+                      className={`shrink-0 rounded px-1.5 text-[11px] leading-4 ${SAFETY[r.safety].chip}`}
+                      title={SAFETY[r.safety].hint}
+                    >
+                      {SAFETY[r.safety].label}
+                    </span>
+                    {r.user && (
+                      <span className="shrink-0 rounded bg-sunken px-1.5 text-[11px] leading-4 text-fg-muted">
+                        yours
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 line-clamp-2 block text-[12px] text-fg-subtle">{r.description}</span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </Group>
+      <Group title="Hidden matches">
+        <p className="mb-2 text-[12px] text-fg-muted">
+          Matches you chose not to see again in the Cleanup tab (right-click an item there).
+        </p>
+        {(c.ignored ?? []).length === 0 ? (
+          <p className="text-[12px] text-fg-subtle">None.</p>
+        ) : (
+          <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+            {(c.ignored ?? []).map((p) => (
+              <li key={p} className="flex h-9 items-center gap-2 pr-1.5 pl-3">
+                <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={p}>
+                  {p}
+                </span>
+                <SmallButton
+                  onClick={() => {
+                    void set({ ignored: (c.ignored ?? []).filter((x) => x !== p) });
+                  }}
+                >
+                  Show again
+                </SmallButton>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Group>
+    </>
+  );
+}
+
+function FilesSection({ s, update }: SectionProps) {
+  const f = s.fileActions;
+  const set = (patch: Partial<Settings["fileActions"]>) =>
+    update((v) => ({ ...v, fileActions: { ...v.fileActions, ...patch } }));
+  return (
+    <>
+      <Group title="Confirmation">
+        <SwitchRow
+          label={`Ask before moving a single file to the ${trashName}`}
+          description={`Folders and several items at once are always confirmed: they can hold far more than you expect. A file can be restored from the ${trashName} either way.`}
+          checked={f.confirmSingleFile}
+          onChange={(confirmSingleFile) => set({ confirmSingleFile })}
+        />
+      </Group>
+      <Group title="Protected paths">
+        <p className="mb-2 text-[12px] text-fg-muted">
+          These are never moved to the {trashName}, and neither is any folder that contains one.
+        </p>
+        <StringList
+          label="Protected path"
+          placeholder={isWindows ? "C:\\Users\\me\\Documents" : "/home/me/Documents"}
+          values={f.protected ?? []}
+          onChange={(list) => set({ protected: list })}
+          pick={(v) => v.fileActions.protected}
+          invalid="Not added: use an absolute path."
+        />
+      </Group>
+    </>
+  );
+}
+
+function ElevationSection({ s, update, platform }: SectionProps & { platform: string }) {
+  const help =
+    platform === "windows"
+      ? "offers to rescan as administrator (Windows asks you to confirm)"
+      : platform === "darwin"
+        ? "offers to open the Full Disk Access setting"
+        : "offers a command that scans the folder as root";
+  return (
+    <Group title="Folders that could not be read">
+      <Row
+        label="When a scan is denied access"
+        description={`A banner then ${help}. DiskVis never elevates on its own.`}
+      >
+        <Segmented
+          label="When a scan is denied access"
+          value={s.elevation.offer}
+          options={[
+            [ElevationOffer.ElevationAsk, "Offer help"],
+            [ElevationOffer.ElevationNever, "Never"],
+          ]}
+          onChange={(offer) => update((v) => ({ ...v, elevation: { ...v.elevation, offer } }))}
+        />
+      </Row>
+    </Group>
+  );
+}
+
+// Building blocks.
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="mb-6">
+      <h4 className="mb-2 text-[12px] font-semibold text-fg-muted">{title}</h4>
+      {children}
+    </section>
+  );
+}
+
+function Note({ children }: { children: ReactNode }) {
+  return (
+    <div className="mb-5 flex items-center gap-3 rounded-md border border-line bg-sunken px-3 py-2 text-[12px] text-fg-muted">
+      {children}
+    </div>
+  );
+}
+
+function Code({ children }: { children: ReactNode }) {
+  return <code className="rounded bg-sunken px-1 font-mono text-[11px] text-fg">{children}</code>;
+}
+
+function Row({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
+  return (
+    <div className="flex items-start gap-4 border-b border-line py-3 last:border-b-0">
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">{label}</div>
+        {description && <div className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">{description}</div>}
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  );
+}
+
+function SwitchRow({
+  label,
+  description,
+  checked,
+  onChange,
+}: {
+  label: string;
+  description?: string;
+  checked: boolean;
+  onChange: (v: boolean) => unknown;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-start gap-4 border-b border-line py-3 last:border-b-0">
+      <div className="min-w-0 flex-1">
+        <label htmlFor={id} className="font-medium">
+          {label}
+        </label>
+        {description && <div className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">{description}</div>}
+      </div>
+      <button
+        id={id}
+        role="switch"
+        aria-checked={checked}
+        onClick={() => {
+          void onChange(!checked);
+        }}
+        className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+          checked ? "border-accent bg-accent" : "border-line-strong bg-sunken"
+        }`}
+      >
+        <span
+          aria-hidden
+          className={`absolute top-1/2 size-3.5 -translate-y-1/2 rounded-full transition-all ${
+            checked ? "left-[18px] bg-on-accent" : "left-[2px] bg-fg-muted"
+          }`}
+        />
+      </button>
+    </div>
+  );
+}
+
+function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: [T, string][];
+  onChange: (v: T) => unknown;
+}) {
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const i = options.findIndex(([v]) => v === value);
+    const step =
+      e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    const next = options[(i + step + options.length) % options.length];
+    if (step && next) {
+      e.preventDefault();
+      void onChange(next[0]);
+      const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>("button");
+      buttons[(i + step + options.length) % options.length]?.focus();
+    }
+  };
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="flex rounded-md border border-line-strong bg-sunken p-0.5"
+      onKeyDown={onKeyDown}
+    >
+      {options.map(([v, text]) => (
+        <button
+          key={v}
+          role="radio"
+          aria-checked={value === v}
+          tabIndex={value === v ? 0 : -1}
+          onClick={() => {
+            void onChange(v);
+          }}
+          className={`rounded px-2.5 py-0.5 font-medium whitespace-nowrap focus-ring transition-colors ${
+            value === v ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg"
+          }`}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A whole number between min and max, saved whenever it is valid. */
+function NumberInput({
+  label,
+  value,
+  min,
+  max,
+  suffix,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  suffix?: string;
+  disabled?: boolean;
+  onChange: (v: number) => unknown;
+}) {
+  const [text, setText] = useState(String(value));
+  const [shown, setShown] = useState(value);
+  if (shown !== value) {
+    setShown(value);
+    setText(String(value));
+  }
+  const n = Number(text);
+  const valid = text.trim() !== "" && Number.isInteger(n) && n >= min && n <= max;
+  return (
+    <span className="flex items-center gap-2">
+      <input
+        type="number"
+        inputMode="numeric"
+        aria-label={label}
+        aria-invalid={!valid}
+        min={min}
+        max={max}
+        disabled={disabled}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          const v = Number(e.target.value);
+          if (e.target.value.trim() !== "" && Number.isInteger(v) && v >= min && v <= max) {
+            void onChange(v);
+          }
+        }}
+        onBlur={() => {
+          if (!valid) {
+            setText(String(value));
+          }
+        }}
+        className={`tabular h-7 w-16 rounded-md border bg-surface px-2 text-right focus-ring disabled:opacity-50 ${
+          valid ? "border-line-strong" : "border-danger"
+        }`}
+      />
+      {suffix && <span className="text-fg-muted">{suffix}</span>}
+    </span>
+  );
+}
+
+function WorkersInput({ value, onChange }: { value: number; onChange: (v: number) => unknown }) {
+  const auto = value === 0;
+  const id = useId();
+  return (
+    <span className="flex items-center gap-3">
+      <span className="flex items-center gap-1.5">
+        <input
+          id={id}
+          type="checkbox"
+          className="size-4 accent-(--color-accent)"
+          checked={auto}
+          onChange={(e) => {
+            void onChange(e.target.checked ? 0 : 8);
+          }}
+        />
+        <label htmlFor={id}>Automatic</label>
+      </span>
+      <NumberInput
+        label="Folders read in parallel"
+        value={auto ? 8 : value}
+        min={1}
+        max={64}
+        disabled={auto}
+        onChange={onChange}
+      />
+    </span>
+  );
+}
+
+/**
+ * An editable list of strings (patterns, paths). An entry the backend drops
+ * when it normalizes the settings is reported with `invalid`.
+ */
+function StringList({
+  label,
+  placeholder,
+  values,
+  onChange,
+  pick,
+  invalid,
+}: {
+  label: string;
+  placeholder: string;
+  values: string[];
+  onChange: (list: string[]) => Promise<Settings | null>;
+  /** Finds the list in the stored settings. */
+  pick: (s: Settings) => string[] | null;
+  invalid: string;
+}) {
+  const [text, setText] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const add = () => {
+    const entry = text.trim();
+    if (!entry) {
+      return;
+    }
+    if (values.includes(entry)) {
+      setText("");
+      return;
+    }
+    setProblem(null);
+    void onChange([...values, entry]).then((stored) => {
+      if (!stored) {
+        return;
+      }
+      // Stored entries are cleaned (C:\a\..\b becomes C:\b) and deduplicated:
+      // the entry was refused if the list did not grow.
+      if ((pick(stored) ?? []).length < values.length + 1) {
+        setProblem(invalid);
+      } else {
+        setText("");
+      }
+    });
+  };
+  return (
+    <div>
+      {values.length > 0 && (
+        <ul className="mb-2 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+          {values.map((v) => (
+            <li key={v} className="flex h-8 items-center gap-2 pr-1 pl-3">
+              <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={v}>
+                {v}
+              </span>
+              <button
+                className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle focus-ring hover:bg-hover hover:text-danger-text"
+                title="Remove"
+                aria-label={`Remove ${v}`}
+                onClick={() => {
+                  void onChange(values.filter((x) => x !== v));
+                }}
+              >
+                <X className="size-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <input
+          type="text"
+          aria-label={`New ${label.toLowerCase()}`}
+          placeholder={placeholder}
+          spellCheck={false}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setProblem(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+          className="h-7 min-w-0 flex-1 rounded-md border border-line-strong bg-surface px-2 font-mono text-[12px] focus-ring select-text placeholder:text-fg-subtle"
+        />
+        <SmallButton onClick={add} disabled={!text.trim()}>
+          <Plus className="size-3.5" /> Add
+        </SmallButton>
+      </div>
+      {problem && <p className="mt-1.5 text-[12px] text-danger-text">{problem}</p>}
+    </div>
+  );
+}
+
+function SmallButton({
+  children,
+  onClick,
+  title,
+  disabled,
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  title?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 font-medium text-fg focus-ring hover:bg-sunken active:bg-pressed disabled:opacity-45"
+    >
+      {children}
+    </button>
+  );
+}

@@ -183,18 +183,18 @@ export function useWindowWidth(): number {
   return width;
 }
 
-/** Tracks the system color scheme. */
+const isDarkTheme = () => document.documentElement.dataset.theme === "dark";
+
+/** Tracks the app's theme: the data-theme attribute that lib/settings.ts sets. */
 export function useDarkMode(): boolean {
-  const query = "(prefers-color-scheme: dark)";
-  const [dark, setDark] = useState(() => window.matchMedia(query).matches);
+  const [dark, setDark] = useState(isDarkTheme);
   useEffect(() => {
-    const mq = window.matchMedia(query);
-    const on = () => {
-      setDark(mq.matches);
-    };
-    mq.addEventListener("change", on);
+    const observer = new MutationObserver(() => {
+      setDark(isDarkTheme());
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => {
-      mq.removeEventListener("change", on);
+      observer.disconnect();
     };
   }, []);
   return dark;

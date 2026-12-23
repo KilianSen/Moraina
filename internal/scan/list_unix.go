@@ -43,7 +43,7 @@ func listDir(path string, _ *volInfo) ([]entry, error) {
 	out := make([]entry, 0, len(des))
 	var st unix.Stat_t
 	for _, d := range des {
-		e := entry{name: d.Name()}
+		e := entry{name: d.Name(), hidden: isDotHidden(d.Name())}
 		if serr := ignoringEINTR(func() error { return unix.Fstatat(fd, e.name, &st, unix.AT_SYMLINK_NOFOLLOW) }); serr != nil {
 			if errors.Is(serr, unix.ENOENT) {
 				continue // vanished between listing and stat

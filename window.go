@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"diskvis/internal/settings"
 	"diskvis/internal/winstate"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -24,12 +25,13 @@ const saveDelay = 750 * time.Millisecond
 
 // openMainWindow creates the main window once the application has started
 // (only then are the screens known everywhere), where it was last time.
-func openMainWindow(app *application.App) {
+func openMainWindow(app *application.App, theme settings.Theme) {
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		p := newPlacement(app)
 		screens := app.Screen.GetAll()
 		bounds := p.initial(screens)
 		opts := windowOptions(bounds)
+		opts.Windows.Theme = windowTheme(theme)
 		// Wails applies a start state before the position, which would move
 		// the maximised window off its screen: open it hidden at its normal
 		// place, then maximise and show it. (The window exists once
@@ -112,6 +114,19 @@ func windowOptions(bounds winstate.Rect) application.WebviewWindowOptions {
 		opts.URL += "?" + query.Encode()
 	}
 	return opts
+}
+
+// windowTheme is the native theme the window opens with; the frontend
+// switches it later through SetWindowDark.
+func windowTheme(t settings.Theme) application.Theme {
+	switch t {
+	case settings.ThemeDark:
+		return application.Dark
+	case settings.ThemeLight:
+		return application.Light
+	case settings.ThemeSystem:
+	}
+	return application.SystemDefault
 }
 
 // placement remembers the window's bounds and maximised state.

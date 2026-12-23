@@ -62,12 +62,12 @@ func (t *Tree) remove(id uint32) error {
 	n.setFlag(flagRemoved)
 
 	// Undo what the scanner added for n: a file counts as one file, a
-	// directory it descended into as one directory plus its subtree. Links
-	// and mount points were never counted.
+	// directory it descended into as one directory plus its subtree. Links,
+	// mount points and excluded folders were never counted.
 	size, alloc := n.size.Load(), n.alloc.Load()
 	var files, dirs int64
 	switch {
-	case n.has(flagLink), n.has(flagMount):
+	case n.has(flagLink), n.has(flagMount), n.has(flagExcluded):
 	case n.IsDir():
 		files, dirs = n.files.Load(), n.dirs.Load()+1
 	default:
@@ -142,7 +142,8 @@ func (t *Tree) Subtree(id uint32) (SubtreeInfo, bool) {
 				info.Mount = n.ID
 			}
 			continue
-		case n.has(flagLink):
+		case n.has(flagLink), n.has(flagFollowed):
+			// Moving a link moves the link, not what it points to.
 			continue
 		}
 		if n.has(flagErr) {

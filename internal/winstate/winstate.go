@@ -10,6 +10,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"diskvis/internal/configdir"
 )
 
 // Rect is a rectangle on the virtual desktop.
@@ -47,11 +49,7 @@ type Screen struct {
 
 // Path returns where the state is stored: <config dir>/DiskVis/window.json.
 func Path() (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "DiskVis", "window.json"), nil
+	return configdir.File("window.json")
 }
 
 // Load reads the state saved at path. A missing or unreadable file is no

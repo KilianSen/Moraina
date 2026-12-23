@@ -48,6 +48,8 @@ type Rule struct {
 	// emptying a matched directory, never by removing it. It does not
 	// apply to file matches.
 	ContentsOnly bool `json:"contentsOnly"`
+	// User marks a rule from the user's own rules file.
+	User bool `json:"user,omitempty"`
 }
 
 // spec is how a rule matches. A rule matches an entry if any of its kinds

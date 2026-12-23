@@ -13,13 +13,23 @@ import (
 const (
 	flagDir     uint32 = 1 << iota
 	flagErr            // the directory could not be (fully) read
-	flagLink           // a symlink, junction or other reparse point (never followed)
+	flagLink           // a symlink, junction or other reparse point, not followed
 	flagMount          // a directory on another filesystem (not descended into)
 	flagRemoved        // detached from the tree by Remove (moved to the trash)
 	// flagCloud marks a cloud placeholder (OneDrive and the like): a file
 	// whose data is not on this disk, or a directory whose listing is not,
 	// which is not descended into so that scanning does not download it.
 	flagCloud
+	// flagHidden marks a hidden or system file or folder (Windows
+	// attributes, a dot name elsewhere). It counts in its folder's totals
+	// either way; queries leave it out when the tree hides hidden items.
+	flagHidden
+	// flagExcluded marks a folder the user excluded from scans: listed, but
+	// not descended into or counted.
+	flagExcluded
+	// flagFollowed marks a link to a folder that Options.FollowLinks
+	// descended into: a directory whose subtree is the link's target.
+	flagFollowed
 )
 
 // tagShift is where a node's patterns.Tag lives in its flags, so that the
@@ -98,6 +108,9 @@ type Tree struct {
 
 	// rules tags cleanup matches (node_modules, caches, …) while scanning.
 	rules *patterns.Matcher
+
+	// hideHidden leaves hidden items out of Rows, Treemap and TopFiles.
+	hideHidden atomic.Bool
 }
 
 type linkTarget struct {
@@ -106,11 +119,31 @@ type linkTarget struct {
 }
 
 func newTree(rootPath string) *Tree {
+	return newTreeWith(rootPath, patterns.Default())
+}
+
+func newTreeWith(rootPath string, rules *patterns.Matcher) *Tree {
 	root := &Node{Name: rootPath}
 	root.setFlag(flagDir)
-	rules := patterns.Default()
 	root.setTag(rules.MatchPath(rootPath))
 	return &Tree{nodes: []*Node{root}, Root: root, RootPath: rootPath, rules: rules}
+}
+
+// Rules returns the cleanup rules the tree was tagged with: Item.Tag t
+// refers to Rules()[t-1].
+func (t *Tree) Rules() []patterns.Rule { return t.rules.Rules() }
+
+// SetShowHidden says whether Rows, Treemap and TopFiles list hidden and
+// system items. They count in their folders' totals either way.
+func (t *Tree) SetShowHidden(show bool) { t.hideHidden.Store(!show) }
+
+// visible returns the filter for topChildren that leaves out hidden items
+// when the tree hides them, or nil.
+func (t *Tree) visible() func(ranked) bool {
+	if !t.hideHidden.Load() {
+		return nil
+	}
+	return func(x ranked) bool { return !x.n.has(flagHidden) }
 }
 
 // attach publishes the children of dir and assigns their IDs.

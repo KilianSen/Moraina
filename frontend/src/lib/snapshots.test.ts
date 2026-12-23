@@ -4,8 +4,8 @@ import { baseName, formatCountDelta, formatDelta, isSnapshotPath } from "./snaps
 describe("snapshots", () => {
   it("formats changes with a sign", () => {
     expect(formatDelta(0)).toBe("±0");
-    expect(formatDelta(1536)).toBe("+1.50 KB");
-    expect(formatDelta(-2048)).toBe("−2.00 KB");
+    expect(formatDelta(1536)).toBe("+1.50 KiB");
+    expect(formatDelta(-2048)).toBe("−2.00 KiB");
     expect(formatCountDelta(-1200)).toMatch(/^−1.?200$/);
   });
   it("recognises saved scans", () => {

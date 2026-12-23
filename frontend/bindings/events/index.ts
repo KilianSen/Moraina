@@ -14,6 +14,11 @@ import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 export const ScanProgress = "scan:progress";
 
 /**
+ * Name of the custom event "settings:changed".
+ */
+export const SettingsChanged = "settings:changed";
+
+/**
  * Name of the custom event "snapshots:changed".
  */
 export const SnapshotsChanged = "snapshots:changed";

@@ -10,6 +10,7 @@ import (
 	"diskvis/internal/fileops"
 	"diskvis/internal/patterns"
 	"diskvis/internal/scan"
+	"diskvis/internal/settings"
 	"diskvis/internal/volumes"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -33,6 +34,11 @@ type DiskService struct {
 	openPath string
 	// snap holds saved scans and the comparison (snapshots.go).
 	snap snapshots
+
+	// The settings (settings_service.go).
+	prefs     *settings.Store
+	prefsOnce sync.Once
+	rules     ruleCache
 }
 
 // ScanInfo identifies a started scan. Node IDs belong to one generation.
@@ -90,7 +96,7 @@ func (s *DiskService) StartScan(path string) (ScanInfo, error) {
 	gen := s.generation
 	s.mu.Unlock()
 
-	sc, err := scan.Start(path, gen, scan.Options{OneFileSystem: true})
+	sc, err := scan.Start(path, gen, s.scanOptions())
 	if err != nil {
 		return ScanInfo{}, err
 	}
@@ -108,6 +114,7 @@ func (s *DiskService) StartScan(path string) (ScanInfo, error) {
 	if old != nil {
 		old.Cancel()
 	}
+	s.scanStarted(sc)
 
 	go s.reportProgress(sc)
 	return ScanInfo{Generation: sc.Generation, RootID: sc.Tree.Root.ID, RootPath: sc.Tree.RootPath}, nil
@@ -321,7 +328,9 @@ func (s *DiskService) PrepareTrash(generation int, ids []uint32) ([]TrashCandida
 		c := TrashCandidate{Item: it, Path: sc.Tree.Path(id), Snapshot: takenAtOf(sc)}
 		info, _ := sc.Tree.Subtree(id)
 		c.Unscanned, c.Unreadable = info.Unscanned, info.Unreadable
-		if err := canTrashNode(sc, id); err != nil {
+		if err := s.checkProtected(c.Path); err != nil {
+			c.Refused = err.Error()
+		} else if err := canTrashNode(sc, id); err != nil {
 			c.Refused = err.Error()
 		}
 		out = append(out, c)
@@ -408,7 +417,9 @@ func (s *DiskService) Trash(generation int, ids []uint32) []TrashResult {
 		r, ok := done[id]
 		if !ok {
 			r = TrashResult{ID: id, OK: true}
-			if err := trashNode(sc, id, owner); err != nil {
+			if err := s.checkProtected(sc.Tree.Path(id)); err != nil {
+				r = TrashResult{ID: id, Error: err.Error()}
+			} else if err := trashNode(sc, id, owner); err != nil {
 				r = TrashResult{ID: id, Error: err.Error()}
 			}
 			done[id] = r
@@ -506,10 +517,14 @@ func (s *DiskService) Cleanup(id uint32, mode string) ([]scan.CleanupGroup, erro
 	if sc == nil {
 		return nil, errNoScan
 	}
-	return sc.Tree.Cleanup(id, scan.ParseMode(mode), time.Now()), nil
+	return sc.Tree.CleanupWith(id, scan.ParseMode(mode), time.Now(), s.cleanupOptions(sc)), nil
 }
 
-// Rules lists the cleanup rules; Item.Tag t refers to Rules()[t-1].
+// Rules lists the cleanup rules of the current scan (those of the next one
+// if there is none); Item.Tag t refers to Rules()[t-1].
 func (s *DiskService) Rules() []patterns.Rule {
-	return patterns.Default().Rules()
+	if sc := s.current(); sc != nil {
+		return sc.Tree.Rules()
+	}
+	return s.ruleSet(true).Matcher.Rules()
 }
