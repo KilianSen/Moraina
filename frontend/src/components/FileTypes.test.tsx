@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExtStat } from "../../bindings/diskvis/internal/scan/models";
 
@@ -24,5 +24,21 @@ describe("FileTypes", () => {
     const { container } = render(<FileTypes stats={[stat(".txt\u202e", 10, 1)]} mode="size" />);
     expect(container.querySelector("bdi")).toBeTruthy();
     expect(container.textContent).not.toMatch(/\u202e/);
+  });
+
+  it("searches a type's extension when its row is clicked", () => {
+    const onSearch = vi.fn();
+    render(<FileTypes stats={[stat(".iso", 100, 1), stat("", 5, 1)]} mode="size" onSearch={onSearch} />);
+    fireEvent.click(screen.getByTitle("Search: ext:iso"));
+    expect(onSearch).toHaveBeenCalledWith("ext:iso");
+    // Files without an extension cannot be searched by type.
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("names the bar's shares and groups slivers", () => {
+    render(<FileTypes stats={[stat(".mkv", 995, 1), stat(".txt", 5, 1)]} mode="size" />);
+    expect(screen.getByRole("img").getAttribute("aria-label")).toBe(
+      "Space by file type: .mkv 100%, other less than 1%",
+    );
   });
 });

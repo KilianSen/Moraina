@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import { type Change, Disk, type Mode, type RecentScan, SnapshotsChanged, sizeOf } from "./api";
 import { formatBytes } from "./format";
+import { oklch } from "./contrast";
 
 /** The extension of saved scans. */
 export const SNAPSHOT_EXT = ".diskvis";
@@ -60,8 +61,18 @@ export function baseName(path: string): string {
   return i >= 0 && i < trimmed.length - 1 ? trimmed.slice(i + 1) : path;
 }
 
-const GROW_HUE = 4;
-const SHRINK_HUE = 145;
+/**
+ * The comparison colors: a diverging scale of vermilion-orange (grew) and
+ * blue (shrank) around a neutral gray, OKLCH hues that stay apart for every
+ * color vision (red and green collapse under deuteranopia and protanopia).
+ */
+export const GROW_HUE = 45;
+export const SHRINK_HUE = 250;
+/** Lightness and chroma from no change (t = 0) to the strongest (t = 1), per theme. */
+const GROWTH_RAMP = {
+  light: { L0: 0.87, L1: 0.72, C1: 0.16 },
+  dark: { L0: 0.34, L1: 0.47, C1: 0.13 },
+};
 
 /**
  * How strongly a tile changed, from 0 to 1: growth relative to its size now,
@@ -84,18 +95,28 @@ export function growthIntensity(change: Change | undefined, size: number, mode: 
   return 0;
 }
 
-/** A tile's color by growth: gray when unchanged, red as it grew, green as it shrank. */
+/** A tile's color by growth: gray when unchanged, orange as it grew, blue as it shrank. */
 export function growthColor(change: Change | undefined, size: number, mode: Mode, dark: boolean): string {
   return intensityColor(growthIntensity(change, size, mode), dark);
 }
+
+const rampCache = new Map<string, string>();
 
 /** The color for a growth intensity from -1 (shrank) to 1 (grew). */
 export function intensityColor(g: number, dark: boolean): string {
   // A square root makes small changes visible without saturating large ones.
   const t = Math.sqrt(Math.abs(g));
+  const r = dark ? GROWTH_RAMP.dark : GROWTH_RAMP.light;
   if (t < 0.02) {
-    return dark ? "hsl(220 4% 30%)" : "hsl(220 4% 82%)";
+    return oklch(r.L0, 0.005, 250);
   }
-  const hue = g > 0 ? GROW_HUE : SHRINK_HUE;
-  return dark ? `hsl(${hue} ${25 + 45 * t}% ${30 + 10 * t}%)` : `hsl(${hue} ${30 + 50 * t}% ${82 - 30 * t}%)`;
+  // Rounded so a map's ~12k tiles share a few hundred colors (and label inks).
+  const q = Math.round(t * 50) / 50;
+  const key = `${dark ? "d" : "l"}${g > 0 ? q : -q}`;
+  let c = rampCache.get(key);
+  if (!c) {
+    c = oklch(r.L0 + (r.L1 - r.L0) * q, 0.03 + (r.C1 - 0.03) * q, g > 0 ? GROW_HUE : SHRINK_HUE);
+    rampCache.set(key, c);
+  }
+  return c;
 }

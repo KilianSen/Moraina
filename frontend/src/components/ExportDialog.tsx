@@ -141,7 +141,7 @@ export function ExportDialog({ generation, id, name, mode, initialFormat, onClos
 
   const fmt = FORMATS.find((f) => f.id === v.format) ?? FORMATS[0];
   const select =
-    "h-7 rounded-md border border-line-strong bg-surface px-2 text-[12px] text-fg focus-ring disabled:opacity-45";
+    "h-7 rounded-md border border-control bg-surface px-2 text-[12px] text-fg focus-ring disabled:opacity-45";
 
   return createPortal(
     <div

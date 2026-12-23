@@ -63,9 +63,18 @@
   --color-warn: var(--dv-warn);
   --color-warn-text: var(--dv-warn-text);
   --color-folder: var(--dv-folder);
-  /* Comparing scans: what grew, what shrank or went. */
+  /* Comparing scans: what grew, what shrank or went (orange and blue: apart for every color vision). */
   --color-grow: var(--dv-grow);
   --color-shrink: var(--dv-shrink);
+  /* The edge of controls (selects, segmented controls): at least 3:1 on canvas and surface. */
+  --color-control: var(--dv-control-border);
+  /* Cleanup rule chips by safety (lib/safety.ts): text at least 4.5:1 on its chip, also in a selected row. */
+  --color-safe: var(--dv-safe);
+  --color-safe-bg: var(--dv-safe-bg);
+  --color-rebuild: var(--dv-rebuild);
+  --color-rebuild-bg: var(--dv-rebuild-bg);
+  --color-review: var(--dv-review);
+  --color-review-bg: var(--dv-review-bg);
 }
 
 :root {
@@ -78,7 +87,7 @@
   --dv-line-strong: #cfcfcf;
   --dv-fg: #1b1b1b;
   --dv-fg-muted: #555555;
-  --dv-fg-subtle: #6b6b6b;
+  --dv-fg-subtle: #636363;
   --dv-hover: rgb(0 0 0 / 0.045);
   --dv-pressed: rgb(0 0 0 / 0.075);
   --dv-accent: #0067c0;
@@ -95,8 +104,15 @@
   --dv-warn: #d97706;
   --dv-warn-text: #8a5200;
   --dv-folder: #e0a526;
-  --dv-grow: #b42318;
-  --dv-shrink: #167a3e;
+  --dv-grow: #a8430b;
+  --dv-shrink: #1f5ea8;
+  --dv-control-border: #858585;
+  --dv-safe: #035f45;
+  --dv-safe-bg: rgb(16 185 129 / 0.14);
+  --dv-rebuild: #7f4b00;
+  --dv-rebuild-bg: rgb(245 158 11 / 0.16);
+  --dv-review: #a51b36;
+  --dv-review-bg: rgb(244 63 94 / 0.13);
 }
 
 :root[data-theme="dark"] {
@@ -109,7 +125,7 @@
   --dv-line-strong: #474747;
   --dv-fg: #ececec;
   --dv-fg-muted: #b8b8b8;
-  --dv-fg-subtle: #9c9c9c;
+  --dv-fg-subtle: #a6a6a6;
   --dv-hover: rgb(255 255 255 / 0.055);
   --dv-pressed: rgb(255 255 255 / 0.085);
   --dv-accent: #60cdff;
@@ -126,8 +142,15 @@
   --dv-warn: #f2b33d;
   --dv-warn-text: #f5c25c;
   --dv-folder: #e8b53a;
-  --dv-grow: #ff8f80;
-  --dv-shrink: #6fd398;
+  --dv-grow: #ffa463;
+  --dv-shrink: #7cb8ff;
+  --dv-control-border: #757575;
+  --dv-safe: #6ee7b7;
+  --dv-safe-bg: rgb(52 211 153 / 0.15);
+  --dv-rebuild: #fcd34d;
+  --dv-rebuild-bg: rgb(251 191 36 / 0.15);
+  --dv-review: #fda4af;
+  --dv-review-bg: rgb(251 113 133 / 0.15);
 }
 
 /* A keyboard focus ring that fits both themes. */
@@ -212,21 +235,33 @@ body {
   scrollbar-color: rgb(128 128 128 / 0.45) transparent;
 }
 
-/* A tree row a live refresh just changed (TreeView's flash): a short tint. */
+/*
+ * A tree row a live refresh just changed (TreeView's flash): a short tint,
+ * on an overlay so the row's own background (the selection) stays. The row
+ * must be positioned (TreeView's rows are absolute).
+ */
 @keyframes live-flash {
   from {
-    background-color: color-mix(in srgb, var(--color-accent) 24%, transparent);
+    opacity: 1;
   }
   to {
-    background-color: transparent;
+    opacity: 0;
   }
 }
-.live-flash {
+.live-flash::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-color: color-mix(in srgb, var(--color-accent) 24%, transparent);
+  opacity: 0;
   animation: live-flash 1.6s ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
-  .live-flash {
+  .live-flash::after {
     animation: none;
+    opacity: 1;
+    background-color: transparent;
     box-shadow: inset 2px 0 0 var(--color-accent);
   }
 }

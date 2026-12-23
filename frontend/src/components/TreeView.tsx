@@ -403,9 +403,9 @@ function Row({
         </button>
         <Icon className={`size-4 shrink-0 ${iconColor} ${row.hidden ? "opacity-55" : ""}`} strokeWidth={1.75} />
         <span
-          className={`min-w-12 truncate ${(row.link && !row.followed) || row.mount || row.excluded || removed ? "text-fg-subtle" : ""} ${
+          className={`min-w-12 truncate ${(row.link && !row.followed) || row.mount || row.excluded || removed || row.hidden ? "text-fg-subtle" : ""} ${
             removed ? "line-through decoration-fg-subtle/60" : ""
-          } ${row.hidden ? "opacity-70" : ""}`}
+          }`}
           title={displayName(row.linkTarget ? `${row.name} → ${row.linkTarget}` : row.name)}
         >
           <Name text={row.name} />

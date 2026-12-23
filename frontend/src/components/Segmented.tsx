@@ -41,7 +41,7 @@ export function Segmented<T extends string | number>({
       role="radiogroup"
       aria-label={label}
       aria-disabled={disabled || undefined}
-      className={`flex shrink-0 rounded-md border border-line-strong bg-sunken ${s.group} ${disabled ? "opacity-60" : ""} ${className}`}
+      className={`flex shrink-0 rounded-md border border-control bg-sunken ${s.group} ${disabled ? "opacity-60" : ""} ${className}`}
       onKeyDown={(e) => {
         if (!disabled) {
           onRadioGroupKey(e, values, value, (v) => void onChange(v));

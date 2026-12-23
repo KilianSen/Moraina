@@ -606,7 +606,7 @@ function DuplicatesSection({ s, update }: SectionProps) {
             const v = Number(e.target.value);
             void update((cur) => ({ ...cur, duplicates: { ...cur.duplicates, minSize: v } }));
           }}
-          className="h-7 rounded-md border border-line-strong bg-surface px-2 focus-ring"
+          className="h-7 rounded-md border border-control bg-surface px-2 focus-ring"
         >
           {sizes.map((n) => (
             <option key={n} value={n}>
