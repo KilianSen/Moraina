@@ -1,0 +1,254 @@
+package settings
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func abs(t *testing.T, parts ...string) string {
+	t.Helper()
+	root := "/"
+	if runtime.GOOS == "windows" {
+		root = `C:\`
+	}
+	return filepath.Join(append([]string{root}, parts...)...)
+}
+
+func TestMissingFileGivesDefaults(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get(); !reflect.DeepEqual(got, Defaults()) {
+		t.Fatalf("got %+v, want defaults", got)
+	}
+	if d := Defaults(); !reflect.DeepEqual(Normalize(d), d) {
+		t.Fatal("the defaults are not normalized")
+	}
+}
+
+func TestRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", FileName)
+	s, _ := Open(path)
+	want := Defaults()
+	want.Scan.Exclude = []string{"node_modules", "*.tmp", abs(t, "backup")}
+	want.Scan.Workers = 4
+	want.Scan.FollowLinks = true
+	want.Display.Theme = ThemeDark
+	want.Display.Units = UnitsDecimal
+	want.Cleanup.StaleMonths = 12
+	want.Cleanup.DisabledRules = []string{"node-modules"}
+	want.FileActions.Protected = []string{abs(t, "keep")}
+	got, err := s.Set(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Set returned %+v, want %+v", got, want)
+	}
+	again, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Get(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("reloaded %+v, want %+v", got, want)
+	}
+}
+
+func TestInvalidValuesFallBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	data := `{
+		"version": 1,
+		"scan": {"workers": 999, "skipCloud": "yes", "exclude": ["", "  a  ", "a", "rel/path", 5]},
+		"display": {"theme": "neon", "sizeMode": "alloc", "units": 3, "density": "compact"},
+		"cleanup": {"staleMonths": -2, "ignored": ["relative", null]},
+		"fileActions": "nope",
+		"elevation": {"offer": "always"}
+	}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, d := s.Get(), Defaults()
+	if got.Scan.Workers != MaxWorkers {
+		t.Errorf("workers = %d, want clamped to %d", got.Scan.Workers, MaxWorkers)
+	}
+	if !got.Scan.SkipCloud {
+		t.Error("skipCloud of the wrong type should keep its default (true)")
+	}
+	// An array with a number in it cannot be read as []string: default.
+	if len(got.Scan.Exclude) != 0 {
+		t.Errorf("exclude = %q, want the default (empty)", got.Scan.Exclude)
+	}
+	if got.Display.Theme != d.Display.Theme || got.Display.Units != d.Display.Units {
+		t.Errorf("display = %+v, want default theme and units", got.Display)
+	}
+	if got.Display.SizeMode != SizeOnDisk || got.Display.Density != DensityCompact {
+		t.Errorf("valid values were lost: %+v", got.Display)
+	}
+	if got.Cleanup.StaleMonths != defaultStale {
+		t.Errorf("staleMonths = %d", got.Cleanup.StaleMonths)
+	}
+	if !reflect.DeepEqual(got.FileActions, d.FileActions) || got.Elevation != d.Elevation {
+		t.Errorf("got %+v %+v, want defaults", got.FileActions, got.Elevation)
+	}
+}
+
+func TestNormalizeLists(t *testing.T) {
+	s := Defaults()
+	s.Scan.Exclude = []string{" node_modules ", "node_modules", "", "dir/sub", abs(t, "x")}
+	s.FileActions.Protected = []string{abs(t, "a", "..", "b"), "relative"}
+	s.Scan.Workers = -3
+	s.Scan.LastPath = "relative"
+	n := Normalize(s)
+	if want := []string{"node_modules", abs(t, "x")}; !slices.Equal(n.Scan.Exclude, want) {
+		t.Errorf("exclude = %q, want %q", n.Scan.Exclude, want)
+	}
+	if want := []string{abs(t, "b")}; !slices.Equal(n.FileActions.Protected, want) {
+		t.Errorf("protected = %q, want %q", n.FileActions.Protected, want)
+	}
+	if n.Scan.Workers != 0 || n.Scan.LastPath != "" {
+		t.Errorf("workers %d, last path %q", n.Scan.Workers, n.Scan.LastPath)
+	}
+	long := make([]string, maxListLen+10)
+	for i := range long {
+		long[i] = strings.Repeat("x", i+1)
+	}
+	s.Scan.Exclude = long
+	if n := Normalize(s); len(n.Scan.Exclude) != maxListLen {
+		t.Errorf("kept %d entries, want %d", len(n.Scan.Exclude), maxListLen)
+	}
+}
+
+func TestUnknownKeysAreKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	data := `{"version": 3, "integration": {"tray": true}, "display": {"theme": "dark", "future": 1}}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Get().Display.Theme != ThemeDark {
+		t.Fatal("known key not read")
+	}
+	if _, err := s.Update(func(v *Settings) { v.Display.Units = UnitsDecimal }); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["version"] != float64(3) {
+		t.Errorf("version = %v, want the newer file's 3 kept", m["version"])
+	}
+	if tray, _ := m["integration"].(map[string]any); tray["tray"] != true {
+		t.Errorf("unknown section lost: %v", m["integration"])
+	}
+	disp, _ := m["display"].(map[string]any)
+	if disp["future"] != float64(1) || disp["units"] != "decimal" || disp["theme"] != "dark" {
+		t.Errorf("display = %v", disp)
+	}
+}
+
+func TestBrokenFileIsBackedUp(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err == nil {
+		t.Fatal("no error for a broken file")
+	}
+	if !reflect.DeepEqual(s.Get(), Defaults()) {
+		t.Fatal("broken file did not give the defaults")
+	}
+	if _, err := s.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path + ".bad"); err != nil || string(b) != "{not json" {
+		t.Fatalf("backup = %q, %v", b, err)
+	}
+	if _, err := Open(path); err != nil {
+		t.Fatalf("the new file does not load: %v", err)
+	}
+}
+
+func TestAtomicWriteLeavesNoTemp(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	if err := os.WriteFile(path, []byte(`{"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteAtomic(path, []byte(`{"version":1,"x":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("left behind: %v", entries)
+	}
+	// A folder where the file should go: the write fails and the
+	// temporary file is removed.
+	bad := filepath.Join(dir, "isdir")
+	if err := os.Mkdir(bad, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteAtomic(bad, []byte("x")); err == nil {
+		t.Fatal("writing over a directory succeeded")
+	}
+	entries, _ = os.ReadDir(dir)
+	if len(entries) != 2 {
+		t.Fatalf("left behind: %v", entries)
+	}
+}
+
+func TestSetKeepsLastPathAndResetKeepsIt(t *testing.T) {
+	s, _ := Open("")
+	last := abs(t, "scanned")
+	if _, err := s.Update(func(v *Settings) { v.Scan.LastPath = last }); err != nil {
+		t.Fatal(err)
+	}
+	v := Defaults()
+	v.Scan.LastPath = abs(t, "other")
+	got, _ := s.Set(v)
+	if got.Scan.LastPath != last {
+		t.Errorf("Set changed the last path to %q", got.Scan.LastPath)
+	}
+	got, _ = s.Reset()
+	if got.Scan.LastPath != last {
+		t.Errorf("Reset dropped the last path: %q", got.Scan.LastPath)
+	}
+}
+
+func TestGetReturnsCopy(t *testing.T) {
+	s, _ := Open("")
+	_, _ = s.Update(func(v *Settings) { v.Scan.Exclude = []string{"a"} })
+	g := s.Get()
+	g.Scan.Exclude[0] = "changed"
+	if s.Get().Scan.Exclude[0] != "a" {
+		t.Fatal("Get shares its slices with the store")
+	}
+}
+
+func TestConfigDirOverride(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DISKVIS_CONFIG_DIR", dir)
+	p, err := DefaultPath()
+	if err != nil || p != filepath.Join(dir, FileName) {
+		t.Fatalf("DefaultPath = %q, %v", p, err)
+	}
+}
