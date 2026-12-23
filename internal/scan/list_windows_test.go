@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"unicode/utf16"
 )
@@ -129,4 +130,152 @@ func TestLinkNameEndingInDot(t *testing.T) {
 		}
 	}
 	t.Fatal("no row for the link")
+}
+
+// TestCompressedAllocation: the listing's allocation of NTFS-compressed and
+// sparse files is what they really take; WOF-compressed files, which list
+// as allocating nothing, are asked.
+func TestCompressedAllocation(t *testing.T) {
+	root := t.TempDir()
+	if v := newVolInfo(root); !v.dedupe {
+		t.Skip("not on NTFS")
+	}
+	run := func(args ...string) bool {
+		return exec.CommandContext(t.Context(), args[0], args[1:]...).Run() == nil
+	}
+	data := make([]byte, 2_000_000)
+	for i := range data {
+		data[i] = "wofdata\n"[i%8]
+	}
+	for name, b := range map[string][]byte{"ntfs.bin": data, "wof.bin": data, "sparse.bin": nil} {
+		if err := os.WriteFile(filepath.Join(root, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !run("compact", "/c", filepath.Join(root, "ntfs.bin")) || !run("compact", "/c", "/exe:xpress4k", filepath.Join(root, "wof.bin")) {
+		t.Skip("compact failed")
+	}
+	sparse := filepath.Join(root, "sparse.bin")
+	if !run("fsutil", "sparse", "setflag", sparse) || !run("fsutil", "file", "seteof", sparse, "10000000") {
+		t.Skip("fsutil failed")
+	}
+	out, err := listDir(root, newVolInfo(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range out {
+		want := compressedSize(filepath.Join(root, e.name), -1)
+		if e.alloc != want || e.size == 0 {
+			t.Errorf("%s: size %d alloc %d, Windows says %d", e.name, e.size, e.alloc, want)
+		}
+		if e.name != "sparse.bin" && e.alloc >= e.size {
+			t.Errorf("%s: alloc %d not compressed", e.name, e.alloc)
+		}
+	}
+}
+
+// TestFinalPath: a scan root that is a junction is resolved to its target,
+// whose volume is the one read and deduplicated.
+func TestFinalPath(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	if err := os.MkdirAll(filepath.Join(target, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	j := filepath.Join(root, "j")
+	if exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", j, target).Run() != nil {
+		t.Skip("cannot create a junction")
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(target, "sub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := localFinalPath(filepath.Join(j, "sub")); !strings.EqualFold(got, want) {
+		t.Errorf("localFinalPath = %q, want %q", got, want)
+	}
+	if got := localFinalPath(filepath.Join(root, "missing")); got != filepath.Join(root, "missing") {
+		t.Errorf("a path that cannot be resolved changed to %q", got)
+	}
+}
+
+// linkPair makes x/a and y/b, two hard links of one file of size bytes.
+func linkPair(t *testing.T, root string, size int) (a, b string) {
+	t.Helper()
+	if v := newVolInfo(root); !v.dedupe {
+		t.Skip("not on NTFS")
+	}
+	a, b = filepath.Join(root, "x", "a"), filepath.Join(root, "y", "b")
+	write(t, a, size)
+	if err := os.MkdirAll(filepath.Dir(b), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(a, b); err != nil {
+		t.Skipf("cannot create a hard link: %v", err)
+	}
+	return a, b
+}
+
+func appendTo(t *testing.T, path string, n int) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(make([]byte, n)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestStaleLinkSizes: NTFS updates only the directory entry of the link a
+// file was written through; the scan asks the file about the other links,
+// so the data is counted with its real allocation whichever link is
+// listed first.
+func TestStaleLinkSizes(t *testing.T) {
+	for range 3 {
+		root := t.TempDir()
+		a, _ := linkPair(t, root, 10)
+		appendTo(t, a, 3_000_000)
+		p := scanDone(t, root, Options{Workers: 4}).Progress()
+		if p.Files != 2 || p.Alloc < 3_000_010 || p.Alloc > 3_100_000 {
+			t.Fatalf("progress = %+v, want 2 files allocating 3 MB once", p)
+		}
+	}
+}
+
+// TestExcludedLinkKeepsAllocation: a file whose other link is excluded is
+// still counted with its allocation.
+func TestExcludedLinkKeepsAllocation(t *testing.T) {
+	for _, name := range []string{"a", "b"} {
+		for _, workers := range []int{1, 4} {
+			root := t.TempDir()
+			linkPair(t, root, 100_000)
+			p := scanDone(t, root, Options{Workers: workers, Exclude: NewExcluder([]string{name})}).Progress()
+			if p.Files != 1 || p.Alloc < 100_000 {
+				t.Fatalf("%s excluded, workers %d: progress = %+v, want 1 file allocating 100 kB", name, workers, p)
+			}
+		}
+	}
+}
+
+// TestRefreshChangedLink: a hard link counted without allocation (its data
+// counted on the other link) keeps none when it changes. Each link is
+// written through in turn: one of them is the one counted without.
+func TestRefreshChangedLink(t *testing.T) {
+	for _, through := range []int{0, 1} {
+		root := t.TempDir()
+		a, b := linkPair(t, root, 200_000)
+		s := scanDone(t, root, Options{Workers: 4})
+		before := s.Tree.Root.Alloc()
+		path := []string{a, b}[through]
+		appendTo(t, path, 100)
+		if _, err := s.Refresh([]Dirty{{Path: filepath.Dir(path)}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Tree.Root.Alloc(); got != before {
+			t.Fatalf("alloc %d after appending 100 bytes through %s, was %d", got, path, before)
+		}
+	}
 }

@@ -20,3 +20,13 @@ func refreshVolOf(v *volInfo) *volInfo {
 
 // isNotDir reports whether err says a path is not a folder.
 func isNotDir(err error) bool { return errors.Is(err, windows.ERROR_DIRECTORY) }
+
+// linkCount returns the number of hard links of the file at path, 0 if it
+// cannot be asked.
+func linkCount(path string) uint32 {
+	info, ok := standardInfo(path)
+	if !ok {
+		return 0
+	}
+	return info.NumberOfLinks
+}

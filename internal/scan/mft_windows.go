@@ -13,6 +13,9 @@ import (
 // volume (fixed or removable), opened raw, which takes administrator
 // rights. Without them it fails with access denied.
 func openMFT(abs string) (*mftSource, error) {
+	// A root that is a junction (or lies below one) is read from the
+	// volume it leads to, not as a link on the volume it is on.
+	abs = localFinalPath(abs)
 	volRoot := volumeRoot(abs)
 	if volRoot == "" {
 		return nil, errors.New("not on a local volume")
@@ -52,14 +55,28 @@ func openMFT(abs string) (*mftSource, error) {
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: volRoot, Err: err}
 	}
-	// Reads of the volume see what is on disk; MFT records changed in the
-	// cache only (files written seconds ago) would be missed. Flushing the
-	// volume writes them out first. Best effort: an error changes nothing.
-	_ = windows.FlushFileBuffers(h)
+	flushVolume(dp)
 	f := os.NewFile(uintptr(h), device)
 	var rel []string
 	if rest := strings.Trim(abs[len(volRoot)-1:], `\`); rest != "" {
 		rel = strings.Split(rest, `\`)
 	}
 	return &mftSource{r: f, close: func() { _ = f.Close() }, device: volRoot, rel: rel}, nil
+}
+
+// flushVolume writes out what the volume device has in the cache only.
+// Reads of the volume see what is on disk; MFT records changed in the
+// cache only (files written seconds ago) would be missed. Flushing a
+// volume takes a handle with write access (FlushFileBuffers fails on the
+// read-only one the MFT is read through), which administrators get;
+// nothing is written through it. Best effort: an error changes nothing.
+func flushVolume(device *uint16) {
+	h, err := windows.CreateFile(device, windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return
+	}
+	_ = windows.FlushFileBuffers(h)
+	_ = windows.CloseHandle(h)
 }

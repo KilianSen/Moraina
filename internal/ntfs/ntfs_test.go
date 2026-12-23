@@ -327,3 +327,18 @@ func BenchmarkParseChunk(b *testing.B) {
 	b.ReportMetric(float64(v.Records())*float64(b.N)/b.Elapsed().Seconds(), "records/s")
 	b.ReportMetric(float64(used), "used")
 }
+
+func TestIsWofName(t *testing.T) {
+	enc := func(s string) []byte {
+		b := make([]byte, 0, 2*len(s))
+		for _, r := range s {
+			b = append(b, byte(r), byte(r>>8))
+		}
+		return b
+	}
+	for name, want := range map[string]bool{"WofCompressedData": true, "Zone.Identifier": false, "WofCompressedDatb": false, "": false} {
+		if got := isWofName(enc(name)); got != want {
+			t.Errorf("isWofName(%q) = %v", name, got)
+		}
+	}
+}

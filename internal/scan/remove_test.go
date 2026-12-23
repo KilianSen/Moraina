@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"weak"
 )
 
 // child returns the ID of the child of id with the given name.
@@ -210,6 +211,56 @@ func TestIsVolumeTarget(t *testing.T) {
 	for target, want := range cases {
 		if got := isVolumeTarget(target); got != (want && runtime.GOOS == "windows") {
 			t.Errorf("isVolumeTarget(%q) = %v", target, got)
+		}
+	}
+}
+
+// TestRemoveFreesSubtree: the nodes below a removed node are let go (their
+// IDs stay unknown, and lead Nearest to the folder above), so that their
+// memory is freed.
+func TestRemoveFreesSubtree(t *testing.T) {
+	tr := syntheticTree(200_000)
+	top := tr.Root.children[0] // a folder with about a quarter of the tree
+	ref, deepID, leafID := func() (weak.Pointer[Node], uint32, uint32) {
+		var deep *Node
+		for n := top; n.IsDir() && len(n.children) > 0; n = n.children[0] {
+			deep = n
+		}
+		return weak.Make(deep), deep.ID, deep.children[len(deep.children)-1].ID
+	}()
+	count := func() int {
+		n := 0
+		var walk func(*Node)
+		walk = func(x *Node) {
+			n++
+			for _, c := range x.children {
+				walk(c)
+			}
+		}
+		walk(top)
+		return n
+	}
+	removed := count()
+
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if err := tr.remove(top.ID); err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	t.Logf("removing %d nodes freed %d kB of heap (%d B per node)", removed,
+		(int64(before.HeapAlloc)-int64(after.HeapAlloc))/1024, (int64(before.HeapAlloc)-int64(after.HeapAlloc))/int64(removed))
+	if ref.Value() != nil {
+		t.Error("a node below the removed one is still referenced")
+	}
+	for _, id := range []uint32{top.ID, deepID, leafID} {
+		if tr.Get(id) != nil {
+			t.Errorf("node %d of the removed subtree still found", id)
+		}
+		if got := tr.Nearest(id); got != tr.Root.ID {
+			t.Errorf("Nearest(%d) = %d, want the root", id, got)
 		}
 	}
 }

@@ -128,10 +128,15 @@ func setLive(t *openScan, st LiveStatus) {
 // reportProgress calls it when the scan finished. A stopped or saved scan
 // is left alone.
 func (s *DiskService) startLive(t *openScan) {
+	t.live.mu.Lock()
+	defer t.live.mu.Unlock()
+	s.startLiveLocked(t)
+}
+
+// startLiveLocked is startLive for a caller that holds t.live.mu.
+func (s *DiskService) startLiveLocked(t *openScan) {
 	sc := t.sc
 	l := &t.live
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	if t.closed() || l.started {
 		return
 	}
@@ -153,6 +158,13 @@ func (s *DiskService) startLive(t *openScan) {
 // tree, without holding t.live.mu.
 func runLive(t *openScan, epoch int) {
 	sc := t.sc
+	// A finished scan becomes idle once its last listing calls returned;
+	// before that Live refuses with ErrScanning.
+	select {
+	case <-sc.Idle():
+	case <-t.ctx.Done():
+		return
+	}
 	lv, err := sc.Live(scan.LiveOptions{
 		OnChange: func(r scan.RefreshResult) { liveChanged(t, epoch, r) },
 		OnStop:   func(err error) { liveStopped(t, epoch, err) },
@@ -187,7 +199,8 @@ func liveChanged(t *openScan, epoch int, r scan.RefreshResult) {
 	sc := t.sc
 	l := &t.live
 	l.mu.Lock()
-	if l.epoch == epoch {
+	current := l.epoch == epoch && !t.closed()
+	if current {
 		st := l.status
 		st.Version = r.Version
 		st.Changed = time.Now().UnixMilli()
@@ -195,8 +208,8 @@ func liveChanged(t *openScan, epoch int, r scan.RefreshResult) {
 	}
 	l.mu.Unlock()
 	app := application.Get()
-	if app == nil {
-		return
+	if app == nil || !current {
+		return // nobody shows a scan that was closed, replaced or stopped
 	}
 	changed, removed := r.Changed, r.Removed
 	if changed == nil {
@@ -288,9 +301,11 @@ func (s *DiskService) applyLiveTo(t *openScan, v settings.Settings) {
 		setLive(t, LiveStatus{State: LiveOff, Version: t.sc.Version()})
 		l.mu.Unlock()
 	case v.Scan.Live && state == LiveOff:
-		l.started = false // let startLive take it again
+		// Started again without letting go of l.mu, so that nothing
+		// finds it not started meanwhile (and takes it for scanning).
+		l.started = false
+		s.startLiveLocked(t)
 		l.mu.Unlock()
-		s.startLive(t)
 	default:
 		l.mu.Unlock()
 	}

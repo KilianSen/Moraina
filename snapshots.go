@@ -123,14 +123,19 @@ func sameRoot(a, b string) bool {
 	return a == b
 }
 
-// scanFinished is called once when a scan stops. A finished live scan is
-// autosaved in the background if that is on.
-func (s *DiskService) scanFinished(sc *scan.Scan) {
+// scanFinished is called once when the scan of t stops. A finished live
+// scan is autosaved in the background if that is on; closing or replacing
+// the tab stops that.
+func (s *DiskService) scanFinished(t *openScan) {
+	sc := t.sc
 	if sc.Origin() != nil || sc.Progress().Cancelled || !s.store().Get().Snapshots.Autosave {
 		return
 	}
 	s.snap.saving.Go(func() {
-		path, err := s.autosave(sc)
+		path, err := s.autosave(t.ctx, sc)
+		if errors.Is(err, context.Canceled) {
+			return // the tab was closed
+		}
 		if err != nil {
 			if app := application.Get(); app != nil {
 				app.Logger.Warn("autosave failed", "error", err)
@@ -146,8 +151,12 @@ func (s *DiskService) scanFinished(sc *scan.Scan) {
 
 // autosave saves sc to the autosave folder and deletes the oldest autosaves
 // of its folder beyond the number to keep.
-func (s *DiskService) autosave(sc *scan.Scan) (string, error) {
-	<-sc.Idle()
+func (s *DiskService) autosave(ctx context.Context, sc *scan.Scan) (string, error) {
+	select {
+	case <-sc.Idle():
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 	dir, err := autosaveDir()
 	if err != nil {
 		return "", err
@@ -157,7 +166,7 @@ func (s *DiskService) autosave(sc *scan.Scan) (string, error) {
 	}
 	key := rootKey(sc.Tree.RootPath)
 	path := filepath.Join(dir, key+"-"+sc.StartedAt().Format("20060102-150405.000")+snapshot.Ext)
-	if err := snapshot.WriteFile(context.Background(), path, sc.Tree, snapshot.MetaFor(sc, "DiskVis "+version)); err != nil {
+	if err := snapshot.WriteFile(ctx, path, sc.Tree, snapshot.MetaFor(sc, "DiskVis "+version)); err != nil {
 		return "", err
 	}
 	s.snap.mu.Lock()
@@ -168,6 +177,34 @@ func (s *DiskService) autosave(sc *scan.Scan) (string, error) {
 	s.snap.mu.Unlock()
 	pruneAutosaves(dir, key, s.store().Get().Snapshots.AutosaveKeep)
 	return path, nil
+}
+
+// staleTempAge is how old a temporary file of an unfinished save in the
+// autosave folder must be to be deleted: one that young may belong to a
+// save in progress in another DiskVis (the one starting as administrator).
+const staleTempAge = time.Hour
+
+// ServiceStartup tidies the autosave folder when the app starts.
+//
+//nolint:unparam // the signature is fixed by application.ServiceStartup
+func (s *DiskService) ServiceStartup(context.Context, application.ServiceOptions) error {
+	go sweepAutosaveTemps()
+	return nil
+}
+
+// sweepAutosaveTemps deletes the temporary files saves left in the
+// autosave folder when DiskVis was killed or crashed while saving.
+func sweepAutosaveTemps() {
+	dir, err := autosaveDir()
+	if err != nil {
+		return
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, ".diskvis-*.tmp"))
+	for _, m := range matches {
+		if fi, err := os.Lstat(m); err == nil && fi.Mode().IsRegular() && time.Since(fi.ModTime()) > staleTempAge {
+			_ = os.Remove(m)
+		}
+	}
 }
 
 // pruneAutosaves keeps the newest keep autosaves whose names start with key.
@@ -545,9 +582,9 @@ func (s *DiskService) CompareWithScan(generation, baseline int) (CompareInfo, er
 		baseOS, host = o.OS, o.Host
 	}
 	// The baseline's records come straight from its tree, in the order a
-	// saved scan holds them. Both trees are read-locked meanwhile; one such
-	// comparison at a time, so two tabs compared with each other at once
-	// cannot wait for each other's write lock.
+	// saved scan holds them (Export lets writers in now and then); writers
+	// to the compared tree wait until NewDiff is done. One such comparison
+	// at a time.
 	s.crossCompare.Lock()
 	defer s.crossCompare.Unlock()
 	next, stop := iter.Pull(func(yield func(scan.Record) bool) {

@@ -4,6 +4,7 @@ package scan
 
 import (
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -97,7 +98,13 @@ func ParseMode(s string) Mode {
 
 // Tree owns all nodes of one scan and indexes them by ID.
 type Tree struct {
-	mu       sync.RWMutex
+	mu sync.RWMutex
+	// hold keeps writers out of mu while a long read that cannot yield
+	// runs (NewDiff, which needs the tree to stay as it is): they wait on
+	// hold instead of queueing on mu, where a waiting writer would stall
+	// every new reader (the views) until the long read is over. Writers
+	// take it through lockW.
+	hold     sync.RWMutex
 	nodes    []*Node
 	Root     *Node
 	RootPath string
@@ -173,14 +180,17 @@ func (t *Tree) Retag(m *patterns.Matcher, saved []string) {
 		to[i+1] = now[id]
 		same = same && to[i+1] == patterns.Tag(i+1)
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.lockW()
+	defer t.unlockW()
 	t.rules = m
 	if same {
 		return
 	}
 	const low = 1<<tagShift - 1
-	for _, n := range t.nodes {
+	for i, n := range t.nodes {
+		if n.ID != uint32(i) {
+			continue // a removed node's ID, leading to the node removed (forget)
+		}
 		f := n.flags.Load()
 		var tag patterns.Tag
 		if old := int(f >> tagShift); old < len(to) {
@@ -208,14 +218,14 @@ func (t *Tree) visible() func(ranked) bool {
 
 // attach publishes the children of dir and assigns their IDs.
 func (t *Tree) attach(dir *Node, kids []*Node) {
-	t.mu.Lock()
+	t.lockW()
 	base := uint32(len(t.nodes))
 	for i, k := range kids {
 		k.ID = base + uint32(i)
 	}
 	t.nodes = append(t.nodes, kids...)
 	dir.children = kids
-	t.mu.Unlock()
+	t.unlockW()
 }
 
 // setLinkTargets records where links point. Their IDs must be assigned.
@@ -223,14 +233,14 @@ func (t *Tree) setLinkTargets(links []linkTarget) {
 	if len(links) == 0 {
 		return
 	}
-	t.mu.Lock()
+	t.lockW()
 	if t.linkTargets == nil {
 		t.linkTargets = map[uint32]string{}
 	}
 	for _, l := range links {
 		t.linkTargets[l.node.ID] = l.target
 	}
-	t.mu.Unlock()
+	t.unlockW()
 }
 
 // Get returns the node with the given ID, or nil.
@@ -238,6 +248,29 @@ func (t *Tree) Get(id uint32) *Node {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return t.lookup(id)
+}
+
+// forget lets go of the nodes below the node n, which was just removed
+// (Remove, a live refresh), so that their memory can be freed: their IDs
+// now lead to n, which keeps them unknown (lookup finds n removed) and
+// leads Nearest to the folder above n. Caller holds t.mu for writing.
+func (t *Tree) forget(n *Node) {
+	stack := slices.Clone(n.children)
+	n.children = nil
+	for len(stack) > 0 {
+		c := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if int(c.ID) < len(t.nodes) && t.nodes[c.ID] == c {
+			t.nodes[c.ID] = n
+		}
+		if c.has(flagLink) {
+			delete(t.linkTargets, c.ID)
+		}
+		stack = append(stack, c.children...)
+	}
+	if n.has(flagLink) {
+		delete(t.linkTargets, n.ID)
+	}
 }
 
 // lookup returns the node with the given ID, or nil if the ID is unknown or
@@ -277,4 +310,28 @@ func (t *Tree) Path(id uint32) string {
 		return t.path(n)
 	}
 	return ""
+}
+
+// lockW locks the tree for writing, once no long read holds it (hold).
+func (t *Tree) lockW() {
+	t.hold.Lock()
+	t.mu.Lock()
+}
+
+func (t *Tree) unlockW() {
+	t.mu.Unlock()
+	t.hold.Unlock()
+}
+
+// rlockLong read-locks the tree for a long read that needs the tree to
+// stay as it is throughout, holding writers back without letting them
+// queue on mu (see hold).
+func (t *Tree) rlockLong() {
+	t.hold.RLock()
+	t.mu.RLock()
+}
+
+func (t *Tree) runlockLong() {
+	t.mu.RUnlock()
+	t.hold.RUnlock()
 }

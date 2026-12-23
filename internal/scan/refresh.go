@@ -318,20 +318,20 @@ func (r *refresher) dir(n *Node) []*Node {
 		t.mu.RUnlock()
 		tags, cov := s.match(item{node: n, path: path, dev: dev, covered: covered}, entries)
 
-		t.mu.Lock()
+		t.lockW()
 		if t.lookup(n.ID) == nil {
-			t.mu.Unlock()
+			t.unlockW()
 			return nil
 		}
 		// Remove ran since the listing: what it removed may still be in
 		// the listing (moved to the trash a moment later) and would come
 		// back as new. List again.
 		if t.removals.Load() != seq && attempt < 3 {
-			t.mu.Unlock()
+			t.unlockW()
 			continue
 		}
 		subs, kept = r.apply(n, item{node: n, path: path, dev: dev, covered: cov}, entries, err, tags)
-		t.mu.Unlock()
+		t.unlockW()
 		break
 	}
 	r.scanNew(subs)
@@ -482,6 +482,7 @@ func (r *refresher) commit(n *Node, l *listing) {
 func (r *refresher) drop(p *patch, c *Node) {
 	p.drop(c)
 	c.setFlag(flagRemoved)
+	r.s.Tree.forget(c)
 	if len(r.removed) < maxRefreshIDs {
 		r.removed = append(r.removed, c.ID)
 	}
@@ -512,7 +513,7 @@ func (r *refresher) update(p *patch, c *Node, e *entry, it item, excluded bool) 
 	case f&flagDir == 0:
 		same = !e.dir && !e.link
 		if same {
-			r.updateFile(p, c, e)
+			r.updateFile(p, c, e, it.path)
 		}
 	default:
 		same = r.sameDir(f, e, it)
@@ -576,8 +577,9 @@ func (r *refresher) sameDir(f uint32, e *entry, it item) bool {
 	return s.stopAt(it.dev, dev, path) == (f&flagMount != 0)
 }
 
-// updateFile brings the file c up to date with its listing entry e.
-func (r *refresher) updateFile(p *patch, c *Node, e *entry) {
+// updateFile brings the file c, in the folder dir, up to date with its
+// listing entry e.
+func (r *refresher) updateFile(p *patch, c *Node, e *entry, dir string) {
 	oldSize, oldAlloc := c.size.Load(), c.alloc.Load()
 	size, alloc := e.size, e.alloc
 	switch {
@@ -585,8 +587,11 @@ func (r *refresher) updateFile(p *patch, c *Node, e *entry) {
 		// Unchanged: keep what the scan counted, which knows about hard
 		// links (counted once) and may come from the MFT.
 		alloc = oldAlloc
-	case e.nlink > 1 && oldAlloc == 0:
-		alloc = 0 // a hard link whose data is counted elsewhere
+	case oldAlloc == 0 && (e.nlink > 1 || e.nlink == 0 && !e.cloud && linkCount(filepath.Join(dir, e.name)) > 1):
+		// A hard link whose data is counted elsewhere. The Windows
+		// listing has no link count: the file is asked, only for files
+		// that were counted as such a link (or as allocating nothing).
+		alloc = 0
 	}
 	if cloud := e.cloud; cloud != c.has(flagCloud) {
 		if cloud {

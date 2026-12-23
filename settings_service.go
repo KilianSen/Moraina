@@ -62,19 +62,25 @@ func (s *DiskService) GetSettings() settings.Settings {
 // They apply at once; scan settings apply to the next scan.
 func (s *DiskService) SetSettings(v settings.Settings) (settings.Settings, error) {
 	out, err := s.store().Set(v)
-	s.settingsChanged(out)
+	s.settingsChanged()
 	return out, err
 }
 
 // ResetSettings restores the default settings.
 func (s *DiskService) ResetSettings() (settings.Settings, error) {
 	out, err := s.store().Reset()
-	s.settingsChanged(out)
+	s.settingsChanged()
 	return out, err
 }
 
 // settingsChanged applies what takes effect at once and tells the frontend.
-func (s *DiskService) settingsChanged(v settings.Settings) {
+// Calls are serialized and each applies the settings as stored when it
+// runs, so that two changes at once cannot be applied in the wrong order
+// (the older last).
+func (s *DiskService) settingsChanged() {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	v := s.store().Get()
 	for _, t := range s.allScans() {
 		t.sc.Tree.SetShowHidden(v.Display.ShowHidden)
 	}

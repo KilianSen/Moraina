@@ -106,6 +106,10 @@ type Scan struct {
 	// pseudo holds the mount points of kernel filesystems (proc, sysfs, …)
 	// that are never descended into, even when crossing filesystems.
 	pseudo map[string]bool
+	// binds holds the mount points of bind mounts (Linux), which show a
+	// part of a filesystem mounted elsewhere: never descended into, so
+	// nothing is counted twice.
+	binds map[string]bool
 
 	linkMu sync.Mutex
 	links  map[[2]uint64]struct{} // hard links already counted (dev, ino)
@@ -118,6 +122,14 @@ type Scan struct {
 	follower follower     // with FollowLinks
 	refresh  refreshState // live refresh after the scan; see refresh.go
 }
+
+// idleDelay, set by tests through SetIdleDelay, holds Idle back after Done
+// as a slow lister returning late would.
+var idleDelay atomic.Int64
+
+// SetIdleDelay makes every listing scan close Idle d after Done. For tests
+// only: callers of Live and Refresh must not assume Idle follows at once.
+func SetIdleDelay(d time.Duration) { idleDelay.Store(int64(d)) }
 
 // maxDeniedPaths is how many denied folders a scan remembers by path.
 const maxDeniedPaths = 20
@@ -178,6 +190,7 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 	if !opts.OneFileSystem {
 		s.pseudo = pseudoMounts()
 	}
+	s.binds = bindMounts()
 	s.q = newQueue(item{node: s.Tree.Root, path: abs, dev: s.rootDev})
 
 	if ok, err := s.startMFT(abs, testLister); err != nil {
@@ -218,6 +231,9 @@ func (s *Scan) startListing() {
 		workers.Wait()
 		s.stop(false) // before Idle, so a scan that is idle is also done
 		listers.Wait()
+		if d := idleDelay.Load(); d > 0 {
+			time.Sleep(time.Duration(d))
+		}
 		close(idle)
 	}()
 }
@@ -317,10 +333,11 @@ type listResult struct {
 type listerHandle struct {
 	req chan string
 	res chan listResult
+	vol *volInfo // what the listings are for
 }
 
 func startLister(list lister, vol *volInfo, wg *sync.WaitGroup) *listerHandle {
-	l := &listerHandle{req: make(chan string), res: make(chan listResult, 1)}
+	l := &listerHandle{req: make(chan string), res: make(chan listResult, 1), vol: vol}
 	req, res := l.req, l.res
 	wg.Go(func() {
 		for path := range req {
@@ -370,17 +387,24 @@ func (s *Scan) readDir(it item, l *listerHandle) []item {
 	tags, covered := s.match(it, entries)
 	d := dirResult{kids: make([]*Node, 0, len(entries))}
 	ex := s.opts.Exclude
-	var exHere map[string]bool
+	var excluded []bool
 	if ex != nil {
-		exHere = ex.inDir(it.path)
+		exHere := ex.inDir(it.path)
+		excluded = make([]bool, len(entries))
+		for i := range entries {
+			excluded[i] = ex.match(exHere, entries[i].name)
+		}
 	}
+	// Hard links are counted once among the entries that are not
+	// excluded (on Windows; elsewhere addEntry does it).
+	l.vol.countLinks(it.path, entries, func(i int) bool { return len(excluded) > i && excluded[i] })
 	for i := range entries {
 		e := &entries[i]
 		n := &Node{Name: e.name, Parent: dir, MTime: e.mtime}
 		if e.hidden {
 			n.setFlag(flagHidden)
 		}
-		if ex != nil && ex.match(exHere, e.name) {
+		if len(excluded) > i && excluded[i] {
 			if !e.dir || e.link {
 				continue // excluded files and links are left out
 			}
@@ -498,8 +522,14 @@ func (s *Scan) addEntry(d *dirResult, it item, covered bool, n *Node, e *entry) 
 
 // stopAt reports whether the scan stops at the directory path on dev, in a
 // directory on parentDev: at mount points with OneFileSystem, and at kernel
-// filesystems such as /proc (whose kcore claims 128 TiB) always.
+// filesystems such as /proc (whose kcore claims 128 TiB) and bind mounts
+// (Linux) always; and at a
+// folder inside a followed link's target that is counted where another
+// link to it was followed (see follower).
 func (s *Scan) stopAt(parentDev, dev uint64, path string) bool {
+	if s.binds[path] || s.follower.counted(path) {
+		return true
+	}
 	if s.opts.OneFileSystem {
 		return dev != s.rootDev && (s.dataDev == 0 || dev != s.dataDev)
 	}

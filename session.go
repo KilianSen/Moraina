@@ -56,17 +56,19 @@ func (s *DiskService) saveSession() {
 	if !s.store().Get().Snapshots.RestoreTabs {
 		return
 	}
-	files := s.sessionFiles()
 	path, err := sessionFile()
 	if err != nil {
 		return
 	}
-	data, err := json.Marshal(files)
+	// The tabs are read under sessionMu: two saves at once (a tab closed
+	// while another's autosave finishes) then write in the order they
+	// read, so the newer state is the one that stays.
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
+	data, err := json.Marshal(s.sessionFiles())
 	if err != nil {
 		return
 	}
-	sessionMu.Lock()
-	defer sessionMu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
 		_ = settings.WriteAtomic(path, data)
 	}

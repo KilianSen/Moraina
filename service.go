@@ -50,6 +50,8 @@ type DiskService struct {
 	prefs     *settings.Store
 	prefsOnce sync.Once
 	rules     ruleCache
+	// settingsMu serializes applying changed settings.
+	settingsMu sync.Mutex
 
 	// crossCompare serializes comparisons between two open scans, which
 	// read-lock both trees (snapshots.go).
@@ -129,9 +131,22 @@ func (s *DiskService) reportProgress(t *openScan) {
 	for {
 		select {
 		case <-sc.Done():
+			if t.closed() {
+				return // replaced or closed: nobody shows it
+			}
 			emit()
+			if !sc.Progress().Cancelled {
+				// Done closes before the last listing calls returned;
+				// saving and live refresh need the scan idle, which a
+				// finished scan soon is.
+				select {
+				case <-sc.Idle():
+				case <-t.ctx.Done():
+					return
+				}
+			}
 			if !t.closed() {
-				s.scanFinished(sc)
+				s.scanFinished(t)
 				s.startLive(t)
 			}
 			return

@@ -15,10 +15,9 @@ import (
 )
 
 const (
-	dirBufSize     = 256 * 1024
-	attrSparse     = 0x200
-	attrCompressed = 0x800
-	attrOffline    = 0x1000
+	dirBufSize  = 256 * 1024
+	attrSparse  = 0x200
+	attrOffline = 0x1000
 	// A reparse tag with this bit is a "name surrogate": it points somewhere
 	// else (symlinks, junctions, mounted folders). Others, such as OneDrive
 	// placeholders or deduplicated files, are ordinary files and directories.
@@ -81,10 +80,19 @@ type volInfo struct {
 	// of that volume, which would collide with this one's.
 	volRoot string
 	seenMu  sync.Mutex
-	seen    map[uint64]*[seenPageBits / 64]uint64
+	seen    map[uint64]*seenPage
 }
 
 const seenPageBits = 1 << 16
+
+// seenPage covers seenPageBits MFT records: whether each was counted, and
+// the allocation counted for it, in units of 8 bytes (what NTFS allocates
+// is a multiple of 8), saturating. The allocation is for links whose
+// directory entries disagree (see firstLinks).
+type seenPage struct {
+	bits  [seenPageBits / 64]uint64
+	alloc [seenPageBits]uint32
+}
 
 // newVolInfo picks the listing class for the volume of root. Network
 // drives are not asked anything (a dead server would stall the call) and
@@ -93,7 +101,7 @@ const seenPageBits = 1 << 16
 func newVolInfo(root string) *volInfo {
 	v := &volInfo{}
 	v.class.Store(classFull)
-	volRoot := volumeRoot(root)
+	volRoot := volumeRoot(localFinalPath(root))
 	if volRoot == "" {
 		return v
 	}
@@ -111,7 +119,7 @@ func newVolInfo(root string) *volInfo {
 		v.class.Store(classIDExtd)
 		v.dedupe = true
 		v.volRoot = volRoot
-		v.seen = map[uint64]*[seenPageBits / 64]uint64{}
+		v.seen = map[uint64]*seenPage{}
 	}
 	return v
 }
@@ -133,28 +141,143 @@ func volumeRoot(path string) string {
 	return windows.UTF16ToString(buf)
 }
 
-// firstLinks clears the allocation of every file in out whose MFT record
-// was already counted, and marks the others counted.
-func (v *volInfo) firstLinks(out []entry) {
+// localFinalPath resolves the links in path (a scan root that is a
+// junction to another volume is read as that volume) unless it is on a
+// network drive, which is not asked anything. It returns path when it
+// cannot be resolved.
+func localFinalPath(path string) string {
+	volRoot := volumeRoot(path)
+	if volRoot == "" {
+		return path
+	}
+	p, err := windows.UTF16PtrFromString(volRoot)
+	if err != nil || windows.GetDriveType(p) == windows.DRIVE_REMOTE {
+		return path
+	}
+	final, _, err := resolveDir(path)
+	if err != nil {
+		return path
+	}
+	return final
+}
+
+// countLinks counts every file of the listing of dir once however many
+// hard links it has, leaving out the entries skip says are not counted
+// (excluded): a file whose MFT record was already counted gets no
+// allocation. It runs after exclusion, so that a link whose other name is
+// excluded keeps its allocation.
+func (v *volInfo) countLinks(dir string, out []entry, skip func(i int) bool) {
+	if !v.dedupe || !v.onVolume(dir) {
+		return
+	}
+	v.firstLinks(dir, out, skip)
+}
+
+// firstLinks clears the allocation of every file in out (in the folder
+// dir) whose MFT record was already counted, and marks the others counted.
+//
+// NTFS updates the sizes in the directory entry of the link a file was
+// written through only: the other links list what the file had when they
+// were last written through. So when a later link lists another allocation
+// than the first, the file itself is asked: its size replaces the listed
+// one, and if it allocates more than was counted for it, the difference is
+// counted on this link. (Links that agree are not asked: on C:\Windows,
+// asking each took as long as the listing.)
+func (v *volInfo) firstLinks(dir string, out []entry, skip func(i int) bool) {
+	var dups []int
 	v.seenMu.Lock()
-	defer v.seenMu.Unlock()
 	for i := range out {
 		e := &out[i]
-		if e.dir || e.link || e.ino == 0 {
+		if e.dir || e.link || e.ino == 0 || skip != nil && skip(i) {
 			continue
 		}
-		rec := e.ino & (1<<48 - 1) // the sequence number is in the top 16 bits
-		page := v.seen[rec/seenPageBits]
-		if page == nil {
-			page = new([seenPageBits / 64]uint64)
-			v.seen[rec/seenPageBits] = page
-		}
-		word, bit := &page[rec%seenPageBits/64], uint64(1)<<(rec%64)
+		page, rec := v.page(e.ino)
+		word, bit := &page.bits[rec/64], uint64(1)<<(rec%64)
 		if *word&bit != 0 {
+			if !e.cloud && allocUnits(e.alloc) != page.alloc[rec] {
+				dups = append(dups, i) // the entries disagree
+			}
 			e.alloc = 0 // a hard link to data already counted
+			continue
 		}
 		*word |= bit
+		page.alloc[rec] = allocUnits(e.alloc)
 	}
+	v.seenMu.Unlock()
+	if len(dups) == 0 {
+		return
+	}
+	// Asked without holding seenMu: each is a call to the filesystem.
+	info := make([]fileStandardInfo, len(dups))
+	ok := make([]bool, len(dups))
+	for j, i := range dups {
+		info[j], ok[j] = standardInfo(filepath.Join(dir, out[i].name))
+	}
+	v.seenMu.Lock()
+	defer v.seenMu.Unlock()
+	for j, i := range dups {
+		if !ok[j] || info[j].Directory {
+			continue
+		}
+		e := &out[i]
+		e.size = info[j].EndOfFile
+		if units := allocUnits(info[j].AllocationSize); units != maxAllocUnits {
+			page, rec := v.page(e.ino)
+			if counted := page.alloc[rec]; counted != maxAllocUnits && units > counted {
+				e.alloc = int64(units-counted) * 8
+				page.alloc[rec] = units
+			}
+		}
+	}
+}
+
+// page returns the seenPage of the MFT record in the file ID ino and the
+// record's index in it. Caller holds seenMu.
+func (v *volInfo) page(ino uint64) (*seenPage, uint64) {
+	rec := ino & (1<<48 - 1) // the sequence number is in the top 16 bits
+	page := v.seen[rec/seenPageBits]
+	if page == nil {
+		page = new(seenPage)
+		v.seen[rec/seenPageBits] = page
+	}
+	return page, rec % seenPageBits
+}
+
+// maxAllocUnits stands for an allocation too large for a seenPage (32 GiB
+// and more), which firstLinks does not correct.
+const maxAllocUnits = 1<<32 - 1
+
+func allocUnits(alloc int64) uint32 {
+	return uint32(min(max(alloc, 0)/8, maxAllocUnits))
+}
+
+// fileStandardInfo is FILE_STANDARD_INFO.
+type fileStandardInfo struct {
+	AllocationSize int64
+	EndOfFile      int64
+	NumberOfLinks  uint32
+	DeletePending  bool
+	Directory      bool
+}
+
+// standardInfo asks a file for its size, allocation and number of links,
+// which unlike its directory entries are always up to date. It opens the
+// file for its attributes only, which does not recall a cloud file.
+func standardInfo(path string) (fileStandardInfo, bool) {
+	var info fileStandardInfo
+	p, err := windows.UTF16PtrFromString(longPath(path))
+	if err != nil {
+		return info, false
+	}
+	h, err := windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return info, false
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	err = windows.GetFileInformationByHandleEx(h, windows.FileStandardInfo, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
+	return info, err == nil
 }
 
 // onVolume reports whether path lies on the scanned volume.
@@ -191,9 +314,6 @@ func listDir(path string, v *volInfo) ([]entry, error) {
 			}
 			v.class.CompareAndSwap(class, next)
 			continue
-		}
-		if v.dedupe && class.idOff > 0 && v.onVolume(path) {
-			v.firstLinks(out)
 		}
 		return out, err
 	}
@@ -315,7 +435,11 @@ func makeEntry(dir string, info *dirInfo, name []uint16) entry {
 		// The data of a cloud placeholder is not on this disk: what the
 		// listing reports is right, and asking more could download it.
 		e.cloud = attrs&(windows.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS|attrOffline) != 0
-		if !e.cloud && (attrs&(attrSparse|attrCompressed) != 0 || e.alloc == 0 && e.size > 0) {
+		// NTFS reports what a compressed or sparse file really allocates
+		// in the listing already; a file compressed by the Windows Overlay
+		// Filter shows as allocating nothing (and as neither sparse nor a
+		// reparse point), so only those are asked.
+		if !e.cloud && e.alloc == 0 && e.size > 0 && attrs&attrSparse == 0 {
 			e.alloc = compressedSize(filepath.Join(dir, e.name), e.alloc)
 		}
 	}
@@ -347,10 +471,9 @@ func filetimeToUnix(ft int64) int64 {
 }
 
 // compressedSize asks Windows what a file occupies on disk. A directory
-// listing does not tell for files compressed by NTFS or sparse files,
-// whose allocation it reports as if they were neither, nor for files
-// compressed by the Windows Overlay Filter (CompactOS, compact /exe),
-// whose data is kept in another stream and which it reports as using none.
+// listing does not tell for files compressed by the Windows Overlay Filter
+// (CompactOS, compact /exe), whose data is kept in another stream and
+// which it reports as using none.
 func compressedSize(path string, fallback int64) int64 {
 	p, err := windows.UTF16PtrFromString(longPath(path))
 	if err != nil {

@@ -330,10 +330,14 @@ type mftBuilder struct {
 	tab     *ntfs.Table
 	idx     *folders
 	counted []uint64 // a bit per record: hard links already counted
-	stack   []mftItem
-	order   []*Node // folders in the order expanded, the root first
-	links   []linkTarget
-	list    kidList
+	// queued has a bit per folder record already queued: in a damaged MFT
+	// a folder can have names in two folders, or be inside itself, and
+	// would be read twice or forever.
+	queued []uint64
+	stack  []mftItem
+	order  []*Node // folders in the order expanded, the root first
+	links  []linkTarget
+	list   kidList
 	// The root is visible to queries: its children and totals are kept
 	// aside until the whole tree is published.
 	rootKids   []*Node
@@ -343,8 +347,10 @@ type mftBuilder struct {
 // buildMFT builds the subtree of record root below the scan root and
 // publishes it.
 func (s *Scan) buildMFT(tab *ntfs.Table, idx *folders, root uint32) error {
-	b := &mftBuilder{s: s, tab: tab, idx: idx, counted: make([]uint64, (len(tab.Files)+63)/64)}
+	words := (len(tab.Files) + 63) / 64
+	b := &mftBuilder{s: s, tab: tab, idx: idx, counted: make([]uint64, words), queued: make([]uint64, words)}
 	tr := s.Tree
+	b.queue(root)
 	b.stack = []mftItem{{node: tr.Root, rec: root, path: tr.RootPath}}
 	for len(b.stack) > 0 {
 		if s.ctx.Err() != nil {
@@ -445,6 +451,11 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 	case f.IsDir() && f.Attrs&ntfs.AttrRecallOnOpen != 0:
 		n.setFlag(flagDir | flagCloud)
 		t[3]++
+	case f.IsDir() && !b.queue(rec):
+		// Already read under another name: damaged. Shown as a folder
+		// that could not be read, not read again.
+		n.setFlag(flagDir | flagErr | flagListed)
+		t[3]++
 	case f.IsDir():
 		n.setFlag(flagDir)
 		t[3]++
@@ -453,7 +464,7 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 			covered: covered || n.tag() != 0, meta: meta,
 		})
 	default:
-		size, alloc, cloud := fileSizes(f, meta)
+		size, alloc, cloud := fileSizes(f, b.tab.Wof(rec), meta)
 		if cloud {
 			n.setFlag(flagCloud)
 		}
@@ -468,6 +479,17 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 		t[1] += alloc
 		t[2]++
 	}
+}
+
+// queue marks the folder record rec queued and reports whether it was not
+// yet.
+func (b *mftBuilder) queue(rec uint32) bool {
+	word, bit := rec/64, uint64(1)<<(rec%64)
+	if b.queued[word]&bit != 0 {
+		return false
+	}
+	b.queued[word] |= bit
+	return true
 }
 
 // matchMFT runs the cleanup rules on a folder, like Scan.match.
@@ -489,7 +511,7 @@ func (s *Scan) matchMFT(it mftItem, l *kidList) (tags []patterns.Tag, covered bo
 func (s *Scan) publishMFT(order, rootKids []*Node, totals [4]int64, links []linkTarget) {
 	t := s.Tree
 	root := t.Root
-	t.mu.Lock()
+	t.lockW()
 	for _, d := range order {
 		kids := d.children
 		if d == root {
@@ -513,7 +535,7 @@ func (s *Scan) publishMFT(order, rootKids []*Node, totals [4]int64, links []link
 	root.files.Add(totals[2])
 	root.dirs.Add(totals[3])
 	root.setFlag(flagListed)
-	t.mu.Unlock()
+	t.unlockW()
 
 	s.bytes.Store(totals[0])
 	s.alloc.Store(totals[1])
@@ -528,14 +550,26 @@ const wofTag = 0x80000017
 
 // fileSizes returns the size and allocation of a file as the Windows
 // lister reports them (see makeEntry and compressedSize), and whether it
-// is a cloud placeholder. meta adds named streams for NTFS metafiles.
-func fileSizes(f *ntfs.File, meta bool) (size, alloc int64, cloud bool) {
+// is a cloud placeholder. wof is the size of its WofCompressedData stream.
+// meta adds named streams for NTFS metafiles.
+//
+// The attribute header's allocated size counts the holes of a sparse
+// stream; Total is what is really allocated. A cloud placeholder whose
+// data is not on this disk (OneDrive's are sparse) takes only that, which
+// is also what the listing reports for it.
+func fileSizes(f *ntfs.File, wof int64, meta bool) (size, alloc int64, cloud bool) {
 	size, alloc = f.Size, f.Alloc
 	cloud = f.Attrs&(ntfs.AttrRecallOnDataAccess|ntfs.AttrOffline) != 0
-	if !cloud && (f.Attrs&(ntfs.AttrSparse|ntfs.AttrCompressed) != 0 || f.Sparse() || alloc == 0 && size > 0) {
+	switch {
+	case f.Attrs&(ntfs.AttrSparse|ntfs.AttrCompressed) != 0 || f.Sparse():
+		alloc = f.Total
+		if f.Tag == wofTag && !cloud {
+			alloc = wof
+		}
+	case !cloud && alloc == 0 && size > 0:
 		alloc = f.Total
 		if f.Tag == wofTag {
-			alloc = f.Streams
+			alloc = wof
 		}
 	}
 	if meta && f.Tag != wofTag {

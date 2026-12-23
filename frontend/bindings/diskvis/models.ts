@@ -246,6 +246,12 @@ export interface InsightsInfo {
      * the finished tree only.
      */
     "pending": boolean;
+
+    /**
+     * Stale is set when the tree changed since Result was worked out
+     * (live refresh, moving items to the trash); a new result follows.
+     */
+    "stale"?: boolean;
     "result"?: scan$0.InsightResult | null;
 }
 

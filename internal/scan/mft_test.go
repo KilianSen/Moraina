@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"diskvis/internal/ntfs"
 	"diskvis/internal/patterns"
 )
 
@@ -478,5 +479,99 @@ func TestMFTRules(t *testing.T) {
 	}
 	if n := nodeAt(t, scanImage(t, "c4k").Tree, "deep"); n.tag() != 0 {
 		t.Errorf("deep tagged %d by the built-in rules", n.tag())
+	}
+}
+
+// TestFileSizesCloud: a dehydrated cloud file (OneDrive's are sparse, its
+// header's allocated size is the full size) takes only what is allocated;
+// a WOF-compressed file takes its WofCompressedData stream, not its other
+// named streams.
+func TestFileSizesCloud(t *testing.T) {
+	vol, err := ntfs.Open(bytes.NewReader(mftImage(t, "c4k")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab, err := vol.ReadTable(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rec = 1975 // sparse/empty-sparse.bin, see c4k.golden.tsv
+	f := tab.Files[rec]
+	if f.Size != 1<<20 || f.Alloc != 1<<20 || f.Total != 0 || !f.Sparse() {
+		t.Fatalf("fixture: size %d alloc %d total %d sparse %v", f.Size, f.Alloc, f.Total, f.Sparse())
+	}
+	f.Attrs |= ntfs.AttrRecallOnDataAccess | ntfs.AttrSparse
+	if size, alloc, cloud := fileSizes(&f, 0, false); size != 1<<20 || alloc != 0 || !cloud {
+		t.Errorf("dehydrated cloud file: size %d alloc %d cloud %v, want 1 MiB, 0, true", size, alloc, cloud)
+	}
+	f.Attrs = ntfs.AttrOffline
+	if _, alloc, cloud := fileSizes(&f, 0, false); alloc != 0 || !cloud {
+		t.Errorf("offline sparse file: alloc %d cloud %v", alloc, cloud)
+	}
+	// A cloud file that is not sparse keeps what the header says.
+	plain := ntfs.File{Size: 5000, Alloc: 8192, Total: 8192, Attrs: ntfs.AttrRecallOnDataAccess}
+	if _, alloc, _ := fileSizes(&plain, 0, false); alloc != 8192 {
+		t.Errorf("hydrated cloud file: alloc %d, want 8192", alloc)
+	}
+
+	wof := ntfs.File{Size: 2_000_000, Tag: wofTag, Streams: 135168 + 4096}
+	if _, alloc, _ := fileSizes(&wof, 135168, false); alloc != 135168 {
+		t.Errorf("WOF file: alloc %d, want 135168 (without Zone.Identifier)", alloc)
+	}
+}
+
+// TestMFTDamagedFolders: in a damaged MFT a folder can have names in two
+// folders or lie inside itself; it is read once, not twice or forever.
+func TestMFTDamagedFolders(t *testing.T) {
+	vol, err := ntfs.Open(bytes.NewReader(mftImage(t, "c4k")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab, err := vol.ReadTable(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := indexFolders(tab)
+	deep, err := findRecord(tab, idx, []string{"deep"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	links, err := findRecord(tab, idx, []string{"links"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// deep holds the root (a loop) and links holds deep (a second name).
+	extra := map[uint32][]kid{deep: {{"loop", ntfs.RootRecord}}, links: {{"deep2", deep}}}
+	var kids []kid
+	start := make([]uint32, len(idx.start))
+	for rec := range len(idx.start) - 1 {
+		start[rec] = uint32(len(kids))
+		kids = append(kids, idx.of(uint32(rec))...)
+		kids = append(kids, extra[uint32(rec)]...)
+	}
+	start[len(start)-1] = uint32(len(kids))
+	damaged := &folders{start: start, kids: kids}
+
+	s := scanImage(t, "c4k") // the undamaged tree, for its totals
+	want := s.Tree.Root.files.Load()
+	s2 := &Scan{Tree: newTree(t.TempDir()), ctx: t.Context()}
+	done := make(chan error, 1)
+	go func() { done <- s2.buildMFT(tab, damaged, ntfs.RootRecord) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("building a looping tree does not end")
+	}
+	checkTotals(t, s2.Tree.Root)
+	if got := s2.Tree.Root.files.Load(); got != want {
+		t.Errorf("%d files, want %d (each once)", got, want)
+	}
+	for _, path := range []string{"deep/loop", "links/deep2"} {
+		if n := nodeAt(t, s2.Tree, path); !n.has(flagErr) || len(n.children) != 0 {
+			t.Errorf("%s: flags %#x, %d children", path, n.flags.Load(), len(n.children))
+		}
 	}
 }

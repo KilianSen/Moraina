@@ -349,6 +349,13 @@ export function RecentScans(limit: number): $CancellablePromise<$models.RecentSc
 }
 
 /**
+ * RefreshInsights is Insights, worked out again now if the tree changed.
+ */
+export function RefreshInsights(generation: number, id: number, mode: string): $CancellablePromise<$models.InsightsInfo> {
+    return $Call.ByID(1884808810, generation, id, mode);
+}
+
+/**
  * RescanElevated starts DiskVis again as administrator to scan path, and
  * quits this instance once the new one has started. If the user declines
  * the UAC prompt, the error says so and this instance goes on. Windows

@@ -70,11 +70,12 @@ type diffBuilder struct {
 
 // NewDiff compares t with the baseline whose records next returns, in the
 // order Export writes them. With foldCase, names that differ only in case
-// are the same (Windows, macOS). The tree must not change while NewDiff
-// runs (the scan is idle); next is called exactly once per baseline node.
+// are the same (Windows, macOS). The scan must be idle; writers (a live
+// refresh, Remove) wait until NewDiff returns, but readers do not wait
+// for them meanwhile. next is called exactly once per baseline node.
 func NewDiff(t *Tree, foldCase bool, next func(*Record) error) (*Diff, error) {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
+	t.rlockLong()
+	defer t.runlockLong()
 	if len(t.nodes) >= maxNodes {
 		return nil, errors.New("the tree is too large to compare")
 	}
