@@ -22,6 +22,9 @@ import { ElevationOffer, SizeMode, modeOf, useSettingsState } from "./lib/settin
 import { baseName, formatTaken, isSnapshotPath, useRecentScans } from "./lib/snapshots";
 import { HistorySheet } from "./components/History";
 import { type ElevateOffer, HealthSheet } from "./components/DriveHealth";
+import { NoticeDialog } from "./components/ContextMenu";
+import { displayName } from "./lib/display";
+import { errorText } from "./lib/errors";
 import { SPARK_DAYS, useHistories } from "./lib/history";
 
 /** A tab: its key, and what it was last asked to show. */
@@ -57,15 +60,46 @@ const pathOf = (st: TabState | undefined) => (st && st.rootPath !== "" ? st.root
 /** A path without trailing separators, for comparing folders ("C:\" and "C:"). */
 const trimPath = (p: string) => p.replace(/[\\/]+$/, "");
 
+/** How many dropped items are opened at once, each in a tab. */
+const MAX_DROPPED = 8;
+
+/**
+ * What a dropped item is: a saved scan to open, a folder to scan, another
+ * file, or why it could not be told.
+ */
+function droppedKind(path: string): Promise<"open" | "scan" | "file" | { error: string }> {
+  if (isSnapshotPath(path)) {
+    return Promise.resolve("open");
+  }
+  return Disk.IsDir(path).then(
+    (dir) => (dir ? "scan" : "file"),
+    (e: unknown) => ({ error: `“${displayName(baseName(path))}” could not be opened: ${errorText(e)}` }),
+  );
+}
+
 export default function App() {
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [recentScans] = useRecentScans(6);
   // The settings (Settings.tsx); the size mode is one of them, so the
   // toolbar switch is remembered there.
-  const { settings, stored, update: updateSettings, reset: resetSettings, error: settingsError } = useSettingsState();
+  const {
+    settings,
+    stored,
+    update: updateSettings,
+    reset: resetSettings,
+    error: settingsError,
+    reload: reloadSettings,
+  } = useSettingsState();
   const prefs = useMemo(
-    () => ({ settings, stored, update: updateSettings, reset: resetSettings, error: settingsError }),
-    [settings, stored, updateSettings, resetSettings, settingsError],
+    () => ({
+      settings,
+      stored,
+      update: updateSettings,
+      reset: resetSettings,
+      error: settingsError,
+      reload: reloadSettings,
+    }),
+    [settings, stored, updateSettings, resetSettings, settingsError, reloadSettings],
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   // The settings section to open with (the history's "Turn it on").
@@ -160,10 +194,11 @@ export default function App() {
   /**
    * Shows a folder or saved scan handed over from outside (a second launch,
    * the tray menu, a dropped file) or picked from the recent scans: in the tab
-   * that already shows it, in the tab shown if that is empty, else in a new tab.
+   * that already shows it, in the tab shown if that is empty, else in a new tab
+   * (always a new one with `here` false: the next of several dropped items).
    */
   const showSomewhere = useCallback(
-    (kind: ScanRequest["kind"], path: string) => {
+    (kind: ScanRequest["kind"], path: string, here = true) => {
       const { tabs: list, activeKey: active, states: st } = current.current;
       const existing = list.find((t) => {
         const s = st.get(t.key);
@@ -181,7 +216,7 @@ export default function App() {
       }
       const shown = st.get(active);
       const request = makeRequest(kind, path);
-      if (!shown || (!shown.generation && !shown.starting)) {
+      if (here && (!shown || (!shown.generation && !shown.starting))) {
         showHere(request);
       } else {
         newTab(request);
@@ -310,29 +345,44 @@ export default function App() {
     [showSomewhere],
   );
 
-  // Files dropped onto the window: a saved scan opens, a folder is scanned.
+  // Files dropped onto the window: each saved scan opens, each folder is
+  // scanned, in a tab of its own (the first in the tab shown, if empty).
   const [dropError, setDropError] = useState<string | null>(null);
   useEffect(
     () =>
       Events.On(WindowFilesDropped, (ev) => {
-        const path = ev.data?.[0];
-        if (!path) {
+        const all = [...new Set(ev.data ?? [])];
+        if (all.length === 0) {
           return;
         }
         setDropError(null);
-        if (isSnapshotPath(path)) {
-          showSomewhere("open", path);
-          return;
-        }
-        Disk.IsDir(path)
-          .then((dir) => {
-            if (dir) {
-              showSomewhere("scan", path);
+        const paths = all.slice(0, MAX_DROPPED);
+        void Promise.all(paths.map((p) => droppedKind(p))).then((kinds) => {
+          const problems: string[] = [];
+          let shown = 0;
+          kinds.forEach((k, i) => {
+            const path = paths[i] ?? "";
+            if (k === "open" || k === "scan") {
+              showSomewhere(k, path, shown === 0);
+              shown++;
             } else {
-              setDropError("Drop a folder to scan it, or a saved scan (.diskvis) to open it.");
+              problems.push(
+                k === "file" ? `“${displayName(baseName(path))}” is neither a folder nor a saved scan` : k.error,
+              );
             }
-          })
-          .catch(console.error);
+          });
+          if (all.length > paths.length) {
+            problems.push(`only the first ${MAX_DROPPED} of ${all.length} dropped items were opened`);
+          }
+          if (problems.length > 0) {
+            setDropError(
+              `${problems.join("; ")}. Drop a folder to scan it, or a saved scan (.diskvis) to open it.`.replace(
+                /^./,
+                (c) => c.toUpperCase(),
+              ),
+            );
+          }
+        });
       }),
     [showSomewhere],
   );
@@ -354,7 +404,10 @@ export default function App() {
       // Ctrl+, (Cmd+, on macOS) opens the settings, as in most desktop apps.
       if (e.key === "," && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
         e.preventDefault();
-        setSettingsOpen(true);
+        // Not over another dialog (a confirmation, the history, an export).
+        if (!modalOpen && !document.querySelector('[aria-modal="true"]')) {
+          setSettingsOpen(true);
+        }
         return;
       }
       if (modalOpen || document.querySelector('[aria-modal="true"]')) {
@@ -628,6 +681,24 @@ export default function App() {
             setHealthFor(null);
           }}
         />
+      )}
+      {settingsOpen && !settings && (
+        <NoticeDialog
+          title="The settings could not be loaded"
+          actions={[
+            {
+              label: "Try again",
+              onClick: () => {
+                void prefs.reload();
+              },
+            },
+          ]}
+          onClose={() => {
+            setSettingsOpen(false);
+          }}
+        >
+          <p className="[overflow-wrap:anywhere] select-text">{settingsError ?? "Loading…"}</p>
+        </NoticeDialog>
       )}
       {settingsOpen && settings && (
         <SettingsSheet
