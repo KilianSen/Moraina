@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -86,5 +89,130 @@ func TestHealthHistoryRecorded(t *testing.T) {
 func TestHealthSampleOn(t *testing.T) {
 	if sampleOn(settings.Integration{}) || !sampleOn(settings.Integration{HealthAlerts: true}) || !sampleOn(settings.Integration{HistoryMinutes: 60}) {
 		t.Error("sampleOn")
+	}
+}
+
+// The disk map's badge reads only the drive of its volume, not all of
+// them, and reuses that reading for a minute.
+func TestDriveHealthReadsOnlyItsDrive(t *testing.T) {
+	s, reads := testHealthService(t, settings.Integration{})
+	var disk atomic.Int32
+	s.discover = func(paths []string) []health.Disk {
+		if len(paths) != 1 {
+			t.Errorf("discover %v", paths)
+		}
+		d := health.Disk{Volumes: paths}
+		d.Path, d.Info = `\\.\PhysicalDrive7`, drive.Info{Model: "One"}
+		return []health.Disk{d}
+	}
+	s.readDisk = func(_ context.Context, dev health.Device, _ string) health.Health {
+		disk.Add(1)
+		return health.Health{Device: dev.Path, ID: "dONE", Model: "One", Serial: "SER1", HasSerial: true, Temperature: new(30)}
+	}
+	path := t.TempDir()
+	r, err := s.DriveHealth(path)
+	if err != nil || r.Health.Model != "One" {
+		t.Fatalf("DriveHealth: %+v %v", r, err)
+	}
+	if _, err := s.DriveHealth(path); err != nil {
+		t.Fatal(err)
+	}
+	if reads.Load() != 0 || disk.Load() != 1 {
+		t.Errorf("all-drive reads %d, single-drive reads %d; want 0 and 1", reads.Load(), disk.Load())
+	}
+	// The serial number is not in the report sent to the frontend, only
+	// given when asked for.
+	b, _ := json.Marshal(r)
+	if strings.Contains(string(b), "SER1") || !strings.Contains(string(b), `"hasSerial":true`) {
+		t.Errorf("report JSON: %s", b)
+	}
+	if got, err := s.DriveSerial(r.ID); err != nil || got != "SER1" {
+		t.Errorf("DriveSerial = %q, %v", got, err)
+	}
+	if _, err := s.DriveSerial("dNOPE"); err == nil {
+		t.Error("serial of an unknown drive")
+	}
+}
+
+// A drive found asleep keeps its last figures, marked as stale, and they
+// are neither recorded nor alerted about again.
+func TestHealthAsleepKeepsLastFigures(t *testing.T) {
+	s, _ := testHealthService(t, settings.Integration{HistoryMinutes: 15})
+	asleep := false
+	s.read = func(context.Context) []HealthReport {
+		h := health.Health{ID: "dHDD", Model: "Disk", Protocol: health.ProtocolATA, Temperature: new(33), PowerOnHours: new(int64(9000))}
+		if asleep {
+			h = health.Health{ID: "dHDD", Model: "Disk", Protocol: health.ProtocolATA, Asleep: true, Notes: []string{health.ErrAsleep.Error()}}
+		}
+		return []HealthReport{{ID: h.ID, Device: `\\.\PhysicalDrive1`, Volumes: []string{`D:\`}, Health: h, ReadAt: time.Now().Unix()}}
+	}
+	first := s.RefreshHealth()
+	asleep = true
+	got := s.RefreshHealth()[0]
+	if !got.Health.Asleep || got.Health.StaleAt != first[0].ReadAt || got.Health.Temperature == nil || *got.Health.Temperature != 33 {
+		t.Fatalf("asleep: %+v", got.Health)
+	}
+	s.record(time.Now().Add(healthSampleEvery), []HealthReport{got})
+	if n := len(s.HealthHistory("dHDD", 0, 0)); n != 1 {
+		t.Errorf("stale figures recorded: %d samples", n)
+	}
+}
+
+// Only changes to what the sampler depends on restart its first-look
+// timer, not the theme or any other setting.
+func TestHealthSamplingChanged(t *testing.T) {
+	s, _ := testHealthService(t, settings.Integration{})
+	s.sampling = samplingOf(s.prefs.Get().Integration)
+	if _, err := s.prefs.Update(func(st *settings.Settings) { st.Integration.AlertPercent++ }); err != nil {
+		t.Fatal(err)
+	}
+	if s.samplingChanged() {
+		t.Error("an unrelated setting woke the sampler")
+	}
+	if _, err := s.prefs.Update(func(st *settings.Settings) { st.Integration.HealthAlerts = true }); err != nil {
+		t.Fatal(err)
+	}
+	if !s.samplingChanged() || s.samplingChanged() {
+		t.Error("turning health alerts on: not seen once")
+	}
+	if _, err := s.prefs.Update(func(st *settings.Settings) { st.Integration.HistoryMinutes = 30 }); err != nil {
+		t.Fatal(err)
+	}
+	if !s.samplingChanged() {
+		t.Error("the history interval change not seen")
+	}
+}
+
+// Concurrent recordings sample a drive once.
+func TestHealthRecordOnce(t *testing.T) {
+	s, _ := testHealthService(t, settings.Integration{HistoryMinutes: 15})
+	h := health.Health{ID: "dR", Model: "R", PercentUsed: new(5), Attributes: []health.Attribute{}}
+	rs := []HealthReport{{ID: "dR", Health: h}}
+	now := time.Now()
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range 50 {
+		wg.Go(func() { <-start; s.record(now, slices.Clone(rs)) })
+	}
+	close(start)
+	wg.Wait()
+	if n := len(s.HealthHistory("dR", 0, 0)); n != 1 {
+		t.Errorf("%d samples, want 1", n)
+	}
+}
+
+// A reading of all drives that does not end (finding the drives blocks)
+// is given up on: the last reports stand, marked as stale.
+func TestHealthReadDeadline(t *testing.T) {
+	s, _ := testHealthService(t, settings.Integration{})
+	s.RefreshHealth()
+	block := make(chan struct{})
+	defer close(block)
+	s.read = func(context.Context) []HealthReport { <-block; return nil }
+	s.deadline = 50 * time.Millisecond
+	start := time.Now()
+	r := s.RefreshHealth()
+	if time.Since(start) > 5*time.Second || len(r) != 1 || r[0].Health.StaleAt == 0 {
+		t.Errorf("after %v: %+v", time.Since(start), r)
 	}
 }

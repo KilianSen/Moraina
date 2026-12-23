@@ -151,9 +151,14 @@ func applyNVMeLog(h *Health, l NVMeSMARTLog) {
 	h.UnsafeShutdowns = new(int64(l.UnsafeShutdowns))
 	h.MediaErrors = new(int64(l.MediaErrors))
 	h.ErrorLogEntries = new(int64(l.ErrorLogEntries))
-	// The drive's verdict: smartctl counts any critical warning as failed.
-	h.SmartPassed = new(l.CriticalWarning == 0)
+	h.SmartPassed = new(nvmePassed(l.CriticalWarning))
 }
+
+// nvmePassed is the drive's verdict from its critical warning bits. Any bit
+// fails it (smartctl's verdict) except the temperature bit: a drive too hot
+// or too cold now is not failing; that is reported as a temperature
+// warning.
+func nvmePassed(cw int) bool { return cw&^NVMeWarnTemperature == 0 }
 
 // applyNVMeIdentify fills h's identity from Identify Controller.
 func applyNVMeIdentify(h *Health, id NVMeIdentify) {

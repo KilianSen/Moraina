@@ -5,6 +5,7 @@ import (
 	"errors"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -44,6 +45,68 @@ func Read(ctx context.Context, dev Device, smartctl string) Health {
 			}
 		}
 	}
+	finish(&h, dev)
+	return h
+}
+
+// ReadTimeout bounds a whole Read: the native reader, smartctl, and the
+// time either takes to be given up on.
+const ReadTimeout = NativeTimeout + SmartctlTimeout + 5*time.Second
+
+// Reader reads devices like Read, but never two reads of one device at a
+// time, and never longer than ReadTimeout: a read that does not return
+// (a device stuck in the OS, a smartctl stuck in uninterruptible I/O) is
+// left behind, and the device is skipped until it returns. It is safe for
+// concurrent use; the zero value is ready.
+type Reader struct {
+	mu   sync.Mutex
+	busy map[string]bool
+	// read replaces Read in tests.
+	read func(ctx context.Context, dev Device, smartctl string) Health
+}
+
+// Read reads dev, or explains in Notes why it did not: an earlier read of
+// it has not returned yet, or this one did not by ctx's deadline (or
+// ReadTimeout).
+func (r *Reader) Read(ctx context.Context, dev Device, smartctl string) Health {
+	key := strings.ToLower(dev.Path)
+	r.mu.Lock()
+	if r.busy[key] {
+		r.mu.Unlock()
+		return unanswered(dev, smartctl, "The previous reading of this drive has not finished: it is stuck, so the drive was not asked again.")
+	}
+	if r.busy == nil {
+		r.busy = map[string]bool{}
+	}
+	r.busy[key] = true
+	read := r.read
+	r.mu.Unlock()
+	if read == nil {
+		read = Read
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
+	defer cancel()
+	ch := make(chan Health, 1)
+	go func() {
+		h := read(ctx, dev, smartctl)
+		r.mu.Lock()
+		delete(r.busy, key)
+		r.mu.Unlock()
+		ch <- h
+	}()
+	select {
+	case h := <-ch:
+		return h
+	case <-ctx.Done():
+		return unanswered(dev, smartctl, "The drive did not answer in time.")
+	}
+}
+
+// unanswered is the reading of a device that was not read.
+func unanswered(dev Device, smartctl, why string) Health {
+	h := Health{Device: dev.Path, Protocol: ProtocolUnknown, Smartctl: smartctl}
+	h.note(why)
 	finish(&h, dev)
 	return h
 }
@@ -109,6 +172,10 @@ func merge(h *Health, s Health) {
 			*p.dst = *p.src
 		}
 	}
+	if h.dataFromAttrs && (s.DataWritten != nil || s.DataRead != nil) {
+		// The native reader guessed the unit of 241/242; smartctl knows it.
+		h.DataWritten, h.DataRead, h.dataFromAttrs = s.DataWritten, s.DataRead, false
+	}
 	if h.PercentUsed == nil && s.PercentUsed != nil {
 		h.PercentUsed, h.WearSource = s.PercentUsed, s.WearSource
 	}
@@ -123,6 +190,7 @@ func merge(h *Health, s Health) {
 		{&h.Reallocated, &s.Reallocated},
 		{&h.Pending, &s.Pending},
 		{&h.Uncorrectable, &s.Uncorrectable},
+		{&h.ReportedUncorrectable, &s.ReportedUncorrectable},
 		{&h.CRCErrors, &s.CRCErrors},
 	}
 	for _, p := range int64s {
@@ -171,6 +239,7 @@ func finish(h *Health, dev Device) {
 		}
 	}
 	h.ID = DeviceID(h.Model, h.Serial, dev.Path)
+	h.HasSerial = h.Serial != ""
 	if h.Attributes == nil {
 		h.Attributes = []Attribute{}
 	}

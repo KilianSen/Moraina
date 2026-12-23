@@ -22,7 +22,7 @@ function health(over: Partial<HealthData> = {}): HealthData {
     id: "d0",
     protocol: HealthProtocol.ProtocolNVMe,
     model: "Disk",
-    serial: "S1",
+    hasSerial: true,
     firmware: "1",
     capacity: 0,
     temperature: null,
@@ -44,6 +44,7 @@ function health(over: Partial<HealthData> = {}): HealthData {
     pending: null,
     uncorrectable: null,
     crcErrors: null,
+    reportedUncorrectable: null,
     smartPassed: null,
     source: "",
     attributes: null,
@@ -51,6 +52,7 @@ function health(over: Partial<HealthData> = {}): HealthData {
     needsAdmin: false,
     smartctl: "",
     asleep: false,
+    staleAt: 0,
     notes: null,
     methods: null,
     ...over,
@@ -75,6 +77,11 @@ describe("healthStatus", () => {
   });
   it("is failing when SMART failed", () => {
     expect(healthStatus(health({ smartPassed: false }), [])).toBe("failing");
+  });
+  it("is not failing on the NVMe temperature bit alone", () => {
+    expect(healthStatus(health({ criticalWarning: 2, percentUsed: 3, smartPassed: true }), [ok])).toBe("good");
+    expect(healthStatus(health({ criticalWarning: 2, percentUsed: 3, smartPassed: true }), [warn])).toBe("warning");
+    expect(healthStatus(health({ criticalWarning: 6, percentUsed: 3 }), [])).toBe("failing");
   });
   it("is failing on an NVMe critical warning", () => {
     expect(healthStatus(health({ criticalWarning: 4, percentUsed: 3 }), null)).toBe("failing");

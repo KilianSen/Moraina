@@ -38,7 +38,8 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   notifications when a drive gets worse. Read natively where the OS allows
   it without administrator rights (NVMe on Windows, sysfs and hwmon on
   Linux), else through smartctl if smartmontools is installed (the only way
-  on macOS).
+  on macOS; as administrator only from its install folder, never from
+  PATH). A sleeping hard disk is not woken up to read it.
 - **Duplicate finder** (size, then partial and full SHA-256; hard links and
   cloud files handled).
 - **Search** with a query syntax (`*.iso size>1GB age>1y rule:node-modules`)

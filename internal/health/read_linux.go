@@ -71,6 +71,22 @@ func readNative(dev Device) Health {
 	}
 	h.Firmware = cleanString(firstNonEmpty(readSys(dir, "device/firmware_rev"), readSys(dir, "device/rev")))
 	h.Serial = cleanString(firstNonEmpty(readSys(dir, "device/serial"), vpdSerial(dir), byIDSerial(name, h.Model)))
+	// A disk the kernel has runtime-suspended would be resumed (spun up)
+	// by the reads below, the hwmon temperature included (drivetemp asks
+	// the drive): leave it alone. A disk in standby by its own timer or
+	// hdparm -y is not seen here; only smartctl, with -n standby, is
+	// asked anything ATA, and it checks the power mode itself.
+	if readSys(dir, "device/power/runtime_status") == "suspended" {
+		h.Asleep = true
+		h.method("runtime-pm")
+		h.note(ErrAsleep.Error())
+		if strings.EqualFold(dev.Info.Bus, "SATA") {
+			h.Protocol = ProtocolATA
+		} else if nvmeName.MatchString(name) {
+			h.Protocol = ProtocolNVMe
+		}
+		return h
+	}
 	if t, ok := hwmonTemp(dir); ok {
 		h.Temperature = new(t)
 		h.method("hwmon")

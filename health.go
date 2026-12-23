@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"runtime"
 	"slices"
 	"strings"
@@ -37,8 +39,13 @@ const (
 	// healthFirstLook is how long after the start the first background
 	// look waits, so that it does not compete with the first scan.
 	healthFirstLook = 2 * time.Minute
-	// healthReadTimeout bounds reading all drives.
-	healthReadTimeout = health.NativeTimeout + health.SmartctlTimeout + 5*time.Second
+	// healthReadTimeout bounds reading all drives: each drive's read is
+	// given up on after health.ReadTimeout (health.Reader).
+	healthReadTimeout = health.ReadTimeout
+	// healthReadGrace is how much longer than healthReadTimeout a whole
+	// reading may take (finding the drives included) before the last
+	// reports are shown instead.
+	healthReadGrace = 10 * time.Second
 	// healthRecentSamples is how many samples a report carries.
 	healthRecentSamples = 20
 )
@@ -79,16 +86,49 @@ type HealthService struct {
 	cachedAt time.Time
 	// reading is closed when the read in progress ends; nil when none runs.
 	reading chan struct{}
+	// one holds single-drive readings (DriveHealth), by device.
+	one map[string]HealthReport
+	// last is the last reading with figures of each drive, by device: a
+	// drive found asleep, or not answering, shows it marked as stale.
+	last map[string]HealthReport
+	// sampling is what the sampler depends on, as last seen.
+	sampling samplingSettings
+
+	// recordMu makes recording (Due, then Append; the alerts) one step.
+	recordMu sync.Mutex
+	// reader reads each drive, one read per drive at a time.
+	reader health.Reader
 
 	wake chan struct{}
-	// read replaces reading the drives in tests.
-	read func(ctx context.Context) []HealthReport
+	// read replaces reading the drives in tests; readDisk reading one
+	// drive, discover finding the drive of a path; deadline is how long a
+	// whole reading may take.
+	read     func(ctx context.Context) []HealthReport
+	readDisk func(ctx context.Context, dev health.Device, smartctl string) health.Health
+	discover func(paths []string) []health.Disk
+	deadline time.Duration
+}
+
+// samplingSettings are the settings the background sampler depends on.
+type samplingSettings struct {
+	alerts  bool
+	minutes int
+}
+
+func samplingOf(in settings.Integration) samplingSettings {
+	return samplingSettings{alerts: in.HealthAlerts, minutes: in.HistoryMinutes}
 }
 
 // newHealthService creates the service; notify is shared with the
 // integration service (one notifications service per app).
 func newHealthService(prefs *settings.Store, notify *notifier) *HealthService {
-	s := &HealthService{prefs: prefs, notify: notify, wake: make(chan struct{}, 1)}
+	s := &HealthService{
+		prefs: prefs, notify: notify, wake: make(chan struct{}, 1),
+		one: map[string]HealthReport{}, last: map[string]HealthReport{},
+		sampling: samplingOf(prefs.Get().Integration),
+		discover: health.Discover, deadline: healthReadTimeout + healthReadGrace,
+	}
+	s.readDisk = s.reader.Read
 	path, err := health.HistoryPath()
 	if err != nil {
 		log.Printf("health history: no config folder, history is not saved: %v", err)
@@ -107,6 +147,9 @@ func newHealthService(prefs *settings.Store, notify *notifier) *HealthService {
 func (s *HealthService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	if app := application.Get(); app != nil {
 		app.Event.On(EventSettings, func(*application.CustomEvent) {
+			if !s.samplingChanged() {
+				return // the theme or anything else the sampler does not use
+			}
 			select {
 			case s.wake <- struct{}{}:
 			default:
@@ -115,6 +158,18 @@ func (s *HealthService) ServiceStartup(ctx context.Context, _ application.Servic
 	}
 	go s.sampler(ctx)
 	return nil
+}
+
+// samplingChanged reports whether the settings the sampler depends on (the
+// health alerts, the history interval) changed since it last looked, and
+// remembers them.
+func (s *HealthService) samplingChanged() bool {
+	cur := samplingOf(s.prefs.Get().Integration)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := cur != s.sampling
+	s.sampling = cur
+	return changed
 }
 
 // sampleOn reports whether the background sampler has anything to do.
@@ -132,7 +187,7 @@ func (s *HealthService) sampler(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-s.wake:
-			// The settings changed: health alerts may have been turned on.
+			// Health alerts or the history were turned on or changed.
 			if !timer.Stop() {
 				select {
 				case <-timer.C:
@@ -166,29 +221,103 @@ func (s *HealthService) RefreshHealth() []HealthReport {
 // errNoDrive is returned for a path on no physical drive DiskVis can ask.
 var errNoDrive = errors.New("this folder is not on a local drive whose health can be read")
 
-// DriveHealth returns the health of the drive the path is on.
+// DriveHealth returns the health of the drive the path is on. It reads
+// that drive only (a fresh reading of all drives is reused), and reuses a
+// reading less than a minute old.
 func (s *HealthService) DriveHealth(path string) (HealthReport, error) {
+	target := path
 	if v, ok := volumeOf(path); ok {
-		rs := s.reports(false)
-		for i := range rs {
-			if slices.ContainsFunc(rs[i].Volumes, func(p string) bool { return samePath(p, v.Path) }) {
-				return rs[i], nil
-			}
-		}
 		if v.Network {
 			return HealthReport{}, errNoDrive
 		}
+		target = v.Path
+		if r, ok := s.cachedFor(v.Path); ok {
+			return r, nil
+		}
 	}
-	// Not on a listed volume (or its drive was not found): ask directly.
-	disks := health.Discover([]string{path})
+	disks := s.discover([]string{target})
 	if len(disks) == 0 {
 		return HealthReport{}, errNoDrive
 	}
+	d := &disks[0]
+	key := deviceKey(d.Path)
+	s.mu.Lock()
+	if r, ok := s.one[key]; ok && time.Since(time.Unix(r.ReadAt, 0)) < healthCacheFor {
+		s.mu.Unlock()
+		return r, nil
+	}
+	s.mu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), healthReadTimeout)
 	defer cancel()
-	r := s.report(ctx, &disks[0], health.FindSmartctl(), time.Now())
-	s.record(time.Now(), []HealthReport{r})
-	return s.withHistory(r, time.Now()), nil
+	now := time.Now()
+	rs := s.carryOver([]HealthReport{s.report(ctx, d, health.FindSmartctl(), now)})
+	s.record(now, rs)
+	r := s.withHistory(rs[0], now)
+	s.mu.Lock()
+	s.one[key] = r
+	s.mu.Unlock()
+	return r, nil
+}
+
+// cachedFor returns the drive of the volume from a reading of all drives
+// that is fresh enough.
+func (s *HealthService) cachedFor(volume string) (HealthReport, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cache == nil || time.Since(s.cachedAt) >= healthCacheFor {
+		return HealthReport{}, false
+	}
+	for i := range s.cache {
+		if slices.ContainsFunc(s.cache[i].Volumes, func(p string) bool { return samePath(p, volume) }) {
+			return s.cache[i], true
+		}
+	}
+	return HealthReport{}, false
+}
+
+// DriveSerial returns the serial number of the drive with this health ID,
+// from its last reading: the reports leave it out, it is shown only when
+// the user asks to see it.
+func (s *HealthService) DriveSerial(id string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rs := range [][]HealthReport{s.cache, slices.Collect(maps.Values(s.one)), slices.Collect(maps.Values(s.last))} {
+		for i := range rs {
+			if rs[i].ID == id && id != "" {
+				return rs[i].Health.Serial, nil
+			}
+		}
+	}
+	return "", errors.New("the drive has not been read: open its health again")
+}
+
+// deviceKey is a device's key in the per-device maps.
+func deviceKey(dev string) string { return strings.ToLower(dev) }
+
+// carryOver keeps, for each drive that gave no figures now (asleep, or not
+// answering), the figures of its last reading that had some, marked as
+// stale; and remembers the readings that had figures.
+func (s *HealthService) carryOver(rs []HealthReport) []HealthReport {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range rs {
+		r := &rs[i]
+		key := deviceKey(r.Device)
+		if r.Health.HasData() && r.Health.StaleAt == 0 {
+			s.last[key] = *r
+			continue
+		}
+		prev, ok := s.last[key]
+		if !ok {
+			continue
+		}
+		h := health.CarryOver(r.Health, prev.Health, prev.ReadAt)
+		if h.StaleAt != 0 {
+			r.Health, r.ID = h, prev.ID
+		}
+	}
+	return rs
 }
 
 // HealthHistory returns the drive's health samples from the last days (0
@@ -218,13 +347,7 @@ func (s *HealthService) reports(fresh bool) []HealthReport {
 	s.reading = ch
 	s.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), healthReadTimeout)
-	read := s.read
-	if read == nil {
-		read = s.readAll
-	}
-	out := read(ctx)
-	cancel()
+	out := s.readWithDeadline()
 	now := time.Now()
 	s.record(now, out)
 	for i := range out {
@@ -241,6 +364,40 @@ func (s *HealthService) reports(fresh bool) []HealthReport {
 	return slices.Clone(out)
 }
 
+// readWithDeadline reads all drives, giving up after s.deadline whatever
+// the reading does (finding the drives can block too): then the last
+// reports stand, each drive marked as not answering.
+func (s *HealthService) readWithDeadline() []HealthReport {
+	ctx, cancel := context.WithTimeout(context.Background(), healthReadTimeout)
+	defer cancel()
+	read := s.read
+	if read == nil {
+		read = s.readAll
+	}
+	ch := make(chan []HealthReport, 1)
+	go func() { ch <- s.carryOver(read(ctx)) }()
+	t := time.NewTimer(s.deadline)
+	defer t.Stop()
+	select {
+	case out := <-ch:
+		return out
+	case <-t.C:
+	}
+	log.Printf("health: reading the drives did not end in %v; showing the last reading", s.deadline)
+	s.mu.Lock()
+	out := make([]HealthReport, 0, len(s.cache))
+	for i := range s.cache {
+		r := s.cache[i]
+		r.Health.Notes = append(slices.Clone(r.Health.Notes), "The drives did not answer in time: these figures are from the last reading.")
+		if r.Health.StaleAt == 0 {
+			r.Health.StaleAt = cmp.Or(r.ReadAt, s.cachedAt.Unix())
+		}
+		out = append(out, r)
+	}
+	s.mu.Unlock()
+	return out
+}
+
 // readAll reads every physical drive behind the listed volumes, in
 // parallel.
 func (s *HealthService) readAll(ctx context.Context) []HealthReport {
@@ -250,7 +407,7 @@ func (s *HealthService) readAll(ctx context.Context) []HealthReport {
 			paths = append(paths, v.Path)
 		}
 	}
-	disks := health.Discover(paths)
+	disks := s.discover(paths)
 	smartctl := health.FindSmartctl()
 	out := make([]HealthReport, len(disks))
 	now := time.Now()
@@ -264,7 +421,11 @@ func (s *HealthService) readAll(ctx context.Context) []HealthReport {
 
 // report reads one drive.
 func (s *HealthService) report(ctx context.Context, d *health.Disk, smartctl string, now time.Time) HealthReport {
-	h := health.Read(ctx, d.Device, smartctl)
+	read := s.readDisk
+	if read == nil {
+		read = s.reader.Read
+	}
+	h := read(ctx, d.Device, smartctl)
 	info := d.Info
 	if info.Kind == "" {
 		info.Kind = drive.KindUnknown
@@ -293,13 +454,20 @@ func (s *HealthService) withHistory(r HealthReport, now time.Time) HealthReport 
 // record adds a history sample for each drive whose last one is old
 // enough, if the history is on, and alerts about changes for the worse if
 // health alerts are on.
+//
+// Stale figures (carried over from an earlier reading) are neither
+// recorded nor alerted about. Readings of all drives and of one drive may
+// run at once: the check whether a sample is due and its recording are one
+// step, so that a drive is not sampled twice.
 func (s *HealthService) record(now time.Time, rs []HealthReport) {
+	s.recordMu.Lock()
+	defer s.recordMu.Unlock()
 	in := s.prefs.Get().Integration
 	if in.HistoryMinutes > 0 {
 		samples := map[string]health.Sample{}
 		for i := range rs {
 			r := &rs[i]
-			if r.ID != "" && r.Health.HasData() && s.hist.Due(r.ID, now, healthSampleEvery-time.Minute) {
+			if r.ID != "" && r.Health.HasData() && r.Health.StaleAt == 0 && s.hist.Due(r.ID, now, healthSampleEvery-time.Minute) {
 				samples[r.ID] = health.SampleOf(&r.Health, now)
 			}
 		}
@@ -312,6 +480,9 @@ func (s *HealthService) record(now time.Time, rs []HealthReport) {
 	}
 	for i := range rs {
 		r := &rs[i]
+		if r.Health.StaleAt != 0 {
+			continue
+		}
 		for _, a := range s.alerts.Check(&r.Health, now) {
 			body := a.Text
 			if len(r.Volumes) > 0 {

@@ -44,10 +44,9 @@ export interface Health {
     "model": string;
 
     /**
-     * Serial is the serial number. It is shown to the user but never
-     * logged nor written to a file.
+     * HasSerial says there is a serial number to ask for.
      */
-    "serial": string;
+    "hasSerial": boolean;
     "firmware": string;
 
     /**
@@ -91,12 +90,21 @@ export interface Health {
     "errorLogEntries": number | null;
 
     /**
-     * ATA only: attributes 5, 197, 198 and 199.
+     * ATA only: attributes 5, 197, 198 (offline uncorrectable sectors)
+     * and 199.
      */
     "reallocated": number | null;
     "pending": number | null;
     "uncorrectable": number | null;
     "crcErrors": number | null;
+
+    /**
+     * ReportedUncorrectable is the number of errors the drive could not
+     * correct and reported to the host: attribute 187 or the Device
+     * Statistics' "Number of Reported Uncorrectable Errors". Not the same
+     * as Uncorrectable (198), which counts sectors its own scan found.
+     */
+    "reportedUncorrectable": number | null;
 
     /**
      * SmartPassed is the drive's own overall verdict; nil if not read.
@@ -127,9 +135,17 @@ export interface Health {
     "smartctl": string;
 
     /**
-     * Asleep: the disk was in standby and smartctl left it asleep.
+     * Asleep: the disk was in standby (or the system had powered it
+     * down) and was left asleep rather than woken up to read it.
      */
     "asleep": boolean;
+
+    /**
+     * StaleAt is set (Unix seconds) when the figures are not from this
+     * reading but carried over from the last one that had any, because the
+     * drive was asleep or did not answer now; 0 for a fresh reading.
+     */
+    "staleAt": number;
 
     /**
      * Notes say what could not be read and why.

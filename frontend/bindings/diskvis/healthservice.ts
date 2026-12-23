@@ -19,10 +19,21 @@ import * as health$0 from "./internal/health/models.js";
 import * as $models from "./models.js";
 
 /**
- * DriveHealth returns the health of the drive the path is on.
+ * DriveHealth returns the health of the drive the path is on. It reads
+ * that drive only (a fresh reading of all drives is reused), and reuses a
+ * reading less than a minute old.
  */
 export function DriveHealth(path: string): $CancellablePromise<$models.HealthReport> {
     return $Call.ByID(3425910287, path);
+}
+
+/**
+ * DriveSerial returns the serial number of the drive with this health ID,
+ * from its last reading: the reports leave it out, it is shown only when
+ * the user asks to see it.
+ */
+export function DriveSerial(id: string): $CancellablePromise<string> {
+    return $Call.ByID(1013456377, id);
 }
 
 /**

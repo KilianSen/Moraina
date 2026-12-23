@@ -7,6 +7,9 @@ import { formatBytes } from "./format";
  * and what its history says.
  */
 
+/** NVMe critical warning bit 1: the temperature is outside the drive's limits (health.NVMeWarnTemperature). */
+export const NVME_WARN_TEMPERATURE = 1 << 1;
+
 /** A drive's overall status, as its badge shows it. */
 export type HealthStatus = "good" | "warning" | "failing" | "unknown";
 
@@ -38,7 +41,8 @@ export function hasData(h: HealthData): boolean {
 
 /**
  * The overall status of a drive: failing when it says so itself (SMART
- * failed, an NVMe critical warning, spare blocks below their threshold), a
+ * failed, an NVMe critical warning other than the temperature, spare
+ * blocks below their threshold), a
  * warning when any advice warns, unknown when nothing could be read, else
  * good.
  */
@@ -46,7 +50,8 @@ export function healthStatus(h: HealthData, advice: readonly Advice[] | null): H
   if (h.smartPassed === false) {
     return "failing";
   }
-  if (h.criticalWarning !== null && h.criticalWarning !== 0) {
+  // The temperature bit is not a failing drive: the temperature advice warns about it.
+  if (h.criticalWarning !== null && (h.criticalWarning & ~NVME_WARN_TEMPERATURE) !== 0) {
     return "failing";
   }
   const spare = h.availableSpare;

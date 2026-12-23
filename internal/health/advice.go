@@ -101,8 +101,9 @@ func verdictAdvice(h *Health) []diskmap.Advice {
 			Text: "Its own health check (SMART) failed. Copy what you want to keep to another drive now, and replace this one.",
 		})
 	}
-	if cw := h.CriticalWarning; cw != nil && *cw != 0 {
-		out = append(out, diskmap.Advice{Level: LevelWarn, Title: "The drive raised a critical warning", Text: criticalWarningText(*cw)})
+	// The temperature bit is told by the temperature advice.
+	if cw := h.CriticalWarning; cw != nil && *cw&^NVMeWarnTemperature != 0 {
+		out = append(out, diskmap.Advice{Level: LevelWarn, Title: "The drive raised a critical warning", Text: criticalWarningText(*cw &^ NVMeWarnTemperature)})
 	}
 	if s, t := h.AvailableSpare, h.AvailableSpareThreshold; s != nil && t != nil && *t > 0 && *s < *t {
 		out = append(out, diskmap.Advice{
@@ -145,6 +146,7 @@ func sectorAdvice(h *Health, baseline *Sample) []diskmap.Advice {
 		{h.Reallocated, func(s *Sample) *int64 { return s.Reallocated }, "reallocated sectors", "sectors the drive could not read reliably and replaced with spares"},
 		{h.Pending, func(s *Sample) *int64 { return s.Pending }, "pending sectors", "sectors the drive could not read and will replace when next written"},
 		{h.Uncorrectable, nil, "uncorrectable sectors", "sectors the drive's own scan could not read back"},
+		{h.ReportedUncorrectable, nil, "reported uncorrectable errors", "reads the drive could not correct and reported as failed to the computer"},
 	} {
 		if c.v == nil || *c.v <= 0 {
 			continue
@@ -240,7 +242,11 @@ func countersNote(h *Health) string {
 }
 
 func tempAdvice(h *Health, kind drive.Kind) *diskmap.Advice {
+	bit := h.CriticalWarning != nil && *h.CriticalWarning&NVMeWarnTemperature != 0
 	if h.Temperature == nil {
+		if bit {
+			return &diskmap.Advice{Level: LevelWarn, Title: "Outside its temperature limits", Text: "The drive reports a temperature outside its limits. Check the airflow around it."}
+		}
 		return nil
 	}
 	t := *h.Temperature
@@ -250,6 +256,14 @@ func tempAdvice(h *Health, kind drive.Kind) *diskmap.Advice {
 	}
 	if h.TempWarning != nil && *h.TempWarning > 0 {
 		limit, from = *h.TempWarning, "the drive's warning limit"
+	}
+	if t < limit && bit {
+		// Its own limits say so (too cold, or a sensor other than the
+		// composite temperature).
+		return &diskmap.Advice{
+			Level: LevelWarn, Title: fmt.Sprintf("Outside its temperature limits (%d °C)", t),
+			Text: "The drive reports a temperature outside its limits, on one of its sensors or too cold. Check the airflow around it.",
+		}
 	}
 	if t < limit {
 		return nil

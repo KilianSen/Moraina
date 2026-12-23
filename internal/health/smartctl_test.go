@@ -1,11 +1,14 @@
 package health
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fixture(t *testing.T, name string) []byte {
@@ -152,5 +155,119 @@ func TestDeviceID(t *testing.T) {
 		if strings.Contains(id, "S6PT") {
 			t.Error("the serial shows in the ID")
 		}
+	}
+}
+
+// smartctl fails an NVMe drive on its temperature bit; that is a
+// temperature warning, not a failing drive.
+func TestSmartctlNVMeTemperatureBitNotFailing(t *testing.T) {
+	out := `{"smartctl":{"exit_status":8},"device":{"protocol":"NVMe"},"model_name":"Hot SSD",
+		"smart_status":{"passed":false},
+		"nvme_smart_health_information_log":{"critical_warning":2,"temperature":84,"available_spare":100,"available_spare_threshold":10,"percentage_used":1}}`
+	h, err := ParseSmartctl([]byte(out), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.SmartPassed == nil || !*h.SmartPassed {
+		t.Errorf("temperature bit failed the drive: %v", h.SmartPassed)
+	}
+	out = strings.Replace(out, `"critical_warning":2`, `"critical_warning":6`, 1) // + reliability
+	h, _ = ParseSmartctl([]byte(out), 8)
+	if h.SmartPassed == nil || *h.SmartPassed {
+		t.Errorf("reliability bit did not fail the drive: %v", h.SmartPassed)
+	}
+}
+
+// The Device Statistics count logical sectors: 4096 bytes on a 4Kn drive.
+func TestSmartctlDevStatsLogicalSector(t *testing.T) {
+	out := `{"smartctl":{"exit_status":0},"device":{"protocol":"ATA"},"model_name":"4Kn Disk","logical_block_size":4096,
+		"ata_device_statistics":{"pages":[
+			{"number":1,"table":[{"offset":24,"value":1000,"flags":{"valid":true}},{"offset":40,"value":10,"flags":{"valid":true}}]},
+			{"number":4,"table":[{"offset":8,"value":3,"flags":{"valid":true}}]}]}}`
+	h, err := ParseSmartctl([]byte(out), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.DataWritten == nil || *h.DataWritten != 4_096_000 || *h.DataRead != 40_960 {
+		t.Errorf("written %v read %v", h.DataWritten, h.DataRead)
+	}
+	if h.ReportedUncorrectable == nil || *h.ReportedUncorrectable != 3 || h.Uncorrectable != nil {
+		t.Errorf("reported uncorrectable %v uncorrectable %v", h.ReportedUncorrectable, h.Uncorrectable)
+	}
+}
+
+// Elevated, smartctl never comes from PATH (on Windows never at all), and a
+// candidate must pass the ownership check.
+func TestFindSmartctlElevated(t *testing.T) {
+	dir := t.TempDir()
+	planted := filepath.Join(dir, "planted", "smartctl")
+	system := filepath.Join(dir, "system", "smartctl")
+	for _, p := range []string{planted, system} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lookPath := func(string) (string, error) { return planted, nil }
+	trusted := func(p string) bool { return p == system }
+	if got := findSmartctl(true, lookPath, []string{planted, system}, trusted); got != system {
+		t.Errorf("elevated: %q, want the trusted system copy", got)
+	}
+	if got := findSmartctl(true, lookPath, []string{planted}, trusted); got != "" {
+		t.Errorf("elevated took an untrusted candidate: %q", got)
+	}
+	got := findSmartctl(false, lookPath, []string{system}, trusted)
+	if runtime.GOOS == "windows" {
+		if got != system {
+			t.Errorf("windows used PATH: %q", got)
+		}
+	} else if got != planted {
+		t.Errorf("unelevated unix should use PATH: %q", got)
+	}
+	if got := findSmartctl(false, func(string) (string, error) { return "", errors.New("none") }, []string{filepath.Join(dir, "missing"), system}, trusted); got != system {
+		t.Errorf("fallback to candidates: %q", got)
+	}
+	for _, c := range smartctlCandidates() {
+		if !filepath.IsAbs(c) {
+			t.Errorf("candidate not absolute: %q", c)
+		}
+		if runtime.GOOS == "windows" && !strings.Contains(strings.ToLower(c), `\smartmontools\bin\`) {
+			t.Errorf("candidate outside smartmontools: %q", c)
+		}
+	}
+}
+
+func TestRootOnlyWritable(t *testing.T) {
+	for _, c := range []struct {
+		uid  uint32
+		mode os.FileMode
+		want bool
+	}{
+		{0, 0o755, true}, {0, 0o775, false}, {0, 0o757, false}, {501, 0o755, false}, {0, os.ModeDir | 0o755, true},
+	} {
+		if got := rootOnlyWritable(c.uid, c.mode); got != c.want {
+			t.Errorf("rootOnlyWritable(%d, %v) = %v", c.uid, c.mode, got)
+		}
+	}
+}
+
+// A wait that never returns (a smartctl stuck in uninterruptible I/O) is
+// abandoned grace after the context ends.
+func TestWaitAbandonable(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	block := make(chan struct{})
+	defer close(block)
+	start := time.Now()
+	ok, _ := waitAbandonable(ctx, func() error { <-block; return nil }, 20*time.Millisecond)
+	if ok || time.Since(start) > 5*time.Second {
+		t.Errorf("stuck wait: ok %v after %v", ok, time.Since(start))
+	}
+	want := errors.New("exit 4")
+	ok, err := waitAbandonable(context.Background(), func() error { return want }, time.Second)
+	if !ok || !errors.Is(err, want) {
+		t.Errorf("finished wait: %v %v", ok, err)
 	}
 }
