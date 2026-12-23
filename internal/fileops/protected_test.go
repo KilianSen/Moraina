@@ -1,6 +1,7 @@
 package fileops
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -31,5 +32,24 @@ func TestCheckProtected(t *testing.T) {
 		if CheckProtected(strings.ToUpper(keep), list) == nil {
 			t.Error("case is not ignored on Windows")
 		}
+	}
+}
+
+// A symbolic link in a folder does not get around a protected path.
+func TestCheckProtectedThroughSymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "precious")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symbolic link: %v", err)
+	}
+	if err := CheckProtected(filepath.Join(link, "a.txt"), []string{target}); err == nil {
+		t.Error("through a link: allowed")
+	}
+	if err := CheckProtected(filepath.Join(target, "a.txt"), []string{link}); err == nil {
+		t.Error("protected as a link: allowed")
 	}
 }

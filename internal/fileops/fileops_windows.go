@@ -71,6 +71,9 @@ func revealRoot(path string) error {
 }
 
 func open(path string) error {
+	if windows.GetCurrentProcessToken().IsElevated() {
+		return openAsUser(path)
+	}
 	file, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err
@@ -250,6 +253,7 @@ var errNotRecyclable = errors.New("cannot be moved to the Recycle Bin safely; de
 //   - a drive made with subst: it reports itself as fixed, but has no
 //     Recycle Bin of its own.
 func recyclable(path string, longest int) error {
+	path = filepath.Clean(path) // "/" as "\"
 	if len(path) >= windows.MAX_PATH {
 		return fmt.Errorf("path is too long (%d characters): %w", len(path), errNotRecyclable)
 	}
