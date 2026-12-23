@@ -18,6 +18,10 @@ import (
 const (
 	fsctlGetVolumeBitmap      = 0x0009006F
 	fsctlGetRetrievalPointers = 0x00090073
+	fsctlGetExternalBacking   = 0x00090310
+	// wofProviderFile is WOF's provider for files compressed in place
+	// (WOF_PROVIDER_FILE).
+	wofProviderFile = 2
 	// bitmapChunk is how much of the volume bitmap one call returns: 8 Mi
 	// clusters, 32 GiB of a volume with 4 KiB clusters.
 	bitmapChunk = 1 << 20
@@ -60,7 +64,73 @@ func volumeGeometry(path string) (geometry, error) {
 		return geometry{}, fmt.Errorf("size of %s: %w", root, e)
 	}
 	cluster := int64(spc) * int64(bps)
-	return geometry{root: root, fs: windows.UTF16ToString(fsName), total: int64(total) * cluster, clusterSize: cluster}, nil
+	size := volumeSize(root)
+	if size <= 0 {
+		size = int64(total) * cluster
+	}
+	return geometry{root: root, fs: windows.UTF16ToString(fsName), total: size, clusterSize: cluster}, nil
+}
+
+var procNtQueryVolumeInformationFile = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtQueryVolumeInformationFile")
+
+// fileFsFullSizeInformationEx is FS_INFORMATION_CLASS
+// FileFsFullSizeInformationEx (Windows 10 1809 and later).
+const fileFsFullSizeInformationEx = 14
+
+// volumeSize returns the size of the volume mounted at root, 0 if it
+// cannot tell. GetDiskFreeSpace and GetDiskFreeSpaceEx give the size a
+// disk quota leaves the user, which would cut the map short; the volume's
+// actual size comes from FileFsFullSizeInformationEx, or, before Windows
+// 10 1809, from IOCTL_DISK_GET_LENGTH_INFO (administrators only).
+func volumeSize(root string) int64 {
+	if n := actualVolumeSize(root); n > 0 {
+		return n
+	}
+	h, err := volumeHandle(root, 0)
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	var length int64
+	var n uint32
+	if err := windows.DeviceIoControl(h, ioctlDiskGetLengthInfo, nil, 0, (*byte)(unsafe.Pointer(&length)), 8, &n, nil); err != nil || n < 8 {
+		return 0
+	}
+	return length
+}
+
+// ioctlDiskGetLengthInfo is IOCTL_DISK_GET_LENGTH_INFO.
+const ioctlDiskGetLengthInfo = 0x0007405C
+
+// actualVolumeSize asks FileFsFullSizeInformationEx for the total
+// allocation units of the volume, not those a quota leaves the user.
+func actualVolumeSize(root string) int64 {
+	p, err := windows.UTF16PtrFromString(root)
+	if err != nil {
+		return 0
+	}
+	h, err := windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	// FILE_FS_FULL_SIZE_INFORMATION_EX: eleven ULONGLONG counts, the
+	// first ActualTotalAllocationUnits, then SectorsPerAllocationUnit and
+	// BytesPerSector.
+	var info struct {
+		Units          [11]uint64
+		SectorsPerUnit uint32
+		BytesPerSector uint32
+	}
+	var iosb windows.IO_STATUS_BLOCK
+	r, _, _ := procNtQueryVolumeInformationFile.Call(uintptr(h), uintptr(unsafe.Pointer(&iosb)),
+		uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info), fileFsFullSizeInformationEx)
+	if r != 0 {
+		return 0 // NTSTATUS: an older Windows, or a filesystem that does not answer
+	}
+	return int64(info.Units[0]) * int64(info.SectorsPerUnit) * int64(info.BytesPerSector)
 }
 
 // volumeHandle opens the volume itself for reading, which
@@ -224,19 +294,69 @@ func countBits(b []byte, from, to uint64) uint64 {
 
 // fileExtents asks where the file's clusters are. Opening for attributes
 // only works on files in use and without read access to the contents.
+//
+// A file the Windows Overlay Filter compressed (CompactOS, compact /exe)
+// has an empty, sparse unnamed stream: its data is in the named stream
+// WofCompressedData, which is asked instead. Only files that gave no
+// extents have their reparse tag looked at, so other files cost nothing
+// more.
 func fileExtents(path string, geo geometry) ([]Extent, error) {
-	p, err := windows.UTF16PtrFromString(path)
+	h, err := openForExtents(path)
 	if err != nil {
 		return nil, err
 	}
-	h, err := windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	ext, err := retrievalPointers(h, geo)
+	if (err == nil && len(ext) == 0) || errors.Is(err, errNoExtents) {
+		if isWOF(h) {
+			_ = windows.CloseHandle(h)
+			return streamExtents(path+":"+wofStream, geo)
+		}
+	}
+	_ = windows.CloseHandle(h)
+	return ext, err
+}
+
+// wofStream is the named stream WOF keeps a compressed file's data in.
+const wofStream = "WofCompressedData"
+
+// streamExtents returns the extents of one stream of a file.
+func streamExtents(path string, geo geometry) ([]Extent, error) {
+	h, err := openForExtents(path)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
+	return retrievalPointers(h, geo)
+}
 
+func openForExtents(path string) (windows.Handle, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, err
+	}
+	return windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+}
+
+// isWOF reports whether the open file is compressed by the Windows
+// Overlay Filter into its WofCompressedData stream. The filter hides its
+// reparse point from the file's attributes and tag (even opened as a
+// reparse point), so it is asked: FSCTL_GET_EXTERNAL_BACKING answers
+// WOF_EXTERNAL_INFO with the provider, which fails for other files.
+// WIMBoot files (provider WIM) have their data in an image file, not here.
+func isWOF(h windows.Handle) bool {
+	var out [64]byte
+	var n uint32
+	if err := windows.DeviceIoControl(h, fsctlGetExternalBacking, nil, 0, &out[0], uint32(len(out)), &n, nil); err != nil || n < 8 {
+		return false
+	}
+	return binary.LittleEndian.Uint32(out[4:]) == wofProviderFile
+}
+
+// retrievalPointers asks FSCTL_GET_RETRIEVAL_POINTERS where the clusters
+// of the open stream are.
+func retrievalPointers(h windows.Handle, geo geometry) ([]Extent, error) {
 	bp := pointersBuf.Get().(*[]byte) //nolint:errcheck // the pool only holds *[]byte
 	defer pointersBuf.Put(bp)
 	out := *bp

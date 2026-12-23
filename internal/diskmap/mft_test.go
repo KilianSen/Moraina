@@ -469,3 +469,62 @@ func TestHardLinksPerFile(t *testing.T) {
 		t.Error("a link highlights differently")
 	}
 }
+
+// TestMFTBadRunsRetried: a file whose runs cannot be used (here: past the
+// end of the volume) is left unread, for the per-file path to ask, not
+// counted unreadable.
+func TestMFTBadRunsRetried(t *testing.T) {
+	s := newFakeScan(t, "c4k")
+	v, err := ntfs.Open(bytes.NewReader(s.img))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab, err := v.ReadTableRuns(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := tab.Dirs()
+	recs, err := matchFiles(context.Background(), tab, dirs, s.files, s.input(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ok := mftExtents(tab, dirs, s.files, recs, s.geo)
+	small := s.geo
+	small.total = s.geo.clusterSize // every extent lies past it
+	_, results := mftExtents(tab, dirs, s.files, recs, small)
+	withExtents := 0
+	for i, f := range s.files {
+		if len(ok[i].ext) == 0 {
+			continue
+		}
+		withExtents++
+		if r := results[i]; r.read || r.err != nil {
+			t.Errorf("%s: read %v, %v; want unread for the per-file path", s.nodes[f.ID].path, r.read, r.err)
+		}
+	}
+	if withExtents == 0 {
+		t.Fatal("no file with extents in the image")
+	}
+}
+
+// TestMFTVolumeSizeFromBoot: the extents are checked against the size the
+// boot sector gives, not the one a disk quota leaves the user.
+func TestMFTVolumeSizeFromBoot(t *testing.T) {
+	s := newFakeScan(t, "c4k")
+	in := s.input(t)
+	quota := s.geo
+	quota.total = s.geo.clusterSize
+	_, results, err := readMFT(context.Background(), in.Files, quota, in, func(Progress) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, want, err := readMFT(context.Background(), in.Files, s.geo, in, func(Progress) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range in.Files {
+		if r := results[i]; len(r.ext) != len(want[i].ext) || r.read != want[i].read {
+			t.Errorf("%s: %d extents (read %v), want %d", s.nodes[f.ID].path, len(r.ext), r.read, len(want[i].ext))
+		}
+	}
+}

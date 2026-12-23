@@ -342,3 +342,18 @@ func TestIsWofName(t *testing.T) {
 		}
 	}
 }
+
+func TestVolumeSize(t *testing.T) {
+	for _, name := range []string{"c4k", "c512", "c64k"} {
+		img := image(t, name)
+		v, err := Open(bytes.NewReader(img))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The image is the whole filesystem: its size is what the boot
+		// sector gives, plus at most the backup boot sector's cluster.
+		if v.Size <= 0 || v.Size > int64(len(img)) || int64(len(img))-v.Size > int64(v.ClusterSize) {
+			t.Errorf("%s: size %d, image %d", name, v.Size, len(img))
+		}
+	}
+}

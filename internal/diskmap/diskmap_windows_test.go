@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestCountBits(t *testing.T) {
@@ -97,5 +101,73 @@ func TestAnalyzeCancelled(t *testing.T) {
 	}
 	if s := m.Summary(); !s.Cancelled || s.Unreadable != 0 || s.Resident != 0 {
 		t.Errorf("%+v", s)
+	}
+}
+
+// TestAnalyzeWOF maps a file compressed by the Windows Overlay Filter
+// (compact /exe, as CompactOS does): its unnamed stream is sparse and
+// empty, the data is in the WofCompressedData stream. It must be mapped
+// from there, not counted as a small file resident in the MFT.
+func TestAnalyzeWOF(t *testing.T) {
+	compact, err := exec.LookPath("compact.exe")
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "wof.bin")
+	// Compressible, and far too big to be resident.
+	data := []byte(strings.Repeat("DiskVis maps where files lie on the disk. ", 1<<14))
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.CommandContext(t.Context(), compact, "/c", "/exe:xpress4k", p).CombinedOutput()
+	if err != nil {
+		t.Skipf("compact /exe: %v\n%s", err, out)
+	}
+	if ext, err := os.Stat(p + ":WofCompressedData"); err != nil || ext.Size() == 0 {
+		t.Skipf("compact did not compress the file through WOF (%v)\n%s", err, out)
+	}
+	m, err := Analyze(context.Background(), Input{Root: dir, Files: []File{{ID: 1, Path: p}}})
+	if errors.Is(err, ErrUnsupported) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.Summary()
+	t.Logf("%+v", s)
+	if s.Resident != 0 || !m.Mapped(1) || s.Bytes == 0 {
+		t.Errorf("the WOF file was not mapped (resident %d, mapped %v, bytes %d)", s.Resident, m.Mapped(1), s.Bytes)
+	}
+	if s.Bytes >= int64(len(data)) {
+		t.Errorf("mapped %d bytes, want the compressed size, below %d", s.Bytes, len(data))
+	}
+}
+
+// TestVolumeSize: the volume's size as FileFsFullSizeInformationEx gives
+// it, whole clusters, at least what GetDiskFreeSpaceEx leaves the user
+// (less under a disk quota).
+func TestVolumeSize(t *testing.T) {
+	geo, err := volumeGeometry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual := actualVolumeSize(geo.root)
+	if actual <= 0 {
+		t.Skip("FileFsFullSizeInformationEx not answered (Windows before 10 1809?)")
+	}
+	if geo.total != actual || actual%geo.clusterSize != 0 {
+		t.Errorf("total %d, actual %d, cluster %d", geo.total, actual, geo.clusterSize)
+	}
+	root, err := windows.UTF16PtrFromString(geo.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var free, total, totalFree uint64
+	if err := windows.GetDiskFreeSpaceEx(root, &free, &total, &totalFree); err != nil {
+		t.Fatal(err)
+	}
+	if uint64(actual) < total {
+		t.Errorf("actual size %d below the user's total %d", actual, total)
 	}
 }
