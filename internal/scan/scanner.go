@@ -328,10 +328,11 @@ type listResult struct {
 type listerHandle struct {
 	req chan string
 	res chan listResult
+	vol *volInfo // what the listings are for
 }
 
 func startLister(list lister, vol *volInfo, wg *sync.WaitGroup) *listerHandle {
-	l := &listerHandle{req: make(chan string), res: make(chan listResult, 1)}
+	l := &listerHandle{req: make(chan string), res: make(chan listResult, 1), vol: vol}
 	req, res := l.req, l.res
 	wg.Go(func() {
 		for path := range req {
@@ -381,17 +382,24 @@ func (s *Scan) readDir(it item, l *listerHandle) []item {
 	tags, covered := s.match(it, entries)
 	d := dirResult{kids: make([]*Node, 0, len(entries))}
 	ex := s.opts.Exclude
-	var exHere map[string]bool
+	var excluded []bool
 	if ex != nil {
-		exHere = ex.inDir(it.path)
+		exHere := ex.inDir(it.path)
+		excluded = make([]bool, len(entries))
+		for i := range entries {
+			excluded[i] = ex.match(exHere, entries[i].name)
+		}
 	}
+	// Hard links are counted once among the entries that are not
+	// excluded (on Windows; elsewhere addEntry does it).
+	l.vol.countLinks(it.path, entries, func(i int) bool { return len(excluded) > i && excluded[i] })
 	for i := range entries {
 		e := &entries[i]
 		n := &Node{Name: e.name, Parent: dir, MTime: e.mtime}
 		if e.hidden {
 			n.setFlag(flagHidden)
 		}
-		if ex != nil && ex.match(exHere, e.name) {
+		if len(excluded) > i && excluded[i] {
 			if !e.dir || e.link {
 				continue // excluded files and links are left out
 			}

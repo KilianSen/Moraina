@@ -17,6 +17,10 @@ type volInfo struct{}
 
 func newVolInfo(string) *volInfo { return &volInfo{} }
 
+// countLinks does nothing: the listing has link counts, so addEntry counts
+// each hard link once.
+func (*volInfo) countLinks(string, []entry, func(int) bool) {}
+
 // devOf returns the device a file lives on, to detect mount points.
 func devOf(fi fs.FileInfo) uint64 {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {

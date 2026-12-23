@@ -197,3 +197,85 @@ func TestFinalPath(t *testing.T) {
 		t.Errorf("a path that cannot be resolved changed to %q", got)
 	}
 }
+
+// linkPair makes x/a and y/b, two hard links of one file of size bytes.
+func linkPair(t *testing.T, root string, size int) (a, b string) {
+	t.Helper()
+	if v := newVolInfo(root); !v.dedupe {
+		t.Skip("not on NTFS")
+	}
+	a, b = filepath.Join(root, "x", "a"), filepath.Join(root, "y", "b")
+	write(t, a, size)
+	if err := os.MkdirAll(filepath.Dir(b), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(a, b); err != nil {
+		t.Skipf("cannot create a hard link: %v", err)
+	}
+	return a, b
+}
+
+func appendTo(t *testing.T, path string, n int) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(make([]byte, n)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestStaleLinkSizes: NTFS updates only the directory entry of the link a
+// file was written through; the scan asks the file about the other links,
+// so the data is counted with its real allocation whichever link is
+// listed first.
+func TestStaleLinkSizes(t *testing.T) {
+	for range 3 {
+		root := t.TempDir()
+		a, _ := linkPair(t, root, 10)
+		appendTo(t, a, 3_000_000)
+		p := scanDone(t, root, Options{Workers: 4}).Progress()
+		if p.Files != 2 || p.Alloc < 3_000_010 || p.Alloc > 3_100_000 {
+			t.Fatalf("progress = %+v, want 2 files allocating 3 MB once", p)
+		}
+	}
+}
+
+// TestExcludedLinkKeepsAllocation: a file whose other link is excluded is
+// still counted with its allocation.
+func TestExcludedLinkKeepsAllocation(t *testing.T) {
+	for _, name := range []string{"a", "b"} {
+		for _, workers := range []int{1, 4} {
+			root := t.TempDir()
+			linkPair(t, root, 100_000)
+			p := scanDone(t, root, Options{Workers: workers, Exclude: NewExcluder([]string{name})}).Progress()
+			if p.Files != 1 || p.Alloc < 100_000 {
+				t.Fatalf("%s excluded, workers %d: progress = %+v, want 1 file allocating 100 kB", name, workers, p)
+			}
+		}
+	}
+}
+
+// TestRefreshChangedLink: a hard link counted without allocation (its data
+// counted on the other link) keeps none when it changes. Each link is
+// written through in turn: one of them is the one counted without.
+func TestRefreshChangedLink(t *testing.T) {
+	for _, through := range []int{0, 1} {
+		root := t.TempDir()
+		a, b := linkPair(t, root, 200_000)
+		s := scanDone(t, root, Options{Workers: 4})
+		before := s.Tree.Root.Alloc()
+		path := []string{a, b}[through]
+		appendTo(t, path, 100)
+		if _, err := s.Refresh([]Dirty{{Path: filepath.Dir(path)}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Tree.Root.Alloc(); got != before {
+			t.Fatalf("alloc %d after appending 100 bytes through %s, was %d", got, path, before)
+		}
+	}
+}

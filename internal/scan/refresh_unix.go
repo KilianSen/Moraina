@@ -13,3 +13,6 @@ func refreshVolOf(v *volInfo) *volInfo { return v }
 
 // isNotDir reports whether err says a path is not a folder.
 func isNotDir(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
+
+// linkCount is not needed on Unix, where the listing has link counts.
+func linkCount(string) uint32 { return 0 }
