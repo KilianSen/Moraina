@@ -79,10 +79,11 @@ func (t *Tree) sortedChildren(n *Node, m Mode) []Item {
 func (t *Tree) Node(id uint32) (Item, bool) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	if int(id) >= len(t.nodes) {
+	n := t.lookup(id)
+	if n == nil {
 		return Item{}, false
 	}
-	return t.item(t.nodes[id]), true
+	return t.item(n), true
 }
 
 // Rows flattens the tree for a virtualized tree view: the root, and the
@@ -180,10 +181,10 @@ func (t *Tree) Treemap(id uint32, m Mode) *TMNode {
 	)
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	if int(id) >= len(t.nodes) {
+	root := t.lookup(id)
+	if root == nil {
 		return nil
 	}
-	root := t.nodes[id]
 	rootItem := t.item(root)
 	minSize := max(rootItem.sizeBy(m)/minFraction, 1)
 	out := &TMNode{ID: rootItem.ID, Name: rootItem.Name, V: rootItem.sizeBy(m), Dir: rootItem.IsDir}
@@ -258,13 +259,14 @@ func walkFiles(n *Node, fn func(*Node)) {
 // TopFiles returns the largest n files below id.
 func (t *Tree) TopFiles(id uint32, limit int, m Mode) []FileItem {
 	t.mu.RLock()
-	if int(id) >= len(t.nodes) {
+	n := t.lookup(id)
+	if n == nil {
 		t.mu.RUnlock()
 		return nil
 	}
 	// A min-heap of the largest files so far: the smallest is on top.
 	h := newPQueue(func(a, b *Node) bool { return a.sizeBy(m) < b.sizeBy(m) })
-	walkFiles(t.nodes[id], func(f *Node) {
+	walkFiles(n, func(f *Node) {
 		if h.len() < limit {
 			h.push(f)
 		} else if f.sizeBy(m) > h.top().sizeBy(m) {
@@ -292,12 +294,13 @@ type ExtStat struct {
 // Extensions groups the files below id by extension, largest first.
 func (t *Tree) Extensions(id uint32, m Mode) []ExtStat {
 	t.mu.RLock()
-	if int(id) >= len(t.nodes) {
+	n := t.lookup(id)
+	if n == nil {
 		t.mu.RUnlock()
 		return nil
 	}
 	stats := map[string]*ExtStat{}
-	walkFiles(t.nodes[id], func(f *Node) {
+	walkFiles(n, func(f *Node) {
 		ext := strings.ToLower(filepath.Ext(f.Name))
 		if ext == "" || ext == f.Name || len(ext) > 16 {
 			ext = ""
