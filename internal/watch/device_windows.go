@@ -231,6 +231,17 @@ func (ww *winWatch) device(ev devEvent) bool {
 		return true
 	}
 	ww.devNext = ev
+	// The watch may stop and close ackEv once devMu is let go: wait on a
+	// handle of our own to the same event.
+	var ack windows.Handle
+	if ev == devRemoving {
+		self := windows.CurrentProcess()
+		if err := windows.DuplicateHandle(self, ww.ackEv, self, &ack, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
+			ww.devMu.Unlock()
+			return false
+		}
+		defer func() { _ = windows.CloseHandle(ack) }()
+	}
 	err := windows.SetEvent(ww.devEv)
 	ww.devMu.Unlock()
 	if err != nil {
@@ -239,7 +250,7 @@ func (ww *winWatch) device(ev devEvent) bool {
 	if ev != devRemoving {
 		return true
 	}
-	r, err := windows.WaitForSingleObject(ww.ackEv, uint32(deviceWait.Milliseconds()))
+	r, err := windows.WaitForSingleObject(ack, uint32(deviceWait.Milliseconds()))
 	// A watch that stopped meanwhile has closed its handle too.
 	return (err == nil && r == windows.WAIT_OBJECT_0) || ww.exited.Load()
 }

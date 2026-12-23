@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -171,4 +173,40 @@ func TestLiveAfterStartScan(t *testing.T) {
 		replace = info.Generation
 	}
 	s.CloseScan(replace)
+}
+
+// TestLiveSettingRace: settings changed from several calls at once leave
+// live refresh as the stored setting says.
+func TestLiveSettingRace(t *testing.T) {
+	s, _ := testService(t)
+	sc, err := scan.Start(t.TempDir(), s.nextGeneration(), s.scanOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-sc.Idle()
+	tab, err := s.install(sc, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.startLive(tab)
+	waitLive(t, s, 1, "start", func(st LiveStatus) bool { return st.State == LiveOn })
+	for round := range 5 {
+		var wg sync.WaitGroup
+		for i := range 16 {
+			wg.Go(func() {
+				v := s.GetSettings()
+				v.Scan.Live = (i+round)%2 == 0
+				if _, err := s.SetSettings(v); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		want := LiveOff
+		if s.GetSettings().Scan.Live {
+			want = LiveOn
+		}
+		waitLive(t, s, 1, fmt.Sprintf("round %d", round), func(st LiveStatus) bool { return st.State == want })
+	}
+	s.CloseScan(1)
 }

@@ -23,33 +23,70 @@ type notifier struct {
 	// the user clicks it.
 	onClick func(path string)
 
-	mu      sync.Mutex
-	started bool
-	ns      *notifications.NotificationService
-	err     error
+	// mu guards the fields below; it is never held while waiting for the
+	// main thread, which takes it when the app quits (shutdown).
+	mu sync.Mutex
+	// starting is closed once the service started (or failed to); nil
+	// before the first notification.
+	starting chan struct{}
+	closed   bool // shutdown ran
+	ns       *notifications.NotificationService
+	err      error
+	// startup replaces starting the service in tests.
+	startup func() (*notifications.NotificationService, error)
 }
 
-// start starts the notifications service once.
+// errQuitting is returned for notifications sent while the app quits.
+var errQuitting = errors.New("the application is quitting")
+
+// start starts the notifications service once; later callers wait for
+// the first one.
 func (n *notifier) start() (*notifications.NotificationService, error) {
 	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.started {
+	if n.starting != nil {
+		ch := n.starting
+		n.mu.Unlock()
+		<-ch
+		n.mu.Lock()
+		defer n.mu.Unlock()
 		return n.ns, n.err
 	}
-	n.started = true
+	ch := make(chan struct{})
+	n.starting = ch
+	closed := n.closed
+	n.mu.Unlock()
+
+	var ns *notifications.NotificationService
+	err := errQuitting
+	if !closed {
+		startup := n.startup
+		if startup == nil {
+			startup = n.startService
+		}
+		ns, err = startup()
+	}
+	n.mu.Lock()
+	n.ns, n.err = ns, err
+	n.mu.Unlock()
+	close(ch)
+	return ns, err
+}
+
+// startService starts the Wails notifications service. It waits for the
+// main thread.
+func (n *notifier) startService() (*notifications.NotificationService, error) {
 	app := application.Get()
 	if app == nil {
-		n.err = errors.New("the application is not running")
-		return nil, n.err
+		return nil, errors.New("the application is not running")
 	}
 	ns := notifications.New()
 	// On Windows the toast activator is a COM class registered on the
 	// main thread, whose message loop delivers the clicks.
-	n.err = application.InvokeSyncWithError(func() error {
+	err := application.InvokeSyncWithError(func() error {
 		return ns.ServiceStartup(app.Context(), application.ServiceOptions{})
 	})
-	if n.err != nil {
-		return nil, n.err
+	if err != nil {
+		return nil, err
 	}
 	ns.OnNotificationResponse(func(r notifications.NotificationResult) {
 		if r.Error != nil || n.onClick == nil {
@@ -61,7 +98,6 @@ func (n *notifier) start() (*notifications.NotificationService, error) {
 	if runtime.GOOS == "darwin" {
 		_, _ = ns.RequestNotificationAuthorization()
 	}
-	n.ns = ns
 	return ns, nil
 }
 
@@ -90,6 +126,7 @@ func (n *notifier) send(id, title, body, path string) error {
 // is skipped there.
 func (n *notifier) shutdown() {
 	n.mu.Lock()
+	n.closed = true
 	ns := n.ns
 	n.mu.Unlock()
 	if ns != nil && runtime.GOOS != "windows" {

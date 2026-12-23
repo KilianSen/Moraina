@@ -273,14 +273,16 @@ func (s *IntegrationService) ServiceStartup(ctx context.Context, _ application.S
 // ServiceShutdown stops closing to the tray, so the window can close.
 // Wails removes the tray icon itself.
 //
+// It runs on the main thread, so it does not take trayMu: apply holds it
+// while creating or removing the icon, which waits for the main thread.
+// An icon apply creates meanwhile is not kept (see quitting).
+//
 //nolint:unparam // the signature is fixed by application.ServiceShutdown
 func (s *IntegrationService) ServiceShutdown() error {
 	s.quitting.Store(true)
-	s.trayMu.Lock()
 	s.mu.Lock()
 	s.tray = nil
 	s.mu.Unlock()
-	s.trayMu.Unlock()
 	s.notify.shutdown()
 	return nil
 }
@@ -297,7 +299,9 @@ func (s *IntegrationService) apply(v settings.Settings) {
 		// which may be waiting for s.mu (a tray click showing the window).
 		t = newTrayIcon(app, s)
 		s.mu.Lock()
-		s.tray = t
+		if !s.quitting.Load() { // else Wails removes it as the app quits
+			s.tray = t
+		}
 		s.mu.Unlock()
 	case !v.Integration.Tray && t != nil:
 		s.mu.Lock()

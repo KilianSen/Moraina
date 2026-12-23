@@ -53,7 +53,7 @@ func TestAutosaveAndCompare(t *testing.T) {
 		t.Fatal("compare without a scan")
 	}
 	first := s.testScan(t, root)
-	if _, err := s.autosave(first); err != nil {
+	if _, err := s.autosave(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Compare(first.Generation, ""); err == nil || !strings.Contains(err.Error(), "no earlier scan") {
@@ -63,7 +63,7 @@ func TestAutosaveAndCompare(t *testing.T) {
 	time.Sleep(5 * time.Millisecond) // a later start time, so a later file name
 	writeFile(t, filepath.Join(root, "a", "two.bin"), 5000)
 	second := s.testScan(t, root)
-	if _, err := s.autosave(second); err != nil {
+	if _, err := s.autosave(t.Context(), second); err != nil {
 		t.Fatal(err)
 	}
 	if b := s.Baselines(second.Generation); len(b) != 1 || b[0].TakenAt != first.StartedAt().UnixMilli() {
@@ -91,7 +91,7 @@ func TestAutosaveAndCompare(t *testing.T) {
 	if _, err := s.CompareRows(third.Generation, nil, "size", false); !errors.Is(err, errNoCompare) {
 		t.Fatalf("rows of another tab's comparison: %v", err)
 	}
-	if _, err := s.autosave(third); err != nil {
+	if _, err := s.autosave(t.Context(), third); err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(filepath.Join(cfg, "scans"))
@@ -207,7 +207,8 @@ func TestSnapshotSettings(t *testing.T) {
 	}
 	// Autosave off: a finished scan is not saved.
 	sc := s.testScan(t, root)
-	s.scanFinished(sc)
+	tab, _ := s.tabFor(sc.Generation)
+	s.scanFinished(tab)
 	s.snap.saving.Wait()
 	if list := s.RecentScans(10); len(list) != 0 {
 		t.Fatalf("autosaved with autosave off: %+v", list)
@@ -227,5 +228,47 @@ func TestSnapshotSettings(t *testing.T) {
 	}
 	if opened, _ := s.scanFor(info.Generation); opened.Tree.ShowsHidden() {
 		t.Error("the opened scan shows hidden items")
+	}
+}
+
+// TestSweepAutosaveTemps: temporary files of saves that never finished are
+// deleted once they are old; young ones may be a save in progress.
+func TestSweepAutosaveTemps(t *testing.T) {
+	t.Setenv(configdir.EnvOverride, t.TempDir())
+	dir, err := autosaveDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, young, keep := filepath.Join(dir, ".diskvis-1.tmp"), filepath.Join(dir, ".diskvis-2.tmp"), filepath.Join(dir, "a-1"+snapshotExt)
+	for _, p := range []string{old, young, keep} {
+		writeFile(t, p, 10)
+	}
+	past := time.Now().Add(-2 * staleTempAge)
+	for _, p := range []string{old, keep} {
+		if err := os.Chtimes(p, past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweepAutosaveTemps()
+	for p, want := range map[string]bool{old: false, young: true, keep: true} {
+		if _, err := os.Stat(p); (err == nil) != want {
+			t.Errorf("%s: exists %v, want %v", filepath.Base(p), err == nil, want)
+		}
+	}
+}
+
+// TestAutosaveStopsWithTab: closing the tab stops its autosave.
+func TestAutosaveStopsWithTab(t *testing.T) {
+	t.Setenv(configdir.EnvOverride, t.TempDir())
+	s := &DiskService{}
+	sc := s.testScan(t, t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.autosave(ctx, sc); !errors.Is(err, context.Canceled) {
+		t.Fatalf("autosave of a closed tab: %v", err)
+	}
+	dir, _ := autosaveDir()
+	if list, _ := os.ReadDir(dir); len(list) != 0 {
+		t.Errorf("left %d files", len(list))
 	}
 }

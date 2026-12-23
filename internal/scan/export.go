@@ -102,6 +102,9 @@ func (t *Tree) record(n *Node, rec *Record) {
 // change made meanwhile shows in what is written after it, a folder
 // already written keeps the children it had.
 func (t *Tree) Export(ctx context.Context, fn func(rec *Record) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	r := t.rlock()
 	defer r.unlock()
 	type frame struct {

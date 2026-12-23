@@ -149,12 +149,29 @@ func (ww *winWatch) cancel() {
 	_ = windows.GetOverlappedResult(ww.dir, &ww.ov, &n, true)
 }
 
+// drain cancels the pending read for a device event. A read that completed
+// meanwhile is not dropped: its changes are reported, and if they cannot
+// be told (the system's buffer overflowed) the whole folder is.
+func (ww *winWatch) drain() {
+	_ = windows.CancelIoEx(ww.dir, &ww.ov)
+	var n uint32
+	err := windows.GetOverlappedResult(ww.dir, &ww.ov, &n, true)
+	switch {
+	case errors.Is(err, windows.ERROR_OPERATION_ABORTED):
+		// Cancelled before anything changed.
+	case err == nil && n > 0:
+		parseNotify(ww.buf[:n], ww.w.root, ww.w.add)
+	default:
+		ww.w.add(ww.w.root, true)
+	}
+}
+
 func (ww *winWatch) loop() {
 	w := ww.w
 	for {
 		ev, err := windows.WaitForMultipleObjects([]windows.Handle{ww.ov.HEvent, ww.stopEv, ww.devEv}, false, windows.INFINITE)
 		if err == nil && ev == windows.WAIT_OBJECT_0+2 {
-			ww.cancel()
+			ww.drain()
 			if !ww.suspend() {
 				return
 			}
