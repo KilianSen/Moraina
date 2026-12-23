@@ -129,6 +129,7 @@ interface GroupProps extends Actions {
 }
 
 const SCAN_HINT = `Wait for the scan to finish before moving items to the ${trashName}.`;
+const NO_TRASH_HINT = `DiskVis does not move these to the ${trashName}: clean them up as described above.`;
 
 /** The previous or next item row, if there is one. */
 function sibling(el: HTMLElement, forward: boolean): HTMLElement | null {
@@ -157,6 +158,13 @@ function Group({
   const items = g.items ?? [];
   // Temp folders, the Recycle Bin and the like are emptied, never removed.
   const contentsOnly = g.rule.contentsOnly;
+  // Of the temp folder, only what was not touched for a while.
+  const olderThan = contentsOnly && g.rule.olderThanDays > 0 ? g.rule.olderThanDays : 0;
+  const contentsLabel = olderThan
+    ? `Move what is older than ${olderThan} ${olderThan === 1 ? "day" : "days"} to the ${trashName}…`
+    : `Move the contents to the ${trashName}…`;
+  // Virtual disks, Docker's data, the Recycle Bin: only the command or the steps clean them up.
+  const noTrash = g.rule.noTrash;
   const remove = contentsOnly ? onEmpty : onTrash;
   const staleSize = mode === "alloc" ? g.staleAlloc : g.staleSize;
   const order = items.map((it) => it.id);
@@ -169,7 +177,9 @@ function Group({
   };
   /** Delete on an item: the whole selection if the item is part of it. */
   const removeFrom = (id: number) => {
-    if (!sel.multi || !sel.ids.has(id)) {
+    if (noTrash) {
+      onError(`${g.rule.name}: ${NO_TRASH_HINT}`);
+    } else if (!sel.multi || !sel.ids.has(id)) {
       remove([id]);
     } else if (contentsOnly) {
       // Only this group's folders are emptied rather than removed.
@@ -218,7 +228,8 @@ function Group({
           )}
         </p>
         {g.rule.command && <CommandLine command={g.rule.command} onError={onError} />}
-        {items.length > 0 && (
+        {noTrash && items.length > 0 && <p className="text-fg-subtle">{NO_TRASH_HINT}</p>}
+        {!noTrash && items.length > 0 && (
           <button
             className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-fg focus-ring hover:border-danger/40 hover:bg-danger/8 hover:text-danger-text active:bg-danger/12 disabled:pointer-events-none disabled:opacity-45"
             disabled={scanning}
@@ -229,7 +240,7 @@ function Group({
           >
             <Trash2 className="size-3.5 text-danger-text" />
             {contentsOnly
-              ? `Move the contents to the ${trashName}…`
+              ? contentsLabel
               : items.length === 1
                 ? `Move it to the ${trashName}…`
                 : g.count > items.length
@@ -343,24 +354,22 @@ function Group({
                 >
                   <EyeOff className="size-3.5" />
                 </button>
-                <button
-                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent disabled:hover:text-fg-subtle"
-                  tabIndex={-1}
-                  disabled={scanning}
-                  title={
-                    scanning
-                      ? SCAN_HINT
-                      : contentsOnly && it.isDir
-                        ? `Move the contents to the ${trashName}…`
-                        : `Move to the ${trashName}…`
-                  }
-                  aria-label={`Move ${contentsOnly && it.isDir ? "the contents of " : ""}${it.path} to the ${trashName}`}
-                  onClick={() => {
-                    remove([it.id]);
-                  }}
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
+                {!noTrash && (
+                  <button
+                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent disabled:hover:text-fg-subtle"
+                    tabIndex={-1}
+                    disabled={scanning}
+                    title={
+                      scanning ? SCAN_HINT : contentsOnly && it.isDir ? contentsLabel : `Move to the ${trashName}…`
+                    }
+                    aria-label={`Move ${contentsOnly && it.isDir ? (olderThan ? "the older contents of " : "the contents of ") : ""}${it.path} to the ${trashName}`}
+                    onClick={() => {
+                      remove([it.id]);
+                    }}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                )}
               </div>
             );
           })}
