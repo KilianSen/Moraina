@@ -140,6 +140,14 @@ export interface CleanupItem {
 }
 
 /**
+ * Command is a step of a manual procedure, with a command to copy.
+ */
+export interface Command {
+    "label": string;
+    "command"?: string;
+}
+
+/**
  * Crumb is one element of a breadcrumb path.
  */
 export interface Crumb {
@@ -184,6 +192,109 @@ export interface GrowthItem {
     "size": number;
     "alloc": number;
     "change": Change;
+}
+
+/**
+ * Insight is one finding.
+ */
+export interface Insight {
+    "title": string;
+
+    /**
+     * Note explains the finding in a sentence.
+     */
+    "note": string;
+
+    /**
+     * Size and Alloc estimate what acting on the finding frees (0 if it
+     * cannot be told, as for a virtual disk before compacting).
+     */
+    "size": number;
+    "alloc": number;
+
+    /**
+     * Total is the size of everything the finding covers, in the mode.
+     */
+    "total": number;
+
+    /**
+     * Count is how many files or folders the finding stands for.
+     */
+    "count": number;
+    "newest": number;
+
+    /**
+     * Items lists the files and folders involved, at most maxInsightItems.
+     */
+    "items": InsightItem[] | null;
+    "commands"?: Command[] | null;
+}
+
+/**
+ * InsightGroup collects the findings of one kind.
+ */
+export interface InsightGroup {
+    "kind": string;
+    "name": string;
+    "description": string;
+    "safety": patterns$0.Safety;
+
+    /**
+     * Info marks groups that report rather than suggest removing anything;
+     * their sizes are not space to free.
+     */
+    "info"?: boolean;
+    "size": number;
+    "alloc": number;
+
+    /**
+     * Count is the number of findings, Items may list fewer.
+     */
+    "count": number;
+    "findings": Insight[] | null;
+}
+
+/**
+ * InsightItem is a file or folder an insight is about.
+ */
+export interface InsightItem {
+    "id": number;
+    "path": string;
+    "isDir": boolean;
+    "size": number;
+    "alloc": number;
+
+    /**
+     * Newest is the latest modification time in the item (its own for a
+     * file), unix seconds; 0 if not known.
+     */
+    "newest": number;
+    "role": string;
+
+    /**
+     * Growth is how much the item grew since the scan it is compared
+     * with, if a comparison is on (large logs only).
+     */
+    "growth"?: number | null;
+}
+
+/**
+ * InsightResult is what Insights found.
+ */
+export interface InsightResult {
+    "groups": InsightGroup[] | null;
+
+    /**
+     * Partial is set when the time budget ran out before the walk was
+     * over: findings in the folders not reached are missing.
+     */
+    "partial": boolean;
+    "elapsedMs": number;
+
+    /**
+     * Nodes is how many files and folders were looked at.
+     */
+    "nodes": number;
 }
 
 /**

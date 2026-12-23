@@ -73,6 +73,49 @@ export interface DeniedInfo {
 }
 
 /**
+ * ExportOptions say what a report holds.
+ */
+export interface ExportOptions {
+    /**
+     * Format is html, xlsx, csv or text.
+     */
+    "format": string;
+
+    /**
+     * Depth is how many levels below the folder the tree goes; -1 is all.
+     */
+    "depth": number;
+
+    /**
+     * Top caps the entries per folder (the rest become one "more" entry);
+     * 0 is no cap.
+     */
+    "top": number;
+
+    /**
+     * Files is how many of the largest files to list.
+     */
+    "files": number;
+
+    /**
+     * Mode is the size measured: "size" or "alloc".
+     */
+    "mode": string;
+}
+
+/**
+ * InsightsInfo is what the Cleanup tab shows below the rule matches.
+ */
+export interface InsightsInfo {
+    /**
+     * Pending is set while the scan runs: insights are worked out from
+     * the finished tree only.
+     */
+    "pending": boolean;
+    "result"?: scan$0.InsightResult | null;
+}
+
+/**
  * IntegrationStatus describes the system integration for the settings.
  */
 export interface IntegrationStatus {

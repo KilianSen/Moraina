@@ -42,6 +42,9 @@ type DiskService struct {
 
 	// live keeps the finished scan up to date (live.go).
 	live liveState
+
+	// insights caches the cleanup heuristics (insights.go).
+	insights insightCache
 }
 
 // ScanInfo identifies a started scan. Node IDs belong to one generation.

@@ -36,11 +36,11 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	cmd := newCommand("scan", "scan [flags] [path]", stderr)
 	fs := cmd.fs
 	var f scanFlags
-	fs.IntVar(&f.report.depth, "depth", 1, "levels below the root to print (-1 = all)")
-	fs.IntVar(&f.report.top, "top", 0, "print only the largest `N` entries per folder (0 = all)")
+	fs.IntVar(&f.report.Depth, "depth", 1, "levels below the root to print (-1 = all)")
+	fs.IntVar(&f.report.Top, "top", 0, "print only the largest `N` entries per folder (0 = all)")
 	fs.StringVar(&f.mode, "mode", "size", "measure by logical `size` or space allocated on disk (alloc)")
 	fs.Var(&f.minSize, "min-size", "hide entries smaller than `SIZE`, e.g. 100MB (binary units)")
-	fs.IntVar(&f.report.files, "files", 0, "also list the `N` largest files")
+	fs.IntVar(&f.report.Files, "files", 0, "also list the `N` largest files")
 	fs.BoolVar(&f.json, "json", false, "print JSON (a tree; see -flat)")
 	fs.BoolVar(&f.flat, "flat", false, "with -json, print the entries as a flat list instead of a tree")
 	fs.BoolVar(&f.csv, "csv", false, "print CSV, one row per entry (names starting with = + - @ get a leading ')")
@@ -92,7 +92,7 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error
 func (f *scanFlags) validate() error {
 	switch f.mode {
 	case "size", "alloc":
-		f.report.mode = scan.ParseMode(f.mode)
+		f.report.Mode = scan.ParseMode(f.mode)
 	default:
 		return usagef("-mode must be size or alloc, not %q", f.mode)
 	}
@@ -108,13 +108,13 @@ func (f *scanFlags) validate() error {
 	if f.bom && !f.csv {
 		return usagef("-bom needs -csv")
 	}
-	if f.report.depth < -1 {
+	if f.report.Depth < -1 {
 		return usagef("-depth must be -1 (all) or more")
 	}
-	if f.report.top < 0 || f.report.files < 0 || f.scan.Workers < 0 {
+	if f.report.Top < 0 || f.report.Files < 0 || f.scan.Workers < 0 {
 		return usagef("-top, -files and -workers cannot be negative")
 	}
-	f.report.minSize = int64(f.minSize)
+	f.report.MinSize = int64(f.minSize)
 	return nil
 }
 

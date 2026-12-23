@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, FileClock, FolderOpen, GitCompareArrows, Globe, Save, X } from "lucide-react";
+import { ChevronDown, FileClock, FileDown, FolderOpen, GitCompareArrows, Globe, Save, X } from "lucide-react";
 import { Disk, type RecentScan } from "../lib/api";
 import { formatBytes } from "../lib/format";
 import { formatTaken } from "../lib/snapshots";
@@ -16,6 +16,10 @@ interface Props {
   onCompare: (path: string) => void;
   onCompareFile: () => void;
   onStopCompare: () => void;
+  /** Exports the focused folder as a report (HTML, Excel, CSV or text). */
+  onExport?: () => void;
+  /** The name of the folder onExport exports. */
+  exportName?: string;
 }
 
 /** How many earlier scans the menu offers to compare with. */
@@ -114,6 +118,16 @@ export function ScanMenu(p: Props) {
             hint={compareHint ?? "Save this scan to open it later or compare with it"}
             onClick={run(p.onSave)}
           />
+          {p.onExport && (
+            <Item
+              icon={FileDown}
+              label="Export report…"
+              detail={p.exportName}
+              disabled={!canCompare}
+              hint={compareHint ?? "HTML, Excel, CSV or text, of the folder shown"}
+              onClick={run(p.onExport)}
+            />
+          )}
           <div role="separator" className="my-1 h-px bg-line" />
           {p.comparing && <Item icon={X} label="Stop comparing" onClick={run(p.onStopCompare)} />}
           <Item

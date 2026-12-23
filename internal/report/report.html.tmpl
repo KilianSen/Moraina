@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<meta name="generator" content="{{.X.Generator}}">
+<title>Disk usage of {{name .R.Root}}</title>
+<style>
+:root {
+  --bg: #f3f3f3; --surface: #fff; --sunken: #f5f5f5; --line: #e5e5e5; --line-strong: #cfcfcf;
+  --fg: #1b1b1b; --muted: #555; --subtle: #6b6b6b; --accent: #005fb8; --bar: #3b82c4; --track: #e6e6e6;
+  --safe: #0f7b3f; --rebuild: #9a5b00; --review: #b4233a; --info: #4b5563;
+  --folder: #c99a2e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #202020; --surface: #2b2b2b; --sunken: #262626; --line: #3a3a3a; --line-strong: #4a4a4a;
+    --fg: #f0f0f0; --muted: #c5c5c5; --subtle: #a5a5a5; --accent: #60cdff; --bar: #5ea8e0; --track: #3a3a3a;
+    --safe: #6ccb8f; --rebuild: #f0b34e; --review: #f58a9c; --info: #b8c0cc;
+    --folder: #e2b85a;
+  }
+  svg.tm { filter: brightness(0.82) saturate(0.95); }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 24px 20px 48px; }
+h1 { font-size: 22px; margin: 0 0 2px; font-weight: 650; }
+h2 { font-size: 16px; margin: 28px 0 10px; font-weight: 650; }
+.sub { color: var(--subtle); font-size: 12px; }
+.path { overflow-wrap: anywhere; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 16px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.card b { display: block; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.card span { color: var(--subtle); font-size: 12px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+svg.tm { display: block; width: 100%; height: auto; background: var(--sunken); }
+svg.tm text { font: 600 10.5px "Segoe UI", system-ui, sans-serif; fill: #fff; pointer-events: none; }
+svg.tm text.leaf { fill: rgba(0,0,0,.78); font-weight: 500; }
+svg.tm rect { stroke: rgba(0,0,0,.25); stroke-width: .5; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 5px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { background: var(--sunken); color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0; }
+tr:last-child td { border-bottom: 0; }
+.bar { height: 6px; background: var(--track); border-radius: 3px; min-width: 60px; margin-top: 6px; }
+.bar i { display: block; height: 100%; background: var(--bar); border-radius: 3px; }
+/* The tree: nested <details>, one grid row per entry. */
+.tree { font-variant-numeric: tabular-nums; }
+.tree .head, .tree summary, .tree .leaf { display: grid; grid-template-columns: minmax(0, 1fr) 110px 86px 64px 86px 118px; gap: 10px; align-items: center; padding: 3px 10px; border-bottom: 1px solid var(--line); }
+.tree .head { background: var(--sunken); color: var(--muted); font-weight: 600; font-size: 12px; }
+.tree summary { cursor: pointer; list-style: none; }
+.tree summary::-webkit-details-marker { display: none; }
+.tree summary:hover, .tree .leaf:hover { background: var(--sunken); }
+.tree .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree .n::before { content: ""; display: inline-block; width: 12px; }
+.tree summary .n::before { content: "▸"; color: var(--subtle); }
+.tree details[open] > summary .n::before { content: "▾"; }
+.tree .dir { font-weight: 600; }
+.tree .more { color: var(--subtle); font-style: italic; }
+.tree .err { color: var(--review); font-size: 11px; margin-left: 6px; }
+.tree .bar { margin: 0; }
+.chip { display: inline-block; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 600; line-height: 17px; border: 1px solid currentColor; }
+.safe { color: var(--safe); } .rebuildable { color: var(--rebuild); } .review { color: var(--review); } .info { color: var(--info); }
+details.group { border-bottom: 1px solid var(--line); }
+details.group > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto 90px 90px; gap: 10px; align-items: center; padding: 8px 12px; cursor: pointer; }
+details.group > div { padding: 0 12px 10px 24px; color: var(--muted); }
+details.group ul { margin: 6px 0 0; padding-left: 18px; }
+details.group li { margin: 2px 0; }
+code, pre { font-family: "Cascadia Mono", "SF Mono", ui-monospace, Menlo, monospace; font-size: 12px; }
+pre { background: var(--sunken); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 8px; }
+.legend { padding: 6px 12px; color: var(--subtle); font-size: 12px; border-top: 1px solid var(--line); }
+footer { margin-top: 32px; color: var(--subtle); font-size: 12px; }
+@media print { body { background: #fff; } .panel, .card { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Disk usage report</h1>
+  <div class="path"><bdi>{{name .R.Root}}</bdi></div>
+  <div class="sub">Made {{.Generated.Format "2006-01-02 15:04"}}{{if .X.Generator}} by {{.X.Generator}}{{end}} · sizes by {{.ModeLabel}}</div>
+</header>
+
+<section class="cards" aria-label="Summary">
+  <div class="card"><b>{{$.Size .R.Size}}</b><span>Size</span></div>
+  <div class="card"><b>{{$.Size .R.Alloc}}</b><span>On disk</span></div>
+  <div class="card"><b>{{count .R.Files}}</b><span>Files</span></div>
+  <div class="card"><b>{{count .R.Dirs}}</b><span>Folders</span></div>
+  {{if .R.Errors}}<div class="card"><b>{{count .R.Errors}}</b><span>Unreadable folders</span></div>{{end}}
+  {{if ge .R.ElapsedMs 1000}}<div class="card"><b>{{f1 (msToS .R.ElapsedMs)}} s</b><span>Scan time</span></div>{{end}}
+</section>
+
+{{if .Treemap}}
+<h2>Treemap</h2>
+<div class="panel">
+<svg class="tm" viewBox="0 0 {{.TMWidth}} {{.TMHeight}}" role="img" aria-label="Treemap of the largest folders and files">
+{{range .Treemap}}<rect x="{{printf "%.1f" .X}}" y="{{printf "%.1f" .Y}}" width="{{printf "%.1f" .W}}" height="{{printf "%.1f" .H}}" fill="{{.Fill}}"><title>{{.Title}}</title></rect>{{if .Label}}<text{{if .Leaf}} class="leaf"{{end}} x="{{printf "%.1f" (addf .X 4)}}" y="{{printf "%.1f" .LabelY}}">{{.Label}}</text>{{end}}
+{{end}}</svg>
+<div class="legend">One color per branch (from the first folder that splits); gray tiles merge many small items. Hover a tile for its path and size.</div>
+</div>
+{{end}}
+
+<h2>Folders</h2>
+<div class="panel tree" role="tree">
+  <div class="head"><span>Name</span><span>% of folder</span><span class="num">{{if eq .ModeLabel "size"}}Size{{else}}On disk{{end}}</span><span class="num">%</span><span class="num">Files</span><span class="num">Modified</span></div>
+  {{template "node" node $ .Tree}}
+</div>
+{{if .Truncated}}<p class="sub">The tree is cut off after {{countInt .Entries}} entries; export with a smaller depth to see all of it, or as Excel.</p>{{end}}
+
+{{if .R.Largest}}
+<h2>Largest files</h2>
+<div class="panel"><table>
+  <thead><tr><th>Name</th><th>Folder</th><th class="num">Size</th><th class="num">On disk</th><th class="num">Modified</th></tr></thead>
+  <tbody>{{range .R.Largest}}<tr><td><bdi>{{name (base .Path)}}</bdi></td><td class="path sub"><bdi>{{name (dir .Path)}}</bdi></td><td class="num">{{$.Size .Size}}</td><td class="num">{{$.Size .Alloc}}</td><td class="num">{{date .MTime}}</td></tr>
+  {{end}}</tbody>
+</table></div>
+{{end}}
+
+{{if .Ext}}
+<h2>File types</h2>
+<div class="panel"><table>
+  <thead><tr><th>Type</th><th style="width:40%">Share</th><th class="num">Files</th><th class="num">Size</th><th class="num">On disk</th></tr></thead>
+  <tbody>{{range .Ext}}<tr><td>{{if .Ext}}<bdi>{{name .Ext}}</bdi>{{else}}<span class="sub">(no extension)</span>{{end}}</td><td><div class="bar"><i style="width: {{width ($.In .Size .Alloc) $.MaxExt}}"></i></div></td><td class="num">{{count .Count}}</td><td class="num">{{$.Size .Size}}</td><td class="num">{{$.Size .Alloc}}</td></tr>
+  {{end}}</tbody>
+</table></div>
+{{end}}
+
+{{if or .X.Cleanup (and .X.Insights .X.Insights.Groups)}}
+<h2>Cleanup</h2>
+<div class="panel">
+{{range .X.Cleanup}}
+<details class="group">
+  <summary><span><b>{{.Rule.Name}}</b></span><span class="chip {{.Rule.Safety}}">{{.Rule.Safety}}</span><span class="num sub">{{countInt .Count}} found</span><span class="num"><b>{{$.Size ($.In .Size .Alloc)}}</b></span></summary>
+  <div><p>{{.Rule.Description}}</p>{{if .Rule.Command}}<pre>{{.Rule.Command}}</pre>{{end}}
+  <ul>{{range limitC .Items 10}}<li><bdi class="path">{{name .Path}}</bdi> — {{$.Size ($.In .Size .Alloc)}}</li>{{end}}</ul>
+  {{if gt .Count 10}}<p class="sub">…and {{countInt (sub .Count 10)}} more.</p>{{end}}</div>
+</details>
+{{end}}
+{{if .X.Insights}}{{range .X.Insights.Groups}}
+<details class="group">
+  <summary><span><b>{{.Name}}</b></span>{{if .Info}}<span class="chip info">info</span>{{else}}<span class="chip {{.Safety}}">{{.Safety}}</span>{{end}}<span class="num sub">{{countInt .Count}} found</span><span class="num"><b>{{if .Info}}{{else}}{{$.Size ($.In .Size .Alloc)}}{{end}}</b></span></summary>
+  <div><p>{{.Description}}</p>
+  <ul>{{range .Findings}}<li><b><bdi>{{name .Title}}</bdi></b>{{if $.In .Size .Alloc}} — {{$.Size ($.In .Size .Alloc)}}{{end}}<br><span class="sub">{{name .Note}}</span>
+    {{range limit .Items 4}}<br><bdi class="path sub">{{name .Path}}</bdi>{{end}}
+    {{range .Commands}}<div class="sub">{{.Label}}</div>{{if .Command}}<pre>{{.Command}}</pre>{{end}}{{end}}</li>{{end}}</ul></div>
+</details>
+{{end}}{{end}}
+</div>
+{{end}}
+
+<footer>Made with DiskVis. Paths and names are as they were when the folder was scanned. Nothing in this report was deleted or changed.</footer>
+</main>
+</body>
+</html>
+{{define "node"}}{{$p := .P}}{{$n := .N}}{{if $n.Kids}}<details{{if lt $n.Depth 1}} open{{end}}><summary role="treeitem">{{template "row" .}}</summary>{{range $n.Kids}}{{template "node" node $p .}}{{end}}</details>{{else}}<div class="leaf" role="treeitem">{{template "row" .}}</div>{{end}}{{end}}
+{{define "row"}}{{$p := .P}}{{$n := .N}}<span class="n {{if eq $n.Type "dir"}}dir{{else if eq $n.Type "more"}}more{{end}}" style="padding-left: {{indent $n.Depth}}" title="{{name $n.Path}}"><bdi>{{if eq $n.Type "more"}}({{$n.Name}}){{else}}{{name $n.Name}}{{end}}</bdi>{{if eq $n.Type "link"}} <span class="sub">(link)</span>{{end}}{{if eq $n.Type "mount"}} <span class="sub">(other drive)</span>{{end}}{{if $n.Error}}<span class="err">unreadable</span>{{end}}</span><span><div class="bar"><i style="width: {{printf "%.2f%%" $n.Percent}}"></i></div></span><span class="num">{{$p.Size ($p.In $n.Size $n.Alloc)}}</span><span class="num">{{if $n.Depth}}{{pct $n.Percent}}{{end}}</span><span class="num">{{if eq $n.Type "file"}}{{else}}{{count $n.Files}}{{end}}</span><span class="num sub">{{date $n.MTime}}</span>{{end}}

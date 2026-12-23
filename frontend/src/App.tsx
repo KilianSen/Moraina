@@ -34,6 +34,7 @@ import { formatBytes, formatCount } from "./lib/format";
 import { useLive, useStored, useWindowWidth } from "./lib/hooks";
 import { useLiveRefresh } from "./lib/live";
 import { useFileActions } from "./lib/fileActions";
+import { useExport } from "./lib/exportActions";
 import type { MenuItem } from "./components/ContextMenu";
 import { ProgressLine, StatusBar, Toolbar, Welcome } from "./components/Chrome";
 import { Breadcrumbs } from "./components/Breadcrumbs";
@@ -610,6 +611,14 @@ export default function App() {
     2000,
     gen,
   );
+  // Patterns beyond the rules, worked out once the scan has finished.
+  const insights = useLive(
+    () => (scan && tab === "cleanup" ? Disk.Insights(focusId, mode) : null),
+    [gen, focusId, mode, tab, cleanupKey, scanning, showHidden],
+    tick,
+    2000,
+    gen,
+  );
 
   const selectRow = useCallback(
     (item: Item) => {
@@ -721,6 +730,7 @@ export default function App() {
     onTrashed,
     onError: setError,
   });
+  const exporter = useExport({ generation: gen, mode, finished: !!scan && !scanning });
   /** Moves nodes to the trash after asking for confirmation. */
   const trash = fileActions.trash;
   /** Delete on an item: the whole selection if the item is part of it. */
@@ -894,6 +904,14 @@ export default function App() {
             onCompare={compareWith}
             onCompareFile={pickAndCompare}
             onStopCompare={stopCompare}
+            onExport={
+              scan
+                ? () => {
+                    exporter.open(focusId, crumbs?.[crumbs.length - 1]?.name ?? scan.rootPath);
+                  }
+                : undefined
+            }
+            exportName={crumbs?.[crumbs.length - 1]?.name}
           />
         }
         onSettings={() => {
@@ -971,7 +989,7 @@ export default function App() {
                   e.preventDefault(); // gone: nothing to act on
                   return;
                 }
-                openMenu(e, item.id);
+                openMenu(e, item.id, item.isDir && !item.more ? exporter.menuItems(item.id, item.name) : undefined);
               }}
               onTrash={(item) => {
                 if (!item.change?.removed) {
@@ -1118,6 +1136,7 @@ export default function App() {
               {tab === "cleanup" && (
                 <Cleanup
                   groups={cleanup}
+                  insights={insights}
                   mode={mode}
                   rootPath={scan.rootPath}
                   sel={sel}
@@ -1182,6 +1201,7 @@ export default function App() {
           }}
         />
       )}
+      {exporter.element}
       {settingsOpen && settings && (
         <SettingsSheet
           initialSection={settingsSection}
