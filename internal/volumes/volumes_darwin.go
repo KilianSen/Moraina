@@ -2,6 +2,7 @@ package volumes
 
 import (
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -51,3 +52,6 @@ func candidates() []Volume {
 	}
 	return out
 }
+
+// blockSize returns the unit of the block counts.
+func blockSize(st *syscall.Statfs_t) uint64 { return uint64(st.Bsize) }
