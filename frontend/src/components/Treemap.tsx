@@ -15,9 +15,10 @@ interface Props {
   selectedId: number;
   onSelect: (id: number) => void;
   onOpen: (id: number) => void;
+  onContextMenu: (e: React.MouseEvent, id: number) => void;
 }
 
-export function Treemap({ data, selectedId, onSelect, onOpen }: Props) {
+export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: Props) {
   const [boxRef, { width, height }] = useSize<HTMLDivElement>();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -217,6 +218,18 @@ export function Treemap({ data, selectedId, onSelect, onOpen }: Props) {
           if (dir && dir.depth > 0) {
             onOpen(dir.data.id);
           }
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          const node = hit(e);
+          // "small items" tiles stand for many nodes, so they have no actions.
+          if (!node || node.data.other) {
+            return;
+          }
+          if (node.depth > 0) {
+            onSelect(node.data.id);
+          }
+          onContextMenu(e, node.data.id);
         }}
       />
       {!root && data && data.v <= 0 && (

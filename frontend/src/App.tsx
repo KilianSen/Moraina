@@ -4,6 +4,7 @@ import { ArrowUp, ChartPie, ChevronRight, Files, LayoutGrid } from "lucide-react
 import { Disk, type Item, type Mode, type Progress, type ScanInfo, ScanProgress, type Volume, sizeOf } from "./lib/api";
 import { formatBytes, formatCount } from "./lib/format";
 import { useLive, useStored } from "./lib/hooks";
+import { useFileActions } from "./lib/fileActions";
 import { ProgressLine, StatusBar, Toolbar, Welcome } from "./components/Chrome";
 import { TreeView } from "./components/TreeView";
 import { Treemap } from "./components/Treemap";
@@ -159,6 +160,28 @@ export default function App() {
     [reveal],
   );
 
+  // After items were moved to the trash: refresh the views, select what held
+  // them, and leave the focused folder if it went too.
+  const onTrashed = useCallback(
+    (items: Item[]) => {
+      const ids = new Set(items.map((i) => i.id));
+      const top = items.find((i) => !ids.has(i.parent)) ?? items[0];
+      if (!top) {
+        return;
+      }
+      setError(null);
+      setTick((t) => t + 1);
+      setSelectedId(top.parent);
+      Disk.Node(focusId).catch(() => {
+        setFocusId(top.parent);
+      });
+    },
+    [focusId],
+  );
+  const fileActions = useFileActions({ rootId: scan?.rootId ?? 0, scanning, mode, onTrashed, onError: setError });
+  /** Moves nodes to the trash after asking for confirmation. */
+  const trash = fileActions.trash;
+
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -209,6 +232,12 @@ export default function App() {
               scrollRequest={scrollRequest}
               onSelect={selectRow}
               onToggle={toggle}
+              onContextMenu={(e, item) => {
+                fileActions.openMenu(e, item.id);
+              }}
+              onTrash={(item) => {
+                trash([item.id]);
+              }}
             />
           </section>
           <div
@@ -278,7 +307,13 @@ export default function App() {
             </div>
             <div className="min-h-0 flex-1">
               {tab === "map" && (
-                <Treemap data={treemapData} selectedId={selectedId} onSelect={reveal} onOpen={openDir} />
+                <Treemap
+                  data={treemapData}
+                  selectedId={selectedId}
+                  onSelect={reveal}
+                  onOpen={openDir}
+                  onContextMenu={fileActions.openMenu}
+                />
               )}
               {tab === "files" && (
                 <TopFiles
@@ -287,6 +322,7 @@ export default function App() {
                   rootPath={scan.rootPath}
                   selectedId={selectedId}
                   onSelect={reveal}
+                  onContextMenu={fileActions.openMenu}
                 />
               )}
               {tab === "types" && <FileTypes stats={fileTypes} mode={mode} />}
@@ -295,6 +331,7 @@ export default function App() {
         </div>
       )}
       <StatusBar progress={scan ? progress : null} error={error} />
+      {fileActions.element}
     </div>
   );
 }

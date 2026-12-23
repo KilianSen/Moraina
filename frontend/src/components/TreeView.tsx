@@ -15,9 +15,12 @@ interface Props {
   scrollRequest: number;
   onSelect: (item: Item) => void;
   onToggle: (item: Item) => void;
+  onContextMenu: (e: React.MouseEvent, item: Item) => void;
+  /** Delete (Cmd+Backspace on macOS) on the selected row. */
+  onTrash: (item: Item) => void;
 }
 
-export function TreeView({ rows, mode, selectedId, scrollRequest, onSelect, onToggle }: Props) {
+export function TreeView({ rows, mode, selectedId, scrollRequest, onSelect, onToggle, onContextMenu, onTrash }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -93,6 +96,16 @@ export function TreeView({ rows, mode, selectedId, scrollRequest, onSelect, onTo
           onToggle(row);
         }
         break;
+      case "Delete":
+      case "Backspace":
+        // Backspace alone is too easy to hit; Cmd+Backspace is Finder's shortcut.
+        if (e.key === "Backspace" && !e.metaKey) {
+          return;
+        }
+        if (row) {
+          onTrash(row);
+        }
+        break;
       default:
         return;
     }
@@ -127,6 +140,7 @@ export function TreeView({ rows, mode, selectedId, scrollRequest, onSelect, onTo
                 top={v.start}
                 onSelect={onSelect}
                 onToggle={onToggle}
+                onContextMenu={onContextMenu}
               />
             );
           })}
@@ -143,9 +157,10 @@ interface RowProps {
   top: number;
   onSelect: (item: Item) => void;
   onToggle: (item: Item) => void;
+  onContextMenu: (e: React.MouseEvent, item: Item) => void;
 }
 
-function Row({ row, mode, selected, top, onSelect, onToggle }: RowProps) {
+function Row({ row, mode, selected, top, onSelect, onToggle, onContextMenu }: RowProps) {
   const size = sizeOf(row, mode);
   const fraction = row.parentSize > 0 ? size / row.parentSize : 0;
   const indent = row.depth * 16;
@@ -155,6 +170,9 @@ function Row({ row, mode, selected, top, onSelect, onToggle }: RowProps) {
       <div
         className={`absolute left-0 grid w-full ${COLUMNS} items-center px-2 text-zinc-400 italic dark:text-zinc-500`}
         style={{ top, height: ROW_HEIGHT }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+        }}
       >
         <div className="truncate" style={{ paddingLeft: indent + 22 }}>
           {formatCount(row.more)} smaller items
@@ -184,6 +202,9 @@ function Row({ row, mode, selected, top, onSelect, onToggle }: RowProps) {
         if (row.hasChildren) {
           onToggle(row);
         }
+      }}
+      onContextMenu={(e) => {
+        onContextMenu(e, row);
       }}
     >
       <div className="flex min-w-0 items-center gap-1" style={{ paddingLeft: indent }}>
