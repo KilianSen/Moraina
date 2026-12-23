@@ -204,9 +204,10 @@ function Row({ row, mode, selected, top, onSelect, onToggle }: RowProps) {
         <Icon className={`size-4 shrink-0 ${iconColor}`} strokeWidth={1.75} />
         <span
           className={`truncate ${row.link || row.mount ? "text-zinc-400 dark:text-zinc-500" : ""}`}
-          title={row.name}
+          title={row.linkTarget ? `${row.name} → ${row.linkTarget}` : row.name}
         >
           {row.name}
+          {row.linkTarget && <span className="ml-1.5 text-[11px] opacity-75">→ {row.linkTarget}</span>}
         </span>
         {row.error && (
           <span title="Some contents could not be read (access denied)">

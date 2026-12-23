@@ -8,6 +8,18 @@ export interface Volume {
     "path": string;
     "label": string;
     "fs": string;
+
+    /**
+     * a network share: scans are slower and may stall
+     */
+    "network": boolean;
     "total": number;
     "free": number;
+
+    /**
+     * Available is false when the size query failed or did not answer in
+     * time (e.g. an unreachable share); Reason then says why.
+     */
+    "available": boolean;
+    "reason": string;
 }
