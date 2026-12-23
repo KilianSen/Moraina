@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -218,16 +219,43 @@ func checkRecord(rec *Record, created int) error {
 		return fmt.Errorf("%w: too many nodes", ErrCorrupt)
 	case rec.Size < 0 || rec.Alloc < 0:
 		return fmt.Errorf("%w: negative size", ErrCorrupt)
-	case rec.Name == "" && created > 0, strings.ContainsRune(rec.Name, 0):
+	case created > 0 && !validName(rec.Name, false):
 		return fmt.Errorf("%w: bad name %q", ErrCorrupt, rec.Name)
 	}
 	return nil
 }
 
+// validName reports whether name can be the name of an entry in a folder:
+// not empty, "." or "..", and without NUL or "/" (or, for names from a
+// Windows file system, "\" or ":" either). A name that is not would let a
+// crafted snapshot make paths that lead out of its folder.
+func validName(name string, windowsNames bool) bool {
+	switch {
+	case name == "", name == ".", name == "..", strings.ContainsAny(name, "\x00/"):
+		return false
+	case windowsNames && strings.ContainsAny(name, `\:`):
+		return false
+	}
+	return true
+}
+
+// BuildOptions tune BuildWith.
+type BuildOptions struct {
+	// WindowsNames: the records come from a Windows file system, whose
+	// names cannot contain "\" or ":", so a record with one is refused.
+	WindowsNames bool
+}
+
 // Build reads a tree back from records in the order Export writes them.
 // next fills in the next record; Build calls it exactly as many times as
-// there are nodes, so the caller can check what follows.
+// there are nodes, so the caller can check what follows. Names are checked
+// as names of this system (BuildWith).
 func Build(rootPath string, next func(rec *Record) error) (*Tree, error) {
+	return BuildWith(rootPath, BuildOptions{WindowsNames: runtime.GOOS == "windows"}, next)
+}
+
+// BuildWith is Build with options.
+func BuildWith(rootPath string, opts BuildOptions, next func(rec *Record) error) (*Tree, error) {
 	var rec Record
 	if err := next(&rec); err != nil {
 		return nil, err
@@ -283,6 +311,9 @@ func Build(rootPath string, next func(rec *Record) error) (*Tree, error) {
 		}
 		if err := checkRecord(&rec, len(t.nodes)); err != nil {
 			return nil, err
+		}
+		if !validName(rec.Name, opts.WindowsNames) {
+			return nil, fmt.Errorf("%w: bad name %q", ErrCorrupt, rec.Name)
 		}
 		n := fromRecord(&slab, &rec, top.n)
 		n.ID = uint32(len(t.nodes))

@@ -280,6 +280,7 @@ export default function App() {
           elevated: false,
           elevation: Elevation.KindNone,
           adminUser: false,
+          foreignUser: false,
           platform: "",
         });
       });

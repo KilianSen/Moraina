@@ -34,7 +34,7 @@ end run`
 // offers to delete the item immediately instead, in a dialog that may sit
 // behind DiskVis. Symbolic links are refused because Finder may resolve
 // them and trash the target instead.
-func canTrash(path string) error {
+func canTrash(path string, _ Expect) error {
 	var st unix.Statfs_t
 	if err := unix.Statfs(filepath.Dir(path), &st); err != nil {
 		return &fs.PathError{Op: opTrash, Path: path, Err: err}
@@ -54,18 +54,41 @@ func canTrash(path string) error {
 
 // trash asks Finder to move the item, which keeps "Put Back" working
 // (NSFileManager's trashItemAtURL does not record where an item came from).
+//
+// Finder is driven with Apple Events, which macOS lets DiskVis send only
+// after the user allowed it (Privacy & Security › Automation; the prompt
+// shows the Info.plist's NSAppleEventsUsageDescription). If the user
+// declined, or macOS cannot ask, the item goes to the Trash through
+// NSFileManager instead: still in the Trash and recoverable by dragging
+// it out, only without "Put Back".
 func trash(path string, _ uintptr) error {
 	err := run("move to Trash", path, "osascript", "-e", trashScript, path)
-	if err != nil && strings.Contains(err.Error(), "-1743") {
-		return &fs.PathError{Op: "move to Trash", Path: path, Err: errors.New(
-			"DiskVis is not allowed to control Finder; allow it in System Settings › Privacy & Security › Automation")}
+	if err != nil && finderRefused(err) {
+		if ferr := fileManagerTrash(path); ferr != nil {
+			return &fs.PathError{Op: "move to Trash", Path: path, Err: fmt.Errorf(
+				"macOS did not let DiskVis control Finder, and moving it to the Trash directly failed too (%w). "+
+					"To let Finder do it, allow DiskVis to control Finder in System Settings › Privacy & Security › Automation; "+
+					"if DiskVis is not listed there, run “tccutil reset AppleEvents com.kiliansen.diskvis” in Terminal "+
+					"so that macOS asks again", ferr)}
+		}
+		err = nil
 	}
 	if err == nil {
 		if _, serr := os.Lstat(path); serr == nil {
-			err = &fs.PathError{Op: "move to Trash", Path: path, Err: errors.New("it is still there after Finder moved it to the Trash")}
+			err = &fs.PathError{Op: "move to Trash", Path: path, Err: errors.New("it is still there after it was moved to the Trash")}
 		}
 	}
 	return err
+}
+
+// finderRefused reports whether osascript failed because macOS did not
+// allow DiskVis to send Apple Events to Finder: errAEEventNotPermitted
+// (-1743, the user declined or the app may not ask) or
+// errAEEventWouldRequireUserConsent (-1744, consent is needed but cannot
+// be asked for now).
+func finderRefused(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "(-1743)") || strings.Contains(msg, "(-1744)")
 }
 
 // protectedDirs are never moved to the Trash, nor anything inside them.

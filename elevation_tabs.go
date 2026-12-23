@@ -58,12 +58,13 @@ func (s *DiskService) elevatedTabArgs(generation int) ([]string, error) {
 // startupTabs is Startup for a command line that gave several tabs.
 func (s *DiskService) startupTabs() StartupInfo {
 	return StartupInfo{
-		Session:   []string{},
-		Tabs:      s.startTabs,
-		ActiveTab: max(s.activeTab, 0),
-		Elevated:  elevate.IsElevated(),
-		Elevation: elevate.Offered(),
-		AdminUser: elevate.AdminUser(),
-		Platform:  runtime.GOOS,
+		Session:     []string{},
+		Tabs:        s.startTabs,
+		ActiveTab:   max(s.activeTab, 0),
+		Elevated:    elevate.IsElevated(),
+		Elevation:   elevate.Offered(),
+		AdminUser:   elevate.AdminUser(),
+		ForeignUser: elevate.ForeignUser(),
+		Platform:    runtime.GOOS,
 	}
 }

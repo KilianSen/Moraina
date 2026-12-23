@@ -269,6 +269,18 @@ export interface IntegrationStatus {
     "tray": boolean;
 
     /**
+     * TrayAvailable: the desktop shows tray icons now (Linux needs a
+     * StatusNotifierItem host); without, closing to the tray and starting
+     * hidden in it are not honoured.
+     */
+    "trayAvailable": boolean;
+
+    /**
+     * TrayNote explains why the tray is not available.
+     */
+    "trayNote"?: string;
+
+    /**
      * Elevated: running as administrator, when the per-user entries of
      * another account could be changed; they are not changed then.
      */
@@ -537,6 +549,12 @@ export interface StartupInfo {
      * Platform is runtime.GOOS.
      */
     "platform": string;
+
+    /**
+     * ForeignUser: elevated with another account's credentials than the
+     * user who launched DiskVis, so moving to the trash is turned off.
+     */
+    "foreignUser": boolean;
 }
 
 /**

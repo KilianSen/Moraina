@@ -2,6 +2,7 @@ package integrate
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -26,15 +27,32 @@ func (m *mac) workflow() string {
 	return filepath.Join(m.home, "Library", "Services", MenuLabel+".workflow")
 }
 
+// errTranslocated refuses to register a translocated copy of DiskVis.
+var errTranslocated = errors.New("macOS runs DiskVis from a temporary copy at a random path " +
+	"(App Translocation, for apps opened where they were downloaded), which the entry could not find later: " +
+	"move DiskVis to the Applications folder in Finder, open it from there and try again")
+
+// translocated reports whether exe runs from the read-only copy that
+// macOS makes of a quarantined app opened from where it was downloaded
+// (/private/var/folders/…/AppTranslocation/<UUID>/d/DiskVis.app). The
+// path changes on every launch, so nothing may point at it.
+func translocated(exe string) bool { return strings.Contains(exe, "/AppTranslocation/") }
+
 func (m *mac) autostart() (Status, error) {
 	st := fileStatus(m.app, []string{m.agentFile()})
 	st.Note = "Takes effect the next time you log in."
+	if translocated(m.app.Exe) {
+		st.Note = errTranslocated.Error() + "."
+	}
 	return st, nil
 }
 
 func (m *mac) setAutostart(on bool) error {
 	if !on {
 		return removeFile(m.agentFile())
+	}
+	if translocated(m.app.Exe) {
+		return errTranslocated
 	}
 	return writeFile(m.agentFile(), []byte(launchAgentPlist(m.app)), 0o644)
 }
@@ -46,6 +64,9 @@ func (m *mac) contextMenu() (Status, error) {
 	}
 	st.Note = "Finder lists it under Quick Actions (or Services) when a folder is selected. " +
 		"It can be turned off in System Settings > Keyboard > Keyboard Shortcuts > Services."
+	if translocated(m.app.Exe) {
+		st.Note = errTranslocated.Error() + "."
+	}
 	return st, nil
 }
 
@@ -57,6 +78,9 @@ func (m *mac) setContextMenu(on bool) error {
 		err := removeFile(m.workflow())
 		m.refreshServices()
 		return err
+	}
+	if translocated(m.app.Exe) {
+		return errTranslocated
 	}
 	contents := filepath.Join(m.workflow(), "Contents")
 	if err := writeFile(filepath.Join(contents, "Info.plist"), []byte(workflowInfoPlist()), 0o644); err != nil {

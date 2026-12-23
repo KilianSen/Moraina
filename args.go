@@ -31,6 +31,10 @@ type launchArgs struct {
 	// tray starts DiskVis minimised to the tray (as the autostart entry
 	// does).
 	tray bool
+	// embedding: Windows started DiskVis to deliver a click on one of its
+	// notifications (COM passes -Embedding to a toast activator that is
+	// not running); the notifications service must start to receive it.
+	embedding bool
 }
 
 // parseArgs reads the command line (without the program name):
@@ -40,6 +44,7 @@ type launchArgs struct {
 //	diskvis --open <file>     open a saved scan (also --open=<file>, -open)
 //	diskvis <file>.diskvis    the same, as a file association passes it
 //	diskvis --tray            start minimised to the tray (autostart)
+//	diskvis -Embedding        a notification was clicked (Windows, COM)
 //
 // --scan and --open may be given several times, each for a tab of its own,
 // with --active <n> naming the tab to show (counted from 0).
@@ -57,19 +62,6 @@ func parseArgs(args []string) launchArgs {
 func parseArgsIn(args []string, dir string) launchArgs {
 	out := launchArgs{active: -1}
 	var bare string
-	// value returns the value of the flag at i: after "=", or the next
-	// argument (then skipped).
-	value := func(i *int) (string, bool) {
-		a := args[*i]
-		if _, v, ok := strings.Cut(a, "="); ok {
-			return v, true
-		}
-		if *i+1 < len(args) {
-			*i++
-			return args[*i], true
-		}
-		return "", false
-	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		name, _, _ := strings.Cut(a, "=")
@@ -79,22 +71,13 @@ func parseArgsIn(args []string, dir string) launchArgs {
 				bare = args[i+1]
 			}
 			i = len(args)
-		case name == "--scan" || name == "-scan":
-			if v, ok := value(&i); ok {
-				out.tabs = append(out.tabs, LaunchTab{Kind: "scan", Path: v})
-			}
-		case name == "--open" || name == "-open":
-			if v, ok := value(&i); ok {
-				out.tabs = append(out.tabs, LaunchTab{Kind: "open", Path: v})
-			}
-		case name == "--active" || name == "-active":
-			if v, ok := value(&i); ok {
-				if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-					out.active = n
-				}
-			}
+		case name == "--scan" || name == "-scan" || name == "--open" || name == "-open" ||
+			name == "--active" || name == "-active":
+			out.tabFlag(strings.TrimLeft(name, "-"), args, &i)
 		case a == "--tray" || a == "-tray":
 			out.tray = true
+		case strings.EqualFold(a, "-Embedding") || strings.EqualFold(a, "/Embedding"):
+			out.embedding = true
 		case strings.HasPrefix(a, "-") && len(a) > 1:
 			// Not ours. A path never starts with "-" here: an absolute
 			// path starts with "/", a drive or "\\".
@@ -102,7 +85,33 @@ func parseArgsIn(args []string, dir string) launchArgs {
 			bare = a
 		}
 	}
+	// The toast activator's command line, as Wails registers it, is
+	// "diskvis.exe" %1: COM does not fill in the %1.
+	if out.embedding && bare == "%1" {
+		bare = ""
+	}
 	return out.resolve(bare, dir)
+}
+
+// tabFlag reads --scan, --open or --active (name without dashes) at
+// args[*i]: its value follows "=" or is the next argument (then skipped).
+func (out *launchArgs) tabFlag(name string, args []string, i *int) {
+	v, ok := "", false
+	if _, after, found := strings.Cut(args[*i], "="); found {
+		v, ok = after, true
+	} else if *i+1 < len(args) {
+		*i++
+		v, ok = args[*i], true
+	}
+	switch {
+	case !ok:
+	case name == "active":
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			out.active = n
+		}
+	default:
+		out.tabs = append(out.tabs, LaunchTab{Kind: name, Path: v})
+	}
 }
 
 // hasKind reports whether one of the tabs is of kind.

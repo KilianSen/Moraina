@@ -144,7 +144,7 @@ func TestOpenScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	meta.Host = "elsewhere"
+	meta.Host, meta.InstallID = "elsewhere", strings.Repeat("ab", 16)
 	remote := filepath.Join(t.TempDir(), "remote"+snapshot.Ext)
 	if err := snapshot.WriteFile(context.Background(), remote, tr, meta); err != nil {
 		t.Fatal(err)

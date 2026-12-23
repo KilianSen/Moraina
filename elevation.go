@@ -39,6 +39,9 @@ type StartupInfo struct {
 	AdminUser bool `json:"adminUser"`
 	// Platform is runtime.GOOS.
 	Platform string `json:"platform"`
+	// ForeignUser: elevated with another account's credentials than the
+	// user who launched DiskVis, so moving to the trash is turned off.
+	ForeignUser bool `json:"foreignUser"`
 }
 
 // Startup describes how the app was started.
@@ -62,6 +65,8 @@ func (s *DiskService) Startup() StartupInfo {
 		Elevation: elevate.Offered(),
 		AdminUser: elevate.AdminUser(),
 		Platform:  runtime.GOOS,
+
+		ForeignUser: elevate.ForeignUser(),
 	}
 }
 
@@ -116,7 +121,7 @@ func (s *DiskService) relaunchElevated(args []string) error {
 	if s.store().Get().Elevation.Offer == settings.ElevationNever {
 		return errors.New("rescanning as administrator is turned off in Settings")
 	}
-	if err := elevate.Relaunch(args, ownerWindow()); err != nil {
+	if err := elevate.Relaunch(append(args, elevationHandoff()...), ownerWindow()); err != nil {
 		if errors.Is(err, elevate.ErrCancelled) {
 			return errors.New("elevation was cancelled")
 		}

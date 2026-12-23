@@ -64,7 +64,7 @@ func scanOf(t *testing.T, kids ...rec) *scan.Scan {
 }
 
 const (
-	evilScript  = `<script>alert(1)</script>.txt`
+	evilScript  = `<script>alert(1)<script>.txt` // a name cannot hold "/"
 	evilQuote   = `a"b'c&d<e>.txt`
 	evilBidi    = "invoice\u202Efdp.exe"
 	evilFormula = "=HYPERLINK(\"x\",\"y\").csv"
@@ -102,7 +102,7 @@ func TestHTMLEscapesNames(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"&lt;script&gt;alert(1)&lt;/script&gt;.txt",
+		"&lt;script&gt;alert(1)&lt;script&gt;.txt",
 		"a&#34;b&#39;c&amp;d&lt;e&gt;.txt",
 		`invoice\u202efdp.exe`,
 		"=HYPERLINK(&#34;x&#34;,&#34;y&#34;).csv",
