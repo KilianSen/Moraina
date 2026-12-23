@@ -3,7 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>DiskVis</title>
+    <script>
+      // How the window is framed, from window.go: data-titlebar="custom" when
+      // the app draws the window buttons, data-backdrop="mica" when the window
+      // has the Mica backdrop. Set before the first paint.
+      {
+        const q = new URLSearchParams(location.search);
+        document.documentElement.dataset.titlebar = q.get("titlebar") ?? "";
+        document.documentElement.dataset.backdrop = q.get("backdrop") ?? "";
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
