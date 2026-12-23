@@ -8,6 +8,7 @@ import (
 
 	"diskvis/internal/elevate"
 	"diskvis/internal/scan"
+	"diskvis/internal/settings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -22,15 +23,17 @@ var version = "dev"
 func init() {
 	// Registering the event lets the binding generator emit a typed API for it.
 	application.RegisterEvent[scan.Progress](EventProgress)
+	application.RegisterEvent[settings.Settings](EventSettings)
 }
 
 func main() {
 	launch := parseArgs(os.Args[1:])
+	prefs := openSettings()
 	app := application.New(application.Options{
 		Name:        "DiskVis",
 		Description: "See what takes up space on your disks (version " + version + ")",
 		Services: []application.Service{
-			application.NewService(&DiskService{startPath: launch.scanPath}),
+			application.NewService(&DiskService{startPath: launch.scanPath, prefs: prefs}),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -43,7 +46,7 @@ func main() {
 	})
 
 	// The window options and the remembered size and position: window.go.
-	openMainWindow(app)
+	openMainWindow(app, prefs.Get().Display.Theme)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

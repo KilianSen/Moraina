@@ -8,6 +8,7 @@ export {
 
 export type {
     DeniedInfo,
+    RulesInfo,
     ScanInfo,
     StartupInfo,
     TrashCandidate,

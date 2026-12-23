@@ -16,7 +16,8 @@ export interface CleanupGroup {
     "newest": number;
 
     /**
-     * Stale counts the matches untouched for StaleAfter, and their sizes.
+     * Stale counts the matches untouched for CleanupOptions.StaleAfter, and
+     * their sizes.
      */
     "stale": number;
     "staleSize": number;
@@ -108,6 +109,22 @@ export interface Item {
      * to download it.
      */
     "cloud"?: boolean;
+
+    /**
+     * Hidden marks a hidden or system file or folder.
+     */
+    "hidden"?: boolean;
+
+    /**
+     * Excluded marks a folder excluded from the scan: not read, no size.
+     */
+    "excluded"?: boolean;
+
+    /**
+     * Followed marks a link (Link is set too) whose target folder was
+     * scanned: its size is the target's.
+     */
+    "followed"?: boolean;
     "hasChildren": boolean;
 
     /**

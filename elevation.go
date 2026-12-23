@@ -6,14 +6,16 @@ import (
 	"slices"
 
 	"diskvis/internal/elevate"
+	"diskvis/internal/settings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // StartupInfo is what the frontend needs to know once, when it loads.
 type StartupInfo struct {
-	// ScanPath is the folder given on the command line to scan at once,
-	// "" for the welcome screen.
+	// ScanPath is the folder to scan at once: the command line's, else the
+	// last one scanned if the settings say to reopen it; "" for the welcome
+	// screen.
 	ScanPath string `json:"scanPath"`
 	// Elevated: running as administrator (Windows) or root.
 	Elevated bool `json:"elevated"`
@@ -31,7 +33,7 @@ type StartupInfo struct {
 // Startup describes how the app was started.
 func (s *DiskService) Startup() StartupInfo {
 	return StartupInfo{
-		ScanPath:  s.startPath,
+		ScanPath:  s.initialScanPath(),
 		Elevated:  elevate.IsElevated(),
 		Elevation: elevate.Offered(),
 		AdminUser: elevate.AdminUser(),
@@ -80,6 +82,9 @@ func (s *DiskService) RescanElevated(path string) error {
 	}
 	if elevate.IsElevated() {
 		return errors.New("DiskVis already runs as administrator")
+	}
+	if s.store().Get().Elevation.Offer == settings.ElevationNever {
+		return errors.New("rescanning as administrator is turned off in Settings")
 	}
 	if err := elevate.Relaunch([]string{"--scan", path}, ownerWindow()); err != nil {
 		if errors.Is(err, elevate.ErrCancelled) {
