@@ -1,13 +1,13 @@
 [Desktop Entry]
 Version=1.0
-Name=My Product
-Comment=A diskvis application
+Name=DiskVis
+Comment=See what takes up space on your disks
 # The Exec line includes %u to pass the URL to the application
-Exec=/usr/local/bin/diskvis.exe %u
+Exec=/usr/local/bin/diskvis %u
 Terminal=false
 Type=Application
-Icon=diskvis.exe
+Icon=diskvis
 Categories=Utility;
-StartupWMClass=diskvis.exe
+StartupWMClass=diskvis
 
  

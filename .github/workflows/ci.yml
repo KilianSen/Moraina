@@ -1,0 +1,155 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "26"
+  # System packages Wails v3.1 needs to compile on Ubuntu 24.04: the default
+  # Linux backend is GTK 4 + WebKitGTK 6.0 (gtk+-3.0/webkit2gtk-4.1 are only
+  # used with the legacy -tags gtk3), plus X11 for global shortcuts.
+  LINUX_DEPS: build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev libx11-dev
+
+jobs:
+  lint:
+    name: Go lint (${{ matrix.goos }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [windows, linux, darwin]
+    env:
+      GOOS: ${{ matrix.goos }}
+      # Type-check every platform without a C toolchain: Wails builds without
+      # cgo when the purego tag is set.
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Placeholder for the embedded frontend
+        # main.go embeds frontend/dist, which only exists after a frontend build.
+        run: mkdir -p frontend/dist && touch frontend/dist/.keep
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+          args: --build-tags=purego
+
+  frontend:
+    name: Frontend checks
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Typecheck, lint, format
+        run: npm run check
+      - run: npm run build
+
+  test:
+    name: Go test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            race: -race
+          - os: windows-latest
+            race: "" # -race needs cgo and a C compiler
+          - os: macos-latest
+            race: -race
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: go test
+        run: go test ${{ matrix.race }} ./internal/... ./cmd/...
+      - name: CLI smoke test
+        shell: bash
+        run: |
+          go run ./cmd/diskvis-cli scan --depth 2 --top 5 --files 3 .
+          go run ./cmd/diskvis-cli scan --json --depth 1 . > scan.json
+          go run ./cmd/diskvis-cli scan --csv --depth 1 . > scan.csv
+          go run ./cmd/diskvis-cli bench .
+
+  build:
+    name: Build (${{ matrix.os }})
+    needs: [lint, frontend, test]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            name: linux-amd64
+          - os: windows-latest
+            name: windows-amd64
+          - os: macos-latest
+            name: macos-arm64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086 # LINUX_DEPS is a space-separated list
+          sudo apt-get install -y --no-install-recommends $LINUX_DEPS
+      - name: Install the Wails CLI (version from go.mod)
+        run: |
+          WAILS_VERSION=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
+          echo "Wails $WAILS_VERSION"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION"
+      - name: Build the app
+        run: wails3 build
+      - name: Check the generated bindings are committed
+        if: runner.os == 'Linux'
+        run: |
+          if ! git diff --exit-code -- frontend/bindings; then
+            echo "::error::frontend/bindings is out of date: run 'wails3 generate bindings -clean=true -ts -i' (or wails3 build) and commit the result"
+            exit 1
+          fi
+      - name: Build diskvis-cli
+        run: go build -trimpath -ldflags "-s -w -X main.version=ci-${GITHUB_SHA::7}" -o "bin/diskvis-cli$(go env GOEXE)" ./cmd/diskvis-cli
+      - name: Run diskvis-cli
+        run: bin/diskvis-cli --version && bin/diskvis-cli scan --top 3 .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: diskvis-${{ matrix.name }}
+          path: |
+            bin/diskvis
+            bin/diskvis.exe
+            bin/diskvis-cli
+            bin/diskvis-cli.exe
+          if-no-files-found: error
+          retention-days: 14
