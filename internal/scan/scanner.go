@@ -509,8 +509,13 @@ func (s *Scan) addEntry(d *dirResult, it item, covered bool, n *Node, e *entry) 
 		if e.cloud {
 			n.setFlag(flagCloud)
 		}
+		// Nothing allocated before hard links are accounted for: the
+		// file's data has no blocks of its own, whichever link it is.
+		if e.alloc == 0 && e.size > 0 && !e.linked && !e.cloud {
+			n.setFlag(flagNoData)
+		}
 		if e.nlink > 1 && !s.firstLink(e.dev, e.ino) {
-			e.alloc = 0 // a hard link to data already counted
+			e.alloc, e.linked = 0, true // a hard link to data already counted
 		}
 		n.size.Store(e.size)
 		n.alloc.Store(e.alloc)
@@ -570,6 +575,9 @@ type entry struct {
 	dir, link       bool
 	cloud           bool // a cloud placeholder; see flagCloud
 	hidden          bool // see flagHidden
+	// linked is set when alloc was cleared because another hard link of
+	// the file was counted already.
+	linked bool
 }
 
 // listDirStd lists a directory with the standard library only. It is the

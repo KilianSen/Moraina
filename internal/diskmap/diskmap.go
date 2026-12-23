@@ -98,6 +98,11 @@ type File struct {
 	// with less than a cluster allocated keeps its data in its metadata
 	// record (NTFS resident data, ext4 inline data) and is not asked.
 	Alloc int64
+	// NoData marks a file the scan found has no space of its own although
+	// it has data, and is not a further hard link: inline in its metadata
+	// (ext4 inline data) or all holes. It is not asked, as resident files
+	// are not.
+	NoData bool
 	// Meta marks filesystem metadata ($MFT and the other NTFS metafiles).
 	Meta bool
 }
@@ -472,7 +477,7 @@ func readExtents(ctx context.Context, files []File, geo geometry, in Input, repo
 					return
 				}
 				f := files[i]
-				if f.Alloc > 0 && f.Alloc < geo.clusterSize {
+				if noData(f, geo) {
 					results[i] = readResult{nil, errNoExtents, true}
 					done.Add(1)
 					continue
@@ -512,6 +517,13 @@ func readExtents(ctx context.Context, files []File, geo geometry, in Input, repo
 		return nil, *firstUnsupported.Load()
 	}
 	return results, nil
+}
+
+// noData reports whether the scan already tells that the file has no
+// extents: less than a cluster allocated (resident in the NTFS MFT), or
+// nothing although it has data, and not as a further hard link (NoData).
+func noData(f File, geo geometry) bool {
+	return (f.Alloc > 0 && f.Alloc < geo.clusterSize) || (f.Alloc == 0 && f.NoData)
 }
 
 // merge joins extents that follow each other on the volume (filesystems

@@ -1,6 +1,8 @@
 package diskmap
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 )
@@ -161,5 +163,27 @@ func TestCellBytes(t *testing.T) {
 	m := testMap(t, true)
 	if lo, hi := m.CellBytes(9, 10); lo != 900 || hi != 1000 {
 		t.Errorf("cell 9: %d-%d", lo, hi)
+	}
+}
+
+// TestNoDataNotAsked: files the scan found inline or all holes (NoData)
+// count as resident without being opened, as files with less than a
+// cluster allocated do; a further hard link (nothing allocated, not
+// NoData) is asked.
+func TestNoDataNotAsked(t *testing.T) {
+	geo := geometry{root: "/", clusterSize: 4096, total: 1 << 30}
+	files := []File{
+		{ID: 1, Path: "\x00no such file: inline", NoData: true},
+		{ID: 2, Path: "\x00no such file: link"},
+	}
+	results, err := readExtents(context.Background(), files, geo, Input{}, func(Progress) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := results[0]; !r.read || !errors.Is(r.err, errNoExtents) {
+		t.Errorf("NoData file: %+v, want resident without asking", r)
+	}
+	if r := results[1]; !r.read || r.err == nil || errors.Is(r.err, errNoExtents) {
+		t.Errorf("hard link: %+v, want asked (and failing: no such file)", r)
 	}
 }

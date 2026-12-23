@@ -226,7 +226,7 @@ func (s *DiskService) AnalyzeDiskMap(ctx context.Context, generation int) (DiskM
 	src := sc.Tree.MapFiles(sc.Tree.Root.ID)
 	files := make([]diskmap.File, len(src))
 	for i, f := range src {
-		files[i] = diskmap.File{ID: f.ID, Name: f.Name, Alloc: f.Alloc}
+		files[i] = diskmap.File{ID: f.ID, Name: f.Name, Alloc: f.Alloc, NoData: f.NoData}
 	}
 	app := application.Get()
 	m, err := diskmap.Analyze(ctx, diskmap.Input{
