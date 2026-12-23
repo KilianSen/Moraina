@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
+import { FolderDown } from "lucide-react";
 import {
   AppLaunch,
   Disk,
@@ -387,6 +388,39 @@ export default function App() {
     [showSomewhere],
   );
 
+  // While files are dragged over the window: say what dropping them does.
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    const enter = (e: DragEvent) => {
+      if (hasFiles(e)) {
+        depth++;
+        setDragging(true);
+      }
+    };
+    const leave = (e: DragEvent) => {
+      if (hasFiles(e) && --depth <= 0) {
+        depth = 0;
+        setDragging(false);
+      }
+    };
+    const end = () => {
+      depth = 0;
+      setDragging(false);
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", end);
+    window.addEventListener("dragend", end);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", end);
+      window.removeEventListener("dragend", end);
+    };
+  }, []);
+
   // The backend remembers the tab order, to restore the tabs next time.
   const order = tabs
     .map((t) => states.get(t.key)?.generation ?? 0)
@@ -645,6 +679,20 @@ export default function App() {
           );
         })}
       </main>
+      {dragging && (
+        <div
+          aria-hidden
+          className="pointer-events-none fixed inset-x-0 top-(--titlebar-height) bottom-0 z-40 flex items-center justify-center bg-canvas/70 p-6"
+        >
+          <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-accent bg-raised px-10 py-8 text-center shadow-xl">
+            <FolderDown className="size-8 text-accent-text" strokeWidth={1.5} />
+            <div className="text-[15px] font-semibold">Drop to open</div>
+            <div className="text-[12px] text-fg-muted">
+              A folder is scanned, a saved scan (.diskvis) opens; each in a tab of its own.
+            </div>
+          </div>
+        </div>
+      )}
       {historyFor !== null && (
         <HistorySheet
           volumes={volumes}

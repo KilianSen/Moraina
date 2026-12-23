@@ -3,7 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { CircleHelp, File, Folder, LoaderCircle, Search as SearchIcon, SearchX, TriangleAlert, X } from "lucide-react";
 import { Disk, type Mode, type Rule, isMac, sizeOf } from "../lib/api";
 import type { SearchItem, SearchResult } from "../../bindings/diskvis/internal/scan/models";
-import { formatBytes, formatCount, formatDate } from "../lib/format";
+import { formatBytes, formatCount, formatDate, middleEllipsis } from "../lib/format";
 import { useLive } from "../lib/hooks";
 import { type Filter, filterValue, removeRange, setFilter } from "../lib/searchQuery";
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
@@ -68,7 +68,7 @@ export function SearchBox({
             onFocusResults();
           }
         }}
-        className="h-7 w-full rounded-md border border-line-strong bg-surface pr-7 pl-7 text-[12px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent focus:shadow-[0_0_0_1px_var(--color-accent)] [&::-webkit-search-cancel-button]:hidden"
+        className="h-7 w-full rounded-md border border-control bg-surface pr-7 pl-7 text-[12px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent focus:shadow-[0_0_0_1px_var(--color-accent)] [&::-webkit-search-cancel-button]:hidden"
       />
       {query && (
         <button
@@ -278,7 +278,7 @@ export function Search(p: Props) {
         />
         <select
           aria-label="Sort by"
-          className="h-7 shrink-0 rounded-md border border-line-strong bg-surface px-1.5 text-[12px] text-fg focus-ring"
+          className="h-7 shrink-0 rounded-md border border-control bg-surface px-1.5 text-[12px] text-fg focus-ring"
           value={sortKey}
           onChange={(e) => {
             setSortKey(e.target.value as SortKey);
@@ -550,7 +550,7 @@ function SyntaxHelp({ onQuery }: { onQuery: (q: string) => void }) {
       }}
     >
       <button
-        className="flex size-7 items-center justify-center rounded-md border border-line-strong bg-surface text-fg-muted focus-ring hover:bg-hover hover:text-fg"
+        className="flex size-7 items-center justify-center rounded-md border border-control bg-surface text-fg-muted focus-ring hover:bg-hover hover:text-fg"
         title="Search syntax"
         aria-label="Search syntax"
         aria-expanded={open}
@@ -603,7 +603,7 @@ function FilterSelect({
         onChange(e.target.value);
       }}
       className={`h-7 max-w-44 truncate rounded-md border px-1.5 text-[12px] focus-ring ${
-        active ? "border-accent/50 bg-select text-accent-text" : "border-line-strong bg-surface text-fg"
+        active ? "border-accent/50 bg-select text-accent-text" : "border-control bg-surface text-fg"
       }`}
     >
       {options.map((o) => (
@@ -791,7 +791,7 @@ function Results({
                   )}
                 </div>
                 <div className="truncate text-[12px] text-fg-subtle" title={displayName(f.dir)}>
-                  <Name text={dir || "."} />
+                  <Name text={middleEllipsis(dir || ".", 72)} />
                 </div>
               </div>
               <span className="tabular w-20 shrink-0 text-right font-medium">{formatBytes(sizeOf(f, mode))}</span>

@@ -17,6 +17,7 @@ import {
   Sparkles,
   Square,
   TrendingUp,
+  X,
 } from "lucide-react";
 import {
   type Change,
@@ -72,6 +73,7 @@ import { Sparkline } from "./History";
 import { displayName } from "../lib/display";
 import { errorText } from "../lib/errors";
 import { Name } from "./Name";
+import { Toast } from "./Toast";
 import { isMenuKey, openMenuAtRow } from "../lib/keyboardMenu";
 
 type Tab = "map" | "files" | "types" | "age" | "cleanup" | "patterns" | "dupes" | "diskmap" | "search" | "grew";
@@ -101,10 +103,27 @@ const COLORING_SETTING: Record<Coloring, TreemapColoring> = {
 const TRASH_NAME = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
 const FOREIGN_TRASH = `DiskVis runs as another administrator account: moving to the ${TRASH_NAME} is off in this window.`;
 
+/** The other-account warning, dismissed for this session. */
+const FOREIGN_DISMISSED = "diskvis.foreignDismissed";
+
 /** The split between the tree and the right-hand panel. */
 const MIN_LEFT = 420;
 const MIN_RIGHT = 360;
 const clampLeft = (w: number, windowWidth: number) => Math.max(MIN_LEFT, Math.min(windowWidth - MIN_RIGHT, w));
+
+/** The split, remembered between runs (a fraction of the window's width). */
+const SPLIT_KEY = "diskvis.split";
+function readSplit(): number {
+  const f = Number(localStorage.getItem(SPLIT_KEY));
+  return f >= 0.15 && f <= 0.85 ? f : 0.5;
+}
+function saveSplit(f: number) {
+  try {
+    localStorage.setItem(SPLIT_KEY, f.toFixed(3));
+  } catch {
+    // Not remembered: no harm.
+  }
+}
 
 /** How often a tab in the background takes a progress update of its scan. */
 const BACKGROUND_PROGRESS_MS = 1000;
@@ -237,6 +256,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const selectedId = sel.cursor;
   const [focusId, setFocusId] = useState(0);
   const [query, setQuery] = useState("");
+  const [foreignDismissed, setForeignDismissed] = useState(() => sessionStorage.getItem(FOREIGN_DISMISSED) === "1");
   // Where Search and Duplicates look: the whole scan, or the folder the
   // breadcrumbs show (the switch beside them).
   const [searchInFolder, setSearchInFolder] = useState(false);
@@ -245,7 +265,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const [dupesRunning, setDupesRunning] = useState(false);
   const [scrollRequest, setScrollRequest] = useState(0);
   const windowWidth = useWindowWidth();
-  const [leftFraction, setLeftFraction] = useState(0.5);
+  const [leftFraction, setLeftFraction] = useState(readSplit);
+  const [resizing, setResizing] = useState(false);
   // Stored as a fraction and clamped on every render, so shrinking the
   // window never pushes the splitter or the right panel off-screen.
   const leftWidth = clampLeft(Math.round(leftFraction * windowWidth), windowWidth);
@@ -1076,42 +1097,40 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     [gen, trash],
   );
 
-  // Ends a drag of the splitter: on mouseup, leaving the window, or closing the tab mid-drag.
-  const endResize = useRef<(() => void) | null>(null);
-  useEffect(
-    () => () => {
-      endResize.current?.();
-    },
-    [],
-  );
-  const startResize = (e: React.MouseEvent) => {
+  // Dragging the splitter: the pointer is captured, so the drag goes on
+  // outside the window and ends with the button (or a lost capture).
+  const drag = useRef<{ x: number; width: number } | null>(null);
+  const onSplitDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) {
+      return;
+    }
     e.preventDefault();
-    endResize.current?.();
-    const startX = e.clientX;
-    const startWidth = leftWidth;
-    const onMove = (ev: MouseEvent) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, width: leftWidth };
+    setResizing(true);
+  };
+  const onSplitMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (d) {
       const width = window.innerWidth;
-      setLeftFraction(clampLeft(startWidth + ev.clientX - startX, width) / width);
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      window.removeEventListener("blur", onUp);
-      document.body.style.cursor = "";
-      endResize.current = null;
-    };
-    document.body.style.cursor = "col-resize";
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    window.addEventListener("blur", onUp);
-    endResize.current = onUp;
+      setLeftFraction(clampLeft(d.width + e.clientX - d.x, width) / width);
+    }
+  };
+  const onSplitEnd = () => {
+    if (drag.current) {
+      drag.current = null;
+      setResizing(false);
+      saveSplit(leftWidth / windowWidth);
+    }
   };
 
   const resizeByKey = (e: React.KeyboardEvent) => {
     const step = e.key === "ArrowLeft" ? -24 : e.key === "ArrowRight" ? 24 : 0;
     if (step) {
       e.preventDefault();
-      setLeftFraction(clampLeft(leftWidth + step, windowWidth) / windowWidth);
+      const f = clampLeft(leftWidth + step, windowWidth) / windowWidth;
+      setLeftFraction(f);
+      saveSplit(f);
     }
   };
 
@@ -1148,15 +1167,25 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
       : t,
   );
 
+  // "Don't show again": hidden at once, with a note to undo it.
+  const [ignoredNote, setIgnoredNote] = useState<{ paths: string[]; seq: number } | null>(null);
   const ignoreMatch = useCallback(
     (paths: string[]) => {
       void updateSettings((s) => ({
         ...s,
         cleanup: { ...s.cleanup, ignored: [...(s.cleanup.ignored ?? []), ...paths] },
       }));
+      setIgnoredNote((prev) => ({ paths, seq: (prev?.seq ?? 0) + 1 }));
     },
     [updateSettings],
   );
+  const unignore = (paths: string[]) => {
+    const gone = new Set(paths);
+    void updateSettings((s) => ({
+      ...s,
+      cleanup: { ...s.cleanup, ignored: (s.cleanup.ignored ?? []).filter((x) => !gone.has(x)) },
+    }));
+  };
 
   // Tell the tab strip what this tab shows.
   const memory = progress?.memory ?? 0;
@@ -1285,7 +1314,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           onStop={stopCompare}
         />
       )}
-      {startup?.foreignUser && (
+      {startup?.foreignUser && !foreignDismissed && (
         <div
           role="status"
           className="flex shrink-0 items-center gap-2 border-b border-warn/40 bg-warn/10 px-3 py-1.5 text-[12px] text-fg"
@@ -1295,6 +1324,17 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
             <span className="font-medium">Running as another administrator account: Move to {TRASH_NAME} is off.</span>{" "}
             <span className="opacity-80">Items would go to that account&apos;s {TRASH_NAME}, not yours.</span>
           </span>
+          <button
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg"
+            title="Dismiss until DiskVis restarts"
+            aria-label="Dismiss"
+            onClick={() => {
+              sessionStorage.setItem(FOREIGN_DISMISSED, "1");
+              setForeignDismissed(true);
+            }}
+          >
+            <X className="size-3.5" />
+          </button>
         </div>
       )}
       <ElevationBanner
@@ -1374,8 +1414,18 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
             aria-label="Resize panels"
             aria-valuenow={Math.round((leftWidth / windowWidth) * 100)}
             tabIndex={0}
-            className="relative z-10 w-px shrink-0 cursor-col-resize bg-line transition-colors outline-none before:absolute before:inset-y-0 before:-right-1 before:-left-1 before:content-[''] hover:bg-accent focus-visible:bg-accent focus-visible:shadow-[0_0_0_1px_var(--color-accent)]"
-            onMouseDown={startResize}
+            title="Drag to resize, double-click to split evenly"
+            className={`relative z-10 w-px shrink-0 cursor-col-resize transition-colors outline-none before:absolute before:inset-y-0 before:-right-1 before:-left-1 before:content-[''] hover:bg-accent focus-visible:bg-accent focus-visible:shadow-[0_0_0_1px_var(--color-accent)] ${
+              resizing ? "bg-accent shadow-[0_0_0_1px_var(--color-accent)]" : "bg-line"
+            }`}
+            onPointerDown={onSplitDown}
+            onPointerMove={onSplitMove}
+            onPointerUp={onSplitEnd}
+            onLostPointerCapture={onSplitEnd}
+            onDoubleClick={() => {
+              setLeftFraction(0.5);
+              saveSplit(0.5);
+            }}
             onKeyDown={resizeByKey}
           />
           <section className="flex min-w-80 flex-1 flex-col bg-surface">
@@ -1472,7 +1522,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   dense={dense}
                 />
               )}
-              {tab === "types" && <FileTypes stats={fileTypes} mode={mode} />}
+              {tab === "types" && <FileTypes stats={fileTypes} mode={mode} onSearch={goSearch} />}
               {tab === "age" && (
                 <Age
                   report={age ?? undefined}
@@ -1483,6 +1533,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   onSearch={goSearch}
                   onSelect={reveal}
                   onContextMenu={openMenu}
+                  onTrash={trashFrom}
+                  onOpen={openDir}
                 />
               )}
               {tab === "search" && (
@@ -1516,6 +1568,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   selectedId={selectedId}
                   onSelect={reveal}
                   onContextMenu={openMenu}
+                  onTrash={trashFrom}
+                  onOpen={openDir}
                 />
               )}
               {tab === "dupes" && (
@@ -1616,9 +1670,10 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
             fileActions.copyPaths(sel.list());
           }}
           onReveal={() => {
-            const first = sel.list()[0];
-            if (first !== undefined) {
-              fileActions.reveal(first);
+            // The item the keyboard is on, else the first selected.
+            const target = sel.ids.has(sel.cursor) ? sel.cursor : sel.list()[0];
+            if (target !== undefined) {
+              fileActions.reveal(target);
             }
           }}
           onClear={sel.clear}
@@ -1638,8 +1693,39 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         onDismissError={() => {
           setError(null);
         }}
+        onShowErrors={
+          scan
+            ? () => {
+                goSearch("is:error");
+              }
+            : undefined
+        }
       />
       {fileActions.element}
+      {ignoredNote && active && (
+        <Toast
+          key={ignoredNote.seq}
+          message={
+            ignoredNote.paths.length === 1
+              ? "Hidden from Cleanup and Patterns (Settings › Cleanup lists it)."
+              : `${formatCount(ignoredNote.paths.length)} items hidden from Cleanup and Patterns.`
+          }
+          action={{
+            label: "Undo",
+            onClick: () => {
+              unignore(ignoredNote.paths);
+            },
+          }}
+          onDone={() => {
+            setIgnoredNote(null);
+          }}
+        />
+      )}
+      <div role="status" className="sr-only">
+        {active && scan && progress?.done
+          ? `${progress.cancelled ? "Scan stopped" : "Scan finished"}: ${formatCount(progress.files)} files, ${formatBytes(mode === "alloc" ? progress.alloc : progress.bytes)}.`
+          : ""}
+      </div>
       {exporter.element}
     </>
   );

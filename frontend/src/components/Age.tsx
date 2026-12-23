@@ -23,13 +23,28 @@ interface Props {
   onSearch: (query: string) => void;
   onSelect: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, id: number) => void;
+  /** Delete (Cmd+Backspace on macOS) on the selected item. */
+  onTrash?: (id: number) => void;
+  /** Double-click on a folder: shows it in the right-hand panel. */
+  onOpen?: (id: number) => void;
 }
 
 /**
  * How old the files in the focused folder are: space by when it was last
  * modified, and the largest folders nothing in which changed for a long time.
  */
-export function Age({ report, mode, rootPath, selectedId, staleMonths, onSearch, onSelect, onContextMenu }: Props) {
+export function Age({
+  report,
+  mode,
+  rootPath,
+  selectedId,
+  staleMonths,
+  onSearch,
+  onSelect,
+  onContextMenu,
+  onTrash,
+  onOpen,
+}: Props) {
   const dark = useDarkMode();
   // The bucket under the pointer, in the bar or in the table: both highlight it.
   const [hot, setHot] = useState<string | null>(null);
@@ -175,10 +190,16 @@ export function Age({ report, mode, rootPath, selectedId, staleMonths, onSearch,
                 onClick={() => {
                   onSelect(f.id);
                 }}
+                onDoubleClick={() => {
+                  onOpen?.(f.id);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     onSelect(f.id);
+                  } else if ((e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) && onTrash) {
+                    e.preventDefault();
+                    onTrash(f.id);
                   }
                 }}
                 onContextMenu={(e) => {

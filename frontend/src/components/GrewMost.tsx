@@ -2,7 +2,7 @@ import { useId, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { File, Folder, TrendingUp } from "lucide-react";
 import { type GrowthItem, type Mode, sizeOf } from "../lib/api";
-import { formatBytes } from "../lib/format";
+import { formatBytes, middleEllipsis } from "../lib/format";
 import { formatDelta } from "../lib/snapshots";
 import { EmptyState } from "./EmptyState";
 import { NewChip } from "./CompareCells";
@@ -18,13 +18,17 @@ interface Props {
   selectedId: number;
   onSelect: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, id: number) => void;
+  /** Delete (Cmd+Backspace on macOS) on the selected item. */
+  onTrash?: (id: number) => void;
+  /** Double-click on a folder: shows it in the right-hand panel. */
+  onOpen?: (id: number) => void;
 }
 
 /**
  * What grew most since the baseline: files that grew or are new, new folders,
  * and folders whose growth is spread over many items.
  */
-export function GrewMost({ items, mode, rootPath, selectedId, onSelect, onContextMenu }: Props) {
+export function GrewMost({ items, mode, rootPath, selectedId, onSelect, onContextMenu, onTrash, onOpen }: Props) {
   const uid = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const list = items ?? [];
@@ -57,6 +61,8 @@ export function GrewMost({ items, mode, rootPath, selectedId, onSelect, onContex
       select(0);
     } else if (e.key === "End") {
       select(list.length - 1);
+    } else if ((e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) && onTrash && selectedIndex >= 0) {
+      onTrash(selectedId);
     } else {
       return;
     }
@@ -102,6 +108,11 @@ export function GrewMost({ items, mode, rootPath, selectedId, onSelect, onContex
                 onMouseDown={() => {
                   onSelect(f.id);
                 }}
+                onDoubleClick={() => {
+                  if (f.isDir) {
+                    onOpen?.(f.id);
+                  }
+                }}
                 onContextMenu={(e) => {
                   onContextMenu(e, f.id);
                 }}
@@ -122,7 +133,7 @@ export function GrewMost({ items, mode, rootPath, selectedId, onSelect, onContex
                     {f.change.new && <NewChip />}
                   </div>
                   <div className="truncate text-[12px] text-fg-subtle" title={displayName(f.dir)}>
-                    <Name text={dir || "."} />
+                    <Name text={middleEllipsis(dir || ".", 72)} />
                   </div>
                 </div>
                 <div className="hidden w-24 shrink-0 lg:block">

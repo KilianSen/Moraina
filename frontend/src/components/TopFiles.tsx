@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { File, FileSearch } from "lucide-react";
 import { type FileItem, type Mode, sizeOf } from "../lib/api";
-import { formatBytes, formatDate } from "../lib/format";
+import { formatBytes, formatDate, middleEllipsis } from "../lib/format";
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
 import { Name } from "./Name";
@@ -156,7 +156,7 @@ export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, 
                   <Name text={f.name} />
                 </div>
                 <div className="truncate text-[12px] text-fg-subtle" title={displayName(f.dir)}>
-                  <Name text={dir || "."} />
+                  <Name text={middleEllipsis(dir || ".", 72)} />
                 </div>
               </div>
               <div className="hidden w-28 shrink-0 lg:block">

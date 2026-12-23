@@ -358,6 +358,7 @@ export function StatusBar({
   live,
   onStopWatching,
   onDismissError,
+  onShowErrors,
 }: {
   progress: Progress | null;
   mode: Mode;
@@ -369,6 +370,8 @@ export function StatusBar({
   /** Stops live refresh (LiveIndicator's menu). */
   onStopWatching?: () => void;
   onDismissError: () => void;
+  /** Lists the folders that could not be read (a search for is:error). */
+  onShowErrors?: () => void;
 }) {
   let content: ReactNode = "Ready";
   const total = progress && (mode === "alloc" ? `${formatBytes(progress.alloc)} on disk` : formatBytes(progress.bytes));
@@ -413,13 +416,22 @@ export function StatusBar({
         {formatCount(progress.dirs)} folders ({total}) in {formatDuration(progress.elapsedMs)}
         {progress.method === "mft" && <span title="Read from the NTFS master file table">· Fast scan (MFT)</span>}
         {progress.errors > 0 && (
-          <span
-            className="flex items-center gap-1 text-warn-text"
-            title="Usually folders you have no permission to read"
-          >
-            · <TriangleAlert className="size-3.5" /> {formatCount(progress.errors)}{" "}
-            {progress.errors === 1 ? "folder" : "folders"} could not be read
-          </span>
+          <>
+            ·
+            <button
+              className="flex items-center gap-1 rounded px-0.5 text-warn-text focus-ring enabled:hover:underline"
+              title={
+                onShowErrors
+                  ? "Usually folders you have no permission to read. Click to list them (is:error)."
+                  : "Usually folders you have no permission to read"
+              }
+              disabled={!onShowErrors}
+              onClick={onShowErrors}
+            >
+              <TriangleAlert className="size-3.5" /> {formatCount(progress.errors)}{" "}
+              {progress.errors === 1 ? "folder" : "folders"} could not be read
+            </button>
+          </>
         )}
       </span>
     );

@@ -8,7 +8,16 @@ const SHOWN = 4000;
  * A short note at the bottom of the window that goes by itself (and on a
  * click): that something was done. Screen readers announce it politely.
  */
-export function Toast({ message, onDone }: { message: string; onDone: () => void }) {
+export function Toast({
+  message,
+  onDone,
+  action,
+}: {
+  message: string;
+  onDone: () => void;
+  /** A button after the message, e.g. Undo. */
+  action?: { label: string; onClick: () => void };
+}) {
   const done = useRef(onDone);
   useEffect(() => {
     done.current = onDone;
@@ -32,6 +41,18 @@ export function Toast({ message, onDone }: { message: string; onDone: () => void
       >
         <CircleCheck className="size-4 shrink-0 text-accent-text" strokeWidth={1.75} />
         <span className="min-w-0 [overflow-wrap:anywhere]">{message}</span>
+        {action && (
+          <button
+            className="ml-1 shrink-0 rounded-md px-2 py-0.5 font-medium text-accent-text focus-ring hover:bg-hover"
+            onClick={(e) => {
+              e.stopPropagation();
+              action.onClick();
+              done.current();
+            }}
+          >
+            {action.label}
+          </button>
+        )}
       </div>
     </div>
   );

@@ -343,7 +343,7 @@ export function Duplicates(props: Props) {
             <span>Files</span>
             <select
               aria-label="Smallest file compared"
-              className="h-7 rounded-md border border-line-strong bg-surface px-1.5 text-fg focus-ring disabled:opacity-50"
+              className="h-7 rounded-md border border-control bg-surface px-1.5 text-fg focus-ring disabled:opacity-50"
               value={effectiveMin}
               disabled={running}
               onChange={(e) => {
