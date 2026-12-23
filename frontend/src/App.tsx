@@ -485,7 +485,7 @@ export default function App() {
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
-          <section className="min-w-0 shrink-0 overflow-hidden bg-white dark:bg-zinc-900" style={{ width: leftWidth }}>
+          <section className="min-w-0 shrink-0 overflow-hidden bg-surface" style={{ width: leftWidth }}>
             <TreeView
               rows={rows ?? []}
               rules={rules}
@@ -508,15 +508,15 @@ export default function App() {
             aria-label="Resize panels"
             aria-valuenow={Math.round((leftWidth / windowWidth) * 100)}
             tabIndex={0}
-            className="w-1 shrink-0 cursor-col-resize border-l border-zinc-200 bg-zinc-50 outline-none hover:bg-sky-500/40 focus-visible:bg-sky-500/60 dark:border-zinc-800 dark:bg-zinc-900"
+            className="relative z-10 w-px shrink-0 cursor-col-resize bg-line transition-colors outline-none before:absolute before:inset-y-0 before:-right-1 before:-left-1 before:content-[''] hover:bg-accent focus-visible:bg-accent focus-visible:shadow-[0_0_0_1px_var(--color-accent)]"
             onMouseDown={startResize}
             onKeyDown={resizeByKey}
           />
-          <section className="flex min-w-80 flex-1 flex-col bg-zinc-50 dark:bg-zinc-950/40">
+          <section className="flex min-w-80 flex-1 flex-col bg-surface">
             {/* Where the panel is, and how big it is. */}
-            <div className="flex shrink-0 items-center gap-2 border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
+            <div className="flex h-10 shrink-0 items-center gap-1.5 px-2">
               <button
-                className="flex size-6 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-200 disabled:opacity-30 dark:hover:bg-zinc-800"
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed disabled:pointer-events-none disabled:opacity-35"
                 disabled={!parentCrumb}
                 title="Up one level"
                 aria-label="Up one level"
@@ -530,18 +530,19 @@ export default function App() {
               </button>
               <Breadcrumbs key={focusId} crumbs={crumbs ?? []} onOpen={openDir} />
               {focus && (
-                <div className="tabular shrink-0 text-right text-[12px] text-zinc-600 dark:text-zinc-400">
-                  <span className="font-semibold text-zinc-900 dark:text-white">
-                    {formatBytes(sizeOf(focus, mode))}
-                  </span>{" "}
-                  · {formatCount(focus.files)} files · {formatCount(focus.dirs)} folders
+                <div className="tabular shrink-0 pr-1 text-right text-[12px] whitespace-nowrap text-fg-muted">
+                  <span className="font-semibold text-fg">{formatBytes(sizeOf(focus, mode))}</span>
+                  <span className="hidden lg:inline">
+                    {" · "}
+                    {formatCount(focus.files)} files · {formatCount(focus.dirs)} folders
+                  </span>
                 </div>
               )}
             </div>
             <div
               role="tablist"
               aria-label="Views"
-              className="flex shrink-0 gap-1 overflow-x-auto border-b border-zinc-200 px-2 dark:border-zinc-800"
+              className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-line px-2"
               onKeyDown={onTabKey}
             >
               {TABS.map(({ id, label, icon: Icon }) => (
@@ -555,10 +556,8 @@ export default function App() {
                   onClick={() => {
                     setTab(id);
                   }}
-                  className={`-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 font-medium whitespace-nowrap transition-colors outline-none focus-visible:bg-sky-500/10 ${
-                    tab === id
-                      ? "border-sky-500 text-zinc-900 dark:text-white"
-                      : "border-transparent text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+                  className={`relative my-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 font-medium whitespace-nowrap focus-ring transition-colors after:absolute after:inset-x-3 after:-bottom-1 after:h-[3px] after:rounded-full hover:bg-hover ${
+                    tab === id ? "text-fg after:bg-accent" : "text-fg-muted hover:text-fg"
                   }`}
                 >
                   <Icon className="size-4" /> {label}

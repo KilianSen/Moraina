@@ -46,9 +46,10 @@ export function Button({
 
 function UsageBar({ total, free, className = "" }: { total: number; free: number; className?: string }) {
   const used = total > 0 ? (total - free) / total : 0;
-  const color = used > 0.9 ? "bg-red-500" : used > 0.75 ? "bg-amber-500" : "bg-sky-500";
+  // Like Explorer: the accent color, red once the drive is nearly full.
+  const color = used > 0.9 ? "bg-danger" : "bg-accent";
   return (
-    <div className={`h-1.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700 ${className}`}>
+    <div className={`h-1.5 overflow-hidden rounded-full bg-track ${className}`}>
       <div className={`h-full rounded-full ${color}`} style={{ width: `${used * 100}%` }} />
     </div>
   );
@@ -59,7 +60,11 @@ function volumeName(v: Volume) {
 }
 
 function VolumeIcon({ volume, className }: { volume: Volume; className: string }) {
-  return volume.network ? <Network className={className} /> : <HardDrive className={className} />;
+  return volume.network ? (
+    <Network className={className} strokeWidth={1.5} />
+  ) : (
+    <HardDrive className={className} strokeWidth={1.5} />
+  );
 }
 
 /** The size line of a volume, or why it is unavailable. */
@@ -279,7 +284,7 @@ export function Toolbar(p: ToolbarProps) {
 export function ProgressLine({ active }: { active: boolean }) {
   return (
     <div className="relative h-0.5 shrink-0 overflow-hidden bg-transparent">
-      {active && <div className="absolute inset-0 origin-left animate-indeterminate bg-sky-500" />}
+      {active && <div className="absolute inset-0 origin-left animate-indeterminate bg-accent" />}
     </div>
   );
 }
@@ -302,13 +307,13 @@ export function StatusBar({
   const total = progress && (mode === "alloc" ? `${formatBytes(progress.alloc)} on disk` : formatBytes(progress.bytes));
   if (error) {
     content = (
-      <span role="alert" className="flex min-w-0 flex-1 items-center gap-1.5 text-red-600 dark:text-red-400">
+      <span role="alert" className="flex min-w-0 flex-1 items-center gap-1.5 text-danger-text">
         <TriangleAlert className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate select-text" title={error}>
           {error}
         </span>
         <button
-          className="flex size-5 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-200 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          className="flex size-5 shrink-0 items-center justify-center rounded text-fg-subtle focus-ring hover:bg-hover hover:text-fg"
           title="Dismiss"
           aria-label="Dismiss error"
           onClick={onDismissError}
@@ -320,12 +325,16 @@ export function StatusBar({
   } else if (progress && !progress.done) {
     content = (
       <span className="flex min-w-0 items-center gap-2">
-        <LoaderCircle className="size-3.5 shrink-0 animate-spin text-sky-500" />
-        <span className="tabular shrink-0">
-          Scanning… {formatCount(progress.files)} files · {formatCount(progress.dirs)} folders · {total} ·{" "}
-          {formatDuration(progress.elapsedMs)}
+        <LoaderCircle className="size-3.5 shrink-0 animate-spin text-accent" />
+        {/* Fixed-width numbers: the line does not wobble while they count up. */}
+        <span className="tabular flex shrink-0 items-baseline gap-1 whitespace-nowrap">
+          <span className="font-medium text-fg">Scanning</span>
+          <Count value={formatCount(progress.files)} width="min-w-[7ch]" /> files ·
+          <Count value={formatCount(progress.dirs)} width="min-w-[6ch]" /> folders ·
+          <Count value={total ?? ""} width="min-w-[7ch]" /> ·
+          <Count value={formatDuration(progress.elapsedMs)} width="min-w-[6ch]" />
         </span>
-        <span className="min-w-0 truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+        <span className="min-w-0 truncate font-mono text-[11px] text-fg-subtle">
           {middleEllipsis(progress.current, 120)}
         </span>
       </span>
@@ -337,7 +346,7 @@ export function StatusBar({
         {formatCount(progress.dirs)} folders ({total}) in {formatDuration(progress.elapsedMs)}
         {progress.errors > 0 && (
           <span
-            className="flex items-center gap-1 text-amber-600 dark:text-amber-400"
+            className="flex items-center gap-1 text-warn-text"
             title="Usually folders you have no permission to read"
           >
             · <TriangleAlert className="size-3.5" /> {formatCount(progress.errors)}{" "}
@@ -348,7 +357,7 @@ export function StatusBar({
     );
   }
   return (
-    <footer className="flex h-7 shrink-0 items-center overflow-hidden border-t border-zinc-200 bg-white/80 px-3 text-[12px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+    <footer className="flex h-7 shrink-0 items-center overflow-hidden border-t border-line bg-canvas px-3 text-[12px] text-fg-muted">
       {content}
       {badge && (
         <span
@@ -360,6 +369,11 @@ export function StatusBar({
       )}
     </footer>
   );
+}
+
+/** A number in the status line, right-aligned in a fixed minimum width. */
+function Count({ value, width }: { value: string; width: string }) {
+  return <span className={`inline-block text-right text-fg ${width}`}>{value}</span>;
 }
 
 export function Welcome({
@@ -374,11 +388,12 @@ export function Welcome({
   onPickFolder: () => void;
 }) {
   return (
-    <div className="flex h-full items-center justify-center overflow-auto p-8">
-      <div className="w-full max-w-2xl">
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-white">What's taking up space?</h1>
-        <p className="mt-1 text-zinc-500 dark:text-zinc-400">Pick a drive or a folder to scan.</p>
-        <div className="mt-6 grid gap-3 sm:grid-cols-2">
+    <div className="flex h-full overflow-auto bg-canvas">
+      <div className="m-auto w-full max-w-3xl px-8 py-10">
+        <h1 className="text-[28px] leading-tight font-semibold tracking-tight">What's taking up space?</h1>
+        <p className="mt-1.5 text-[14px] text-fg-muted">Pick a drive or a folder to scan.</p>
+        <h2 className="mt-8 mb-2 text-[12px] font-semibold text-fg-muted">Devices and drives</h2>
+        <div className="grid gap-2 sm:grid-cols-2">
           {volumes.map((v) => (
             <button
               key={v.path}
@@ -390,40 +405,35 @@ export function Welcome({
                   onRefresh();
                 }
               }}
-              className={`group flex flex-col gap-2 rounded-xl border border-zinc-200 bg-white p-4 text-left shadow-xs transition hover:border-sky-400 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-800/60 dark:hover:border-sky-500 ${
-                v.available ? "" : "opacity-60"
-              }`}
+              className="flex items-center gap-3.5 rounded-lg border border-line bg-raised px-4 py-3.5 text-left focus-ring transition-colors hover:border-line-strong hover:bg-sunken active:bg-pressed"
             >
-              <div className="flex items-center gap-3">
-                <div className="flex size-9 items-center justify-center rounded-lg bg-zinc-100 text-zinc-500 group-hover:bg-sky-500/10 group-hover:text-sky-600 dark:bg-zinc-700/60 dark:text-zinc-300">
-                  <VolumeIcon volume={v} className="size-5" />
+              <VolumeIcon
+                volume={v}
+                className={`size-8 shrink-0 ${v.available ? "text-fg-muted" : "text-fg-subtle"}`}
+              />
+              <div className="min-w-0 flex-1">
+                <div className={`truncate font-semibold ${v.available ? "" : "text-fg-muted"}`}>
+                  <bdi>{volumeName(v)}</bdi>
                 </div>
-                <div className="min-w-0">
-                  <div className="truncate font-medium text-zinc-900 dark:text-zinc-100">
-                    <bdi>{volumeName(v)}</bdi>
-                  </div>
-                  <div
-                    className={`tabular text-[12px] ${
-                      v.available ? "text-zinc-500 dark:text-zinc-400" : "text-amber-600 dark:text-amber-400"
-                    }`}
-                  >
-                    {volumeDetail(v)}
-                    {v.fs && ` · ${v.fs}`}
-                    {v.network && " · network, slower to scan"}
-                  </div>
+                {v.available ? (
+                  <UsageBar total={v.total} free={v.free} className="my-1.5" />
+                ) : (
+                  <div className="my-1.5 h-1.5" />
+                )}
+                <div className={`tabular truncate text-[12px] ${v.available ? "text-fg-subtle" : "text-warn-text"}`}>
+                  {volumeDetail(v)}
+                  {v.fs && ` · ${v.fs}`}
+                  {v.network && " · network, slower to scan"}
                 </div>
               </div>
-              {v.available && <UsageBar total={v.total} free={v.free} />}
             </button>
           ))}
           <button
             onClick={onPickFolder}
-            className="flex items-center gap-3 rounded-xl border border-dashed border-zinc-300 p-4 text-left text-zinc-500 transition hover:border-sky-400 hover:text-sky-600 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-sky-500 dark:hover:text-sky-400"
+            className="flex min-h-[74px] items-center gap-3.5 rounded-lg border border-dashed border-line-strong px-4 py-3.5 text-left text-fg-muted focus-ring transition-colors hover:border-accent hover:bg-hover hover:text-accent-text active:bg-pressed"
           >
-            <div className="flex size-9 items-center justify-center rounded-lg bg-zinc-100 dark:bg-zinc-800">
-              <FolderSearch className="size-5" />
-            </div>
-            <span className="font-medium">Choose a folder…</span>
+            <FolderSearch className="size-8 shrink-0" strokeWidth={1.5} />
+            <span className="font-semibold">Choose a folder…</span>
           </button>
         </div>
       </div>

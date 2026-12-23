@@ -1,10 +1,11 @@
 import { useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { File } from "lucide-react";
+import { File, FileSearch } from "lucide-react";
 import { type FileItem, type Mode, sizeOf } from "../lib/api";
 import { formatBytes, formatDate } from "../lib/format";
+import { EmptyState } from "./EmptyState";
 
-const ROW_HEIGHT = 40;
+const ROW_HEIGHT = 42;
 
 interface Props {
   files: FileItem[] | undefined;
@@ -29,7 +30,7 @@ export function TopFiles({ files, mode, rootPath, selectedId, onSelect, onContex
   const largest = list[0] ? sizeOf(list[0], mode) : 0;
 
   if (files?.length === 0) {
-    return <div className="flex h-full items-center justify-center text-zinc-500">No files here.</div>;
+    return <EmptyState icon={FileSearch} title="No files in this folder" />;
   }
 
   const selectedIndex = list.findIndex((f) => f.id === selectedId);
@@ -101,10 +102,10 @@ export function TopFiles({ files, mode, rootPath, selectedId, onSelect, onContex
               id={`file-${f.id}`}
               role="option"
               aria-selected={f.id === selectedId}
-              className={`absolute left-0 flex w-full cursor-default items-center gap-3 px-3 ${
+              className={`absolute left-0 flex w-full cursor-default items-center gap-3 border-b border-line/60 px-3 ${
                 f.id === selectedId
-                  ? "bg-sky-500/15 group-focus:bg-sky-500/25 group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-sky-500)] dark:bg-sky-400/15 dark:group-focus:bg-sky-400/25"
-                  : "hover:bg-zinc-200/50 dark:hover:bg-zinc-800/60"
+                  ? "bg-select group-focus:bg-select-focus group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]"
+                  : "hover:bg-hover"
               }`}
               style={{ top: v.start, height: ROW_HEIGHT }}
               onMouseDown={() => {
@@ -114,28 +115,29 @@ export function TopFiles({ files, mode, rootPath, selectedId, onSelect, onContex
                 onContextMenu(e, f.id);
               }}
             >
-              <span className="tabular w-8 shrink-0 text-right text-[11px] text-zinc-500">{v.index + 1}</span>
-              <File className="size-4 shrink-0 text-zinc-400" strokeWidth={1.75} />
+              {f.id === selectedId && (
+                <span aria-hidden className="absolute top-2 bottom-2 left-0.5 w-[3px] rounded-full bg-accent" />
+              )}
+              <span className="tabular w-7 shrink-0 text-right text-[12px] text-fg-subtle">{v.index + 1}</span>
+              <File className="size-4 shrink-0 text-fg-subtle" strokeWidth={1.75} />
               <div className="min-w-0 flex-1">
                 <div className="truncate" title={f.name}>
                   <bdi>{f.name}</bdi>
                 </div>
-                <div className="truncate text-[11px] text-zinc-600 dark:text-zinc-400" title={f.dir}>
+                <div className="truncate text-[12px] text-fg-subtle" title={f.dir}>
                   <bdi>{dir || "."}</bdi>
                 </div>
               </div>
               <div className="hidden w-28 shrink-0 lg:block">
-                <div className="h-1.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
+                <div className="h-1.5 overflow-hidden rounded-full bg-track">
                   <div
-                    className="h-full rounded-full bg-sky-500"
+                    className="h-full rounded-full bg-bar"
                     style={{ width: `${largest ? (size / largest) * 100 : 0}%` }}
                   />
                 </div>
               </div>
               <span className="tabular w-20 shrink-0 text-right font-medium">{formatBytes(size)}</span>
-              <span className="tabular w-24 shrink-0 text-right text-zinc-600 dark:text-zinc-400">
-                {formatDate(f.mtime)}
-              </span>
+              <span className="tabular w-24 shrink-0 text-right text-fg-muted">{formatDate(f.mtime)}</span>
             </div>
           );
         })}

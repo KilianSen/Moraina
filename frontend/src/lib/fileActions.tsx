@@ -204,24 +204,30 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
             setConfirm(null);
           }}
         >
-          {path && <div className="font-mono text-[11px] break-all text-zinc-500 dark:text-zinc-400">{path}</div>}
+          {path && (
+            <div className="rounded-md border border-line bg-sunken px-2.5 py-1.5 font-mono text-[12px] break-all text-fg select-text">
+              {path}
+            </div>
+          )}
           {items.length > 1 && (
-            <ul className="max-h-48 space-y-0.5 overflow-auto">
+            <ul className="max-h-48 divide-y divide-line overflow-auto rounded-md border border-line bg-sunken">
               {items.slice(0, LISTED).map((i) => (
-                <li key={i.id} className="flex justify-between gap-3">
-                  <span className="truncate">{i.name}</span>
-                  <span className="tabular shrink-0 text-zinc-500">{formatBytes(sizeOf(i, mode))}</span>
+                <li key={i.id} className="flex h-7 items-center justify-between gap-3 px-2.5">
+                  <span className="truncate text-fg">{i.name}</span>
+                  <span className="tabular shrink-0 text-fg-muted">{formatBytes(sizeOf(i, mode))}</span>
                 </li>
               ))}
               {items.length > LISTED && (
-                <li className="text-zinc-500">and {formatCount(items.length - LISTED)} more</li>
+                <li className="flex h-7 items-center px-2.5 text-fg-subtle">
+                  and {formatCount(items.length - LISTED)} more
+                </li>
               )}
             </ul>
           )}
           {(unscanned || unreadable) && (
             <div
               role="alert"
-              className="mt-3 flex gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200"
+              className="mt-3 flex gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn-text"
             >
               <TriangleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
               <span>
@@ -237,7 +243,7 @@ export function useFileActions({ generation, rootId, scanning, mode, onTrashed, 
           )}
           <p className="mt-3">
             {(unscanned || unreadable) && "At least "}
-            <span className="tabular font-semibold text-zinc-900 dark:text-white">{formatBytes(total)}</span>
+            <span className="tabular font-semibold text-fg">{formatBytes(total)}</span>
             {items.some((i) => i.isDir) &&
               ` in ${formatCount(items.reduce((n, i) => n + (i.isDir ? i.files : 1), 0))} files`}
             . You can restore {items.length === 1 ? "it" : "them"} from the {trashName}.

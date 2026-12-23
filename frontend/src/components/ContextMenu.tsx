@@ -105,7 +105,7 @@ export function ContextMenu({
     <div
       ref={ref}
       role="menu"
-      className="fixed z-50 min-w-52 rounded-md border border-zinc-200 bg-white/95 py-1 text-[13px] shadow-xl backdrop-blur dark:border-zinc-700 dark:bg-zinc-800/95"
+      className="fixed z-50 min-w-56 rounded-lg border border-line bg-raised p-1 text-[13px] shadow-[0_8px_28px_rgb(0_0_0/0.16)] dark:shadow-[0_8px_28px_rgb(0_0_0/0.5)]"
       style={pos}
       onKeyDown={onKeyDown}
       onContextMenu={(e) => {
@@ -114,13 +114,13 @@ export function ContextMenu({
     >
       {items.map(({ label, icon: Icon, onSelect, disabled, hint, danger, separatorBefore }) => (
         <div key={label}>
-          {separatorBefore && <div className="my-1 border-t border-zinc-200 dark:border-zinc-700" />}
+          {separatorBefore && <div className="-mx-1 my-1 border-t border-line" />}
           <button
             role="menuitem"
             disabled={disabled}
             title={hint}
-            className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left outline-none focus:bg-sky-500 focus:text-white disabled:opacity-40 disabled:focus:bg-transparent ${
-              danger ? "text-red-600 dark:text-red-400" : ""
+            className={`flex h-8 w-full items-center gap-3 rounded-md px-2.5 text-left outline-none focus:bg-hover active:bg-pressed disabled:opacity-40 disabled:focus:bg-transparent ${
+              danger ? "text-danger-text" : ""
             }`}
             onMouseEnter={(e) => {
               e.currentTarget.focus();
@@ -130,7 +130,7 @@ export function ContextMenu({
               onSelect();
             }}
           >
-            <Icon className="size-4 shrink-0" strokeWidth={1.75} />
+            <Icon className={`size-4 shrink-0 ${danger ? "" : "text-fg-muted"}`} strokeWidth={1.75} />
             {label}
           </button>
         </div>
@@ -205,7 +205,7 @@ export function ConfirmDialog({
   return createPortal(
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-6 dark:bg-black/50"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) {
           onCancel();
@@ -224,15 +224,15 @@ export function ConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="w-full max-w-md rounded-lg border border-zinc-200 bg-white shadow-2xl dark:border-zinc-700 dark:bg-zinc-800"
+        className="w-full max-w-md overflow-hidden rounded-xl border border-line bg-raised shadow-[0_24px_64px_rgb(0_0_0/0.22)]"
       >
-        <div className="px-5 pt-4 pb-3">
-          <h2 className="text-[15px] font-semibold [overflow-wrap:anywhere] text-zinc-900 dark:text-white">{title}</h2>
-          <div className="mt-2 text-zinc-600 dark:text-zinc-300">{children}</div>
+        <div className="px-6 pt-5 pb-5">
+          <h2 className="text-[17px] leading-snug font-semibold [overflow-wrap:anywhere]">{title}</h2>
+          <div className="mt-3 text-fg-muted">{children}</div>
         </div>
-        <div className="flex justify-end gap-2 rounded-b-lg border-t border-zinc-200 bg-zinc-50 px-5 py-3 dark:border-zinc-700 dark:bg-zinc-900/40">
+        <div className="grid grid-cols-2 gap-2 border-t border-line bg-canvas px-6 py-4">
           <button
-            className="rounded-md border border-zinc-300 px-3 py-1.5 font-medium hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-600 dark:hover:bg-zinc-700"
+            className="h-8 rounded-md border border-line-strong bg-surface px-3 font-medium focus-ring hover:bg-sunken active:bg-pressed disabled:opacity-50"
             disabled={busy}
             onClick={onCancel}
           >
@@ -240,7 +240,7 @@ export function ConfirmDialog({
           </button>
           <button
             ref={confirmRef}
-            className="flex items-center gap-1.5 rounded-md bg-red-600 px-3 py-1.5 font-medium text-white hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-2 focus-visible:outline-none disabled:opacity-60 dark:ring-offset-zinc-800"
+            className="flex h-8 items-center justify-center gap-1.5 rounded-md bg-danger px-3 font-medium text-white hover:bg-danger-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger disabled:opacity-60"
             disabled={busy}
             onClick={onConfirm}
           >

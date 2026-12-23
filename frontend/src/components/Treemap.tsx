@@ -2,20 +2,106 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { hierarchy, treemap, treemapSquarify, type HierarchyRectangularNode } from "d3-hierarchy";
 import type { TMNode } from "../lib/api";
 import { hueAt } from "../lib/colors";
+import { FolderOpen } from "lucide-react";
 import { formatBytes, formatPercent } from "../lib/format";
+import { EmptyState } from "./EmptyState";
 import { useDarkMode, useDevicePixelRatio, useSize, useThrottled } from "../lib/hooks";
 
 type Rect = HierarchyRectangularNode<TMNode>;
 
 const HEADER = 16; // height of a directory's label band
-const FONT = `11px "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif`;
+const FAMILY = `"Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif`;
+const FONT = `11px ${FAMILY}`;
+const FONT_BOLD = `600 11px ${FAMILY}`;
 const TOOLTIP_WIDTH = 260;
 /** At most one relayout per this many ms while the pane is being resized. */
 const RESIZE_THROTTLE = 100;
 
 /** A color in a branch's hue; nodes outside every branch (hue null) are gray. */
 function hsl(hue: number | null, sat: number, light: number) {
-  return hue === null ? `hsl(240 5% ${light}%)` : `hsl(${hue} ${sat}% ${light}%)`;
+  return hue === null ? `hsl(220 4% ${light}%)` : `hsl(${hue} ${sat}% ${light}%)`;
+}
+
+/**
+ * Tile colors per theme. Labels sit on tiles of a fixed lightness, so one
+ * text color per theme keeps them legible (at least 4.5:1).
+ */
+const LIGHT = {
+  gap: "#ffffff",
+  frameSat: 30,
+  frameLight: (depth: number) => 91 - depth * 3,
+  fileSat: 48,
+  dirSat: 34,
+  leafLight: (depth: number) => 70 - depth,
+  shade: 4,
+  otherSat: 14,
+  otherLight: 86,
+  hatch: "rgba(0,0,0,0.08)",
+  hatchStrong: "rgba(0,0,0,0.25)",
+  text: "rgba(0,0,0,0.86)",
+  textMuted: "rgba(0,0,0,0.62)",
+};
+const DARK: typeof LIGHT = {
+  gap: "#1a1a1a",
+  frameSat: 16,
+  frameLight: (depth: number) => 19 + depth * 2.5,
+  fileSat: 38,
+  dirSat: 24,
+  leafLight: (depth: number) => 38 + depth,
+  shade: 3.5,
+  otherSat: 8,
+  otherLight: 24,
+  hatch: "rgba(255,255,255,0.07)",
+  hatchStrong: "rgba(255,255,255,0.3)",
+  text: "rgba(255,255,255,0.94)",
+  textMuted: "rgba(255,255,255,0.68)",
+};
+
+/** Diagonal stripes for the "small items" tiles. */
+function hatchPattern(ctx: CanvasRenderingContext2D, color: string): CanvasPattern | null {
+  const tile = document.createElement("canvas");
+  tile.width = 6;
+  tile.height = 6;
+  const t = tile.getContext("2d");
+  if (!t) {
+    return null;
+  }
+  t.strokeStyle = color;
+  t.lineWidth = 1;
+  t.beginPath();
+  t.moveTo(-1, 7);
+  t.lineTo(7, -1);
+  t.moveTo(5, 7);
+  t.lineTo(7, 5);
+  t.moveTo(-1, 1);
+  t.lineTo(1, -1);
+  t.stroke();
+  return ctx.createPattern(tile, "repeat");
+}
+
+/** A folder header: the name in bold, its size after it in a lighter color. */
+function drawPair(
+  ctx: CanvasRenderingContext2D,
+  name: string,
+  size: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  theme: typeof LIGHT,
+) {
+  ctx.font = FONT;
+  const sizeWidth = ctx.measureText(size).width;
+  ctx.font = FONT_BOLD;
+  const nameWidth = ctx.measureText(name).width;
+  if (nameWidth + 6 + sizeWidth <= maxWidth) {
+    ctx.fillStyle = theme.text;
+    ctx.fillText(name, x, y);
+    ctx.font = FONT;
+    ctx.fillStyle = theme.textMuted;
+    ctx.fillText(size, x + nameWidth + 6, y);
+    return;
+  }
+  drawLabel(ctx, name, x, y, maxWidth, theme.text);
 }
 
 function tooltipPosition(x: number, y: number, width: number, height: number) {
@@ -88,13 +174,14 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
     if (!ctx) {
       return;
     }
-    ctx.fillStyle = dark ? "#18181b" : "#f4f4f5";
+    const theme = dark ? DARK : LIGHT;
+    // The background shows through the 1px gaps as crisp tile borders.
+    ctx.fillStyle = theme.gap;
     ctx.fillRect(0, 0, width, height);
     if (!root) {
       return;
     }
 
-    ctx.font = FONT;
     ctx.textBaseline = "middle";
     // Each branch gets its own hue, starting at the first level that really
     // splits: while one subfolder holds nearly everything, color inside it.
@@ -110,6 +197,7 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
     }
     const branchHue = new Map<Rect, number>();
     base.children?.forEach((c, i) => branchHue.set(c, hueAt(i)));
+    const hatch = hatchPattern(ctx, theme.hatch);
 
     for (const node of root.descendants()) {
       if (node.depth === 0) {
@@ -126,71 +214,53 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
       }
       const hue = branchHue.get(top) ?? null;
       const d = node.data;
+      const depth = Math.min(node.depth, 6);
 
       if (d.other) {
-        // Many items too small to draw: a muted tile in the branch's hue.
-        ctx.fillStyle = hsl(hue, dark ? 14 : 18, dark ? 30 : 72);
+        // Many items too small to draw: a hatched, muted tile in the branch's hue.
+        ctx.fillStyle = hsl(hue, theme.otherSat, theme.otherLight);
         ctx.fillRect(node.x0, node.y0, w, h);
-        if (w > 70 && h > 16) {
-          drawLabel(
-            ctx,
-            d.name,
-            node.x0 + 4,
-            node.y0 + Math.min(h / 2, 10),
-            w - 8,
-            dark ? "rgba(255,255,255,0.5)" : "rgba(24,24,27,0.5)",
-          );
+        if (hatch && w > 3 && h > 3) {
+          ctx.fillStyle = hatch;
+          ctx.fillRect(node.x0, node.y0, w, h);
+        }
+        if (w > 70 && h > 18) {
+          ctx.font = FONT;
+          drawLabel(ctx, d.name, node.x0 + 5, node.y0 + Math.min(h / 2, 11), w - 10, theme.textMuted);
         }
         continue;
       }
       if (node.children) {
         // A directory frame; its children are drawn on top.
-        ctx.fillStyle = hsl(
-          hue,
-          dark ? 26 : 32,
-          dark ? 24 + Math.min(node.depth, 6) * 2.5 : 82 - Math.min(node.depth, 6) * 3,
-        );
+        ctx.fillStyle = hsl(hue, theme.frameSat, theme.frameLight(depth));
         ctx.fillRect(node.x0, node.y0, w, h);
-        if (node.y1 - node.y0 > HEADER + 12 && w > 48) {
-          drawLabel(
-            ctx,
-            `${d.name}  ${formatBytes(d.v)}`,
-            node.x0 + 4,
-            node.y0 + HEADER / 2 + 0.5,
-            w - 8,
-            dark ? "#e4e4e7" : "#27272a",
-          );
+        if (h > HEADER + 12 && w > 48) {
+          drawPair(ctx, d.name, formatBytes(d.v), node.x0 + 5, node.y0 + HEADER / 2 + 0.5, w - 10, theme);
         }
         continue;
       }
-      // A leaf: a file, or a directory not expanded further.
-      const light = dark ? 40 + Math.min(node.depth, 8) * 2 : 62 + Math.min(node.depth, 8) * 1.5;
-      const sat = d.dir ? (dark ? 34 : 38) : dark ? 52 : 58;
-      const grad = ctx.createLinearGradient(node.x0, node.y0, node.x1, node.y1);
-      grad.addColorStop(0, hsl(hue, sat, light + 8));
-      grad.addColorStop(1, hsl(hue, sat, light - 6));
-      ctx.fillStyle = grad;
+      // A leaf: a file, or a directory not expanded further. A soft
+      // top-to-bottom shade gives the tiles some body without the noise of
+      // a full cushion; tiny tiles skip it.
+      const sat = d.dir ? theme.dirSat : theme.fileSat;
+      const light = theme.leafLight(depth);
+      if (w > 6 && h > 6) {
+        const grad = ctx.createLinearGradient(0, node.y0, 0, node.y1);
+        grad.addColorStop(0, hsl(hue, sat, light + theme.shade));
+        grad.addColorStop(1, hsl(hue, sat, light - theme.shade));
+        ctx.fillStyle = grad;
+      } else {
+        ctx.fillStyle = hsl(hue, sat, light);
+      }
       ctx.fillRect(node.x0, node.y0, w, h);
-      if (w > 56 && h > 30) {
-        const color = dark ? "rgba(255,255,255,0.92)" : "rgba(24,24,27,0.88)";
-        drawLabel(ctx, d.name, node.x0 + 4, node.y0 + 10, w - 8, color);
-        drawLabel(
-          ctx,
-          formatBytes(d.v),
-          node.x0 + 4,
-          node.y0 + 24,
-          w - 8,
-          dark ? "rgba(255,255,255,0.6)" : "rgba(24,24,27,0.6)",
-        );
-      } else if (w > 40 && h > 15) {
-        drawLabel(
-          ctx,
-          d.name,
-          node.x0 + 3,
-          node.y0 + h / 2,
-          w - 6,
-          dark ? "rgba(255,255,255,0.85)" : "rgba(24,24,27,0.8)",
-        );
+      if (w > 56 && h > 34) {
+        ctx.font = FONT_BOLD;
+        drawLabel(ctx, d.name, node.x0 + 5, node.y0 + 11, w - 10, theme.text);
+        ctx.font = FONT;
+        drawLabel(ctx, formatBytes(d.v), node.x0 + 5, node.y0 + 25, w - 10, theme.textMuted);
+      } else if (w > 40 && h > 16) {
+        ctx.font = FONT;
+        drawLabel(ctx, d.name, node.x0 + 4, node.y0 + h / 2 + 0.5, w - 8, theme.text);
       }
     }
   }, [root, width, height, dark, dpr]);
@@ -207,10 +277,11 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
       return;
     }
     if (selected) {
-      outline(ctx, selected, dark ? "#38bdf8" : "#0284c7", 2);
+      outline(ctx, selected, dark ? "#ffffff" : "#000000", 3);
+      outline(ctx, selected, dark ? "#60cdff" : "#0067c0", 2);
     }
     if (hoverNode) {
-      outline(ctx, hoverNode, dark ? "#ffffff" : "#18181b", 1.5);
+      outline(ctx, hoverNode, dark ? "rgba(255,255,255,0.9)" : "rgba(0,0,0,0.75)", 1);
     }
   }, [root, hoverNode, selected, width, height, dark, dpr]);
 
@@ -223,78 +294,110 @@ export function Treemap({ data, selectedId, onSelect, onOpen, onContextMenu }: P
   };
 
   return (
-    <div ref={boxRef} className="relative h-full w-full overflow-hidden">
-      <canvas ref={canvasRef} className="absolute inset-0" />
-      <canvas
-        ref={overlayRef}
-        className="absolute inset-0"
-        onMouseMove={(e) => {
-          const found = hit(e);
-          const node = found && found.depth > 0 ? found : null;
-          const r = e.currentTarget.getBoundingClientRect();
-          const x = e.clientX - r.left;
-          const y = e.clientY - r.top;
-          if (node === (hover?.node ?? null)) {
-            // Same node: only move the tooltip, without a React render.
-            const el = tooltipRef.current;
-            if (el) {
-              const pos = tooltipPosition(x, y, width, height);
-              el.style.left = `${pos.left}px`;
-              el.style.top = `${pos.top}px`;
+    <div className="flex h-full w-full flex-col">
+      <div ref={boxRef} className="relative min-h-0 flex-1 overflow-hidden">
+        <canvas ref={canvasRef} className="absolute inset-0" />
+        <canvas
+          ref={overlayRef}
+          className="absolute inset-0"
+          onMouseMove={(e) => {
+            const found = hit(e);
+            const node = found && found.depth > 0 ? found : null;
+            const r = e.currentTarget.getBoundingClientRect();
+            const x = e.clientX - r.left;
+            const y = e.clientY - r.top;
+            if (node === (hover?.node ?? null)) {
+              // Same node: only move the tooltip, without a React render.
+              const el = tooltipRef.current;
+              if (el) {
+                const pos = tooltipPosition(x, y, width, height);
+                el.style.left = `${pos.left}px`;
+                el.style.top = `${pos.top}px`;
+              }
+              return;
             }
-            return;
-          }
-          setHovered(node && root ? { root, node, x, y } : null);
-        }}
-        onMouseLeave={() => {
-          setHovered(null);
-        }}
-        onClick={(e) => {
-          const node = hit(e);
-          // A "small items" tile has its folder's id: selecting the folder
-          // would be misleading.
-          if (node && node.depth > 0 && !node.data.other) {
+            setHovered(node && root ? { root, node, x, y } : null);
+          }}
+          onMouseLeave={() => {
+            setHovered(null);
+          }}
+          onClick={(e) => {
+            const node = hit(e);
+            // A "small items" tile has its folder's id: selecting the folder
+            // would be misleading.
+            if (node && node.depth > 0 && !node.data.other) {
+              onSelect(node.data.id);
+            }
+          }}
+          onDoubleClick={(e) => {
+            const node = hit(e);
+            if (!node || node.depth === 0) {
+              return;
+            }
+            // Drill into the directory under the cursor (or the file's directory).
+            let dir: Rect | null = node;
+            while (dir && (!dir.data.dir || dir.data.other)) {
+              dir = dir.parent;
+            }
+            if (dir && dir.depth > 0) {
+              onOpen(dir.data.id);
+            }
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            const node = hit(e);
+            // "small items" tiles stand for many nodes, so they have no actions;
+            // the gaps between top-level tiles belong to the focused folder,
+            // which a stray click must not offer to delete.
+            if (!node || node.data.other || node.depth === 0) {
+              return;
+            }
             onSelect(node.data.id);
-          }
-        }}
-        onDoubleClick={(e) => {
-          const node = hit(e);
-          if (!node || node.depth === 0) {
-            return;
-          }
-          // Drill into the directory under the cursor (or the file's directory).
-          let dir: Rect | null = node;
-          while (dir && (!dir.data.dir || dir.data.other)) {
-            dir = dir.parent;
-          }
-          if (dir && dir.depth > 0) {
-            onOpen(dir.data.id);
-          }
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          const node = hit(e);
-          // "small items" tiles stand for many nodes, so they have no actions;
-          // the gaps between top-level tiles belong to the focused folder,
-          // which a stray click must not offer to delete.
-          if (!node || node.data.other || node.depth === 0) {
-            return;
-          }
-          onSelect(node.data.id);
-          onContextMenu(e, node.data.id);
-        }}
-      />
-      {!root && data && data.v <= 0 && (
-        <div className="absolute inset-0 flex items-center justify-center text-zinc-500">This folder is empty.</div>
-      )}
-      {hover && root && (
-        <Tooltip
-          ref={tooltipRef}
-          node={hover.node}
-          total={root.value ?? 0}
-          position={tooltipPosition(hover.x, hover.y, width, height)}
+            onContextMenu(e, node.data.id);
+          }}
         />
-      )}
+        {!root && data && data.v <= 0 && (
+          <div className="absolute inset-0">
+            <EmptyState icon={FolderOpen} title="This folder is empty" />
+          </div>
+        )}
+        {hover && root && (
+          <Tooltip
+            ref={tooltipRef}
+            node={hover.node}
+            total={root.value ?? 0}
+            position={tooltipPosition(hover.x, hover.y, width, height)}
+          />
+        )}
+      </div>
+      <Legend dark={dark} />
+    </div>
+  );
+}
+
+/** What the colors and the striped tiles mean, and how to navigate. */
+function Legend({ dark }: { dark: boolean }) {
+  const theme = dark ? DARK : LIGHT;
+  return (
+    <div className="flex h-7 shrink-0 items-center gap-4 overflow-hidden border-t border-line bg-canvas px-3 text-[12px] whitespace-nowrap text-fg-muted">
+      <span className="flex items-center gap-1.5">
+        <span className="flex overflow-hidden rounded-[3px]">
+          {[0, 1, 2].map((i) => (
+            <span key={i} className="size-3" style={{ background: hsl(hueAt(i), theme.fileSat, theme.leafLight(1)) }} />
+          ))}
+        </span>
+        One color per subfolder
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span
+          className="size-3 rounded-[3px] border border-line-strong"
+          style={{
+            background: `repeating-linear-gradient(135deg, ${theme.hatchStrong} 0 1px, transparent 1px 3px), ${hsl(null, theme.otherSat, theme.otherLight)}`,
+          }}
+        />
+        Small items, grouped
+      </span>
+      <span className="ml-auto hidden xl:inline">Double-click a folder to open it</span>
     </div>
   );
 }
@@ -314,14 +417,14 @@ function Tooltip({
   return (
     <div
       ref={ref}
-      className="pointer-events-none absolute z-10 rounded-md border border-zinc-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-zinc-700 dark:bg-zinc-800/95"
+      className="pointer-events-none absolute z-10 rounded-lg border border-line bg-raised px-3 py-2 shadow-[0_8px_24px_rgb(0_0_0/0.14)]"
       style={{ ...position, width: TOOLTIP_WIDTH }}
     >
-      <div className="truncate font-medium">
+      <div className="truncate font-semibold">
         <bdi>{node.data.name}</bdi>
       </div>
       {path.length > 0 && (
-        <div className="truncate text-[11px] text-zinc-600 dark:text-zinc-400">
+        <div className="truncate text-[12px] text-fg-muted">
           {path.map((n, i) => (
             <span key={n.data.id}>
               {i > 0 && " › "}
@@ -330,12 +433,12 @@ function Tooltip({
           ))}
         </div>
       )}
-      <div className="tabular mt-1 flex justify-between text-zinc-700 dark:text-zinc-300">
-        <span>{formatBytes(node.data.v)}</span>
-        <span>{formatPercent(node.value ?? 0, total)} of view</span>
+      <div className="tabular mt-1.5 flex items-baseline justify-between border-t border-line pt-1.5">
+        <span className="font-semibold">{formatBytes(node.data.v)}</span>
+        <span className="text-[12px] text-fg-muted">{formatPercent(node.value ?? 0, total)} of this view</span>
       </div>
       {node.data.dir && !node.data.other && (
-        <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">Double-click to open</div>
+        <div className="mt-0.5 text-[12px] text-fg-subtle">Double-click to open</div>
       )}
     </div>
   );
