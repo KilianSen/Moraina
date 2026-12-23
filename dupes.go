@@ -257,19 +257,22 @@ func (s *DiskService) DuplicateGroups(generation, offset, limit int, mode string
 	return page, nil
 }
 
-// liveGroups describes the groups as they are now in the tree.
+// liveGroups describes the groups as they are now in the tree. A copy that
+// was removed, or changed since the search (live refresh keeps its node
+// but updates its size or time), is left out: it may no longer be a copy.
+// So is a group left with fewer than two.
 func liveGroups(t *scan.Tree, groups []dupes.Group, m scan.Mode) []DupGroup {
 	out := make([]DupGroup, 0, len(groups))
 	for key, g := range groups {
 		dg := DupGroup{Key: key, Size: g.Size}
 		var allocs, largest int64
 		for _, mem := range g.Files {
-			if !t.Exists(mem.File.ID) {
+			if !unchanged(t, mem.File) {
 				continue
 			}
 			f := DupFile{ID: mem.File.ID, Path: mem.File.Path, MTime: mem.File.MTime, Alloc: mem.File.Alloc}
 			for _, l := range mem.Links {
-				if t.Exists(l.ID) {
+				if unchanged(t, l) {
 					f.Links++
 					// The scanner counts a file's allocation at one of its names.
 					f.Alloc = max(f.Alloc, l.Alloc)
@@ -303,36 +306,54 @@ func liveGroups(t *scan.Tree, groups []dupes.Group, m scan.Mode) []DupGroup {
 // listed hold every copy of a file the last search for duplicates found.
 const allCopiesRefusal = "every copy of this file is chosen (found by Duplicates); keep at least one"
 
-// allCopies returns the listed IDs that would take every copy of a file
-// with them: of a group of the last duplicates result for sc, every copy
-// (and every hard link to one) is listed or inside a listed folder, and at
-// least one copy is listed itself. Moving a folder that happens to hold
-// all copies is not refused; choosing the copies one by one, as the
-// Duplicates tab does, is.
-func (s *DiskService) allCopies(sc *scan.Scan, ids []uint32) map[uint32]bool {
+// staleCopiesRefusal is why an item is not moved to the trash when the
+// copies that would stay changed since the search, so may no longer be
+// copies.
+const staleCopiesRefusal = "the other copies of this file (found by Duplicates) changed since the search, " +
+	"so they may no longer be copies; search again before moving it to the trash"
+
+// unchanged reports whether f is still in the tree as the search found it:
+// same size and modification time. Live refresh keeps the node of a file
+// that was edited, with its new size and time.
+func unchanged(t *scan.Tree, f scan.DupFile) bool {
+	it, ok := t.Node(f.ID)
+	return ok && !it.IsDir && it.Size == f.Size && it.MTime == f.MTime
+}
+
+// allCopies returns the listed IDs that would leave no copy of a file of
+// the last duplicates result for sc, with the reason to refuse them: a
+// copy (or hard link to one) of a group is listed itself, at least two of
+// the group's copies are still in the tree, and no copy that is unchanged
+// since the search stays (every unchanged copy is listed or inside a
+// listed folder). Moving a folder that happens to hold all copies is not
+// refused; choosing the copies one by one, as the Duplicates tab does, is.
+// The state of the tree is that of now: a copy kept that was edited since
+// keeps nothing.
+func (s *DiskService) allCopies(sc *scan.Scan, ids []uint32) map[uint32]string {
 	t, err := s.tabFor(sc.Generation)
 	if err != nil {
 		return nil
 	}
 	r := t.dupes.resultFor(sc.Generation)
-	if r == nil || len(ids) < 2 {
+	if r == nil || len(ids) == 0 {
 		return nil
 	}
 	listed := make(map[uint32]bool, len(ids))
 	for _, id := range ids {
 		listed[id] = true
 	}
-	var out map[uint32]bool
+	var out map[uint32]string
 	for _, g := range r.groups {
-		if !takesAll(sc.Tree, g, listed) {
+		why := takesAll(sc.Tree, g, listed)
+		if why == "" {
 			continue
 		}
 		for _, f := range namesOf(g) {
-			if listed[f.ID] {
+			if listed[f.ID] && unchanged(sc.Tree, f) {
 				if out == nil {
-					out = map[uint32]bool{}
+					out = map[uint32]string{}
 				}
-				out[f.ID] = true
+				out[f.ID] = why
 			}
 		}
 	}
@@ -349,22 +370,46 @@ func namesOf(g dupes.Group) []scan.DupFile {
 	return out
 }
 
-// takesAll reports whether listed takes every copy of g still in the tree,
-// at least two, with at least one of them listed itself.
-func takesAll(t *scan.Tree, g dupes.Group, listed map[uint32]bool) bool {
+// takesAll returns why listed must not be moved for g (see allCopies), or
+// "" if it may.
+func takesAll(t *scan.Tree, g dupes.Group, listed map[uint32]bool) string {
+	if !slices.ContainsFunc(namesOf(g), func(f scan.DupFile) bool { return listed[f.ID] }) {
+		return "" // nothing of g is listed itself: the cheap, common case
+	}
 	covered := func(id uint32) bool {
 		return listed[id] || slices.ContainsFunc(t.Ancestors(id), func(a uint32) bool { return listed[a] })
 	}
-	direct, alive := false, 0
-	for _, f := range namesOf(g) {
-		if !t.Exists(f.ID) {
+	existing, kept := 0, 0
+	direct, changedKept := false, false
+	for _, m := range g.Files {
+		var exists, valid, stays, isListed bool
+		for _, f := range append([]scan.DupFile{m.File}, m.Links...) {
+			if !t.Exists(f.ID) {
+				continue
+			}
+			exists = true
+			valid = valid || unchanged(t, f)
+			stays = stays || !covered(f.ID)
+			isListed = isListed || listed[f.ID]
+		}
+		switch {
+		case !exists:
 			continue
+		case valid:
+			direct = direct || isListed
+			if stays {
+				kept++
+			}
+		case stays:
+			changedKept = true
 		}
-		if !covered(f.ID) {
-			return false
-		}
-		alive++
-		direct = direct || listed[f.ID]
+		existing++
 	}
-	return direct && alive >= 2
+	switch {
+	case !direct || existing < 2 || kept > 0:
+		return ""
+	case changedKept:
+		return staleCopiesRefusal
+	}
+	return allCopiesRefusal
 }

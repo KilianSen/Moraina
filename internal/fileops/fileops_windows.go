@@ -149,8 +149,8 @@ func trash(path string, owner uintptr) error {
 }
 
 // canTrash refuses what the Recycle Bin call would mishandle (see recyclable).
-func canTrash(path string) error {
-	if err := recyclable(path); err != nil {
+func canTrash(path string, want Expect) error {
+	if err := recyclable(path, want.Longest); err != nil {
 		return &fs.PathError{Op: opTrash, Path: path, Err: err}
 	}
 	return nil
@@ -239,16 +239,22 @@ func shellError(code uint32) error {
 var errNotRecyclable = errors.New("cannot be moved to the Recycle Bin safely; delete it in Explorer instead")
 
 // recyclable refuses paths that SHFileOperationW would mishandle:
-//   - paths of MAX_PATH or more: it deletes them permanently, with no prompt,
-//     and reports success;
+//   - paths of MAX_PATH or more, or folders holding one (longest is the
+//     longest path in a folder, as the scan saw it): it deletes them
+//     permanently, with no prompt, and reports success;
 //   - names ending in "." or " " (reachable only through \\?\ paths, which
 //     the scanner uses): Win32 normalization strips them, so a sibling
 //     without the dot or space would be recycled instead;
 //   - anything not on a local fixed drive: network shares and most removable
-//     drives have no Recycle Bin, so the item would be deleted permanently.
-func recyclable(path string) error {
+//     drives have no Recycle Bin, so the item would be deleted permanently;
+//   - a drive made with subst: it reports itself as fixed, but has no
+//     Recycle Bin of its own.
+func recyclable(path string, longest int) error {
 	if len(path) >= windows.MAX_PATH {
 		return fmt.Errorf("path is too long (%d characters): %w", len(path), errNotRecyclable)
+	}
+	if longest >= windows.MAX_PATH {
+		return fmt.Errorf("it holds a path too long for the Recycle Bin (%d characters): %w", longest, errNotRecyclable)
 	}
 	for part := range strings.SplitSeq(strings.TrimPrefix(path, filepath.VolumeName(path)), `\`) {
 		if strings.HasSuffix(part, ".") && part != "." && part != ".." || strings.HasSuffix(part, " ") {
@@ -266,7 +272,30 @@ func recyclable(path string) error {
 	if t := windows.GetDriveType(root); t != windows.DRIVE_FIXED {
 		return fmt.Errorf("not on a local fixed drive (type %d): %w", t, errNotRecyclable)
 	}
+	if target := dosDevice(vol); substTarget(target) {
+		return fmt.Errorf("%s is a drive made with subst (for %s), which has no Recycle Bin: %w", vol, strings.TrimPrefix(target, `\??\`), errNotRecyclable)
+	}
 	return nil
+}
+
+// dosDevice returns what the drive vol ("X:") stands for, "" if unknown.
+func dosDevice(vol string) string {
+	name, err := windows.UTF16PtrFromString(vol)
+	if err != nil {
+		return ""
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.QueryDosDevice(name, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
+// substTarget reports whether a drive's device target is a folder, as subst
+// makes it (\??\C:\folder), rather than a device (\Device\HarddiskVolume3).
+func substTarget(target string) bool {
+	return strings.HasPrefix(target, `\??\`)
 }
 
 // withCOM runs fn on a thread with COM initialized for a single-threaded

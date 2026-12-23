@@ -59,6 +59,7 @@ import (
 	"runtime"
 	"strings"
 
+	"diskvis/internal/fileops"
 	"diskvis/internal/scan"
 )
 
@@ -113,6 +114,13 @@ type Meta struct {
 	// in tag order (tag t is Rules[t-1]); empty in files before 1.1, whose
 	// tags are those of patterns.Default.
 	Rules []string `json:"rules,omitempty"`
+	// InstallID identifies the DiskVis installation (and user) that made
+	// the scan (see InstallID): a scan is only trusted to name files on
+	// this computer if it matches. Empty in files written before it.
+	InstallID string `json:"installId,omitempty"`
+	// Volume identifies the volume the root was on when it was scanned
+	// (fileops.VolumeID), "" if unknown.
+	Volume string `json:"volume,omitempty"`
 }
 
 // Progress returns the totals as a finished scan reports them.
@@ -135,6 +143,34 @@ func IsLocal(host string) bool {
 	return host != "" && strings.EqualFold(host, Hostname())
 }
 
+// IsAbsAnywhere reports whether path is absolute on some system: it starts
+// with "/", a drive letter and a separator, or "\\" (a UNC path).
+func IsAbsAnywhere(path string) bool {
+	switch {
+	case strings.HasPrefix(path, "/"), IsUNC(path):
+		return true
+	case len(path) >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/'):
+		c := path[0] | 0x20
+		return c >= 'a' && c <= 'z'
+	}
+	return false
+}
+
+// IsUNC reports whether path is a Windows network path (\\server\share).
+func IsUNC(path string) bool {
+	return len(path) > 2 && (path[0] == '\\' || path[0] == '/') && (path[1] == '\\' || path[1] == '/')
+}
+
+// windowsNames reports whether the names in a snapshot come from a Windows
+// file system: it says it was made on Windows, or (without a system) its
+// root is a Windows path.
+func windowsNames(m *Meta) bool {
+	if m.OS != "" {
+		return m.OS == "windows"
+	}
+	return !strings.HasPrefix(m.RootPath, "/")
+}
+
 // FoldCase reports whether names that differ only in case are the same
 // file on os (a runtime.GOOS): Windows, and macOS by default.
 func FoldCase(goos string) bool {
@@ -154,8 +190,18 @@ func MetaFor(sc *scan.Scan, generator string) Meta {
 		Rules: sc.Tree.RuleIDs(),
 	}
 	if o := sc.Origin(); o != nil {
-		m.Host, m.OS, m.TakenAt = o.Host, o.OS, o.TakenAt
+		m.Host, m.OS, m.TakenAt, m.Volume = o.Host, o.OS, o.TakenAt, o.Volume
+		// A scan from elsewhere keeps its origin's ID; one trusted as made
+		// here gets this installation's, so the copy stays trusted.
+		if o.Remote {
+			m.InstallID = o.InstallID
+		} else {
+			m.InstallID = InstallID()
+		}
+		return m
 	}
+	m.InstallID = InstallID()
+	m.Volume, _ = fileops.VolumeID(sc.Tree.RootPath)
 	return m
 }
 

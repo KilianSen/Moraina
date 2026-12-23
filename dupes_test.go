@@ -118,7 +118,7 @@ func TestFindDuplicates(t *testing.T) {
 	a, _ := sc.Tree.Lookup(filepath.Join(root, "a"))
 	b2, _ := sc.Tree.Lookup(filepath.Join(root, "b", "big2"))
 	b3, _ := sc.Tree.Lookup(filepath.Join(root, "b", "big3"))
-	if got := s.allCopies(sc, []uint32{a, b2, b3}); !got[b2] || !got[b3] {
+	if got := s.allCopies(sc, []uint32{a, b2, b3}); got[b2] == "" || got[b3] == "" {
 		t.Errorf("folder plus copies: %v", got)
 	}
 	// Folders alone are not second-guessed.

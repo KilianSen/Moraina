@@ -9,9 +9,54 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
+// allowTmpfs lets a test trash in its temporary folder, which may be on a
+// tmpfs.
+func allowTmpfs(t *testing.T) {
+	t.Helper()
+	refuseTmpfs = false
+	t.Cleanup(func() { refuseTmpfs = true })
+}
+
+// An item on a tmpfs is refused before anything is moved.
+func TestTmpfsRefused(t *testing.T) {
+	dir, err := os.MkdirTemp("/dev/shm", "diskvis-test-")
+	if err != nil {
+		t.Skip("no /dev/shm:", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil || st.Type != unix.TMPFS_MAGIC {
+		t.Skip("/dev/shm is not a tmpfs")
+	}
+	if err := canTrash(dir, Expect{Kind: KindDir}); err == nil {
+		t.Error("canTrash accepted an item on a tmpfs")
+	}
+}
+
+// The home trash is protected where XDG_DATA_HOME puts it and where it
+// usually is.
+func TestProtectedTrashBoth(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "data"))
+	for _, p := range []string{
+		filepath.Join(os.Getenv("XDG_DATA_HOME"), "Trash", "files", "x"),
+		filepath.Join(home, ".local", "share", "Trash", "files", "x"),
+	} {
+		if protectedPart(p) == "" {
+			t.Errorf("%s is not protected", p)
+		}
+	}
+}
+
 func TestTrashSpec(t *testing.T) {
+	allowTmpfs(t)
 	tmp := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, "data"))
 	trashDir := filepath.Join(tmp, "data", "Trash")
@@ -106,6 +151,7 @@ func TestTrashName(t *testing.T) {
 // An item with a name too long for its .trashinfo file is stored under a
 // shorter name; the info file keeps the full path.
 func TestTrashLongName(t *testing.T) {
+	allowTmpfs(t)
 	tmp := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, "data"))
 	p := filepath.Join(tmp, strings.Repeat("n", 250))

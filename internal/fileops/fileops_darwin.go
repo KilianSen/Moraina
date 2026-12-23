@@ -34,7 +34,7 @@ end run`
 // offers to delete the item immediately instead, in a dialog that may sit
 // behind DiskVis. Symbolic links are refused because Finder may resolve
 // them and trash the target instead.
-func canTrash(path string) error {
+func canTrash(path string, _ Expect) error {
 	var st unix.Statfs_t
 	if err := unix.Statfs(filepath.Dir(path), &st); err != nil {
 		return &fs.PathError{Op: opTrash, Path: path, Err: err}
