@@ -880,7 +880,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
       Disk.Contents(gen, ids).then(
         (kids) => {
           if (!kids || kids.length === 0) {
-            setError("Nothing to move: already empty.");
+            setError("Nothing to move: the folder is empty, or everything in it is too recent to remove.");
             return;
           }
           trash(kids);

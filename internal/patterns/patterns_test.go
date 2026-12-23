@@ -131,7 +131,7 @@ func TestEmbeddedRules(t *testing.T) {
 			if r.Tag != Tag(i+1) {
 				t.Errorf("%s: rule %s has tag %d, want %d", goos, r.ID, r.Tag, i+1)
 			}
-			if strings.Contains(r.Command, "${") {
+			if strings.Contains(strings.ReplaceAll(r.Command, drivePlaceholder, ""), "${") {
 				t.Errorf("%s: rule %s has an unexpanded command %q", goos, r.ID, r.Command)
 			}
 		}
@@ -202,6 +202,9 @@ func TestSoftwareIsNotAProject(t *testing.T) {
 			p("windows", "AppData", "Local", "Temp", "unpacked", "node_modules", "foo"),
 			p("windows", "projects", "web", "node_modules", "foo"),
 			p("windows", "go", "pkg", "mod", "github.com", "x", "y@v1.0.0"),
+			p("windows", ".lmstudio", "extensions", "plugins", "lmstudio", "rag-v1"),
+			p("windows", ".ollama", "x"),
+			p("windows", ".continue", "index", "x"),
 		},
 		"linux": {
 			"/opt/Visual Studio Code/resources/app",
@@ -216,6 +219,8 @@ func TestSoftwareIsNotAProject(t *testing.T) {
 			p("darwin", "Applications", "Bar", "x"),
 			p("darwin", "Library", "Application Support", "Code", "User", "globalStorage", "x"),
 			p("darwin", "src", "Tool.app", "Contents"),
+			// LM Studio installs plugins with their node_modules in its home.
+			p("darwin", ".lmstudio", "extensions", "plugins", "lmstudio", "js-code-sandbox"),
 		},
 	}
 	for goos, dirs := range cases {
@@ -250,6 +255,26 @@ func TestGitignore(t *testing.T) {
 	m := compileEnv(t, runtime.GOOS, nil)
 	got := matched(t, m, root, ls("package.json", ".gitignore", "build/", "out/", "dist/", "lib/"))
 	assertTags(t, got, map[string]string{"build": "build-output", "out": "build-output", "dist": "build-folder"})
+
+	// A negation keeps files below build in Git: build is not all
+	// generated (the repro: build/* with !build/icons/). Only a folder
+	// ignored as a whole cannot have anything brought back inside it.
+	for content, want := range map[string]map[string]string{
+		"build/*\n!build/icons/\n":   {"build": "build-folder", "out": "build-folder"},
+		"build/**\n!/build/icons\n":  {"build": "build-folder", "out": "build-folder"},
+		"build/*\nout/\n!.gitkeep\n": {"build": "build-folder", "out": "build-output"},
+		"build/*\nout/\n!**/x.png\n": {"build": "build-folder", "out": "build-output"},
+		"/build/\n!build/icons/\n":   {"build": "build-output", "out": "build-folder"},
+		"build\nout\n!build\n":       {"build": "build-folder", "out": "build-output"},
+		"build/\nout/\n!/b*\n":       {"build": "build-folder", "out": "build-output"},
+		"build/*\nout/*\n!src/x\n":   {"build": "build-output", "out": "build-output"},
+	} {
+		write(".gitignore", content)
+		got = matched(t, m, root, ls("package.json", ".gitignore", "build/", "out/"))
+		if len(got) != len(want) || got["build"] != want["build"] || got["out"] != want["out"] {
+			t.Errorf("with %q: tags = %v, want %v", content, got, want)
+		}
+	}
 
 	// Without a .gitignore beside it, build stays a "review" match.
 	got = matched(t, m, root, ls("package.json", "build/"))
@@ -458,6 +483,86 @@ func TestCommands(t *testing.T) {
 	}
 	if d := rule(t, m, "cargo-registry").Description; !strings.Contains(d, "cargo install cargo-cache") {
 		t.Fatalf("cargo-registry description does not say how to get cargo-cache: %q", d)
+	}
+}
+
+// TestAdvice checks rule data that decides what DiskVis offers to do.
+func TestAdvice(t *testing.T) {
+	win := compile(t, "windows")
+	// Virtual disks, Docker's data, Windows.old and the Recycle Bin are
+	// cleaned up with their command or steps, never moved to the trash.
+	for _, id := range []string{"docker-disk", "wsl-disk", "vm-disk", "windows-old", "recycle-bin", "ollama-models"} {
+		if !rule(t, win, id).NoTrash {
+			t.Errorf("%s offers the Recycle Bin", id)
+		}
+	}
+	for _, id := range []string{"node-modules", "os-temp", "npm-cache", "crash-dumps"} {
+		if rule(t, win, id).NoTrash {
+			t.Errorf("%s does not offer the Recycle Bin", id)
+		}
+	}
+	// A dist folder that Git may track is only a "review" match.
+	if r := rule(t, win, "dist-output"); r.Safety != Review {
+		t.Errorf("dist-output safety = %s", r.Safety)
+	}
+	// Only the old part of Temp is emptied.
+	if r := rule(t, win, "os-temp"); r.OlderThanDays != 7 || !r.ContentsOnly || r.Safety != Safe {
+		t.Errorf("os-temp = %+v", r)
+	}
+	// The Recycle Bin command empties the drives of the matches only, and
+	// asks first (no -Force).
+	bin := rule(t, win, "recycle-bin")
+	if c := bin.CommandFor([]string{`D:\$Recycle.Bin`, `c:\$Recycle.Bin`, `D:\x`}); c != "Clear-RecycleBin -DriveLetter C, D" {
+		t.Errorf("recycle-bin command = %q", c)
+	}
+	if c := bin.CommandFor([]string{`\\server\share\$Recycle.Bin`}); c != "" {
+		t.Errorf("recycle-bin command without a drive = %q", c)
+	}
+	if c := rule(t, win, "npm-cache"); c.CommandFor(nil) != c.Command {
+		t.Errorf("CommandFor changed %q", c.Command)
+	}
+	// Commands must run as they are in PowerShell and cmd: no "<name>"
+	// placeholders (a redirect there), no "&&" or ";" chains.
+	for _, goos := range []string{"windows", "linux", "darwin"} {
+		for _, r := range compile(t, goos).Rules() {
+			if strings.ContainsAny(r.Command, "<>;") || strings.Contains(r.Command, "&&") {
+				t.Errorf("%s: %s command %q does not run as it is", goos, r.ID, r.Command)
+			}
+		}
+	}
+	if c := rule(t, win, "wsl-disk").Command; c != "wsl --manage DISTRO_NAME --compact" {
+		t.Errorf("wsl-disk command = %q", c)
+	}
+	// Yarn 2+ loads packages from its global cache: rebuildable, not safe.
+	linux := compile(t, "linux")
+	assertTags(t, matched(t, linux, p("linux", ".yarn", "berry"), ls("cache/")), map[string]string{"cache": "yarn-berry-cache"})
+	assertTags(t, matched(t, win, p("windows", "AppData", "Local", "Yarn"), ls("Cache/")), map[string]string{"Cache": "yarn-cache"})
+	assertTags(t, matched(t, win, p("windows", "AppData", "Local", "Yarn", "Berry"), ls("cache/")), map[string]string{"cache": "yarn-berry-cache"})
+	if r := rule(t, linux, "yarn-berry-cache"); r.Safety != Rebuildable {
+		t.Errorf("yarn-berry-cache safety = %s", r.Safety)
+	}
+	// olderThanDays only makes sense for folders that are emptied.
+	if _, err := Compile([]byte(`[{"id":"x","name":"x","description":"x","safety":"safe","olderThanDays":3}]`), Env{GOOS: "linux"}); err == nil {
+		t.Error("olderThanDays without contentsOnly accepted")
+	}
+}
+
+func TestInSoftware(t *testing.T) {
+	m := compile(t, "windows")
+	for dir, want := range map[string]bool{
+		p("windows", "AppData", "Local", "Programs", "WebStorm", "jbr"):                    true,
+		p("windows", "AppData", "Roaming", "JetBrains", "PyCharm2026.3", "plugins", "x"):   true,
+		p("windows", ".cargo", "bin"):                                                      true,
+		p("windows", ".rustup", "toolchains", "stable", "lib", "rustlib"):                  true,
+		p("windows", "AppData", "Local", "Python", "pythoncore-3.15-64", "Doc"):            true,
+		p("windows", ".lmstudio", "extensions", "backends", "llama.cpp-win-x86_64-2.39.0"): true,
+		p("windows", "AppData", "Local", "Temp", "unpacked"):                               false,
+		p("windows", "projects", "DiskVis", "frontend"):                                    false,
+		p("windows", "Documents", "Backup"):                                                false,
+	} {
+		if got := m.InSoftware(dir); got != want {
+			t.Errorf("InSoftware(%s) = %v, want %v", dir, got, want)
+		}
 	}
 }
 

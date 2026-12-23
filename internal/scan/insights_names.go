@@ -16,9 +16,10 @@ var archiveSuffixes = []string{
 // archiveStem returns the name of an archive without its extension, or ""
 // if the name is not an archive's.
 func archiveStem(name string) string {
-	lower := strings.ToLower(name)
 	for _, suf := range archiveSuffixes {
-		if len(lower) > len(suf) && strings.HasSuffix(lower, suf) {
+		// EqualFold rather than a lowercase copy: this runs for every
+		// file of a megabyte or more.
+		if len(name) > len(suf) && strings.EqualFold(name[len(name)-len(suf):], suf) {
 			return name[:len(name)-len(suf)]
 		}
 	}
@@ -127,8 +128,7 @@ func versionBase(name string) (string, versionKind) {
 	if s == "" {
 		return "", versionNone
 	}
-	switch s {
-	case "old", "backup", "backups", "bak", "copy", "previous", "archive-old":
+	if bareCopyName(s) {
 		return "", versionCopy
 	}
 	if isVersionNumber(s) {
@@ -160,10 +160,38 @@ func versionBase(name string) (string, versionKind) {
 	}
 	// A version number after a separator other than '.' (a dot would cut
 	// "file.2" style names apart): "python-3.11.4", "app v2", "site_2023".
+	// Not a bit width ("x86_64", "lib_32") nor a runtime variant
+	// ("cuda_v12" beside "cuda_v13", which a program needs both of).
 	if i := strings.LastIndexAny(s, " _-"); i > 0 && i < len(s)-1 && isVersionNumber(s[i+1:]) {
-		return trimSeparators(s[:i]), versionNumber
+		base, num := trimSeparators(s[:i]), s[i+1:]
+		if num == "32" || num == "64" || runtimeVariants[base] {
+			return "", versionNone
+		}
+		return base, versionNumber
 	}
 	return "", versionNone
+}
+
+// bareCopyName reports whether the lowercase folder name s only says that
+// it is an old copy of something, without saying of what ("old",
+// "backup"). Such folders are of anything: siblings of that kind are not
+// copies of each other unless their contents say so.
+func bareCopyName(s string) bool {
+	switch s {
+	case "old", "backup", "backups", "bak", "copy", "previous", "archive-old":
+		return true
+	}
+	return false
+}
+
+// runtimeVariants are names that a numbered suffix makes a build for one
+// kind of hardware or API rather than a version: a program ships
+// cuda_v12 and cuda_v13 side by side and picks one at run time.
+var runtimeVariants = map[string]bool{
+	"cuda": true, "cu": true, "cudnn": true, "cublas": true, "rocm": true, "hip": true, "vulkan": true,
+	"metal": true, "opencl": true, "sycl": true, "directml": true, "dml": true, "cpu": true, "gpu": true,
+	"avx": true, "avx2": true, "avx512": true, "sm": true, "gfx": true, "arch": true, "x86": true,
+	"x64": true, "arm": true, "arm64": true,
 }
 
 // isVersionNumber reports whether s looks like v1, 2, 1.2.3 or 2023.
@@ -206,6 +234,37 @@ func logExt(name string) bool {
 	return rest != "" && strings.Trim(rest, "0123456789") == ""
 }
 
+// rotatedLog reports whether a log file name has a rotation suffix
+// (app.log.1, app.log.3.gz): the program writes to a newer file.
+func rotatedLog(name string) bool {
+	lower := strings.ToLower(name)
+	for _, suf := range []string{".gz", ".bz2", ".xz", ".zst", ".zip"} {
+		lower = strings.TrimSuffix(lower, suf)
+	}
+	for _, ext := range []string{".log.", ".out.", ".err."} {
+		if _, rest, ok := strings.CutLast(lower, ext); ok && rest != "" && strings.Trim(rest, "0123456789") == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// appManagedDisk returns the app that runs the WSL distribution whose disk
+// is at path (Docker Desktop keeps its own distributions under
+// Docker\wsl), or "" for an ordinary distribution.
+func appManagedDisk(path string) string {
+	lower := strings.ToLower(strings.ReplaceAll(path, `\`, "/"))
+	switch {
+	case strings.Contains(lower, "/docker/wsl/") || strings.Contains(lower, "/docker desktop/"):
+		return "Docker Desktop"
+	case strings.Contains(lower, "/rancher-desktop/"):
+		return "Rancher Desktop"
+	case strings.Contains(lower, "/containers/podman/") || strings.Contains(lower, "/podman-machine"):
+		return "Podman"
+	}
+	return ""
+}
+
 // logFolder reports whether a folder name says it holds logs.
 func logFolder(name string) bool {
 	lower := strings.ToLower(name)
@@ -216,11 +275,20 @@ func logFolder(name string) bool {
 	return strings.HasSuffix(lower, "logs") || strings.HasSuffix(lower, "_log") || strings.HasSuffix(lower, "-log")
 }
 
+// noCompress are extensions of files NTFS compression must not be
+// suggested for: virtual disks (Hyper-V refuses compressed ones, and they
+// fragment badly) and databases, which are written in place all the time.
+var noCompress = map[string]bool{
+	".vhd": true, ".vhdx": true, ".avhdx": true, ".vmdk": true, ".vdi": true, ".qcow2": true, ".img": true,
+	".db": true, ".sqlite": true, ".sqlite3": true, ".mdf": true, ".ldf": true, ".ndf": true, ".edb": true,
+	".pst": true, ".ost": true, ".accdb": true, ".mdb": true, ".ibd": true, ".wal": true,
+}
+
 // compressible are extensions of formats that NTFS compression shrinks
 // well: plain text and uncompressed media. Formats that are compressed
 // already (zip, jpg, mp4, ...) gain nothing.
 var compressible = map[string]bool{
 	".log": true, ".txt": true, ".csv": true, ".tsv": true, ".json": true, ".ndjson": true, ".jsonl": true,
 	".xml": true, ".sql": true, ".bmp": true, ".wav": true, ".tif": true, ".tiff": true, ".svg": true,
-	".html": true, ".htm": true, ".out": true, ".dat": true, ".bvh": true, ".obj": true, ".ply": true, ".pdb": true,
+	".html": true, ".htm": true, ".out": true, ".bvh": true, ".obj": true, ".ply": true, ".pdb": true,
 }

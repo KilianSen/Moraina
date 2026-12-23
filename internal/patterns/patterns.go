@@ -48,6 +48,14 @@ type Rule struct {
 	// emptying a matched directory, never by removing it. It does not
 	// apply to file matches.
 	ContentsOnly bool `json:"contentsOnly"`
+	// NoTrash marks matches that must not be moved to the trash at all,
+	// only cleaned up with the rule's Command or the steps its
+	// Description gives (virtual disks, Docker data, the Recycle Bin).
+	NoTrash bool `json:"noTrash"`
+	// OlderThanDays, with ContentsOnly, limits emptying the folder to the
+	// entries untouched for that many days (temp folders: what was written
+	// in the last days may belong to a running installer or program).
+	OlderThanDays uint16 `json:"olderThanDays"`
 	// User marks a rule from the user's own rules file.
 	User bool `json:"user,omitempty"`
 }
@@ -212,8 +220,37 @@ func Compile(data []byte, env Env) (*Matcher, error) {
 	return m, nil
 }
 
-// expandCommand fills in ${SystemDrive}, the only placeholder commands use,
-// so that Windows commands name the system drive rather than assuming C:.
+// drivePlaceholder in a command stands for the drive letters of the
+// matches it cleans up (the Recycle Bin of each drive); CommandFor fills it
+// in.
+const drivePlaceholder = "${DriveLetter}"
+
+// CommandFor returns the rule's command for cleaning up the matches at
+// paths: ${DriveLetter} becomes their drive letters ("C" or "C, D", a
+// PowerShell list). It returns "" if the command needs drive letters and
+// no path has one.
+func (r *Rule) CommandFor(paths []string) string {
+	if !strings.Contains(r.Command, drivePlaceholder) {
+		return r.Command
+	}
+	var letters []string
+	for _, p := range paths {
+		if len(p) >= 2 && p[1] == ':' && ('a' <= p[0]|0x20 && p[0]|0x20 <= 'z') {
+			if l := strings.ToUpper(p[:1]); !slices.Contains(letters, l) {
+				letters = append(letters, l)
+			}
+		}
+	}
+	if len(letters) == 0 {
+		return ""
+	}
+	slices.Sort(letters)
+	return strings.ReplaceAll(r.Command, drivePlaceholder, strings.Join(letters, ", "))
+}
+
+// expandCommand fills in ${SystemDrive}, so that Windows commands name the
+// system drive rather than assuming C:. ${DriveLetter} is left for
+// CommandFor.
 func expandCommand(cmd string, env Env) string {
 	if !strings.Contains(cmd, "${SystemDrive}") {
 		return cmd
@@ -236,6 +273,8 @@ func (f *ruleFile) check(seen map[string]bool) error {
 		return fmt.Errorf("rule %q: duplicate id", f.ID)
 	case f.Safety != Safe && f.Safety != Rebuildable && f.Safety != Review:
 		return fmt.Errorf("rule %q: unknown safety %q", f.ID, f.Safety)
+	case f.OlderThanDays > 0 && !f.ContentsOnly:
+		return fmt.Errorf("rule %q: olderThanDays needs contentsOnly", f.ID)
 	}
 	seen[f.ID] = true
 	return nil
