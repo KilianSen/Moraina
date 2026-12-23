@@ -37,7 +37,7 @@ export function Segmented<T extends string | number>({
     <div
       role="radiogroup"
       aria-label={label}
-      className={`flex shrink-0 rounded-md border border-line-strong bg-sunken ${s.group} ${className}`}
+      className={`flex shrink-0 rounded-md border border-control bg-sunken ${s.group} ${className}`}
       onKeyDown={(e) => {
         onRadioGroupKey(e, values, value, (v) => void onChange(v));
       }}

@@ -282,7 +282,7 @@ export function HistorySheet({
                 onChange={(e) => {
                   setPath(e.target.value);
                 }}
-                className="h-7 rounded-md border border-line-strong bg-surface px-2 focus-ring"
+                className="h-7 rounded-md border border-control bg-surface px-2 focus-ring"
               >
                 {drives.map((d) => (
                   <option key={d.path} value={d.path}>
