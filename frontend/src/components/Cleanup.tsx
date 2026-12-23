@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, ChevronRight, Copy, File, Folder, Terminal } from "lucide-react";
 import { type CleanupGroup, type Mode, sizeOf } from "../lib/api";
-import { formatAge, formatBytes, formatCount } from "../lib/format";
+import { formatAge, formatAgo, formatBytes, formatCount } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 
 interface Props {
@@ -107,7 +107,7 @@ function Group({ group: g, mode, rootPath, open, selectedId, onToggle, onSelect 
               ({formatBytes(staleSize)})
             </>
           ) : (
-            g.newest > 0 && <>Last changed {formatAge(g.newest)} ago</>
+            g.newest > 0 && <>Last changed {formatAgo(g.newest)}</>
           )}
         </p>
         {g.rule.command && <CommandLine command={g.rule.command} />}
