@@ -8,5 +8,6 @@ export {
 
 export type {
     ScanInfo,
+    TrashCandidate,
     TrashResult
 } from "./models.js";

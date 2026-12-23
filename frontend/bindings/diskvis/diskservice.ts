@@ -55,8 +55,8 @@ export function Cleanup(id: number, mode: string): $CancellablePromise<scan$0.Cl
 /**
  * CopyPath puts the node's absolute path on the clipboard.
  */
-export function CopyPath(id: number): $CancellablePromise<void> {
-    return $Call.ByID(3614490970, id);
+export function CopyPath(generation: number, id: number): $CancellablePromise<void> {
+    return $Call.ByID(3614490970, generation, id);
 }
 
 /**
@@ -76,8 +76,8 @@ export function Node(id: number): $CancellablePromise<scan$0.Item> {
 /**
  * Open opens the node with its default application.
  */
-export function Open(id: number): $CancellablePromise<void> {
-    return $Call.ByID(3903097052, id);
+export function Open(generation: number, id: number): $CancellablePromise<void> {
+    return $Call.ByID(3903097052, generation, id);
 }
 
 /**
@@ -95,6 +95,14 @@ export function PickFolder(): $CancellablePromise<string> {
 }
 
 /**
+ * PrepareTrash describes the nodes for the confirmation dialog, with
+ * everything Trash would check now. Refused while a scan is running.
+ */
+export function PrepareTrash(generation: number, ids: number[] | null): $CancellablePromise<$models.TrashCandidate[] | null> {
+    return $Call.ByID(11357955, generation, ids);
+}
+
+/**
  * Progress returns the state of the current scan.
  */
 export function Progress(): $CancellablePromise<scan$0.Progress> {
@@ -104,8 +112,8 @@ export function Progress(): $CancellablePromise<scan$0.Progress> {
 /**
  * Reveal shows the node selected in Explorer, Finder or the file manager.
  */
-export function Reveal(id: number): $CancellablePromise<void> {
-    return $Call.ByID(951892849, id);
+export function Reveal(generation: number, id: number): $CancellablePromise<void> {
+    return $Call.ByID(951892849, generation, id);
 }
 
 /**
@@ -140,10 +148,11 @@ export function TopFiles(id: number, limit: number, mode: string): $CancellableP
 /**
  * Trash moves the nodes to the Recycle Bin / Trash and removes them from
  * the tree. Each item gets its own result; an item inside another one in
- * the list shares that one's result. Refused while a scan is running.
+ * the list shares that one's result. Refused while a scan is running or
+ * stopping, and for IDs of another scan generation.
  */
-export function Trash(ids: number[] | null): $CancellablePromise<$models.TrashResult[] | null> {
-    return $Call.ByID(560027926, ids);
+export function Trash(generation: number, ids: number[] | null): $CancellablePromise<$models.TrashResult[] | null> {
+    return $Call.ByID(560027926, generation, ids);
 }
 
 /**

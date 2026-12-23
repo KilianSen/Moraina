@@ -1,6 +1,7 @@
 import { useCallback, useState, type ReactNode } from "react";
-import { Clipboard, ExternalLink, FolderSearch, Trash2 } from "lucide-react";
+import { Clipboard, ExternalLink, FolderSearch, Trash2, TriangleAlert } from "lucide-react";
 import { Disk, type Item, type Mode, isMac, sizeOf } from "./api";
+import type { TrashCandidate } from "../../bindings/diskvis/models";
 import { formatBytes, formatCount } from "./format";
 import { ConfirmDialog, ContextMenu, type MenuItem } from "../components/ContextMenu";
 
@@ -10,6 +11,7 @@ const revealLabel = isMac ? "Show in Finder" : isWindows ? "Show in Explorer" : 
 
 const ROOT_BLOCKED = `The scanned folder itself cannot be moved to the ${trashName}.`;
 const SCAN_BLOCKED = `Wait for the scan to finish before moving items to the ${trashName}.`;
+const STALE = "The folder was rescanned since this was shown; try again.";
 
 /** How many items the confirmation lists by name. */
 const LISTED = 6;
@@ -19,6 +21,8 @@ function errorText(e: unknown): string {
 }
 
 interface Options {
+  /** The scan generation the node IDs belong to; the backend refuses IDs of another one. */
+  generation: number;
   rootId: number;
   scanning: boolean;
   mode: Mode;
@@ -37,22 +41,30 @@ export interface FileActions {
 }
 
 /** The right-click menu and the move-to-trash flow, shared by all views. */
-export function useFileActions({ rootId, scanning, mode, onTrashed, onError }: Options): FileActions {
-  const [menu, setMenu] = useState<{ x: number; y: number; id: number } | null>(null);
-  const [confirm, setConfirm] = useState<{ items: Item[]; path: string } | null>(null);
+export function useFileActions({ generation, rootId, scanning, mode, onTrashed, onError }: Options): FileActions {
+  // Both remember the generation their IDs came from: IDs are reused by every scan.
+  const [menu, setMenu] = useState<{ x: number; y: number; id: number; generation: number } | null>(null);
+  const [confirm, setConfirm] = useState<{ generation: number; candidates: TrashCandidate[] } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const closeMenu = useCallback(() => {
     setMenu(null);
   }, []);
 
-  const openMenu = useCallback((e: React.MouseEvent, id: number) => {
-    e.preventDefault();
-    setMenu({ x: e.clientX, y: e.clientY, id });
-  }, []);
+  const openMenu = useCallback(
+    (e: React.MouseEvent, id: number) => {
+      e.preventDefault();
+      setMenu({ x: e.clientX, y: e.clientY, id, generation });
+    },
+    [generation],
+  );
 
+  const pending = confirm !== null || busy;
   const trash = useCallback(
     (ids: number[]) => {
+      if (pending) {
+        return; // a confirmation is open: never replace it behind the user's back
+      }
       const wanted = ids.filter((id) => id !== rootId);
       if (wanted.length === 0) {
         onError(ROOT_BLOCKED);
@@ -62,18 +74,27 @@ export function useFileActions({ rootId, scanning, mode, onTrashed, onError }: O
         onError(SCAN_BLOCKED);
         return;
       }
-      Promise.all([
-        Promise.all(wanted.map((id) => Disk.Node(id))),
-        wanted.length === 1 ? Disk.Path(wanted[0] ?? 0) : "",
-      ])
-        .then(([items, path]) => {
-          setConfirm({ items, path });
+      Disk.PrepareTrash(generation, wanted)
+        .then((all) => {
+          const candidates = (all ?? []).filter((c) => !c.refused);
+          const refused = (all ?? []).filter((c) => c.refused);
+          const first = refused[0];
+          if (first) {
+            onError(
+              refused.length === 1
+                ? `“${first.item.name}” cannot be moved to the ${trashName}: ${first.refused ?? ""}`
+                : `${refused.length} items cannot be moved to the ${trashName}. “${first.item.name}”: ${first.refused ?? ""}`,
+            );
+          }
+          if (candidates.length > 0) {
+            setConfirm({ generation, candidates });
+          }
         })
         .catch((e: unknown) => {
           onError(errorText(e));
         });
     },
-    [rootId, scanning, onError],
+    [pending, generation, rootId, scanning, onError],
   );
 
   const report = (p: Promise<void>) => {
@@ -86,22 +107,30 @@ export function useFileActions({ rootId, scanning, mode, onTrashed, onError }: O
     if (!confirm) {
       return;
     }
-    const { items } = confirm;
+    if (confirm.generation !== generation) {
+      setConfirm(null);
+      onError(STALE);
+      return;
+    }
+    const chosen = confirm.candidates.map((c) => c.item);
     setBusy(true);
-    Disk.Trash(items.map((i) => i.id))
+    Disk.Trash(
+      confirm.generation,
+      chosen.map((i) => i.id),
+    )
       .then((results) => {
         const ok = new Set((results ?? []).filter((r) => r.ok).map((r) => r.id));
         const failed = (results ?? []).filter((r) => !r.ok);
         if (ok.size > 0) {
-          onTrashed(items.filter((i) => ok.has(i.id)));
+          onTrashed(chosen.filter((i) => ok.has(i.id)));
         }
         const first = failed[0];
         if (first) {
-          const name = items.find((i) => i.id === first.id)?.name ?? "";
+          const name = chosen.find((i) => i.id === first.id)?.name ?? "";
           onError(
             failed.length === 1
               ? `Could not move “${name}” to the ${trashName}: ${first.error ?? ""}`
-              : `Could not move ${failed.length} of ${items.length} items to the ${trashName}. “${name}”: ${first.error ?? ""}`,
+              : `Could not move ${failed.length} of ${chosen.length} chosen to the ${trashName}. “${name}”: ${first.error ?? ""}`,
           );
         }
       })
@@ -114,28 +143,29 @@ export function useFileActions({ rootId, scanning, mode, onTrashed, onError }: O
       });
   };
 
-  const menuItems = (id: number): MenuItem[] => {
-    const trashBlocked = id === rootId ? ROOT_BLOCKED : scanning ? SCAN_BLOCKED : undefined;
+  const menuItems = (id: number, gen: number): MenuItem[] => {
+    const trashBlocked =
+      gen !== generation ? STALE : id === rootId ? ROOT_BLOCKED : scanning ? SCAN_BLOCKED : undefined;
     return [
       {
         label: revealLabel,
         icon: FolderSearch,
         onSelect: () => {
-          report(Disk.Reveal(id));
+          report(Disk.Reveal(gen, id));
         },
       },
       {
         label: "Open",
         icon: ExternalLink,
         onSelect: () => {
-          report(Disk.Open(id));
+          report(Disk.Open(gen, id));
         },
       },
       {
         label: "Copy path",
         icon: Clipboard,
         onSelect: () => {
-          report(Disk.CopyPath(id));
+          report(Disk.CopyPath(gen, id));
         },
       },
       {
@@ -152,16 +182,20 @@ export function useFileActions({ rootId, scanning, mode, onTrashed, onError }: O
     ];
   };
 
-  const total = confirm?.items.reduce((sum, i) => sum + sizeOf(i, mode), 0) ?? 0;
+  const items = confirm?.candidates.map((c) => c.item) ?? [];
+  const total = items.reduce((sum, i) => sum + sizeOf(i, mode), 0);
+  const unscanned = confirm?.candidates.some((c) => c.unscanned) ?? false;
+  const unreadable = confirm?.candidates.some((c) => c.unreadable) ?? false;
+  const path = confirm?.candidates.length === 1 ? (confirm.candidates[0]?.path ?? "") : "";
   const element = (
     <>
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.id)} onClose={closeMenu} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.id, menu.generation)} onClose={closeMenu} />}
       {confirm && (
         <ConfirmDialog
           title={
-            confirm.items.length === 1
-              ? `Move “${confirm.items[0]?.name ?? ""}” to the ${trashName}?`
-              : `Move ${confirm.items.length} items to the ${trashName}?`
+            items.length === 1
+              ? `Move “${items[0]?.name ?? ""}” to the ${trashName}?`
+              : `Move ${items.length} items to the ${trashName}?`
           }
           confirmLabel={`Move to ${trashName}`}
           busy={busy}
@@ -170,27 +204,43 @@ export function useFileActions({ rootId, scanning, mode, onTrashed, onError }: O
             setConfirm(null);
           }}
         >
-          {confirm.path && (
-            <div className="font-mono text-[11px] break-all text-zinc-500 dark:text-zinc-400">{confirm.path}</div>
-          )}
-          {confirm.items.length > 1 && (
+          {path && <div className="font-mono text-[11px] break-all text-zinc-500 dark:text-zinc-400">{path}</div>}
+          {items.length > 1 && (
             <ul className="max-h-48 space-y-0.5 overflow-auto">
-              {confirm.items.slice(0, LISTED).map((i) => (
+              {items.slice(0, LISTED).map((i) => (
                 <li key={i.id} className="flex justify-between gap-3">
                   <span className="truncate">{i.name}</span>
                   <span className="tabular shrink-0 text-zinc-500">{formatBytes(sizeOf(i, mode))}</span>
                 </li>
               ))}
-              {confirm.items.length > LISTED && (
-                <li className="text-zinc-500">and {formatCount(confirm.items.length - LISTED)} more</li>
+              {items.length > LISTED && (
+                <li className="text-zinc-500">and {formatCount(items.length - LISTED)} more</li>
               )}
             </ul>
           )}
+          {(unscanned || unreadable) && (
+            <div
+              role="alert"
+              className="mt-3 flex gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
+              <span>
+                <strong className="font-semibold">Size unknown</strong> —{" "}
+                {unscanned && unreadable
+                  ? "the scan was stopped, and some folders could not be read"
+                  : unscanned
+                    ? "the scan was stopped before all of it was read"
+                    : "some folders in it could not be read"}
+                . It may hold much more than shown.
+              </span>
+            </div>
+          )}
           <p className="mt-3">
+            {(unscanned || unreadable) && "At least "}
             <span className="tabular font-semibold text-zinc-900 dark:text-white">{formatBytes(total)}</span>
-            {confirm.items.some((i) => i.isDir) &&
-              ` in ${formatCount(confirm.items.reduce((n, i) => n + (i.isDir ? i.files : 1), 0))} files`}
-            . You can restore {confirm.items.length === 1 ? "it" : "them"} from the {trashName}.
+            {items.some((i) => i.isDir) &&
+              ` in ${formatCount(items.reduce((n, i) => n + (i.isDir ? i.files : 1), 0))} files`}
+            . You can restore {items.length === 1 ? "it" : "them"} from the {trashName}.
           </p>
         </ConfirmDialog>
       )}

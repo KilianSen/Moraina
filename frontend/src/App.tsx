@@ -207,7 +207,14 @@ export default function App() {
     },
     [focusId],
   );
-  const fileActions = useFileActions({ rootId: scan?.rootId ?? 0, scanning, mode, onTrashed, onError: setError });
+  const fileActions = useFileActions({
+    generation: gen,
+    rootId: scan?.rootId ?? 0,
+    scanning,
+    mode,
+    onTrashed,
+    onError: setError,
+  });
   /** Moves nodes to the trash after asking for confirmation. */
   const trash = fileActions.trash;
 
