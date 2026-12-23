@@ -73,6 +73,130 @@ export interface DeniedInfo {
 }
 
 /**
+ * DupFile is one copy in a group.
+ */
+export interface DupFile {
+    "id": number;
+    "path": string;
+    "mtime": number;
+    "alloc": number;
+
+    /**
+     * Links counts other names of this same file (hard links) in the scan.
+     */
+    "links"?: number;
+}
+
+/**
+ * DupGroup is a set of files with the same contents.
+ */
+export interface DupGroup {
+    /**
+     * Key identifies the group within one result.
+     */
+    "key": number;
+    "size": number;
+    "count": number;
+
+    /**
+     * Wasted is what removing all copies but one would free, in the
+     * requested mode.
+     */
+    "wasted": number;
+    "files": DupFile[] | null;
+}
+
+/**
+ * DupOptions tune FindDuplicates.
+ */
+export interface DupOptions {
+    /**
+     * MinSize leaves out smaller files; 0 uses the setting.
+     */
+    "minSize": number;
+}
+
+/**
+ * DupPage is a page of the groups, most wasted space first.
+ */
+export interface DupPage {
+    "groups": DupGroup[] | null;
+
+    /**
+     * Total groups, files in them and wasted space, after removing what
+     * was moved to the trash since.
+     */
+    "total": number;
+    "files": number;
+    "wasted": number;
+    "summary": DupSummary;
+}
+
+/**
+ * DupProgress tells how far FindDuplicates is.
+ */
+export interface DupProgress {
+    "generation": number;
+    "rootId": number;
+
+    /**
+     * Candidates is how many files share their size with another one:
+     * only they are read.
+     */
+    "candidates": number;
+
+    /**
+     * FilesHashed reads are done of FilesQueued known so far (files still
+     * alike after the partial hash are read again, in full).
+     */
+    "filesHashed": number;
+    "filesQueued": number;
+    "bytesRead": number;
+
+    /**
+     * Groups found so far, and the space their extra copies take.
+     */
+    "groups": number;
+    "wasted": number;
+    "done": boolean;
+}
+
+/**
+ * DupSummary describes a finished (or stopped) search for duplicates.
+ */
+export interface DupSummary {
+    "generation": number;
+    "rootId": number;
+    "minSize": number;
+    "candidates": number;
+    "groups": number;
+
+    /**
+     * Wasted is the space the extra copies take (logical size).
+     */
+    "wasted": number;
+    "bytesRead": number;
+
+    /**
+     * Files skipped: changed since the scan, unreadable, cloud placeholders.
+     */
+    "changed": number;
+    "unreadable": number;
+    "offline": number;
+
+    /**
+     * Links is how many hard links were folded into their file's entry.
+     */
+    "links": number;
+    "elapsedMs": number;
+
+    /**
+     * Cancelled: stopped before the end; the groups are those found so far.
+     */
+    "cancelled": boolean;
+}
+
+/**
  * ExportOptions say what a report holds.
  */
 export interface ExportOptions {

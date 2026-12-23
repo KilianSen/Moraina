@@ -4,6 +4,7 @@ import {
   ArrowUp,
   CalendarClock,
   ChartPie,
+  CopyCheck,
   Files,
   LayoutGrid,
   LineChart,
@@ -45,6 +46,7 @@ import { FileTypes } from "./components/FileTypes";
 import { Age } from "./components/Age";
 import type { Coloring } from "./lib/treemapColors";
 import { Cleanup } from "./components/Cleanup";
+import { Duplicates } from "./components/Duplicates";
 import { ElevationBanner } from "./components/ElevationBanner";
 import { SEARCH_INPUT_ID, SEARCH_RESULTS_ID, Search, SearchBox } from "./components/Search";
 import { SelectionBar } from "./components/SelectionBar";
@@ -60,7 +62,7 @@ import { isSnapshotPath, useRecentScans } from "./lib/snapshots";
 import { HistorySheet, Sparkline } from "./components/History";
 import { SPARK_DAYS, useHistories } from "./lib/history";
 
-type Tab = "map" | "files" | "types" | "age" | "cleanup" | "search" | "grew";
+type Tab = "map" | "files" | "types" | "age" | "cleanup" | "dupes" | "search" | "grew";
 
 const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "map", label: "Treemap", icon: LayoutGrid },
@@ -68,6 +70,7 @@ const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "types", label: "File types", icon: ChartPie },
   { id: "age", label: "Age", icon: CalendarClock },
   { id: "cleanup", label: "Cleanup", icon: Sparkles },
+  { id: "dupes", label: "Duplicates", icon: CopyCheck },
   { id: "search", label: "Search", icon: SearchIcon },
 ];
 /** Shown while comparing with a baseline. */
@@ -1131,6 +1134,26 @@ export default function App() {
                   selectedId={selectedId}
                   onSelect={reveal}
                   onContextMenu={openMenu}
+                />
+              )}
+              {tab === "dupes" && (
+                <Duplicates
+                  key={gen}
+                  generation={gen}
+                  rootId={scan.rootId}
+                  rootPath={scan.rootPath}
+                  focusId={focusId}
+                  focusName={crumbs?.[crumbs.length - 1]?.name ?? ""}
+                  mode={mode}
+                  scanning={scanning}
+                  remote={!!origin?.remote}
+                  tick={tick}
+                  defaultMinSize={settings?.duplicates.minSize ?? 1 << 20}
+                  sel={sel}
+                  onSelect={reveal}
+                  onContextMenu={openMenu}
+                  onTrash={trash}
+                  onError={setError}
                 />
               )}
               {tab === "cleanup" && (

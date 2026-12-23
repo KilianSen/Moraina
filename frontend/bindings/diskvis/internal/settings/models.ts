@@ -73,6 +73,17 @@ export interface DriveAlert {
 }
 
 /**
+ * Duplicates settings: finding files with the same contents.
+ */
+export interface Duplicates {
+    /**
+     * MinSize is the smallest file compared, in bytes; the Duplicates tab
+     * starts with it.
+     */
+    "minSize": number;
+}
+
+/**
  * Elevation settings.
  */
 export interface Elevation {
@@ -235,6 +246,7 @@ export interface Settings {
     "snapshots": Snapshots;
     "treemap": Treemap;
     "integration": Integration;
+    "duplicates": Duplicates;
 }
 
 /**

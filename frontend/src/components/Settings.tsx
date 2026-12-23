@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from "react-dom";
 import {
   Brush,
+  CopyCheck,
   FileCog,
   History,
   FolderSearch,
@@ -32,11 +33,12 @@ import {
   Units,
 } from "../lib/settings";
 import { formatBytes } from "../lib/format";
+import { MIN_SIZE_PRESETS } from "../lib/duplicates";
 
 const isWindows = navigator.userAgent.includes("Windows");
 const trashName = isWindows ? "Recycle Bin" : "Trash";
 
-type SectionId = "scan" | "snapshots" | "display" | "cleanup" | "files" | "elevation" | "integration";
+type SectionId = "scan" | "snapshots" | "display" | "cleanup" | "duplicates" | "files" | "elevation" | "integration";
 
 /**
  * The sections, in order. To add one:
@@ -52,6 +54,7 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: "snapshots", label: "Saved scans", icon: History },
   { id: "display", label: "Display", icon: Brush },
   { id: "cleanup", label: "Cleanup", icon: Sparkles },
+  { id: "duplicates", label: "Duplicates", icon: CopyCheck },
   { id: "files", label: "File actions", icon: Trash2 },
   { id: "elevation", label: "Permissions", icon: ShieldAlert },
   { id: "integration", label: "Integration", icon: Plug },
@@ -240,6 +243,7 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
             {section === "snapshots" && <SnapshotsSection s={s} update={update} />}
             {section === "display" && <DisplaySection s={s} update={update} />}
             {section === "cleanup" && <CleanupSection s={s} update={update} />}
+            {section === "duplicates" && <DuplicatesSection s={s} update={update} />}
             {section === "files" && <FilesSection s={s} update={update} />}
             {section === "elevation" && <ElevationSection s={s} update={update} platform={platform} />}
             {section === "integration" && <IntegrationSection s={s} update={update} platform={platform} />}
@@ -614,6 +618,35 @@ function CleanupSection({ s, update }: SectionProps) {
         )}
       </Group>
     </>
+  );
+}
+
+function DuplicatesSection({ s, update }: SectionProps) {
+  const minSize = s.duplicates.minSize;
+  const sizes = [...new Set([...MIN_SIZE_PRESETS, minSize])].sort((a, b) => a - b);
+  return (
+    <Group title="Finding duplicates">
+      <Row
+        label="Smallest file compared"
+        description="The Duplicates tab starts with this; it can be changed there for one search. Small files are many and free little space."
+      >
+        <select
+          aria-label="Smallest file compared"
+          value={minSize}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            void update((cur) => ({ ...cur, duplicates: { ...cur.duplicates, minSize: v } }));
+          }}
+          className="h-7 rounded-md border border-line-strong bg-surface px-2 focus-ring"
+        >
+          {sizes.map((n) => (
+            <option key={n} value={n}>
+              {n <= 1 ? "Any size" : `${formatBytes(n)} or more`}
+            </option>
+          ))}
+        </select>
+      </Row>
+    </Group>
   );
 }
 

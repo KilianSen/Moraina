@@ -15,6 +15,12 @@ export {
 export type {
     CompareInfo,
     DeniedInfo,
+    DupFile,
+    DupGroup,
+    DupOptions,
+    DupPage,
+    DupProgress,
+    DupSummary,
     ExportOptions,
     InsightsInfo,
     IntegrationStatus,

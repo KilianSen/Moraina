@@ -45,6 +45,9 @@ type DiskService struct {
 
 	// insights caches the cleanup heuristics (insights.go).
 	insights insightCache
+
+	// dupes holds the search for duplicate files (dupes.go).
+	dupes duplicates
 }
 
 // ScanInfo identifies a started scan. Node IDs belong to one generation.
@@ -65,6 +68,7 @@ func (s *DiskService) ServiceShutdown() error {
 	if sc := s.current(); sc != nil {
 		sc.Cancel()
 	}
+	s.CancelDuplicates()
 	return nil
 }
 
@@ -327,6 +331,7 @@ func (s *DiskService) PrepareTrash(generation int, ids []uint32) ([]TrashCandida
 		return nil, scan.ErrScanning
 	}
 	out := make([]TrashCandidate, 0, len(ids))
+	allCopies := s.allCopies(sc, ids)
 	for _, id := range ids {
 		it, ok := sc.Tree.Node(id)
 		if !ok {
@@ -337,6 +342,8 @@ func (s *DiskService) PrepareTrash(generation int, ids []uint32) ([]TrashCandida
 		c.Unscanned, c.Unreadable = info.Unscanned, info.Unreadable
 		if err := s.checkProtected(c.Path); err != nil {
 			c.Refused = err.Error()
+		} else if allCopies[id] {
+			c.Refused = allCopiesRefusal
 		} else if err := canTrashNode(sc, id); err != nil {
 			c.Refused = err.Error()
 		}
@@ -417,6 +424,7 @@ func (s *DiskService) Trash(generation int, ids []uint32) []TrashResult {
 		}
 	}
 	owner := ownerWindow()
+	allCopies := s.allCopies(sc, ids)
 	for i, id := range ids {
 		if _, ok := covered[id]; ok {
 			continue
@@ -426,6 +434,8 @@ func (s *DiskService) Trash(generation int, ids []uint32) []TrashResult {
 			r = TrashResult{ID: id, OK: true}
 			if err := s.checkProtected(sc.Tree.Path(id)); err != nil {
 				r = TrashResult{ID: id, Error: err.Error()}
+			} else if allCopies[id] {
+				r = TrashResult{ID: id, Error: allCopiesRefusal}
 			} else if err := trashNode(sc, id, owner); err != nil {
 				r = TrashResult{ID: id, Error: err.Error()}
 			}

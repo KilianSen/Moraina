@@ -14,6 +14,7 @@ export type {
     Cleanup,
     Display,
     DriveAlert,
+    Duplicates,
     Elevation,
     FileActions,
     Integration,
