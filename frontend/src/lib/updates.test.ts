@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { percent, whenText } from "./updates";
+import { percent, UpdateState, updateNotice, whenText } from "./updates";
 import type { UpdateInfo } from "./updates";
 
 describe("whenText", () => {
@@ -21,5 +21,22 @@ describe("percent", () => {
     expect(percent({ downloaded: 50, total: 200 } as UpdateInfo)).toBe("25%");
     expect(percent({ downloaded: 300, total: 200 } as UpdateInfo)).toBe("100%");
     expect(percent({ downloaded: 5, total: 0 } as UpdateInfo)).toBe("");
+  });
+});
+
+describe("updateNotice", () => {
+  const st = (over: Partial<UpdateInfo>) => ({ latest: "1.2.0", skipped: false, ...over }) as UpdateInfo;
+  it("badges an available or ready version", () => {
+    expect(updateNotice(st({ state: UpdateState.StateAvailable }))).toEqual({
+      text: "DiskVis 1.2.0 is available",
+      ready: false,
+    });
+    expect(updateNotice(st({ state: UpdateState.StateReady }))?.ready).toBe(true);
+  });
+  it("is null for a skipped version, other states, or no status", () => {
+    expect(updateNotice(st({ state: UpdateState.StateAvailable, skipped: true }))).toBeNull();
+    expect(updateNotice(st({ state: UpdateState.StateDownloading }))).toBeNull();
+    expect(updateNotice(st({ state: UpdateState.StateUpToDate, latest: "" }))).toBeNull();
+    expect(updateNotice(null)).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { CircleArrowUp, ExternalLink, LoaderCircle, RefreshCw } from "lucide-react";
 import { Updates } from "../lib/api";
-import { percent, UpdateState, type UpdateInfo } from "../lib/updates";
+import { percent, UpdateState, type UpdateInfo, updateNotice } from "../lib/updates";
 import { errorText } from "../lib/errors";
 
 /**
@@ -10,14 +10,21 @@ import { errorText } from "../lib/errors";
  * an Update button (notify mode) or a link to the download page (when this
  * copy cannot update itself). "Later" hides it until the next start, "Skip
  * this version" for good.
+ *
+ * With `badged`, the Settings button carries an UpdateBadge for an available
+ * or ready version instead, and the banner only shows what needs action
+ * here: a download asked for from it, or a failed one.
  */
 export function UpdateBanner({
   status,
   activeGeneration,
+  badged = false,
 }: {
   status: UpdateInfo | null;
   /** The scan of the tab shown, which is shown again after the restart; 0 for none. */
   activeGeneration: number;
+  /** An UpdateBadge on the Settings button announces available and ready versions. */
+  badged?: boolean;
 }) {
   const [later, setLater] = useState<string | null>(null);
   // The user asked for the download here: its progress and errors show.
@@ -29,10 +36,11 @@ export function UpdateBanner({
     return null;
   }
   const s = status;
-  const shown =
-    s.state === UpdateState.StateReady ||
-    s.state === UpdateState.StateAvailable ||
-    (requested && (s.state === UpdateState.StateDownloading || s.state === UpdateState.StateError));
+  const shown = badged
+    ? s.state === UpdateState.StateError || (requested && s.state === UpdateState.StateDownloading)
+    : s.state === UpdateState.StateReady ||
+      s.state === UpdateState.StateAvailable ||
+      (requested && (s.state === UpdateState.StateDownloading || s.state === UpdateState.StateError));
   if (!shown) {
     return null;
   }
@@ -168,5 +176,28 @@ function BannerButton({
     >
       {children}
     </button>
+  );
+}
+
+/**
+ * A dot on the Settings button while a newer DiskVis is available (accent)
+ * or downloaded and ready to install (filled, with a ring). Put it inside the
+ * button, which needs `relative`; name the button with updateNotice's text
+ * too, since the dot itself is hidden from screen readers.
+ */
+export function UpdateBadge({ status }: { status: UpdateInfo | null }) {
+  const notice = updateNotice(status);
+  if (!notice) {
+    return null;
+  }
+  return (
+    <span
+      aria-hidden
+      data-testid="update-badge"
+      title={notice.text}
+      className={`pointer-events-none absolute top-0.5 right-0.5 size-2 rounded-full ring-2 ring-surface ${
+        notice.ready ? "bg-accent" : "bg-accent/70"
+      }`}
+    />
   );
 }
