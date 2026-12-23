@@ -12,6 +12,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as patterns$0 from "./internal/patterns/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as scan$0 from "./internal/scan/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -40,6 +43,13 @@ export function Breadcrumbs(id: number): $CancellablePromise<scan$0.Crumb[] | nu
  */
 export function CancelScan(): $CancellablePromise<void> {
     return $Call.ByID(3263106731);
+}
+
+/**
+ * Cleanup groups the cleanup-rule matches under id by rule, largest first.
+ */
+export function Cleanup(id: number, mode: string): $CancellablePromise<scan$0.CleanupGroup[] | null> {
+    return $Call.ByID(1306586320, id, mode);
 }
 
 /**
@@ -83,6 +93,13 @@ export function Progress(): $CancellablePromise<scan$0.Progress> {
  */
 export function Rows(expanded: number[] | null, mode: string): $CancellablePromise<scan$0.Item[] | null> {
     return $Call.ByID(290369969, expanded, mode);
+}
+
+/**
+ * Rules lists the cleanup rules; Item.Tag t refers to Rules()[t-1].
+ */
+export function Rules(): $CancellablePromise<patterns$0.Rule[] | null> {
+    return $Call.ByID(2540841699);
 }
 
 /**

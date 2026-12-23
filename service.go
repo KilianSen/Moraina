@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"diskvis/internal/patterns"
 	"diskvis/internal/scan"
 	"diskvis/internal/volumes"
 
@@ -191,4 +192,18 @@ func (s *DiskService) Extensions(id uint32, mode string) ([]scan.ExtStat, error)
 		return nil, errNoScan
 	}
 	return sc.Tree.Extensions(id, scan.ParseMode(mode)), nil
+}
+
+// Cleanup groups the cleanup-rule matches under id by rule, largest first.
+func (s *DiskService) Cleanup(id uint32, mode string) ([]scan.CleanupGroup, error) {
+	sc := s.current()
+	if sc == nil {
+		return nil, errNoScan
+	}
+	return sc.Tree.Cleanup(id, scan.ParseMode(mode), time.Now()), nil
+}
+
+// Rules lists the cleanup rules; Item.Tag t refers to Rules()[t-1].
+func (s *DiskService) Rules() []patterns.Rule {
+	return patterns.Default().Rules()
 }
