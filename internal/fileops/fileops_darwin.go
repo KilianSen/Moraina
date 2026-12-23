@@ -8,7 +8,10 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 func reveal(path string) error {
@@ -26,19 +29,67 @@ const trashScript = `on run argv
 	tell application "Finder" to delete f
 end run`
 
-func trash(path string) error {
-	// Finder may resolve a symlink and trash its target instead; refuse
-	// rather than risk that.
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		return &fs.PathError{Op: "move to Trash", Path: path, Err: errors.New("symbolic links cannot be moved to the Trash from DiskVis")}
+// canTrash refuses what Finder would not move to a Trash: on a network
+// volume (or any volume that is not local) or a read-only one, Finder
+// offers to delete the item immediately instead, in a dialog that may sit
+// behind DiskVis. Symbolic links are refused because Finder may resolve
+// them and trash the target instead.
+func canTrash(path string) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs(filepath.Dir(path), &st); err != nil {
+		return &fs.PathError{Op: opTrash, Path: path, Err: err}
 	}
+	switch {
+	case st.Flags&unix.MNT_LOCAL == 0:
+		return &fs.PathError{Op: opTrash, Path: path, Err: errors.New(
+			"it is not on a local volume, which has no Trash; delete it in Finder instead")}
+	case st.Flags&unix.MNT_RDONLY != 0:
+		return &fs.PathError{Op: opTrash, Path: path, Err: errors.New("the volume is read-only")}
+	}
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		return &fs.PathError{Op: opTrash, Path: path, Err: errors.New("symbolic links cannot be moved to the Trash from DiskVis")}
+	}
+	return nil
+}
+
+// trash asks Finder to move the item, which keeps "Put Back" working
+// (NSFileManager's trashItemAtURL does not record where an item came from).
+func trash(path string, _ uintptr) error {
 	err := run("move to Trash", path, "osascript", "-e", trashScript, path)
 	if err != nil && strings.Contains(err.Error(), "-1743") {
 		return &fs.PathError{Op: "move to Trash", Path: path, Err: errors.New(
 			"DiskVis is not allowed to control Finder; allow it in System Settings › Privacy & Security › Automation")}
 	}
+	if err == nil {
+		if _, serr := os.Lstat(path); serr == nil {
+			err = &fs.PathError{Op: "move to Trash", Path: path, Err: errors.New("it is still there after Finder moved it to the Trash")}
+		}
+	}
 	return err
 }
+
+// protectedDirs are never moved to the Trash, nor anything inside them.
+func protectedDirs() []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	return []string{filepath.Join(home, ".Trash")}
+}
+
+// protectedName reports whether a path component is a Trash or a system
+// folder that macOS keeps at the top of volumes.
+func protectedName(name string) bool {
+	for _, p := range []string{".Trash", ".Trashes", ".Spotlight-V100", ".fseventsd", ".DocumentRevisions-V100"} {
+		if strings.EqualFold(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameName compares names the way APFS and HFS+ usually do: ignoring case.
+func sameName(a, b string) bool { return strings.EqualFold(a, b) }
 
 // run runs a command and turns a failure into an error carrying its output.
 func run(op, path, name string, args ...string) error {

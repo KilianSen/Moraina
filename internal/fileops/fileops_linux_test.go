@@ -1,11 +1,14 @@
 package fileops
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestTrashSpec(t *testing.T) {
@@ -31,7 +34,7 @@ func TestTrashSpec(t *testing.T) {
 	}
 
 	for _, p := range paths {
-		if err := Trash(p); err != nil {
+		if err := Trash(p, expectOf(t, p), 0); err != nil {
 			t.Fatalf("Trash(%q) = %v", p, err)
 		}
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
@@ -81,5 +84,105 @@ func TestTrashRelativeToTopdir(t *testing.T) {
 	}
 	if want := "[Trash Info]\nPath=dir/f\nDeletionDate=2026-01-02T03:04:05\n"; string(info) != want {
 		t.Fatalf("trashinfo = %q, want %q", info, want)
+	}
+}
+
+func TestTrashName(t *testing.T) {
+	long := strings.Repeat("é", 200) // 400 bytes
+	for _, i := range []int{1, 2, 1000} {
+		name := trashName(long, i)
+		if n := len(name + ".trashinfo"); n > maxName {
+			t.Errorf("trashName(%d) info name is %d bytes", i, n)
+		}
+		if !utf8.ValidString(name) {
+			t.Errorf("trashName(%d) split a character: %q", i, name)
+		}
+	}
+	if got := trashName("a.txt", 3); got != "a.txt.3" {
+		t.Errorf("trashName(a.txt, 3) = %q", got)
+	}
+}
+
+// An item with a name too long for its .trashinfo file is stored under a
+// shorter name; the info file keeps the full path.
+func TestTrashLongName(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, "data"))
+	p := filepath.Join(tmp, strings.Repeat("n", 250))
+	if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Trash(p, expectOf(t, p), 0); err != nil {
+		t.Fatal(err)
+	}
+	short := trashName(filepath.Base(p), 1)
+	info, err := os.ReadFile(filepath.Join(tmp, "data", "Trash", "info", short+".trashinfo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(info), "Path="+p+"\n") {
+		t.Fatalf("trashinfo = %q", info)
+	}
+}
+
+// A trash directory (or its files/info) that is a symlink or writable by
+// others is not used: the item could end up elsewhere or be removed.
+func TestUnsafeTrashDir(t *testing.T) {
+	tmp := t.TempDir()
+	elsewhere := filepath.Join(tmp, "elsewhere")
+	if err := os.MkdirAll(filepath.Join(elsewhere, "files"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(tmp, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeTrashDir(filepath.Join(tmp, "linked")); err == nil {
+		t.Error("makeTrashDir accepted a symlink")
+	}
+
+	open := filepath.Join(tmp, "open")
+	if err := os.MkdirAll(filepath.Join(open, "files"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(open, "files"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeTrashDir(open); err == nil {
+		t.Error("makeTrashDir accepted a world-writable files directory")
+	}
+
+	created := filepath.Join(tmp, "new")
+	if err := makeTrashDir(created); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{created, filepath.Join(created, "files"), filepath.Join(created, "info")} {
+		if fi, err := os.Lstat(d); err != nil || fi.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s: mode %v, %v; want private", d, fi.Mode(), err)
+		}
+	}
+}
+
+func TestRenameNoReplace(t *testing.T) {
+	tmp := t.TempDir()
+	src, dst := filepath.Join(tmp, "src"), filepath.Join(tmp, "dst")
+	for _, p := range []string{src, dst} {
+		if err := os.WriteFile(p, []byte(p), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := renameNoReplace(src, dst); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("renameNoReplace onto an existing file = %v, want ErrExist", err)
+	}
+	if b, _ := os.ReadFile(dst); string(b) != dst {
+		t.Fatal("existing file was replaced")
+	}
+	if err := os.Remove(dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := renameNoReplace(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dst); string(b) != src {
+		t.Fatal("file not moved")
 	}
 }

@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
@@ -54,41 +56,49 @@ func start(op, path, name string, args ...string) error {
 	return nil
 }
 
+// canTrash has nothing to refuse up front: trash finds a trash directory
+// on the item's own filesystem or fails without touching it.
+func canTrash(string) error { return nil }
+
 // trash implements the freedesktop.org Trash specification, which the
 // desktop environments' trash (and "Restore") use: the item is renamed into
 // a trash directory on its own filesystem, next to a .trashinfo file that
 // records where it came from. It is never copied, so nothing is deleted.
-func trash(path string) error {
-	dir, relTo, err := trashDirFor(path)
-	if err == nil {
-		err = moveToTrash(path, dir, relTo, time.Now())
-	}
-	if err != nil {
+func trash(path string, _ uintptr) error {
+	if err := trashItem(path, time.Now()); err != nil {
 		return &fs.PathError{Op: "move to Trash", Path: path, Err: unwrapPathError(err)}
 	}
 	return nil
 }
 
-// trashDirFor picks the trash directory for path: the home trash if path is
-// on the same filesystem, else one at the top of path's filesystem. relTo is
-// the directory the recorded path is relative to ("" for an absolute path,
-// as the spec wants for the home trash).
-func trashDirFor(path string) (dir, relTo string, err error) {
+// trashItem moves path to the home trash if it is on the same filesystem,
+// else to the trash at the top of path's filesystem.
+func trashItem(path string, now time.Time) error {
 	dev, err := devOf(path)
 	if err != nil {
-		return "", "", err
+		return err
 	}
-	home, err := homeTrash()
-	if err != nil {
-		return "", "", err
-	}
-	if err := makeTrashDir(home); err == nil {
+	if home, err := homeTrash(); err == nil && makeHomeTrash(home) == nil {
 		if hdev, err := devOf(home); err == nil && hdev == dev {
-			return home, "", nil
+			err := moveToTrash(path, home, "", now)
+			// EXDEV: a bind mount shares the device of the filesystem it
+			// shows, but rename cannot cross it. Try the topdir trash.
+			if !errors.Is(err, unix.EXDEV) {
+				return err
+			}
 		}
 	}
+	dir, top, err := topdirTrash(path, dev)
+	if err != nil {
+		return err
+	}
+	return moveToTrash(path, dir, top, now)
+}
 
-	top, err := mountPoint(path, dev)
+// topdirTrash picks the trash directory at the top of path's filesystem.
+// The recorded path is relative to top.
+func topdirTrash(path string, dev uint64) (dir, top string, err error) {
+	top, err = mountPoint(path, dev)
 	if err != nil {
 		return "", "", err
 	}
@@ -120,21 +130,45 @@ func homeTrash() (string, error) {
 	return filepath.Join(data, "Trash"), nil
 }
 
-// makeTrashDir creates dir with its files and info subdirectories, private
-// to the user, and checks that dir is not a symlink (which could send the
-// files somewhere else).
+// makeHomeTrash creates the home trash, and the data directory it lives
+// in if needed (that one is the user's own and may be a symlink).
+func makeHomeTrash(dir string) error {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return err
+	}
+	return makeTrashDir(dir)
+}
+
+// makeTrashDir creates dir with its files and info subdirectories, or
+// checks the ones that exist, so the files cannot be sent somewhere else
+// or be removed by another user.
 func makeTrashDir(dir string) error {
-	for _, d := range []string{filepath.Join(dir, "files"), filepath.Join(dir, "info")} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
+	for _, d := range []string{dir, filepath.Join(dir, "files"), filepath.Join(dir, "info")} {
+		if err := ensureDir(d); err != nil {
 			return err
 		}
 	}
-	fi, err := os.Lstat(dir)
-	if err != nil {
+	return nil
+}
+
+// ensureDir creates dir private to the user (0700), or checks that the
+// existing one is a real directory (not a symlink), owned by the user and
+// not writable by others.
+func ensureDir(dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	if !fi.IsDir() {
+	var st unix.Stat_t
+	if err := unix.Lstat(dir, &st); err != nil {
+		return &fs.PathError{Op: "stat", Path: dir, Err: err}
+	}
+	switch {
+	case st.Mode&unix.S_IFMT != unix.S_IFDIR:
 		return fmt.Errorf("%s is not a directory", dir)
+	case int(st.Uid) != os.Getuid():
+		return fmt.Errorf("%s belongs to another user", dir)
+	case st.Mode&0o022 != 0:
+		return fmt.Errorf("%s is writable by other users", dir)
 	}
 	return nil
 }
@@ -168,7 +202,7 @@ func mountPoint(path string, dev uint64) (string, error) {
 
 // moveToTrash reserves a name in dir by creating its .trashinfo file
 // exclusively (so two programs trashing at once cannot collide), then
-// renames path into dir/files under that name.
+// moves path into dir/files under that name without replacing anything.
 func moveToTrash(path, dir, relTo string, now time.Time) error {
 	recorded := path
 	if relTo != "" {
@@ -183,37 +217,102 @@ func moveToTrash(path, dir, relTo string, now time.Time) error {
 
 	base := filepath.Base(path)
 	for i := 1; i <= 1000; i++ {
-		name := base
-		if i > 1 {
-			name = base + "." + strconv.Itoa(i)
-		}
+		name := trashName(base, i)
 		infoPath := filepath.Join(dir, "info", name+".trashinfo")
 		dest := filepath.Join(dir, "files", name)
-		f, err := os.OpenFile(infoPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: the path is built from the trash directory and the item's name
+		f, err := os.OpenFile(infoPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0o600) //nolint:gosec // G304: the path is built from the trash directory and the item's name
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := os.Lstat(dest); err == nil {
-			// A leftover without its info file: keep it, use another name.
-			_ = f.Close()
-			_ = os.Remove(infoPath)
-			continue
-		}
 		_, werr := f.WriteString(info)
 		if cerr := f.Close(); werr == nil {
 			werr = cerr
 		}
 		if werr == nil {
-			werr = os.Rename(path, dest)
+			werr = renameNoReplace(path, dest)
 		}
 		if werr != nil {
 			_ = os.Remove(infoPath)
+			if errors.Is(werr, fs.ErrExist) {
+				continue // a leftover without its info file: keep it, use another name
+			}
 			return werr
 		}
 		return nil
 	}
 	return errors.New("too many items with this name in the trash")
 }
+
+// maxName is the longest file name most Linux filesystems allow, in bytes.
+const maxName = 255
+
+// trashName is the name of the i-th attempt to store base in the trash. It
+// is cut so that it and its .trashinfo name fit in maxName; the info file
+// records the full original path, so the item is restored under its name.
+func trashName(base string, i int) string {
+	suffix := ""
+	if i > 1 {
+		suffix = "." + strconv.Itoa(i)
+	}
+	if limit := maxName - len(".trashinfo") - len(suffix); len(base) > limit {
+		cut := limit
+		for k := 0; k < utf8.UTFMax-1 && cut > 0 && !utf8.RuneStart(base[cut]); k++ {
+			cut-- // do not split a UTF-8 sequence
+		}
+		base = base[:cut]
+	}
+	return base + suffix
+}
+
+// renameNoReplace renames src to dst, failing with an error matching
+// fs.ErrExist if dst exists, atomically where the filesystem allows.
+func renameNoReplace(src, dst string) error {
+	err := unix.Renameat2(unix.AT_FDCWD, src, unix.AT_FDCWD, dst, unix.RENAME_NOREPLACE)
+	if !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EOPNOTSUPP) {
+		return err // done, or a real failure (EEXIST matches fs.ErrExist)
+	}
+	// The filesystem does not support RENAME_NOREPLACE. A file (or symlink)
+	// can be moved without replacing anything by linking it, which fails
+	// if dst exists, and then unlinking the original.
+	var st unix.Stat_t
+	if err := unix.Lstat(src, &st); err != nil {
+		return err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		err := unix.Link(src, dst)
+		if err == nil {
+			if err := unix.Unlink(src); err != nil {
+				_ = unix.Unlink(dst)
+				return err
+			}
+			return nil
+		}
+		if errors.Is(err, unix.EEXIST) || !errors.Is(err, unix.EPERM) && !errors.Is(err, unix.EOPNOTSUPP) {
+			return err
+		}
+	}
+	// A directory, or a filesystem without hard links: check, then rename.
+	// Only this user writes to the trash directory (see ensureDir), so
+	// nothing else should create dst in between.
+	if _, err := os.Lstat(dst); err == nil {
+		return fs.ErrExist
+	}
+	return os.Rename(src, dst)
+}
+
+// protectedDirs are never moved to the trash, nor anything inside them.
+func protectedDirs() []string {
+	home, _ := homeTrash()
+	return []string{home}
+}
+
+// protectedName reports whether a path component is a trash directory at
+// the top of a filesystem ($topdir/.Trash or $topdir/.Trash-$uid).
+func protectedName(name string) bool {
+	return name == ".Trash" || strings.HasPrefix(name, ".Trash-")
+}
+
+func sameName(a, b string) bool { return a == b }

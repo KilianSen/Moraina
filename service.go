@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"runtime"
 	"sync"
 	"time"
 
@@ -195,20 +197,30 @@ func (s *DiskService) Extensions(id uint32, mode string) ([]scan.ExtStat, error)
 	return sc.Tree.Extensions(id, scan.ParseMode(mode)), nil
 }
 
-// File actions: reveal, open, copy path and move to trash.
+// File actions: reveal, open, copy path and move to trash. They take the
+// generation of the scan the IDs came from: IDs are reused by every scan,
+// so an ID from an older one would name a different item.
 
-// TrashResult tells what happened to one of the items passed to Trash.
-type TrashResult struct {
-	ID    uint32 `json:"id"`
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
+// errStale is returned when the frontend acts on IDs of an older scan.
+var errStale = errors.New("the folder was rescanned since this item was shown; try again")
+
+// scanFor returns the current scan if it is the given generation.
+func (s *DiskService) scanFor(generation int) (*scan.Scan, error) {
+	sc := s.current()
+	switch {
+	case sc == nil:
+		return nil, errNoScan
+	case sc.Generation != generation:
+		return nil, errStale
+	}
+	return sc, nil
 }
 
-// path returns the absolute path of a node of the current scan.
-func (s *DiskService) path(id uint32) (string, error) {
-	sc := s.current()
-	if sc == nil {
-		return "", errNoScan
+// path returns the absolute path of a node of the given scan generation.
+func (s *DiskService) path(generation int, id uint32) (string, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return "", err
 	}
 	if p := sc.Tree.Path(id); p != "" {
 		return p, nil
@@ -217,8 +229,8 @@ func (s *DiskService) path(id uint32) (string, error) {
 }
 
 // Reveal shows the node selected in Explorer, Finder or the file manager.
-func (s *DiskService) Reveal(id uint32) error {
-	p, err := s.path(id)
+func (s *DiskService) Reveal(generation int, id uint32) error {
+	p, err := s.path(generation, id)
 	if err != nil {
 		return err
 	}
@@ -226,8 +238,8 @@ func (s *DiskService) Reveal(id uint32) error {
 }
 
 // Open opens the node with its default application.
-func (s *DiskService) Open(id uint32) error {
-	p, err := s.path(id)
+func (s *DiskService) Open(generation int, id uint32) error {
+	p, err := s.path(generation, id)
 	if err != nil {
 		return err
 	}
@@ -235,8 +247,8 @@ func (s *DiskService) Open(id uint32) error {
 }
 
 // CopyPath puts the node's absolute path on the clipboard.
-func (s *DiskService) CopyPath(id uint32) error {
-	p, err := s.path(id)
+func (s *DiskService) CopyPath(generation int, id uint32) error {
+	p, err := s.path(generation, id)
 	if err != nil {
 		return err
 	}
@@ -246,11 +258,72 @@ func (s *DiskService) CopyPath(id uint32) error {
 	return nil
 }
 
+// TrashCandidate describes an item the user is asked to confirm moving to
+// the trash.
+type TrashCandidate struct {
+	Item scan.Item `json:"item"`
+	Path string    `json:"path"`
+	// Unscanned: the scan was stopped before all of the item was read, so
+	// its size and file count are too small.
+	Unscanned bool `json:"unscanned"`
+	// Unreadable: some folders in it could not be read, so its size and
+	// file count may be too small.
+	Unreadable bool `json:"unreadable"`
+	// Refused says why the item cannot be moved to the trash; "" if it can.
+	Refused string `json:"refused,omitempty"`
+}
+
+// PrepareTrash describes the nodes for the confirmation dialog, with
+// everything Trash would check now. Refused while a scan is running.
+func (s *DiskService) PrepareTrash(generation int, ids []uint32) ([]TrashCandidate, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return nil, err
+	}
+	if !idle(sc) {
+		return nil, scan.ErrScanning
+	}
+	out := make([]TrashCandidate, 0, len(ids))
+	for _, id := range ids {
+		it, ok := sc.Tree.Node(id)
+		if !ok {
+			return nil, scan.ErrUnknownNode
+		}
+		c := TrashCandidate{Item: it, Path: sc.Tree.Path(id)}
+		info, _ := sc.Tree.Subtree(id)
+		c.Unscanned, c.Unreadable = info.Unscanned, info.Unreadable
+		if err := canTrashNode(sc, id); err != nil {
+			c.Refused = err.Error()
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// TrashResult tells what happened to one of the items passed to Trash.
+type TrashResult struct {
+	ID    uint32 `json:"id"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// idle reports whether all of the scan's workers have returned. After a
+// cancel Done is closed at once, but a worker stuck in a slow directory may
+// still add to the tree; nothing may be removed until it has returned.
+func idle(sc *scan.Scan) bool {
+	select {
+	case <-sc.Idle():
+		return true
+	default:
+		return false
+	}
+}
+
 // Trash moves the nodes to the Recycle Bin / Trash and removes them from
 // the tree. Each item gets its own result; an item inside another one in
-// the list shares that one's result. Refused while a scan is running.
-func (s *DiskService) Trash(ids []uint32) []TrashResult {
-	sc := s.current()
+// the list shares that one's result. Refused while a scan is running or
+// stopping, and for IDs of another scan generation.
+func (s *DiskService) Trash(generation int, ids []uint32) []TrashResult {
 	results := make([]TrashResult, len(ids))
 	fail := func(err error) []TrashResult {
 		for i, id := range ids {
@@ -258,12 +331,11 @@ func (s *DiskService) Trash(ids []uint32) []TrashResult {
 		}
 		return results
 	}
-	if sc == nil {
-		return fail(errNoScan)
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return fail(err)
 	}
-	select {
-	case <-sc.Done():
-	default:
+	if !idle(sc) {
 		return fail(scan.ErrScanning)
 	}
 
@@ -282,6 +354,7 @@ func (s *DiskService) Trash(ids []uint32) []TrashResult {
 			}
 		}
 	}
+	owner := ownerWindow()
 	for i, id := range ids {
 		if _, ok := covered[id]; ok {
 			continue
@@ -289,7 +362,7 @@ func (s *DiskService) Trash(ids []uint32) []TrashResult {
 		r, ok := done[id]
 		if !ok {
 			r = TrashResult{ID: id, OK: true}
-			if err := trashNode(sc, id); err != nil {
+			if err := trashNode(sc, id, owner); err != nil {
 				r = TrashResult{ID: id, Error: err.Error()}
 			}
 			done[id] = r
@@ -305,20 +378,77 @@ func (s *DiskService) Trash(ids []uint32) []TrashResult {
 	return results
 }
 
-func trashNode(sc *scan.Scan, id uint32) error {
+// expect describes a node the way fileops checks it against the disk.
+func expect(it scan.Item) fileops.Expect {
+	switch {
+	case it.Link:
+		return fileops.Expect{Kind: fileops.KindLink}
+	case it.IsDir:
+		return fileops.Expect{Kind: fileops.KindDir}
+	}
+	return fileops.Expect{Kind: fileops.KindFile, Size: it.Size, MTime: it.MTime}
+}
+
+// checkNode refuses the root and nodes that are or hold a mount point:
+// moving them would move the mounted drive's contents with them.
+func checkNode(sc *scan.Scan, id uint32) (scan.Item, error) {
 	it, ok := sc.Tree.Node(id)
 	switch {
 	case !ok:
-		return scan.ErrUnknownNode
+		return it, scan.ErrUnknownNode
 	case id == sc.Tree.Root.ID:
-		return scan.ErrRemoveRoot
-	case it.Mount:
-		return errors.New("a mount point (another filesystem) cannot be moved to the trash")
+		return it, scan.ErrRemoveRoot
 	}
-	if err := fileops.Trash(sc.Tree.Path(id)); err != nil {
+	info, _ := sc.Tree.Subtree(id)
+	switch {
+	case it.Mount || info.Mount == id:
+		return it, errors.New("a mount point (another drive or network share) cannot be moved to the trash")
+	case info.Mount != 0:
+		return it, fmt.Errorf("it contains a mount point (another drive or network share) at %s; "+
+			"moving it would move that drive's contents too", sc.Tree.Path(info.Mount))
+	}
+	return it, nil
+}
+
+// canTrashNode makes every check Trash makes, without moving anything.
+func canTrashNode(sc *scan.Scan, id uint32) error {
+	it, err := checkNode(sc, id)
+	if err != nil {
+		return err
+	}
+	return fileops.CanTrash(sc.Tree.Path(id), expect(it))
+}
+
+func trashNode(sc *scan.Scan, id uint32, owner uintptr) error {
+	it, err := checkNode(sc, id)
+	if err != nil {
+		return err
+	}
+	// fileops.Trash checks again that the item is still what the scan saw.
+	if err := fileops.Trash(sc.Tree.Path(id), expect(it), owner); err != nil {
 		return err
 	}
 	return sc.Remove(id)
+}
+
+// ownerWindow returns the native handle of the app's window, which owns
+// any prompt the system shows while moving to the trash (Windows asks
+// before deleting what cannot be recycled). 0 if there is none.
+func ownerWindow() uintptr {
+	app := application.Get()
+	if app == nil || runtime.GOOS != "windows" {
+		return 0
+	}
+	w := app.Window.Current()
+	if w == nil {
+		if all := app.Window.GetAll(); len(all) > 0 {
+			w = all[0]
+		}
+	}
+	if w == nil {
+		return 0
+	}
+	return uintptr(w.NativeWindow())
 }
 
 // Cleanup groups the cleanup-rule matches under id by rule, largest first.

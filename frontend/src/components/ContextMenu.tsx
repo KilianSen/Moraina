@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { LoaderCircle, type LucideIcon } from "lucide-react";
 
 export interface MenuItem {
@@ -10,6 +11,24 @@ export interface MenuItem {
   hint?: string;
   danger?: boolean;
   separatorBefore?: boolean;
+}
+
+/**
+ * Gives focus back on unmount to the element that had it when the component
+ * mounted, unless focus has meanwhile moved somewhere else on purpose (a
+ * click elsewhere). Must be the first layout effect, before anything is focused.
+ */
+function useRestoreFocus(container: React.RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const el = container.current;
+    return () => {
+      const active = document.activeElement;
+      if (previous?.isConnected && (!active || active === document.body || el?.contains(active))) {
+        previous.focus();
+      }
+    };
+  }, [container]);
 }
 
 /** A right-click menu at (x, y). Closes on Escape, a click outside, scrolling or leaving the window. */
@@ -26,6 +45,7 @@ export function ContextMenu({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
+  useRestoreFocus(ref);
 
   // Keep the menu inside the window, flipping it up or left near the edges.
   useLayoutEffect(() => {
@@ -119,7 +139,11 @@ export function ContextMenu({
   );
 }
 
-/** A modal confirmation. Enter confirms (the confirm button has focus), Escape cancels. */
+/**
+ * A modal confirmation. Enter confirms (the confirm button has focus), Escape cancels.
+ * Everything behind it is inert while it is open, so neither Tab nor a click can
+ * reach the app behind it; focus returns to where it was when it closes.
+ */
 export function ConfirmDialog({
   title,
   confirmLabel,
@@ -135,19 +159,52 @@ export function ConfirmDialog({
   onCancel: () => void;
   children: ReactNode;
 }) {
+  const overlayRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
 
-  // Focus the confirm button, and give focus back (e.g. to the tree) on close.
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
+  useLayoutEffect(() => {
+    // Remember the focus first: making its container inert drops it.
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const overlay = overlayRef.current;
+    const others = [...document.body.children].filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && el !== overlay && !el.inert,
+    );
+    for (const el of others) {
+      el.inert = true;
+    }
     confirmRef.current?.focus();
     return () => {
-      previous?.focus();
+      for (const el of others) {
+        el.inert = false;
+      }
+      if (previous?.isConnected) {
+        previous.focus();
+      }
     };
   }, []);
 
-  return (
+  // Keep Tab inside the dialog (the background is inert as well).
+  const trapTab = (e: React.KeyboardEvent) => {
+    const buttons = [...(overlayRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (!first || !last) {
+      e.preventDefault();
+      return;
+    }
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || !buttons.includes(active as HTMLButtonElement))) {
+      last.focus();
+      e.preventDefault();
+    } else if (!e.shiftKey && (active === last || !buttons.includes(active as HTMLButtonElement))) {
+      first.focus();
+      e.preventDefault();
+    }
+  };
+
+  return createPortal(
     <div
+      ref={overlayRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) {
@@ -157,6 +214,8 @@ export function ConfirmDialog({
       onKeyDown={(e) => {
         if (e.key === "Escape" && !busy) {
           onCancel();
+        } else if (e.key === "Tab") {
+          trapTab(e);
         }
         e.stopPropagation();
       }}
@@ -168,7 +227,7 @@ export function ConfirmDialog({
         className="w-full max-w-md rounded-lg border border-zinc-200 bg-white shadow-2xl dark:border-zinc-700 dark:bg-zinc-800"
       >
         <div className="px-5 pt-4 pb-3">
-          <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-white">{title}</h2>
+          <h2 className="text-[15px] font-semibold [overflow-wrap:anywhere] text-zinc-900 dark:text-white">{title}</h2>
           <div className="mt-2 text-zinc-600 dark:text-zinc-300">{children}</div>
         </div>
         <div className="flex justify-end gap-2 rounded-b-lg border-t border-zinc-200 bg-zinc-50 px-5 py-3 dark:border-zinc-700 dark:bg-zinc-900/40">
@@ -190,6 +249,7 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

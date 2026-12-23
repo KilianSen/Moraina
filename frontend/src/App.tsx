@@ -341,9 +341,14 @@ export default function App() {
     },
     [crumbs, rows, focusId],
   );
-  // Coordinator: useFileActions is to take the scan generation (`gen` above)
-  // so that a confirmation from an older scan cannot trash new nodes.
-  const fileActions = useFileActions({ rootId: scan?.rootId ?? 0, scanning, mode, onTrashed, onError: setError });
+  const fileActions = useFileActions({
+    generation: gen,
+    rootId: scan?.rootId ?? 0,
+    scanning,
+    mode,
+    onTrashed,
+    onError: setError,
+  });
   /** Moves nodes to the trash after asking for confirmation. */
   const trash = fileActions.trash;
 
