@@ -119,6 +119,14 @@ type Scan struct {
 	refresh  refreshState // live refresh after the scan; see refresh.go
 }
 
+// idleDelay, set by tests through SetIdleDelay, holds Idle back after Done
+// as a slow lister returning late would.
+var idleDelay atomic.Int64
+
+// SetIdleDelay makes every listing scan close Idle d after Done. For tests
+// only: callers of Live and Refresh must not assume Idle follows at once.
+func SetIdleDelay(d time.Duration) { idleDelay.Store(int64(d)) }
+
 // maxDeniedPaths is how many denied folders a scan remembers by path.
 const maxDeniedPaths = 20
 
@@ -218,6 +226,9 @@ func (s *Scan) startListing() {
 		workers.Wait()
 		s.stop(false) // before Idle, so a scan that is idle is also done
 		listers.Wait()
+		if d := idleDelay.Load(); d > 0 {
+			time.Sleep(time.Duration(d))
+		}
 		close(idle)
 	}()
 }

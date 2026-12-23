@@ -153,6 +153,13 @@ func (s *DiskService) startLive(t *openScan) {
 // tree, without holding t.live.mu.
 func runLive(t *openScan, epoch int) {
 	sc := t.sc
+	// A finished scan becomes idle once its last listing calls returned;
+	// before that Live refuses with ErrScanning.
+	select {
+	case <-sc.Idle():
+	case <-t.ctx.Done():
+		return
+	}
 	lv, err := sc.Live(scan.LiveOptions{
 		OnChange: func(r scan.RefreshResult) { liveChanged(t, epoch, r) },
 		OnStop:   func(err error) { liveStopped(t, epoch, err) },

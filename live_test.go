@@ -138,3 +138,37 @@ func TestLiveSettingOff(t *testing.T) {
 		t.Fatalf("with the setting off: %+v", st)
 	}
 }
+
+// TestLiveAfterStartScan goes through StartScan: live refresh must start
+// after every finished scan, also when Done closes before Idle (the
+// listers return after the last folder was added).
+func TestLiveAfterStartScan(t *testing.T) {
+	s, _ := testService(t)
+	root := t.TempDir()
+	for i := range 20 {
+		dir := filepath.Join(root, "d"+string(rune('a'+i)))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "f"), make([]byte, 10), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan.SetIdleDelay(50 * time.Millisecond)
+	t.Cleanup(func() { scan.SetIdleDelay(0) })
+	replace := 0
+	for range 10 {
+		info, err := s.StartScan(root, replace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := waitLive(t, s, info.Generation, "after StartScan", func(st LiveStatus) bool {
+			return st.State == LiveOn || st.State == LiveUnavailable
+		})
+		if st.State != LiveOn {
+			t.Fatalf("live status after the scan: %+v", st)
+		}
+		replace = info.Generation
+	}
+	s.CloseScan(replace)
+}
