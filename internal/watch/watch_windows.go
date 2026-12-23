@@ -26,15 +26,23 @@ const (
 )
 
 // winWatch is a recursive ReadDirectoryChangesW on the root, with
-// overlapped I/O so that Close can stop it, and two buffers: the next read
-// is issued before the last one is parsed, so no change happens unwatched.
+// overlapped I/O so that Close can stop it.
+//
+// After the first call the system records changes in a buffer of the same
+// size until the next call, so none is missed between calls. The loop
+// uses that to batch: after a read completes it waits batchDelay before
+// the next, and a burst of thousands of changes costs a few calls instead
+// of one per change.
 type winWatch struct {
 	w      *Watcher
 	dir    windows.Handle
 	stopEv windows.Handle
-	bufs   [2][]byte
-	ovs    [2]windows.Overlapped
+	buf    []byte
+	ov     windows.Overlapped
 }
+
+// batchDelay is how long changes collect between two reads.
+const batchDelay = 50 // ms
 
 func start(w *Watcher, _ Options) error {
 	root := w.root
@@ -56,22 +64,18 @@ func start(w *Watcher, _ Options) error {
 		w.note = "This is a network folder: the server may not report every change."
 	}
 	cleanup := func() {
-		for i := range ww.ovs {
-			if ww.ovs[i].HEvent != 0 {
-				_ = windows.CloseHandle(ww.ovs[i].HEvent)
-			}
+		if ww.ov.HEvent != 0 {
+			_ = windows.CloseHandle(ww.ov.HEvent)
 		}
 		if ww.stopEv != 0 {
 			_ = windows.CloseHandle(ww.stopEv)
 		}
 		_ = windows.CloseHandle(dir)
 	}
-	for i := range ww.bufs {
-		ww.bufs[i] = make([]byte, size)
-		if ww.ovs[i].HEvent, err = windows.CreateEvent(nil, 1, 0, nil); err != nil {
-			cleanup()
-			return err
-		}
+	ww.buf = make([]byte, size)
+	if ww.ov.HEvent, err = windows.CreateEvent(nil, 1, 0, nil); err != nil {
+		cleanup()
+		return err
 	}
 	if ww.stopEv, err = windows.CreateEvent(nil, 1, 0, nil); err != nil {
 		cleanup()
@@ -79,7 +83,7 @@ func start(w *Watcher, _ Options) error {
 	}
 	// The first read is issued here, so that a folder that cannot be
 	// watched (a file system without change notification) fails Start.
-	if err := ww.issue(0); err != nil {
+	if err := ww.issue(); err != nil {
 		cleanup()
 		if errors.Is(err, windows.ERROR_INVALID_FUNCTION) || errors.Is(err, windows.ERROR_NOT_SUPPORTED) {
 			return unavailable("this drive does not report changes")
@@ -94,58 +98,49 @@ func start(w *Watcher, _ Options) error {
 	return nil
 }
 
-// issue starts an overlapped read into buffer i.
-func (ww *winWatch) issue(i int) error {
-	ov := &ww.ovs[i]
-	ev := ov.HEvent
-	*ov = windows.Overlapped{HEvent: ev}
+// issue starts an overlapped read.
+func (ww *winWatch) issue() error {
+	ev := ww.ov.HEvent
+	ww.ov = windows.Overlapped{HEvent: ev}
 	if err := windows.ResetEvent(ev); err != nil {
 		return err
 	}
-	buf := ww.bufs[i]
-	return windows.ReadDirectoryChanges(ww.dir, &buf[0], uint32(len(buf)), true, notifyFilter, nil, ov, 0)
+	return windows.ReadDirectoryChanges(ww.dir, &ww.buf[0], uint32(len(ww.buf)), true, notifyFilter, nil, &ww.ov, 0)
 }
 
 func (ww *winWatch) loop() {
 	w := ww.w
-	cur := 0
 	for {
-		ov := &ww.ovs[cur]
-		ev, err := windows.WaitForMultipleObjects([]windows.Handle{ov.HEvent, ww.stopEv}, false, windows.INFINITE)
+		ev, err := windows.WaitForMultipleObjects([]windows.Handle{ww.ov.HEvent, ww.stopEv}, false, windows.INFINITE)
 		if err != nil || ev != windows.WAIT_OBJECT_0 {
 			// Stopped (or the wait failed): cancel the read and wait for it,
 			// since the kernel writes into the buffer until it completes.
-			_ = windows.CancelIoEx(ww.dir, ov)
+			_ = windows.CancelIoEx(ww.dir, &ww.ov)
 			var n uint32
-			_ = windows.GetOverlappedResult(ww.dir, ov, &n, true)
+			_ = windows.GetOverlappedResult(ww.dir, &ww.ov, &n, true)
 			if err != nil {
 				w.fail(err)
 			}
 			return
 		}
 		var n uint32
-		err = windows.GetOverlappedResult(ww.dir, ov, &n, false)
-		overflow := false
+		err = windows.GetOverlappedResult(ww.dir, &ww.ov, &n, false)
 		switch {
-		case errors.Is(err, windows.ERROR_NOTIFY_ENUM_DIR):
-			overflow = true // the system's own buffer overflowed
+		case errors.Is(err, windows.ERROR_NOTIFY_ENUM_DIR), err == nil && n == 0:
+			w.add(w.root, true) // the system's buffer overflowed
 		case err != nil:
 			w.fail(fmt.Errorf("watching %s failed: %w", w.root, err))
 			return
-		case n == 0:
-			overflow = true // our buffer was too small for the changes
+		default:
+			parseNotify(ww.buf[:n], w.root, w.add)
 		}
-		next := 1 - cur
-		if err := ww.issue(next); err != nil {
+		if ev, _ := windows.WaitForSingleObject(ww.stopEv, batchDelay); ev == windows.WAIT_OBJECT_0 {
+			return // stopped; no read is pending
+		}
+		if err := ww.issue(); err != nil {
 			w.fail(fmt.Errorf("watching %s failed: %w", w.root, err))
 			return
 		}
-		if overflow {
-			w.add(w.root, true)
-		} else {
-			parseNotify(ww.bufs[cur][:n], w.root, w.add)
-		}
-		cur = next
 	}
 }
 
