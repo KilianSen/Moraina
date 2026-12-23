@@ -1,11 +1,9 @@
-import { Clipboard, FolderSearch, Trash2, X } from "lucide-react";
-import { type Mode, isMac } from "../lib/api";
+import { Clipboard, FolderSearch, LoaderCircle, Trash2, X } from "lucide-react";
+import { type Mode } from "../lib/api";
 import type { SelectionInfo } from "../../bindings/diskvis/internal/scan/models";
 import { formatBytes, formatCount } from "../lib/format";
-
-const isWindows = navigator.userAgent.includes("Windows");
-const trashName = isWindows ? "Recycle Bin" : "Trash";
-const revealLabel = isMac ? "Show in Finder" : isWindows ? "Show in Explorer" : "Show in Files";
+import { trashName, revealLabel } from "../lib/platform";
+import { REMOTE } from "../lib/fileActions";
 
 interface Props {
   count: number;
@@ -13,6 +11,10 @@ interface Props {
   info: SelectionInfo | undefined;
   mode: Mode;
   scanning: boolean;
+  /** A saved scan made on another computer: its files are not here, so only copying paths works. */
+  remote?: boolean;
+  /** True while the confirmation is prepared: the button shows it is busy. */
+  preparing?: boolean;
   /** Why nothing can be moved to the trash in this window: the button goes. */
   trashOff?: string;
   onTrash: () => void;
@@ -27,6 +29,8 @@ export function SelectionBar({
   info,
   mode,
   scanning,
+  remote = false,
+  preparing = false,
   trashOff,
   onTrash,
   onCopyPaths,
@@ -60,17 +64,25 @@ export function SelectionBar({
         {!trashOff && (
           <BarButton
             danger
-            disabled={scanning}
-            title={scanning ? `Wait for the scan to finish before moving items to the ${trashName}.` : "Asks first"}
+            disabled={scanning || remote || preparing}
+            busy={preparing}
+            title={
+              remote
+                ? REMOTE
+                : scanning
+                  ? `Wait for the scan to finish before moving items to the ${trashName}.`
+                  : "Asks first"
+            }
             onClick={onTrash}
           >
-            <Trash2 className="size-3.5" /> Move to {trashName}…
+            {preparing ? <LoaderCircle className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />} Move to{" "}
+            {trashName}…
           </BarButton>
         )}
         <BarButton onClick={onCopyPaths} title="One path per line">
           <Clipboard className="size-3.5" /> Copy paths
         </BarButton>
-        <BarButton onClick={onReveal} title={`${revealLabel} (the first item)`}>
+        <BarButton onClick={onReveal} disabled={remote} title={remote ? REMOTE : `${revealLabel} (the first item)`}>
           <FolderSearch className="size-3.5" /> Reveal
         </BarButton>
         <BarButton onClick={onClear} title="Clear the selection (Esc)">
@@ -87,20 +99,23 @@ function BarButton({
   title,
   danger,
   disabled,
+  busy,
 }: {
   children: React.ReactNode;
   onClick: () => void;
   title?: string;
   danger?: boolean;
   disabled?: boolean;
+  busy?: boolean;
 }) {
   return (
     <button
       title={title}
       disabled={disabled}
+      aria-busy={busy}
       onClick={onClick}
-      className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 font-medium whitespace-nowrap focus-ring hover:bg-hover active:bg-pressed disabled:pointer-events-none disabled:opacity-45 ${
-        danger ? "text-danger-text hover:bg-danger/10" : "text-fg"
+      className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 font-medium whitespace-nowrap focus-ring enabled:hover:bg-hover enabled:active:bg-pressed disabled:cursor-not-allowed disabled:opacity-45 ${
+        danger ? "text-danger-text enabled:hover:bg-danger/10" : "text-fg"
       }`}
     >
       {children}

@@ -49,6 +49,8 @@ export function ScanMenu(p: Props) {
   const [baselines, setBaselines] = useState<RecentScan[] | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  // Counts Baselines calls: only the newest answer, for the menu still open, is shown.
+  const asked = useRef(0);
 
   useEffect(() => {
     if (!open) {
@@ -67,14 +69,19 @@ export function ScanMenu(p: Props) {
   }, [open]);
 
   const toggle = () => {
+    const my = ++asked.current; // closing outdates an answer still on its way too
     if (!open && p.hasScan) {
       setBaselines(null);
       Disk.Baselines(p.generation)
         .then((b) => {
-          setBaselines(b ?? []);
+          if (my === asked.current) {
+            setBaselines(b ?? []);
+          }
         })
         .catch(() => {
-          setBaselines([]);
+          if (my === asked.current) {
+            setBaselines([]);
+          }
         });
     }
     setOpen(!open);

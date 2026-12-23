@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { File, Folder, LoaderCircle, Search as SearchIcon, SearchX, TriangleAlert, X } from "lucide-react";
 import { Disk, type Mode, type Rule, isMac, sizeOf } from "../lib/api";
@@ -9,8 +9,10 @@ import { type Filter, filterValue, removeRange, setFilter } from "../lib/searchQ
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 import { SAFETY } from "../lib/safety";
 import { EmptyState } from "./EmptyState";
+import { errorText } from "../lib/errors";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
+import { Segmented } from "./Segmented";
 
 const ROW_HEIGHT = 42;
 const PAGE = 500;
@@ -177,6 +179,8 @@ interface Props {
   onTrash: (id: number) => void;
   /** The id of the results list (unique per tab): the search box moves focus to it. */
   resultsId: string;
+  /** The tab is in the background: nothing is searched or refreshed until it is shown. */
+  paused?: boolean;
 }
 
 type Result = SearchResult & { items: SearchItem[]; query: string };
@@ -200,6 +204,8 @@ export function Search(p: Props) {
   }
 
   const [pending, setPending] = useState(false);
+  // Why the newest search failed (not a mistake in the query: that is in the result).
+  const [failure, setFailure] = useState<string | null>(null);
   // Counts searches: only the newest one ends the spinner.
   const searchSeq = useRef(0);
   const result = useLive<Result | null>(
@@ -212,13 +218,21 @@ export function Search(p: Props) {
       setPending(true);
       const q = debounced;
       return Disk.Search(generation, { query: q, scope, mode, sort, reverse, limit })
-        .then((r): Result => ({ ...r, items: r.items ?? [], terms: r.terms ?? [], query: q }))
+        .then((r): Result => {
+          if (my === searchSeq.current) {
+            setFailure(null);
+          }
+          return { ...r, items: r.items ?? [], terms: r.terms ?? [], query: q };
+        })
         .catch((e: unknown) => {
           // A newer search cancelled this one; its answer is on the way.
           if (String(e).includes("context canceled")) {
             return null;
           }
-          throw e;
+          if (my === searchSeq.current) {
+            setFailure(errorText(e));
+          }
+          return null;
         })
         .finally(() => {
           if (my === searchSeq.current) {
@@ -230,6 +244,7 @@ export function Search(p: Props) {
     p.tick,
     2500,
     generation,
+    p.paused,
   );
 
   const setTerm = (filter: Filter, term: string) => {
@@ -244,8 +259,9 @@ export function Search(p: Props) {
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-3 py-2">
         <Segmented
           label="Kind"
-          options={KIND_OPTIONS}
-          value={filterValue(query, "kind")}
+          size="sm"
+          options={KIND_OPTIONS.map((o) => [o.term, o.label] as const)}
+          value={kindTerm(filterValue(query, "kind"))}
           onChange={(t) => {
             setTerm("kind", t);
           }}
@@ -291,7 +307,17 @@ export function Search(p: Props) {
         />
       </div>
 
-      {shown?.error ? (
+      {failure && debounced ? (
+        <div
+          role="alert"
+          className="flex shrink-0 items-center gap-2 border-b border-line bg-danger/8 px-3 py-1.5 text-[12px] text-danger-text"
+        >
+          <TriangleAlert className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate select-text" title={failure}>
+            Could not search: {failure}
+          </span>
+        </div>
+      ) : shown?.error ? (
         <div
           role="alert"
           className="flex shrink-0 items-center gap-2 border-b border-line bg-danger/8 px-3 py-1.5 text-[12px] text-danger-text"
@@ -502,44 +528,10 @@ function FilterSelect({
   );
 }
 
-function Segmented({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: Option[];
-  value: string;
-  onChange: (term: string) => void;
-}) {
-  const current = options.find((o) => o.term === value.replace(/^is:(file|folder)s?$/i, "is:$1").toLowerCase());
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className="flex shrink-0 rounded-md border border-line-strong bg-sunken p-0.5"
-    >
-      {options.map((o) => {
-        const on = (current ?? options[0]) === o;
-        return (
-          <button
-            key={o.term}
-            role="radio"
-            aria-checked={on}
-            onClick={() => {
-              onChange(o.term);
-            }}
-            className={`h-[22px] rounded px-2 text-[12px] font-medium whitespace-nowrap focus-ring ${
-              on ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg"
-            }`}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
-  );
+/** The Kind option a kind: filter picks ("is:files" is "is:file"); the first (any) for none. */
+function kindTerm(value: string): string {
+  const v = value.replace(/^is:(file|folder)s?$/i, "is:$1").toLowerCase();
+  return KIND_OPTIONS.find((o) => o.term === v)?.term ?? KIND_OPTIONS[0]?.term ?? "";
 }
 
 interface ResultsProps extends Props {
@@ -570,7 +562,7 @@ function Results({
     estimateSize: () => ROW_HEIGHT,
     overscan: 10,
   });
-  const order = items.map((f) => f.id);
+  const order = useMemo(() => items.map((f) => f.id), [items]);
   const cursorIndex = order.indexOf(sel.cursor);
 
   const go = (e: React.KeyboardEvent, index: number) => {

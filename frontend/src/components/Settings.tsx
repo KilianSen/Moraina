@@ -41,9 +41,11 @@ import { formatBytes } from "../lib/format";
 import { MIN_SIZE_PRESETS } from "../lib/duplicates";
 import { UpdateMode } from "../../bindings/diskvis/internal/settings/models";
 import { kindLabel, percent, UpdateState, useUpdateStatus, whenText } from "../lib/updates";
-
-const isWindows = navigator.userAgent.includes("Windows");
-const trashName = isWindows ? "Recycle Bin" : "Trash";
+import { isWindows, trashName } from "../lib/platform";
+import { errorText } from "../lib/errors";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
+import { Segmented } from "./Segmented";
 
 export type SectionId =
   "scan" | "snapshots" | "display" | "cleanup" | "duplicates" | "files" | "elevation" | "integration" | "updates";
@@ -68,10 +70,6 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: "integration", label: "Integration", icon: Plug },
   { id: "updates", label: "Updates", icon: CircleArrowUp },
 ];
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 interface Props {
   state: SettingsState & { settings: Settings };
@@ -496,8 +494,11 @@ function CleanupSection({ s, update }: SectionProps) {
             <RefreshCw className="size-3.5" /> Reload
           </SmallButton>
           {info && (
-            <span className="min-w-0 truncate font-mono text-[11px] text-fg-subtle select-text" title={info.path}>
-              {info.path}
+            <span
+              className="min-w-0 truncate font-mono text-[11px] text-fg-subtle select-text"
+              title={displayName(info.path)}
+            >
+              <Name text={info.path} />
             </span>
           )}
         </div>
@@ -570,8 +571,8 @@ function CleanupSection({ s, update }: SectionProps) {
           <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
             {(c.ignored ?? []).map((p) => (
               <li key={p} className="flex h-9 items-center gap-2 pr-1.5 pl-3">
-                <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={p}>
-                  {p}
+                <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={displayName(p)}>
+                  <Name text={p} />
                 </span>
                 <SmallButton
                   onClick={() => {
@@ -1135,7 +1136,7 @@ function DriveThresholds({
         return (
           <div key={d.path} className="flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0">
             <span className="min-w-0 flex-1 truncate" title={`${formatBytes(d.free)} free of ${formatBytes(d.total)}`}>
-              {name}
+              <Name text={name} />
             </span>
             {own && mode === "custom" && (
               <span className="flex items-center gap-2">
@@ -1265,56 +1266,6 @@ function SwitchRow({
           }`}
         />
       </button>
-    </div>
-  );
-}
-
-function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: [T, string][];
-  onChange: (v: T) => unknown;
-}) {
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    const i = options.findIndex(([v]) => v === value);
-    const step =
-      e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    const next = options[(i + step + options.length) % options.length];
-    if (step && next) {
-      e.preventDefault();
-      void onChange(next[0]);
-      const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>("button");
-      buttons[(i + step + options.length) % options.length]?.focus();
-    }
-  };
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className="flex rounded-md border border-line-strong bg-sunken p-0.5"
-      onKeyDown={onKeyDown}
-    >
-      {options.map(([v, text]) => (
-        <button
-          key={v}
-          role="radio"
-          aria-checked={value === v}
-          tabIndex={value === v ? 0 : -1}
-          onClick={() => {
-            void onChange(v);
-          }}
-          className={`rounded px-2.5 py-0.5 font-medium whitespace-nowrap focus-ring transition-colors ${
-            value === v ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg"
-          }`}
-        >
-          {text}
-        </button>
-      ))}
     </div>
   );
 }
@@ -1457,13 +1408,13 @@ function StringList({
         <ul className="mb-2 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
           {values.map((v) => (
             <li key={v} className="flex h-8 items-center gap-2 pr-1 pl-3">
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={v}>
-                {v}
+              <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={displayName(v)}>
+                <Name text={v} />
               </span>
               <button
                 className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle focus-ring hover:bg-hover hover:text-danger-text"
                 title="Remove"
-                aria-label={`Remove ${v}`}
+                aria-label={`Remove ${displayName(v)}`}
                 onClick={() => {
                   void onChange(values.filter((x) => x !== v));
                 }}

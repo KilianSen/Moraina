@@ -2,10 +2,7 @@ import { useState } from "react";
 import { CircleArrowUp, ExternalLink, LoaderCircle, RefreshCw } from "lucide-react";
 import { Updates } from "../lib/api";
 import { percent, UpdateState, type UpdateInfo } from "../lib/updates";
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
+import { errorText } from "../lib/errors";
 
 /**
  * A quiet notice under the title bar when a new DiskVis is out: "ready —

@@ -67,6 +67,7 @@ import { CompareBar, SnapshotBanner } from "./CompareBar";
 import { GrewMost } from "./GrewMost";
 import { Sparkline } from "./History";
 import { displayName } from "../lib/display";
+import { errorText } from "../lib/errors";
 
 type Tab = "map" | "files" | "types" | "age" | "cleanup" | "dupes" | "diskmap" | "search" | "grew";
 
@@ -104,10 +105,6 @@ const clampLeft = (w: number, windowWidth: number) => Math.max(MIN_LEFT, Math.mi
 
 /** How often a tab in the background takes a progress update of its scan. */
 const BACKGROUND_PROGRESS_MS = 1000;
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 /** A newer progress snapshot replaces an older one, but never undoes "done". */
 function newerProgress(prev: Progress | null, p: Progress): Progress | null {
@@ -318,11 +315,17 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const [rules, setRules] = useState<Rule[]>([]);
   const rulesGen = scan?.generation ?? 0;
   useEffect(() => {
+    let current = true; // false once another scan is shown: its answer is outdated
     Disk.Rules(rulesGen)
       .then((r) => {
-        setRules(r ?? []);
+        if (current) {
+          setRules(r ?? []);
+        }
       })
       .catch(console.error);
+    return () => {
+      current = false;
+    };
   }, [rulesGen]);
 
   useEffect(
@@ -454,44 +457,45 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     [setTab],
   );
 
-  /** Compares the scan with a saved one; "" for the previous scan of the folder. */
-  const compareWith = useCallback(
-    (path: string) => {
+  // Counts Compare calls: only the newest one ends "comparing".
+  const compareSeq = useRef(0);
+  /** Runs a comparison of the shown scan; its answer only counts for that scan. */
+  const runCompare = useCallback(
+    (call: (g: number) => Promise<CompareInfo>) => {
       const g = generation.current;
+      const my = ++compareSeq.current;
       setComparing(true);
       setError(null);
-      Disk.Compare(g, path)
+      call(g)
         .then(showComparison)
         .catch((e: unknown) => {
-          if (g === generation.current) {
+          if (g === generation.current && mounted.current) {
             setError(errorText(e));
           }
         })
         .finally(() => {
-          setComparing(false);
+          if (my === compareSeq.current && mounted.current) {
+            setComparing(false);
+          }
         });
     },
     [showComparison],
   );
 
+  /** Compares the scan with a saved one; "" for the previous scan of the folder. */
+  const compareWith = useCallback(
+    (path: string) => {
+      runCompare((g) => Disk.Compare(g, path));
+    },
+    [runCompare],
+  );
+
   /** Compares the scan with the scan of another tab. */
   const compareWithTab = useCallback(
     (baseline: number) => {
-      const g = generation.current;
-      setComparing(true);
-      setError(null);
-      Disk.CompareWithScan(g, baseline)
-        .then(showComparison)
-        .catch((e: unknown) => {
-          if (g === generation.current) {
-            setError(errorText(e));
-          }
-        })
-        .finally(() => {
-          setComparing(false);
-        });
+      runCompare((g) => Disk.CompareWithScan(g, baseline));
     },
-    [showComparison],
+    [runCompare],
   );
 
   const stopCompare = useCallback(() => {
@@ -860,6 +864,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     rootId: scan?.rootId ?? 0,
     rootPath: scan?.rootPath ?? "",
     scanning,
+    active,
     remote: !!origin?.remote,
     trashOff,
     mode,
@@ -946,6 +951,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     (ids: number[]) => {
       Disk.Contents(gen, ids).then(
         (kids) => {
+          if (gen !== generation.current || !mounted.current) {
+            return; // rescanned or closed meanwhile: the IDs are outdated
+          }
           if (!kids || kids.length === 0) {
             setError("Nothing to move: the folder is empty, or everything in it is too recent to remove.");
             return;
@@ -953,15 +961,26 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           trash(kids);
         },
         (e: unknown) => {
-          setError(errorText(e));
+          if (gen === generation.current && mounted.current) {
+            setError(errorText(e));
+          }
         },
       );
     },
     [gen, trash],
   );
 
+  // Ends a drag of the splitter: on mouseup, leaving the window, or closing the tab mid-drag.
+  const endResize = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      endResize.current?.();
+    },
+    [],
+  );
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
+    endResize.current?.();
     const startX = e.clientX;
     const startWidth = leftWidth;
     const onMove = (ev: MouseEvent) => {
@@ -971,11 +990,15 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
       document.body.style.cursor = "";
+      endResize.current = null;
     };
     document.body.style.cursor = "col-resize";
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
+    endResize.current = onUp;
   };
 
   const resizeByKey = (e: React.KeyboardEvent) => {
@@ -1225,9 +1248,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
             {/* Where the panel is, and how big it is. */}
             <div className="flex h-10 shrink-0 items-center gap-1.5 px-2">
               <button
-                className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed disabled:pointer-events-none disabled:opacity-35"
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring enabled:hover:bg-hover enabled:hover:text-fg enabled:active:bg-pressed disabled:cursor-not-allowed disabled:opacity-35"
                 disabled={!parentCrumb}
-                title="Up one level"
+                title={parentCrumb ? "Up one level" : "Up one level (this is the scanned folder)"}
                 aria-label="Up one level"
                 onClick={() => {
                   if (parentCrumb) {
@@ -1341,6 +1364,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   onContextMenu={openMenu}
                   onTrash={trashFrom}
                   resultsId={`${idPrefix}search-results`}
+                  paused={paused}
                 />
               )}
               {tab === "grew" && (
@@ -1422,6 +1446,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           info={selectionInfo ?? undefined}
           mode={mode}
           scanning={scanning}
+          remote={!!origin?.remote}
+          preparing={fileActions.preparing}
           trashOff={trashOff}
           onTrash={() => {
             trash(sel.list());

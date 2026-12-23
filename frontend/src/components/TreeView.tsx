@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useRef } from "react";
+import { memo, useEffect, useId, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRight, Ellipsis, File, Folder, FolderOpen, HardDrive, Link2, TriangleAlert } from "lucide-react";
 import { type Item, type Mode, type Rule, sizeOf } from "../lib/api";
@@ -85,7 +85,8 @@ export const TreeView = memo(function TreeView({
   }, [rowHeight, virtualizer]);
 
   const selectedIndex = rows.findIndex((r) => r.id === selectedId && r.more === 0);
-  const order = rows.filter((r) => !r.more).map((r) => r.id);
+  // The selectable rows in order, for range selection: once per list of rows, not per render.
+  const order = useMemo(() => rows.filter((r) => !r.more).map((r) => r.id), [rows]);
 
   // Scroll to the selection once per request (not on every refresh while a
   // scan runs); wait until the row is loaded.

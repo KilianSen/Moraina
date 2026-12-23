@@ -12,6 +12,7 @@ import {
   Units,
 } from "../../bindings/diskvis/internal/settings/models";
 import { setUnits } from "./format";
+import { errorText } from "./errors";
 
 export { Density, ElevationOffer, type Settings, SizeMode, Theme, TreemapColoring, Units };
 
@@ -35,12 +36,10 @@ export interface SettingsState {
   /** Applies a change at once, then saves it; resolves with what was stored (normalized). */
   update: (change: SettingsUpdate) => Promise<Settings | null>;
   reset: () => Promise<Settings | null>;
-  /** The last error saving the settings, or null. */
+  /** The last error loading or saving the settings, or null. */
   error: string | null;
-}
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  /** Loads the settings again (after loading them failed). */
+  reload: () => Promise<void>;
 }
 
 /**
@@ -69,16 +68,23 @@ export function useSettingsState(): SettingsState {
     setSettings(s);
   }, []);
 
+  const reload = useCallback(
+    () =>
+      Disk.GetSettings().then(
+        (s) => {
+          accept(s);
+          setStored(s);
+          setError(null);
+        },
+        (e: unknown) => {
+          setError(errorText(e));
+        },
+      ),
+    [accept, setStored],
+  );
+
   useEffect(() => {
-    Disk.GetSettings().then(
-      (s) => {
-        accept(s);
-        setStored(s);
-      },
-      (e: unknown) => {
-        setError(errorText(e));
-      },
-    );
+    void reload();
     return Events.On(SettingsChanged, (ev) => {
       setStored(ev.data);
       // Our own saves are answered directly; this catches the others.
@@ -86,7 +92,7 @@ export function useSettingsState(): SettingsState {
         accept(ev.data);
       }
     });
-  }, [accept, setStored]);
+  }, [accept, setStored, reload]);
 
   const save = useCallback(
     (call: () => Promise<Settings>) => {
@@ -141,7 +147,7 @@ export function useSettingsState(): SettingsState {
   // Set during render: the children format with the new units in the same render.
   setUnits(settings?.display.units === Units.UnitsDecimal ? "decimal" : "binary");
 
-  return { settings, stored: storedState, update, reset, error };
+  return { settings, stored: storedState, update, reset, error, reload };
 }
 
 /** Puts the theme on the page and the native window, following the system for "system". */

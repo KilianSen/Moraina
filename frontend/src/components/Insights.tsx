@@ -6,8 +6,7 @@ import { SAFETY } from "../lib/safety";
 import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
-
-const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
+import { trashName } from "../lib/platform";
 
 export interface InsightActions {
   scanning: boolean;
@@ -227,9 +226,13 @@ function Finding({ finding: f, info, mode, rootPath, ...actions }: FindingProps)
           ))}
           {removable.length > 1 && !actions.trashOff && (
             <button
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-fg focus-ring hover:border-danger/40 hover:bg-danger/8 hover:text-danger-text disabled:pointer-events-none disabled:opacity-45"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-fg focus-ring enabled:hover:border-danger/40 enabled:hover:bg-danger/8 enabled:hover:text-danger-text disabled:cursor-not-allowed disabled:opacity-45"
               disabled={actions.scanning}
-              title="Asks for confirmation first"
+              title={
+                actions.scanning
+                  ? `Wait for the scan to finish before moving items to the ${trashName}.`
+                  : "Asks for confirmation first"
+              }
               onClick={() => {
                 actions.onTrash(removable.map((it) => it.id));
               }}
@@ -269,8 +272,14 @@ function ItemRow({
         onSelect(it.id);
       }}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) {
+          return; // a key on one of the row's buttons
+        }
         if (e.key === "Enter") {
           onSelect(it.id);
+        } else if ((e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) && removable && !trashOff) {
+          e.preventDefault();
+          onTrash([it.id]);
         }
       }}
       onContextMenu={(e) => {
@@ -314,9 +323,8 @@ function ItemRow({
         <>
           <button
             className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
-            tabIndex={-1}
             title="Don't show again (Settings > Cleanup lists hidden matches)"
-            aria-label={`Don't show ${it.path} again`}
+            aria-label={`Don't show ${displayName(it.path)} again`}
             onClick={(e) => {
               e.stopPropagation();
               onIgnore([it.path]);
@@ -327,10 +335,9 @@ function ItemRow({
           {!trashOff && (
             <button
               className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent"
-              tabIndex={-1}
               disabled={scanning}
               title={`Move to the ${trashName}…`}
-              aria-label={`Move ${it.path} to the ${trashName}`}
+              aria-label={`Move ${displayName(it.path)} to the ${trashName}`}
               onClick={(e) => {
                 e.stopPropagation();
                 onTrash([it.id]);

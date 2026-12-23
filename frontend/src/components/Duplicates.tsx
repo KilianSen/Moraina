@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { Events } from "@wailsio/runtime";
 import {
   ChevronRight,
@@ -31,9 +32,9 @@ import { EmptyState } from "./EmptyState";
 import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
+import { isWindows, trashName } from "../lib/platform";
+import { errorText } from "../lib/errors";
 
-const isWindows = navigator.userAgent.includes("Windows");
-const trashName = isWindows ? "Recycle Bin" : "Trash";
 /** Paths are compared ignoring case where the file systems do. */
 const ignoreCase = isWindows || navigator.userAgent.includes("Mac");
 
@@ -42,9 +43,16 @@ const PAGE = 100;
 /** Groups shown open when a result arrives. */
 const OPEN_FIRST = 3;
 
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
+/** Height of a closed group (and its gap), before it is measured. */
+const GROUP_HEIGHT = 48;
+
+/**
+ * Searches still running, by generation. The view is unmounted while
+ * another tab of the right panel is shown, and the search goes on in the
+ * backend: shown again, it picks up the search it started instead of
+ * offering to start one, and shows its result once it is done.
+ */
+const searches = new Map<number, { done: Promise<unknown>; progress: DupProgress | null }>();
 
 const sizeLabel = (n: number) => (n <= 1 ? "Any size" : `${formatBytes(n)} or more`);
 
@@ -82,8 +90,8 @@ export function Duplicates(props: Props) {
   const { generation, rootId, focusId, mode, tick, sel, onError } = props;
   const [scopeFolder, setScopeFolder] = useState(false);
   const [minSize, setMinSize] = useState<number | null>(null);
-  const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState<DupProgress | null>(null);
+  const [running, setRunning] = useState(() => searches.has(generation));
+  const [progress, setProgress] = useState<DupProgress | null>(() => searches.get(generation)?.progress ?? null);
   const [page, setPage] = useState<DupPage | null>(null);
   const [groups, setGroups] = useState<DupGroup[]>([]);
   const [open, setOpen] = useState<Set<number>>(() => new Set());
@@ -152,29 +160,60 @@ export function Duplicates(props: Props) {
       if (p.generation !== generation) {
         return;
       }
+      const s = searches.get(generation);
+      if (s) {
+        s.progress = p;
+      }
       setProgress(p);
       setRunning(!p.done);
     });
   }, [generation]);
 
+  /** Shows the result of the search once it is done (also if it was started before a remount). */
+  const follow = useCallback(
+    (done: Promise<unknown>) => {
+      done
+        .then(() => {
+          if (!alive.current) {
+            return null;
+          }
+          shown.current = PAGE;
+          return fetchGroups(PAGE, true);
+        })
+        .catch((e: unknown) => {
+          if (alive.current) {
+            onError(errorText(e));
+          }
+        })
+        .finally(() => {
+          if (searches.get(generation)?.done === done) {
+            searches.delete(generation);
+          }
+          if (alive.current) {
+            setRunning(false);
+          }
+        });
+    },
+    [generation, fetchGroups, onError],
+  );
+
+  // A search started before the view was last shown: wait for it again.
+  const resumed = useRef(false);
+  useEffect(() => {
+    const s = searches.get(generation);
+    if (s && !resumed.current) {
+      resumed.current = true;
+      follow(s.done);
+    }
+  }, [generation, follow]);
+
   const start = () => {
     setRunning(true);
     setProgress(null);
-    Disk.FindDuplicates(generation, scopeId, { minSize: effectiveMin })
-      .then(() => {
-        shown.current = PAGE;
-        return fetchGroups(PAGE, true);
-      })
-      .catch((e: unknown) => {
-        if (alive.current) {
-          onError(errorText(e));
-        }
-      })
-      .finally(() => {
-        if (alive.current) {
-          setRunning(false);
-        }
-      });
+    const done = Disk.FindDuplicates(generation, scopeId, { minSize: effectiveMin });
+    searches.set(generation, { done, progress: null });
+    resumed.current = true;
+    follow(done);
   };
   const stop = () => {
     void Disk.CancelDuplicates(generation);
@@ -186,18 +225,25 @@ export function Duplicates(props: Props) {
       sel.selectAll(ids);
     }
   };
-  /** Runs a helper over every group, fetching those not shown yet. */
+  /**
+   * Runs a helper over every group. Those not shown yet are fetched for it,
+   * but not shown: a result can have many thousands of groups.
+   */
   const chooseAll = (pick: (gs: DupGroup[]) => number[]) => {
     const total = page?.total ?? 0;
-    if (groups.length < total) {
-      shown.current = total;
-    }
-    const ready = groups.length >= total ? Promise.resolve(groups) : fetchGroups(total, false);
-    void ready.then((all) => {
-      if (all) {
-        choose(pick(all));
-      }
-    });
+    const ready = groups.length >= total ? Promise.resolve(groups) : allGroups(generation, mode);
+    ready.then(
+      (all) => {
+        if (alive.current) {
+          choose(pick(all));
+        }
+      },
+      (e: unknown) => {
+        if (alive.current) {
+          onError(errorText(e));
+        }
+      },
+    );
   };
 
   const toggle = (key: number) => {
@@ -287,98 +333,173 @@ export function Duplicates(props: Props) {
         />
       ) : (
         page && (
-          <div className="min-h-0 flex-1 overflow-auto">
-            <div className="px-4 pt-3.5 pb-2">
-              {page.total === 0 ? (
-                <div className="text-[15px] font-medium text-fg-muted">
-                  {summary?.cancelled ? "No duplicates found before stopping" : "No duplicates found"}
+          <GroupList
+            header={
+              <>
+                <div className="px-4 pt-3.5 pb-2">
+                  {page.total === 0 ? (
+                    <div className="text-[15px] font-medium text-fg-muted">
+                      {summary?.cancelled ? "No duplicates found before stopping" : "No duplicates found"}
+                    </div>
+                  ) : (
+                    <div className="tabular text-[15px] text-fg">
+                      <span className="font-semibold">{formatBytes(page.wasted)}</span>
+                      <span className="text-fg-muted">
+                        {" "}
+                        in extra copies · {formatCount(page.total)} {page.total === 1 ? "group" : "groups"},{" "}
+                        {formatCount(page.files)} files
+                      </span>
+                    </div>
+                  )}
+                  {summary && (
+                    <SummaryLine
+                      summary={summary}
+                      scope={
+                        summary.rootId === rootId
+                          ? "the whole scan"
+                          : summary.rootId === focusId
+                            ? `“${props.focusName}”`
+                            : "a folder"
+                      }
+                    />
+                  )}
                 </div>
-              ) : (
-                <div className="tabular text-[15px] text-fg">
-                  <span className="font-semibold">{formatBytes(page.wasted)}</span>
-                  <span className="text-fg-muted">
-                    {" "}
-                    in extra copies · {formatCount(page.total)} {page.total === 1 ? "group" : "groups"},{" "}
-                    {formatCount(page.files)} files
-                  </span>
-                </div>
-              )}
-              {summary && (
-                <SummaryLine
-                  summary={summary}
-                  scope={
-                    summary.rootId === rootId
-                      ? "the whole scan"
-                      : summary.rootId === focusId
-                        ? `“${props.focusName}”`
-                        : "a folder"
-                  }
-                />
-              )}
-            </div>
-            {page.total > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3">
-                <span className="mr-1 text-[12px] text-fg-subtle">Select all copies but</span>
-                <HelperButton
-                  onClick={() => {
-                    chooseAll((gs) => othersOfAll(gs, "newest"));
-                  }}
-                >
-                  the newest
-                </HelperButton>
-                <HelperButton
-                  onClick={() => {
-                    chooseAll((gs) => othersOfAll(gs, "oldest"));
-                  }}
-                >
-                  the oldest
-                </HelperButton>
-                <span className="basis-full text-[12px] text-fg-subtle">
-                  Or right-click a copy to keep the copies in its folder.
-                </span>
-              </div>
-            )}
-            {everyCopy > 0 && (
-              <div
-                role="alert"
-                className="mx-3 mb-2 flex gap-2 rounded-md border border-danger/40 bg-danger/8 px-3 py-2 text-[12px] text-danger-text"
-              >
-                <TriangleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
-                <span>
-                  Every copy of {everyCopy === 1 ? "a file" : `${formatCount(everyCopy)} files`} is selected. Moving
-                  them would leave no copy; those are refused. Deselect at least one copy of each.
-                </span>
-              </div>
-            )}
-            <div className="space-y-2 px-3 pb-3">
-              {groups.map((g) => (
+                {page.total > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3">
+                    <span className="mr-1 text-[12px] text-fg-subtle">Select all copies but</span>
+                    <HelperButton
+                      onClick={() => {
+                        chooseAll((gs) => othersOfAll(gs, "newest"));
+                      }}
+                    >
+                      the newest
+                    </HelperButton>
+                    <HelperButton
+                      onClick={() => {
+                        chooseAll((gs) => othersOfAll(gs, "oldest"));
+                      }}
+                    >
+                      the oldest
+                    </HelperButton>
+                    <span className="basis-full text-[12px] text-fg-subtle">
+                      Or right-click a copy to keep the copies in its folder.
+                    </span>
+                  </div>
+                )}
+                {everyCopy > 0 && (
+                  <div
+                    role="alert"
+                    className="mx-3 mb-2 flex gap-2 rounded-md border border-danger/40 bg-danger/8 px-3 py-2 text-[12px] text-danger-text"
+                  >
+                    <TriangleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
+                    <span>
+                      Every copy of {everyCopy === 1 ? "a file" : `${formatCount(everyCopy)} files`} is selected. Moving
+                      them would leave no copy; those are refused. Deselect at least one copy of each.
+                    </span>
+                  </div>
+                )}
+              </>
+            }
+            groups={groups}
+            total={page.total}
+            open={open}
+            onToggle={toggle}
+            onMore={() => {
+              shown.current = groups.length + PAGE;
+              void fetchGroups(shown.current, false);
+            }}
+            groupProps={props}
+            chooseAll={chooseAll}
+          />
+        )
+      )}
+    </div>
+  );
+}
+
+/** Pages through all the groups of the stored result, without showing them. */
+async function allGroups(generation: number, mode: Mode): Promise<DupGroup[]> {
+  const all: DupGroup[] = [];
+  for (;;) {
+    const p = await Disk.DuplicateGroups(generation, all.length, 1000, mode);
+    const got = p.groups ?? [];
+    all.push(...got);
+    if (all.length >= p.total || got.length === 0) {
+      return all;
+    }
+  }
+}
+
+/**
+ * The summary and the groups, virtualized: only the groups in view are
+ * drawn, however many were fetched. The summary scrolls with them, as the
+ * first item.
+ */
+function GroupList({
+  header,
+  groups,
+  total,
+  open,
+  onToggle,
+  onMore,
+  groupProps,
+  chooseAll,
+}: {
+  header: React.ReactNode;
+  groups: DupGroup[];
+  total: number;
+  open: ReadonlySet<number>;
+  onToggle: (key: number) => void;
+  onMore: () => void;
+  groupProps: Props;
+  chooseAll: (pick: (gs: DupGroup[]) => number[]) => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const more = groups.length < total ? 1 : 0;
+  const virtualizer = useVirtualizer({
+    count: 1 + groups.length + more,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (i) => (i === 0 ? 120 : GROUP_HEIGHT),
+    getItemKey: (i) => (i === 0 ? "header" : (groups[i - 1]?.key ?? "more")),
+    overscan: 6,
+  });
+  return (
+    <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
+      <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+        {virtualizer.getVirtualItems().map((v) => {
+          const g = v.index > 0 ? groups[v.index - 1] : undefined;
+          return (
+            <div
+              key={v.key}
+              data-index={v.index}
+              ref={virtualizer.measureElement}
+              className={`absolute inset-x-0 top-0 ${v.index === 0 ? "" : "px-3 pb-2"}`}
+              style={{ transform: `translateY(${v.start}px)` }}
+            >
+              {v.index === 0 ? (
+                header
+              ) : g ? (
                 <Group
-                  key={g.key}
                   group={g}
                   open={open.has(g.key)}
                   onToggle={() => {
-                    toggle(g.key);
+                    onToggle(g.key);
                   }}
                   chooseAll={chooseAll}
-                  {...props}
+                  {...groupProps}
                 />
-              ))}
-              {groups.length < page.total && (
+              ) : (
                 <button
                   className="mx-auto flex h-8 items-center rounded-md px-3 text-[12px] font-medium text-accent-text focus-ring hover:bg-hover"
-                  onClick={() => {
-                    shown.current = groups.length + PAGE;
-                    void fetchGroups(shown.current, false);
-                  }}
+                  onClick={onMore}
                 >
-                  Show {formatCount(Math.min(PAGE, page.total - groups.length))} more of{" "}
-                  {formatCount(page.total - groups.length)}
+                  Show {formatCount(Math.min(PAGE, total - groups.length))} more of {formatCount(total - groups.length)}
                 </button>
               )}
             </div>
-          </div>
-        )
-      )}
+          );
+        })}
+      </div>
     </div>
   );
 }
