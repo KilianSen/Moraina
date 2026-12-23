@@ -174,7 +174,9 @@ tasks:
     vars:
       APP_NAME: '{{.APP_NAME}}'
       DISPLAY_NAME: 'DiskVis'
-      EXEC: '{{.APP_NAME}}'
+      # %F: a folder opened with DiskVis (or dropped on its launcher) is
+      # scanned; DiskVis takes paths, not URLs.
+      EXEC: '{{.APP_NAME}} %F'
       ICON: '{{.APP_NAME}}'
       CATEGORIES: 'Utility;'
       COMMENT: 'See what takes up space on your disks'
