@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 // TestWatchOverflow makes the notification buffer too small for one
@@ -68,17 +70,7 @@ func TestDeviceRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := startWatch(t, root)
-	var ww *winWatch
-	devices.mu.Lock()
-	for _, x := range devices.watches {
-		if x.w == w {
-			ww = x
-		}
-	}
-	devices.mu.Unlock()
-	if ww == nil {
-		t.Fatal("no device notification registered for a local folder")
-	}
+	ww := registered(t, w)
 	moved := parent + "-moved"
 	if err := os.Rename(parent, moved); err == nil {
 		t.Fatal("renamed the parent of a watched folder; the handle is not open?")
@@ -127,4 +119,94 @@ func TestDeviceRemoval(t *testing.T) {
 	if !ww.device(devRemoving) || time.Since(start) > time.Second {
 		t.Fatal("a stopped watch held up the removal")
 	}
+}
+
+// TestCloseAfterDriveGone closes a watch whose loop stopped on its own
+// (the drive was removed): its stop event is closed then, and Close must
+// not signal whatever event the system handed that handle value to next.
+func TestCloseAfterDriveGone(t *testing.T) {
+	root := t.TempDir()
+	w := startWatch(t, root)
+	ww := registered(t, w)
+	stopEv := ww.stopEv
+	ww.device(devGone)
+	select {
+	case <-w.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watch goes on after the drive was removed")
+	}
+	// Handle values are reused at once: take events until one has the
+	// value of the closed stop event.
+	var mine []windows.Handle
+	t.Cleanup(func() {
+		for _, h := range mine {
+			_ = windows.CloseHandle(h)
+		}
+	})
+	reused := windows.Handle(0)
+	for range 256 {
+		h, err := windows.CreateEvent(nil, 1, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mine = append(mine, h)
+		if h == stopEv {
+			reused = h
+			break
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if reused == 0 {
+		t.Skip("the stop event's handle value was not handed out again")
+	}
+	if r, _ := windows.WaitForSingleObject(reused, 0); r == windows.WAIT_OBJECT_0 {
+		t.Fatal("Close signalled an event it does not own (the stop event was closed)")
+	}
+}
+
+// TestRemovalQueryWhileStopping answers a removal query when the watch
+// stops instead of handling it: the query must not wait deviceWait.
+func TestRemovalQueryWhileStopping(t *testing.T) {
+	ww := &winWatch{}
+	for _, h := range []*windows.Handle{&ww.stopEv, &ww.devEv, &ww.ackEv} {
+		var err error
+		if *h, err = windows.CreateEvent(nil, 0, 0, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answered := make(chan bool, 1)
+	go func() { answered <- ww.device(devRemoving) }()
+	// The query was handed over; the loop stops without taking it.
+	if r, err := windows.WaitForSingleObject(ww.devEv, 5000); err != nil || r != windows.WAIT_OBJECT_0 {
+		t.Fatalf("no device event: %v %v", r, err)
+	}
+	start := time.Now()
+	ww.close()
+	select {
+	case ok := <-answered:
+		if !ok {
+			t.Error("the removal query was refused")
+		}
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("the removal query waited %v for a watch that stopped", d)
+		}
+	case <-time.After(deviceWait + time.Second):
+		t.Fatal("the removal query was not answered")
+	}
+}
+
+// registered returns the device registration of w's watch.
+func registered(t *testing.T, w *Watcher) *winWatch {
+	t.Helper()
+	devices.mu.Lock()
+	defer devices.mu.Unlock()
+	for _, x := range devices.watches {
+		if x.w == w {
+			return x
+		}
+	}
+	t.Fatal("no device notification registered for a local folder")
+	return nil
 }

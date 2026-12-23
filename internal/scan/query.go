@@ -64,7 +64,7 @@ func (t *Tree) item(n *Node) Item {
 		Alloc:       n.alloc.Load(),
 		Files:       n.files.Load(),
 		Dirs:        n.dirs.Load(),
-		MTime:       n.MTime,
+		MTime:       n.MTime(),
 		Error:       n.has(flagErr),
 		Link:        n.has(flagLink | flagFollowed),
 		LinkTarget:  t.linkTargets[n.ID],
@@ -333,7 +333,7 @@ func (t *Tree) TopFiles(id uint32, limit int, m Mode) []FileItem {
 	out := make([]FileItem, len(files))
 	for i, x := range files {
 		f := x.n
-		out[i] = FileItem{ID: f.ID, Name: f.Name, Dir: t.path(f.Parent), Size: f.Size(), Alloc: f.Alloc(), MTime: f.MTime}
+		out[i] = FileItem{ID: f.ID, Name: f.Name, Dir: t.path(f.Parent), Size: f.Size(), Alloc: f.Alloc(), MTime: f.MTime()}
 	}
 	return out
 }

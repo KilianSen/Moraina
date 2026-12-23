@@ -1,6 +1,8 @@
 package scan
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -379,4 +382,72 @@ func TestRefreshDuringQueries(t *testing.T) {
 	close(stop)
 	wg.Wait()
 	sameAsRescan(t, s, opts)
+}
+
+// TestRefreshMTimeRace refreshes files whose times change while TopFiles,
+// DupCandidates and Search read them: a node's time is written under the
+// tree's lock but read after it (run with -race).
+func TestRefreshMTimeRace(t *testing.T) {
+	root := t.TempDir()
+	const n = 8
+	for i := range n {
+		write(t, filepath.Join(root, fmt.Sprintf("f%d.bin", i)), 2048)
+	}
+	s := scanDone(t, root, Options{})
+	done := make(chan struct{})
+	var last atomic.Int64
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		defer close(done)
+		base := time.Now().Add(-time.Hour)
+		for round := range 20 {
+			for i := range n {
+				ts := base.Add(time.Duration(round*n+i) * time.Second)
+				if err := os.Chtimes(filepath.Join(root, fmt.Sprintf("f%d.bin", i)), ts, ts); err != nil {
+					t.Error(err)
+					return
+				}
+				last.Store(ts.Unix())
+			}
+			if _, err := s.Refresh([]Dirty{{Path: root}}); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	for range 3 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				var sum int64
+				for _, f := range s.Tree.TopFiles(s.Tree.Root.ID, n, ModeSize) {
+					sum += f.MTime
+				}
+				for _, f := range s.Tree.DupCandidates(s.Tree.Root.ID, 1) {
+					sum += f.MTime
+				}
+				res, err := s.Tree.Search(context.Background(), SearchRequest{Query: "*.bin", Sort: "date"}, time.Now())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				for _, it := range res.Items {
+					sum += it.MTime
+				}
+				if sum == 0 {
+					t.Error("no times read")
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	newest := slices.MaxFunc(s.Tree.TopFiles(s.Tree.Root.ID, n, ModeSize), func(a, b FileItem) int { return cmp.Compare(a.MTime, b.MTime) })
+	if newest.MTime != last.Load() {
+		t.Fatalf("newest file at %d after the refreshes, want %d", newest.MTime, last.Load())
+	}
 }

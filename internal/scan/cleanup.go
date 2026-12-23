@@ -184,14 +184,14 @@ func (it *CleanupItem) sizeBy(m Mode) int64 {
 // original times of the files they extract, so a freshly installed
 // node_modules can be full of decades-old files.
 func newest(r *reader, n *Node) int64 {
-	latest := n.MTime
+	latest := n.MTime()
 	stack := []*Node{n}
 	for len(stack) > 0 {
 		d := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		r.visited(len(d.children))
 		for _, c := range d.children {
-			latest = max(latest, c.MTime)
+			latest = max(latest, c.MTime())
 			if len(c.children) > 0 {
 				stack = append(stack, c)
 			}

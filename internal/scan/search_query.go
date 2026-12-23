@@ -597,11 +597,11 @@ func parseAge(s string, now time.Time) (time.Time, error) {
 
 func (q *Query) addTime(term *QueryTerm, key, op, value string, env queryEnv) error {
 	term.Key = "modified"
-	mtime := func(n *Node, _ int64) int64 { return n.MTime }
+	mtime := func(n *Node, _ int64) int64 { return n.MTime() }
 	// An unknown time (0) matches no time filter, nor its negation.
 	add := func(test func(*Node, int64) bool) {
 		neg := term.Negated
-		q.preds = append(q.preds, pred{test: func(n *Node, s int64) bool { return n.MTime > 0 && test(n, s) != neg }})
+		q.preds = append(q.preds, pred{test: func(n *Node, s int64) bool { return n.MTime() > 0 && test(n, s) != neg }})
 	}
 	switch key {
 	case "age", "older", "newer":
@@ -654,7 +654,7 @@ func (q *Query) addTime(term *QueryTerm, key, op, value string, env queryEnv) er
 		}
 		term.Label = "Modified in " + value
 		a, b := from.Unix(), to.Unix()
-		add(func(n *Node, _ int64) bool { return n.MTime >= a && n.MTime < b })
+		add(func(n *Node, _ int64) bool { return n.MTime() >= a && n.MTime() < b })
 	}
 	return nil
 }

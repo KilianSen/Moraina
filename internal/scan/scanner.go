@@ -182,7 +182,7 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 		idle:       make(chan struct{}),
 		links:      make(map[[2]uint64]struct{}),
 	}
-	s.Tree.Root.MTime = fi.ModTime().Unix()
+	s.Tree.Root.mtime.Store(fi.ModTime().Unix())
 	s.rootDev = devOf(fi)
 	var firmlinks map[string]string
 	s.dataDev, firmlinks = macDataVolume(s.rootDev)
@@ -400,7 +400,7 @@ func (s *Scan) readDir(it item, l *listerHandle) []item {
 	l.vol.countLinks(it.path, entries, func(i int) bool { return len(excluded) > i && excluded[i] })
 	for i := range entries {
 		e := &entries[i]
-		n := &Node{Name: e.name, Parent: dir, MTime: e.mtime}
+		n := newNode(e.name, dir, e.mtime)
 		if e.hidden {
 			n.setFlag(flagHidden)
 		}

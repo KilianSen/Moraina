@@ -49,9 +49,21 @@ type Node struct {
 	files atomic.Int64 // number of files in the subtree
 	dirs  atomic.Int64 // number of directories in the subtree
 
-	MTime int64 // modification time, unix seconds
+	// mtime is the modification time, unix seconds. A live refresh
+	// updates it under Tree.mu while queries read it after unlocking.
+	mtime atomic.Int64
 	ID    uint32
 	flags atomic.Uint32
+}
+
+// MTime returns the modification time of n, unix seconds.
+func (n *Node) MTime() int64 { return n.mtime.Load() }
+
+// newNode returns a node named name in parent, modified at mtime.
+func newNode(name string, parent *Node, mtime int64) *Node {
+	n := &Node{Name: name, Parent: parent}
+	n.mtime.Store(mtime)
+	return n
 }
 
 // IsDir reports whether n is a directory.

@@ -78,7 +78,7 @@ func byName(a, b *Node) int { return NameOrder(a.Name, b.Name) }
 // record describes n. Caller holds t.mu.
 func (t *Tree) record(n *Node, rec *Record) {
 	f := n.flags.Load()
-	*rec = Record{Name: n.Name, Tag: patterns.Tag(f >> tagShift), MTime: n.MTime, Children: len(n.children)}
+	*rec = Record{Name: n.Name, Tag: patterns.Tag(f >> tagShift), MTime: n.MTime(), Children: len(n.children)}
 	for _, m := range recFlags {
 		if f&m[0] != 0 {
 			rec.Flags |= m[1]
@@ -205,7 +205,8 @@ func (s *nodeSlab) alloc() *Node {
 // fromRecord creates the node rec describes, without totals.
 func fromRecord(slab *nodeSlab, rec *Record, parent *Node) *Node {
 	n := slab.alloc()
-	n.Name, n.Parent, n.MTime = rec.Name, parent, rec.MTime
+	n.Name, n.Parent = rec.Name, parent
+	n.mtime.Store(rec.MTime)
 	var f uint32
 	for _, m := range recFlags {
 		if rec.Flags&m[1] != 0 {

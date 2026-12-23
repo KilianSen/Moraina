@@ -32,7 +32,7 @@ func TestAgeBuckets(t *testing.T) {
 		file("unknown.txt", 256),
 		dir(".hidden", file("h.txt", 512)),
 	)
-	set := func(p string, mtime int64) { named(t, tr, p).MTime = mtime }
+	set := func(p string, mtime int64) { named(t, tr, p).mtime.Store(mtime) }
 	set("new.txt", ago(0, 0, 1))
 	set("future.txt", now.Add(time.Hour).Unix())
 	set("month.txt", ago(0, 1, 0)) // exactly a month: still the newer bucket, as age<1mo says
@@ -121,11 +121,11 @@ func TestTreemapAges(t *testing.T) {
 		file("a.txt", 10),
 		dir("d", file("b.txt", 10), dir("e", file("c.txt", 10))),
 	)
-	named(t, tr, "a.txt").MTime = 100
-	named(t, tr, "d").MTime = 50
-	named(t, tr, "d/b.txt").MTime = 200
-	named(t, tr, "d/e").MTime = 10
-	named(t, tr, "d/e/c.txt").MTime = 300
+	named(t, tr, "a.txt").mtime.Store(100)
+	named(t, tr, "d").mtime.Store(50)
+	named(t, tr, "d/b.txt").mtime.Store(200)
+	named(t, tr, "d/e").mtime.Store(10)
+	named(t, tr, "d/e/c.txt").mtime.Store(300)
 
 	// With a budget of 3 nodes, "d" is not expanded: it gets the newest time inside.
 	out := tr.treemap(tr.Root.ID, ModeSize, 3)

@@ -401,7 +401,7 @@ func (b *mftBuilder) expand(it mftItem) {
 	b.list.kids, b.list.ents = b.list.kids[:0], b.list.ents[:0]
 	for _, e := range entries {
 		f := &b.tab.Files[e.rec]
-		n := &Node{Name: e.name, Parent: dir, MTime: ntfs.UnixSeconds(f.MTime)}
+		n := newNode(e.name, dir, ntfs.UnixSeconds(f.MTime))
 		if f.Attrs&(ntfs.AttrHidden|ntfs.AttrSystem) != 0 {
 			n.setFlag(flagHidden)
 		}

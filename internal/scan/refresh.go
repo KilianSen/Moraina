@@ -422,7 +422,7 @@ func (r *refresher) entry(l *listing, i int, e *entry) {
 		}
 		r.drop(&l.p, c) // something else has its name now
 	}
-	n := &Node{Name: e.name, Parent: l.it.node, MTime: e.mtime}
+	n := newNode(e.name, l.it.node, e.mtime)
 	if e.hidden {
 		n.setFlag(flagHidden)
 	}
@@ -522,7 +522,7 @@ func (r *refresher) update(p *patch, c *Node, e *entry, it item, excluded bool) 
 		return false
 	}
 	if f&flagDir != 0 {
-		c.MTime = e.mtime // a folder's own time: not worth a highlight
+		c.mtime.Store(e.mtime) // a folder's own time: not worth a highlight
 	}
 	if e.hidden != (f&flagHidden != 0) {
 		if e.hidden {
@@ -583,7 +583,7 @@ func (r *refresher) updateFile(p *patch, c *Node, e *entry, dir string) {
 	oldSize, oldAlloc := c.size.Load(), c.alloc.Load()
 	size, alloc := e.size, e.alloc
 	switch {
-	case size == oldSize && e.mtime == c.MTime:
+	case size == oldSize && e.mtime == c.MTime():
 		// Unchanged: keep what the scan counted, which knows about hard
 		// links (counted once) and may come from the MFT.
 		alloc = oldAlloc
@@ -601,12 +601,12 @@ func (r *refresher) updateFile(p *patch, c *Node, e *entry, dir string) {
 		}
 		r.mark(c)
 	}
-	if size == oldSize && alloc == oldAlloc && e.mtime == c.MTime {
+	if size == oldSize && alloc == oldAlloc && e.mtime == c.MTime() {
 		return
 	}
 	c.size.Store(size)
 	c.alloc.Store(alloc)
-	c.MTime = e.mtime
+	c.mtime.Store(e.mtime)
 	p.size += size - oldSize
 	p.alloc += alloc - oldAlloc
 	r.mark(c)
