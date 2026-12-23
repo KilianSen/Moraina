@@ -29,6 +29,8 @@ import { formatBytes, formatCount, formatDate, formatDuration } from "../lib/for
 import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
 import type { MenuItem } from "./ContextMenu";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 const isWindows = navigator.userAgent.includes("Windows");
 const trashName = isWindows ? "Recycle Bin" : "Trash";
@@ -100,9 +102,13 @@ export function Duplicates(props: Props) {
   const effectiveMin = minSize ?? props.defaultMinSize;
   const scopeId = scopeFolder && focusId !== rootId ? focusId : rootId;
 
+  // Counts group fetches: only the newest one is shown.
+  const fetchSeq = useRef(0);
+
   /** Fetches the first `count` groups of the stored result; null if there is none. */
   const fetchGroups = useCallback(
     async (count: number, openFirst: boolean) => {
+      const my = ++fetchSeq.current;
       let first: DupPage | null = null;
       const all: DupGroup[] = [];
       try {
@@ -117,8 +123,8 @@ export function Duplicates(props: Props) {
       } catch {
         first = null; // nothing searched in this scan yet
       }
-      if (!alive.current) {
-        return null;
+      if (!alive.current || my !== fetchSeq.current) {
+        return null; // closed, or a newer fetch (another mode, a trash) answers
       }
       setPage(first);
       setGroups(all);
@@ -476,8 +482,8 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
         <ChevronRight
           className={`size-4 shrink-0 text-fg-subtle transition-transform duration-100 ${open ? "rotate-90" : ""}`}
         />
-        <span className="min-w-0 truncate font-semibold" title={name}>
-          <bdi>{name}</bdi>
+        <span className="min-w-0 truncate font-semibold" title={displayName(name)}>
+          <Name text={name} />
         </span>
         <span className="tabular shrink-0 text-[12px] text-fg-subtle">
           {formatCount(g.count)} × {formatBytes(g.size)}
@@ -591,12 +597,12 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
                   }}
                 >
                   <File className="size-4 shrink-0 text-fg-subtle" strokeWidth={1.75} />
-                  <div className="min-w-0 flex-1" title={f.path}>
+                  <div className="min-w-0 flex-1" title={displayName(f.path)}>
                     <div className="truncate">
-                      <bdi>{f.path.slice(dir.length).replace(/^[\\/]/, "")}</bdi>
+                      <Name text={f.path.slice(dir.length).replace(/^[\\/]/, "")} />
                     </div>
                     <div className="truncate text-[12px] text-fg-subtle">
-                      <bdi>{rel || dir}</bdi>
+                      <Name text={rel || dir} />
                     </div>
                   </div>
                   {f.links ? (

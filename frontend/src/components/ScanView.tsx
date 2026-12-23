@@ -40,6 +40,7 @@ import { useFileActions } from "../lib/fileActions";
 import { useExport } from "../lib/exportActions";
 import type { MenuItem } from "./ContextMenu";
 import { Button, ProgressLine, StatusBar, Welcome } from "./Chrome";
+import { COMPACT_TOOLBAR } from "../lib/window";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { TreeView } from "./TreeView";
 import { Treemap } from "./Treemap";
@@ -50,7 +51,7 @@ import type { Coloring } from "../lib/treemapColors";
 import { Cleanup } from "./Cleanup";
 import { Duplicates } from "./Duplicates";
 import { ElevationBanner } from "./ElevationBanner";
-import { SEARCH_INPUT_ID, SEARCH_RESULTS_ID, Search, SearchBox } from "./Search";
+import { SEARCH_INPUT_ID, Search, SearchBox } from "./Search";
 import { SelectionBar } from "./SelectionBar";
 import { modsOf, useSelection } from "../lib/selection";
 import { Density, ElevationOffer, type SettingsState, TreemapColoring, modeOf } from "../lib/settings";
@@ -59,6 +60,7 @@ import { RecentScansSection } from "./RecentScans";
 import { CompareBar, SnapshotBanner } from "./CompareBar";
 import { GrewMost } from "./GrewMost";
 import { Sparkline } from "./History";
+import { displayName } from "../lib/display";
 
 type Tab = "map" | "files" | "types" | "age" | "cleanup" | "dupes" | "search" | "grew";
 
@@ -81,6 +83,9 @@ const COLORING_SETTING: Record<Coloring, TreemapColoring> = {
   type: TreemapColoring.ColorByType,
   age: TreemapColoring.ColorByAge,
 };
+
+/** About how wide a view's tab is with its label. */
+const VIEW_TAB_WIDTH = 104;
 
 /** The split between the tree and the right-hand panel. */
 const MIN_LEFT = 420;
@@ -170,6 +175,8 @@ export interface ScanViewProps {
   /** Where the active view puts its toolbar controls and search box. */
   scanSlot: HTMLElement | null;
   searchSlot: HTMLElement | null;
+  /** How many tabs show a scan (this one included). */
+  tabCount: number;
   /** Finished scans of other tabs, for "Compare with a tab". */
   otherTabs: (OpenTabBaseline & { rootPath: string })[];
   onState: (tabKey: number, state: TabState | null) => void;
@@ -223,6 +230,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const [query, setQuery] = useState("");
   const [scrollRequest, setScrollRequest] = useState(0);
   const windowWidth = useWindowWidth();
+  const compactToolbar = windowWidth < COMPACT_TOOLBAR;
   const [leftFraction, setLeftFraction] = useState(0.5);
   // Stored as a fraction and clamped on every render, so shrinking the
   // window never pushes the splitter or the right panel off-screen.
@@ -553,25 +561,32 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const gen = scan?.generation ?? 0;
   // Live refresh after the scan: new totals, refetch every view (tick), and
   // move off folders that are gone.
+  // The folder shown and the cursor now, for answers that arrive later.
+  const view = useRef({ focusId, cursor: selectedId });
+  useEffect(() => {
+    view.current = { focusId, cursor: selectedId };
+  }, [focusId, selectedId]);
   const onLiveChange = (c: LiveChange) => {
     setProgress((prev) => newerProgress(prev, c.progress));
     bump();
-    if ((c.removed ?? []).length === 0) {
+    const removed = c.removed ?? [];
+    if (removed.length === 0) {
       return;
     }
-    const shown = focusId;
+    // Each answer applies only if the user did not move on meanwhile.
+    const shown = view.current.focusId;
     Disk.Nearest(c.generation, shown)
       .then((id) => {
-        if (id !== shown && generation.current === c.generation) {
+        if (id !== shown && generation.current === c.generation && view.current.focusId === shown) {
           setFocusId(id);
         }
       })
       .catch(console.error);
-    const cursor = sel.cursor;
+    const cursor = view.current.cursor;
     Disk.Nearest(c.generation, cursor)
       .then((id) => {
-        if (id !== cursor && generation.current === c.generation) {
-          sel.without(new Set([cursor]), id);
+        if (generation.current === c.generation) {
+          sel.prune(removed, cursor, id);
         }
       })
       .catch(console.error);
@@ -816,6 +831,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     confirmSingleFile: settings?.fileActions.confirmSingleFile ?? true,
     generation: gen,
     rootId: scan?.rootId ?? 0,
+    rootPath: scan?.rootPath ?? "",
     scanning,
     remote: !!origin?.remote,
     mode,
@@ -833,9 +849,32 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
    * Right-click on an item: the menu acts on the whole selection if the item
    * is part of it; extra items (a view's own) go at its end.
    */
-  const openMenu = (e: React.MouseEvent, id: number, extra?: MenuItem[]) => {
+  const openMenuNow = (e: React.MouseEvent, id: number, extra?: MenuItem[]) => {
     fileActions.openMenu(e, id, { ids: sel.multi && sel.ids.has(id) ? sel.list() : undefined, extra });
   };
+  // The handlers the tree and the treemap get stay the same from render to
+  // render, so a progress update (4 a second while scanning) does not draw
+  // them again; they call the current ones.
+  const handlers = useRef({ openMenu: openMenuNow, trashFrom, menuItems: exporter.menuItems });
+  useEffect(() => {
+    handlers.current = { openMenu: openMenuNow, trashFrom, menuItems: exporter.menuItems };
+  });
+  const openMenu = useCallback((e: React.MouseEvent, id: number, extra?: MenuItem[]) => {
+    handlers.current.openMenu(e, id, extra);
+  }, []);
+  const onTreeContextMenu = useCallback((e: React.MouseEvent, item: Item) => {
+    if (item.change?.removed) {
+      e.preventDefault(); // gone: nothing to act on
+      return;
+    }
+    const h = handlers.current;
+    h.openMenu(e, item.id, item.isDir && !item.more ? h.menuItems(item.id, item.name) : undefined);
+  }, []);
+  const onTreeTrash = useCallback((item: Item) => {
+    if (!item.change?.removed) {
+      handlers.current.trashFrom(item.id);
+    }
+  }, []);
   const selectionInfo = useLive(
     () => (scan && sel.multi ? Disk.Selection(gen, sel.list()) : null),
     [gen, sel.ids],
@@ -935,6 +974,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   };
 
   const parentCrumb = crumbs && crumbs.length > 1 ? crumbs[crumbs.length - 2] : null;
+  // The right-hand panel's views: icons only when their labels would not fit.
+  const compactViews = windowWidth - leftWidth < tabs.length * VIEW_TAB_WIDTH + 24;
 
   const ignoreMatch = useCallback(
     (paths: string[]) => {
@@ -980,19 +1021,23 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
             onClick={() => {
               void Disk.CancelScan(gen);
             }}
+            compact={compactToolbar}
+            icon={<Square className="size-3.5 fill-current" />}
+            label="Stop"
             title="Stop scanning (keeps what was read)"
-          >
-            <Square className="size-3.5 fill-current" /> Stop
-          </Button>
+          />
         ) : (
-          <Button
-            onClick={() => {
-              startScan(scan.rootPath);
-            }}
-            title="Scan this folder again"
-          >
-            <RefreshCw className="size-3.5" /> Rescan
-          </Button>
+          !origin?.remote && (
+            <Button
+              onClick={() => {
+                startScan(scan.rootPath);
+              }}
+              compact={compactToolbar}
+              icon={<RefreshCw className="size-3.5" />}
+              label="Rescan"
+              title="Scan this folder again"
+            />
+          )
         ))}
       <ScanMenu
         generation={gen}
@@ -1014,16 +1059,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
             : undefined
         }
         exportName={crumbs?.[crumbs.length - 1]?.name}
+        compact={compactToolbar}
       />
-      {scan && (
-        <span
-          className="min-w-0 truncate px-1 font-mono text-[12px] text-zinc-600 dark:text-zinc-400"
-          title={scan.rootPath}
-          dir="auto"
-        >
-          {scan.rootPath}
-        </span>
-      )}
     </>
   );
 
@@ -1035,15 +1072,13 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         scan &&
         createPortal(
           <SearchBox
+            compact={compactToolbar}
             query={query}
             onQuery={onQuery}
             onFocusResults={() => {
               setTab("search");
               window.setTimeout(() => {
-                document
-                  .getElementById(`${idPrefix}tabpanel`)
-                  ?.querySelector<HTMLElement>(`#${SEARCH_RESULTS_ID}`)
-                  ?.focus();
+                document.getElementById(`${idPrefix}search-results`)?.focus();
               }, 0);
             }}
           />,
@@ -1073,6 +1108,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         progress={scan && !origin ? progress : null}
         rootPath={scan?.rootPath ?? null}
         offer={settings?.elevation.offer !== ElevationOffer.ElevationNever}
+        otherTabs={Math.max(0, p.tabCount - 1)}
         onRescan={() => {
           if (scan) {
             startScan(scan.rootPath);
@@ -1115,18 +1151,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
               scrollRequest={scrollRequest}
               onSelect={selectRow}
               onToggle={toggle}
-              onContextMenu={(e, item) => {
-                if (item.change?.removed) {
-                  e.preventDefault(); // gone: nothing to act on
-                  return;
-                }
-                openMenu(e, item.id, item.isDir && !item.more ? exporter.menuItems(item.id, item.name) : undefined);
-              }}
-              onTrash={(item) => {
-                if (!item.change?.removed) {
-                  trashFrom(item.id);
-                }
-              }}
+              onContextMenu={onTreeContextMenu}
+              onTrash={onTreeTrash}
               comparing={!!activeCompare}
               sortByChange={sortByChange}
               onSortByChange={setSortByChange}
@@ -1177,24 +1203,30 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
               className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-line px-2"
               onKeyDown={onTabKey}
             >
-              {tabs.map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  id={`${idPrefix}tab-${id}`}
-                  role="tab"
-                  aria-selected={tab === id}
-                  aria-controls={`${idPrefix}tabpanel`}
-                  tabIndex={tab === id ? 0 : -1}
-                  onClick={() => {
-                    setTab(id);
-                  }}
-                  className={`relative my-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 font-medium whitespace-nowrap focus-ring transition-colors after:absolute after:inset-x-3 after:-bottom-1 after:h-[3px] after:rounded-full hover:bg-hover ${
-                    tab === id ? "text-fg after:bg-accent" : "text-fg-muted hover:text-fg"
-                  }`}
-                >
-                  <Icon className="size-4" /> {label}
-                </button>
-              ))}
+              {tabs.map(({ id, label, icon: Icon }) => {
+                // Too narrow for every label: only the view shown keeps its own.
+                const iconOnly = compactViews && tab !== id;
+                return (
+                  <button
+                    key={id}
+                    id={`${idPrefix}tab-${id}`}
+                    role="tab"
+                    aria-selected={tab === id}
+                    aria-controls={`${idPrefix}tabpanel`}
+                    aria-label={iconOnly ? label : undefined}
+                    title={iconOnly ? label : undefined}
+                    tabIndex={tab === id ? 0 : -1}
+                    onClick={() => {
+                      setTab(id);
+                    }}
+                    className={`relative my-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md font-medium whitespace-nowrap focus-ring transition-colors after:absolute after:-bottom-1 after:h-[3px] after:rounded-full hover:bg-hover ${
+                      iconOnly ? "px-2 after:inset-x-1.5" : "px-3 after:inset-x-3"
+                    } ${tab === id ? "text-fg after:bg-accent" : "text-fg-muted hover:text-fg"}`}
+                  >
+                    <Icon className="size-4" /> {!iconOnly && label}
+                  </button>
+                );
+              })}
             </div>
             <div
               id={`${idPrefix}tabpanel`}
@@ -1246,7 +1278,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   rootId={scan.rootId}
                   rootPath={scan.rootPath}
                   focusId={focusId}
-                  focusName={crumbs?.[crumbs.length - 1]?.name ?? ""}
+                  focusName={displayName(crumbs?.[crumbs.length - 1]?.name ?? "")}
                   mode={mode}
                   showHidden={showHidden}
                   tick={tick}
@@ -1257,6 +1289,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   onOpen={reveal}
                   onContextMenu={openMenu}
                   onTrash={trashFrom}
+                  resultsId={`${idPrefix}search-results`}
                 />
               )}
               {tab === "grew" && (
@@ -1276,7 +1309,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   rootId={scan.rootId}
                   rootPath={scan.rootPath}
                   focusId={focusId}
-                  focusName={crumbs?.[crumbs.length - 1]?.name ?? ""}
+                  focusName={displayName(crumbs?.[crumbs.length - 1]?.name ?? "")}
                   mode={mode}
                   scanning={scanning}
                   remote={!!origin?.remote}

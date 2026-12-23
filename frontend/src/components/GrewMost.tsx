@@ -6,6 +6,8 @@ import { formatBytes } from "../lib/format";
 import { formatDelta } from "../lib/snapshots";
 import { EmptyState } from "./EmptyState";
 import { NewChip } from "./CompareCells";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 const ROW_HEIGHT = 42;
 
@@ -114,13 +116,13 @@ export function GrewMost({ items, mode, rootPath, selectedId, onSelect, onContex
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <span className="truncate" title={f.name}>
-                      <bdi>{f.name}</bdi>
+                    <span className="truncate" title={displayName(f.name)}>
+                      <Name text={f.name} />
                     </span>
                     {f.change.new && <NewChip />}
                   </div>
-                  <div className="truncate text-[12px] text-fg-subtle" title={f.dir}>
-                    <bdi>{dir || "."}</bdi>
+                  <div className="truncate text-[12px] text-fg-subtle" title={displayName(f.dir)}>
+                    <Name text={dir || "."} />
                   </div>
                 </div>
                 <div className="hidden w-24 shrink-0 lg:block">

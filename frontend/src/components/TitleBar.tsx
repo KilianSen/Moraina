@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Window } from "@wailsio/runtime";
 import { customWindowButtons } from "../lib/window";
+import { MODAL_KEEP } from "../lib/modal";
 
 /**
  * The DiskVis mark: a squarified treemap of four tiles (build/appicon.svg),
@@ -144,7 +145,9 @@ export function WindowButtons() {
     return null;
   }
   return (
-    <div className={`flex h-full shrink-0 self-stretch ${active ? "" : "text-zinc-400 dark:text-zinc-500"}`}>
+    // Usable while a dialog is open (lib/modal.ts): the window can still be
+    // minimised, maximised and closed.
+    <div {...{ [MODAL_KEEP]: "" }} className={`flex h-full shrink-0 self-stretch ${active ? "" : "text-fg-subtle"}`}>
       <CaptionButton
         glyph={GLYPH.minimise}
         label="Minimize"

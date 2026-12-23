@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { MODAL_OVERLAY, useModal } from "../lib/modal";
 import {
   Check,
   ClipboardCopy,
@@ -11,6 +12,8 @@ import {
   X,
 } from "lucide-react";
 import { Disk, type Mode } from "../lib/api";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 export type ExportFormat = "html" | "xlsx" | "csv" | "text";
 
@@ -92,28 +95,8 @@ export function ExportDialog({ generation, id, name, mode, initialFormat, onClos
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const overlayRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
-
-  useLayoutEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const overlay = overlayRef.current;
-    const others = [...document.body.children].filter(
-      (el): el is HTMLElement => el instanceof HTMLElement && el !== overlay && !el.inert,
-    );
-    for (const el of others) {
-      el.inert = true;
-    }
-    primaryRef.current?.focus();
-    return () => {
-      for (const el of others) {
-        el.inert = false;
-      }
-      if (previous?.isConnected) {
-        previous.focus();
-      }
-    };
-  }, []);
+  const { ref: modalRef, onKeyDown: onModalKey } = useModal({ onClose, canClose: !busy, initialFocus: primaryRef });
 
   const set = (patch: Partial<Saved>) => {
     const next = { ...v, ...patch };
@@ -161,19 +144,14 @@ export function ExportDialog({ generation, id, name, mode, initialFormat, onClos
 
   return createPortal(
     <div
-      ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-6 dark:bg-black/50"
+      ref={modalRef}
+      className={`${MODAL_OVERLAY} flex items-center justify-center bg-black/30 p-6 dark:bg-black/50`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) {
           onClose();
         }
       }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !busy) {
-          onClose();
-        }
-        e.stopPropagation();
-      }}
+      onKeyDown={onModalKey}
     >
       <div
         role="dialog"
@@ -184,8 +162,8 @@ export function ExportDialog({ generation, id, name, mode, initialFormat, onClos
         <div className="flex items-start gap-3 px-6 pt-5">
           <div className="min-w-0 flex-1">
             <h2 className="text-[17px] leading-snug font-semibold">Export report</h2>
-            <p className="mt-0.5 truncate text-[12px] text-fg-subtle" title={name}>
-              <bdi>{name}</bdi> · sizes by {mode === "alloc" ? "size on disk" : "size"}
+            <p className="mt-0.5 truncate text-[12px] text-fg-subtle" title={displayName(name)}>
+              <Name text={name} /> · sizes by {mode === "alloc" ? "size on disk" : "size"}
             </p>
           </div>
           <button

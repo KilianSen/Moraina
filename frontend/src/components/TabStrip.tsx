@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { FileClock, Folder, Globe, HardDrive, LoaderCircle, MemoryStick, Plus, X } from "lucide-react";
 import { isMac } from "../lib/api";
 import { formatBytes } from "../lib/format";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 /** A tab as the strip shows it. */
 export interface TabItem {
@@ -79,7 +81,7 @@ export function TabStrip({
   };
 
   return (
-    <div className="drag relative flex h-9 shrink-0 items-end gap-1 bg-canvas px-2">
+    <div data-tab-strip className="drag relative flex h-9 shrink-0 items-end gap-1 bg-canvas px-2">
       {/* The strip's bottom line; the tab shown covers it, joining the content. */}
       <div aria-hidden className="absolute inset-x-0 bottom-0 h-px bg-line" />
       <div
@@ -117,7 +119,7 @@ export function TabStrip({
                 aria-selected={active}
                 aria-controls={`scan-panel-${t.key}`}
                 tabIndex={active ? 0 : -1}
-                title={t.title}
+                title={displayName(t.title)}
                 onClick={() => {
                   onSelect(t.key);
                 }}
@@ -133,7 +135,7 @@ export function TabStrip({
                   />
                 )}
                 <span className="min-w-0 flex-1 truncate">
-                  <bdi>{t.label}</bdi>
+                  <Name text={t.label} />
                 </span>
                 {(t.kind === "saved" || t.kind === "remote") && (
                   <span className="sr-only">
@@ -144,7 +146,7 @@ export function TabStrip({
               <button
                 tabIndex={-1}
                 title={`Close tab (${mod}W)`}
-                aria-label={`Close ${t.label}`}
+                aria-label={`Close ${displayName(t.label)}`}
                 onClick={() => {
                   onClose(t.key);
                 }}

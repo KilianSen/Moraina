@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { MODAL_OVERLAY, useModal } from "../lib/modal";
 import { LoaderCircle, type LucideIcon } from "lucide-react";
 
 export interface MenuItem {
@@ -159,66 +160,23 @@ export function ConfirmDialog({
   onCancel: () => void;
   children: ReactNode;
 }) {
-  const overlayRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
-
-  useLayoutEffect(() => {
-    // Remember the focus first: making its container inert drops it.
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const overlay = overlayRef.current;
-    const others = [...document.body.children].filter(
-      (el): el is HTMLElement => el instanceof HTMLElement && el !== overlay && !el.inert,
-    );
-    for (const el of others) {
-      el.inert = true;
-    }
-    confirmRef.current?.focus();
-    return () => {
-      for (const el of others) {
-        el.inert = false;
-      }
-      if (previous?.isConnected) {
-        previous.focus();
-      }
-    };
-  }, []);
-
-  // Keep Tab inside the dialog (the background is inert as well).
-  const trapTab = (e: React.KeyboardEvent) => {
-    const buttons = [...(overlayRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
-    const first = buttons[0];
-    const last = buttons[buttons.length - 1];
-    if (!first || !last) {
-      e.preventDefault();
-      return;
-    }
-    const active = document.activeElement;
-    if (e.shiftKey && (active === first || !buttons.includes(active as HTMLButtonElement))) {
-      last.focus();
-      e.preventDefault();
-    } else if (!e.shiftKey && (active === last || !buttons.includes(active as HTMLButtonElement))) {
-      first.focus();
-      e.preventDefault();
-    }
-  };
+  const { ref: modalRef, onKeyDown: onModalKey } = useModal({
+    onClose: onCancel,
+    canClose: !busy,
+    initialFocus: confirmRef,
+  });
 
   return createPortal(
     <div
-      ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-6 dark:bg-black/50"
+      ref={modalRef}
+      className={`${MODAL_OVERLAY} flex items-center justify-center bg-black/30 p-6 dark:bg-black/50`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) {
           onCancel();
         }
       }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !busy) {
-          onCancel();
-        } else if (e.key === "Tab") {
-          trapTab(e);
-        }
-        e.stopPropagation();
-      }}
+      onKeyDown={onModalKey}
     >
       <div
         role="dialog"

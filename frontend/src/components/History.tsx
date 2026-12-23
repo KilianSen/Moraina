@@ -1,5 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { MODAL_OVERLAY, useModal } from "../lib/modal";
 import { LineChart, X } from "lucide-react";
 import { Integration, type Sample, type Volume } from "../lib/api";
 import { formatBytes, getUnits } from "../lib/format";
@@ -339,7 +340,7 @@ export function HistorySheet({
   onClose: () => void;
 }) {
   const titleId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const { ref: modalRef, onKeyDown: onModalKey } = useModal({ onClose });
   const [days, setDays] = useState(30);
   const [path, setPath] = useState(initialPath ?? volumes.find((v) => v.available)?.path ?? "");
   // The samples of the shown drive and range, and when they were fetched.
@@ -368,16 +369,6 @@ export function HistorySheet({
     };
   }, [path, days]);
 
-  useLayoutEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialogRef.current?.querySelector<HTMLElement>("button")?.focus();
-    return () => {
-      if (previous?.isConnected) {
-        previous.focus();
-      }
-    };
-  }, []);
-
   // Drives listed now, and drives that have history but are gone.
   const drives = useMemo(() => {
     const list = volumes.map((v) => ({ path: v.path, name: driveName(v, v.path) }));
@@ -394,22 +385,16 @@ export function HistorySheet({
 
   return createPortal(
     <div
-      className="no-drag fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-6 dark:bg-black/45"
+      ref={modalRef}
+      className={`${MODAL_OVERLAY} flex items-center justify-center bg-black/25 p-6 dark:bg-black/45`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          onClose();
-        }
-        e.stopPropagation();
-      }}
+      onKeyDown={onModalKey}
     >
       <div
-        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

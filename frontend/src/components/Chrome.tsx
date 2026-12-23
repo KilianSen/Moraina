@@ -2,38 +2,57 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, FolderSearch, X, HardDrive, LoaderCircle, Network, Settings, TriangleAlert } from "lucide-react";
 import { type LiveStatus, type Mode, type Progress, type RecentScan, type Volume, isMac, volumeName } from "../lib/api";
 import { formatBytes, formatCount, formatDuration, middleEllipsis } from "../lib/format";
-import { customWindowButtons, titleBarInset, useWindowTitle } from "../lib/window";
+import { customWindowButtons, titleBarInset, useCompactToolbar, useWindowTitle } from "../lib/window";
 import { AppMark, WindowButtons } from "./TitleBar";
 import { RecentScansMenuItems } from "./RecentScans";
 import { LiveIndicator } from "./LiveIndicator";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
+/**
+ * A toolbar button: an icon and a label; `compact` shows only the icon, with
+ * the label as its tooltip and accessible name.
+ */
 export function Button({
-  children,
+  icon,
+  label,
+  after,
+  compact,
   onClick,
   primary,
   title,
   expanded,
 }: {
-  children: ReactNode;
+  icon?: ReactNode;
+  label: string;
+  /** After the label, e.g. a menu's chevron. */
+  after?: ReactNode;
+  compact?: boolean;
   onClick: (e: React.MouseEvent) => void;
   primary?: boolean;
   title?: string;
   /** For a button that opens a menu. */
   expanded?: boolean;
 }) {
+  const tooltip = compact ? (title ? `${label}: ${title}` : label) : title;
   return (
     <button
-      title={title}
+      title={tooltip}
+      aria-label={compact ? label : undefined}
       aria-haspopup={expanded === undefined ? undefined : "menu"}
       aria-expanded={expanded}
       onClick={onClick}
-      className={`no-drag inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors ${
+      className={`no-drag inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md font-medium whitespace-nowrap focus-ring transition-colors ${
+        compact ? "px-1.5" : "px-2.5"
+      } ${
         primary
-          ? "bg-sky-600 text-white shadow-sm hover:bg-sky-500"
-          : "border border-zinc-300 bg-white text-zinc-700 shadow-xs hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+          ? "bg-accent text-on-accent shadow-sm hover:bg-accent-hover"
+          : "border border-line-strong bg-raised text-fg shadow-xs hover:bg-hover active:bg-pressed"
       }`}
     >
-      {children}
+      {icon}
+      {!compact && label}
+      {after}
     </button>
   );
 }
@@ -80,8 +99,10 @@ function VolumeMenu({
   onScan,
   recentScans,
   onOpenScan,
+  compact,
 }: {
   volumes: Volume[];
+  compact: boolean;
   onRefresh: () => void;
   /** newTab: Ctrl-click (Cmd-click) or middle-click opens a new tab. */
   onScan: (path: string, newTab: boolean) => void;
@@ -140,15 +161,18 @@ function VolumeMenu({
     <div ref={ref} className="relative" onKeyDown={onKeyDown}>
       <Button
         expanded={open}
+        compact={compact}
+        icon={<HardDrive className="size-4" />}
+        label="Drives"
+        after={<ChevronDown className="size-3.5 opacity-60" />}
+        title="Scan a drive, or open a recent scan"
         onClick={() => {
           if (!open) {
             onRefresh();
           }
           setOpen(!open);
         }}
-      >
-        <HardDrive className="size-4" /> Drives <ChevronDown className="size-3.5 opacity-60" />
-      </Button>
+      />
       {open && (
         <div
           ref={listRef}
@@ -184,7 +208,7 @@ function VolumeMenu({
                 <span className="flex min-w-0 items-center gap-1.5 font-medium">
                   {v.network && <Network className="size-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />}
                   <span className="truncate">
-                    <bdi>{volumeName(v)}</bdi>
+                    <Name text={volumeName(v)} />
                   </span>
                 </span>
                 <span
@@ -235,65 +259,88 @@ interface ToolbarProps {
   searchSlot: (el: HTMLElement | null) => void;
 }
 
-/** The toolbar is also the window's title bar (see TitleBar.tsx). */
+/**
+ * The toolbar is also the window's title bar (see TitleBar.tsx). Its controls
+ * shrink to icons in a narrow window, and never push the caption buttons
+ * out of it.
+ */
 export function Toolbar({ scanSlot, searchSlot, ...p }: ToolbarProps) {
   useWindowTitle(p.rootPath);
+  const compact = useCompactToolbar();
   return (
-    <header
-      className={`drag titlebar flex h-(--titlebar-height) shrink-0 items-center gap-2 border-b border-line ${titleBarInset} ${
-        customWindowButtons ? "" : "pr-3"
-      }`}
-    >
-      <div className="mr-1 flex items-center gap-1.5 font-semibold tracking-tight">
-        <AppMark />
-        DiskVis
-      </div>
-      <VolumeMenu
-        volumes={p.volumes}
-        onRefresh={p.onRefreshVolumes}
-        onScan={p.onScan}
-        recentScans={p.recentScans}
-        onOpenScan={p.onOpenScan}
-      />
-      <Button
-        onClick={(e) => {
-          p.onPickFolder(e.ctrlKey || e.metaKey);
-        }}
-        title="Choose a folder to scan · Ctrl+click: in a new tab"
+    <header className={`drag titlebar flex h-(--titlebar-height) shrink-0 border-b border-line ${titleBarInset}`}>
+      <div
+        className={`flex min-w-0 flex-1 items-center gap-2 overflow-x-clip ${customWindowButtons ? "pr-2" : "pr-3"}`}
       >
-        <FolderSearch className="size-4" /> Folder…
-      </Button>
-      <div ref={scanSlot} className="contents" />
-      {/* Always some empty space to drag the window by. */}
-      <div className="min-w-8 flex-1" />
-      <div ref={searchSlot} className="contents" />
-      <div className="no-drag flex shrink-0 rounded-md border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
-        {(["size", "alloc"] as const).map((m) => (
-          <button
-            key={m}
-            onClick={() => {
-              p.onMode(m);
-            }}
-            title={m === "size" ? "Logical file size" : "Space actually allocated on disk"}
-            className={`rounded px-2.5 py-0.5 font-medium whitespace-nowrap transition-colors ${
-              p.mode === m
-                ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-600 dark:text-white"
-                : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
-            }`}
-          >
-            {m === "size" ? "Size" : "On disk"}
-          </button>
-        ))}
+        <div className="mr-1 flex shrink-0 items-center gap-1.5 font-semibold tracking-tight" title="DiskVis">
+          <AppMark />
+          {!compact && "DiskVis"}
+        </div>
+        <VolumeMenu
+          volumes={p.volumes}
+          compact={compact}
+          onRefresh={p.onRefreshVolumes}
+          onScan={p.onScan}
+          recentScans={p.recentScans}
+          onOpenScan={p.onOpenScan}
+        />
+        <Button
+          compact={compact}
+          icon={<FolderSearch className="size-4" />}
+          label="Folder…"
+          onClick={(e) => {
+            p.onPickFolder(e.ctrlKey || e.metaKey);
+          }}
+          title="Choose a folder to scan · Ctrl+click: in a new tab"
+        />
+        <div ref={scanSlot} className="contents" />
+        {/* Always some empty space to drag the window by. */}
+        <div className="min-w-8 flex-1 self-stretch" />
+        <div ref={searchSlot} className="contents" />
+        <div
+          role="radiogroup"
+          aria-label="Sizes"
+          className="no-drag flex shrink-0 rounded-md border border-line-strong bg-sunken p-0.5"
+        >
+          {(["size", "alloc"] as const).map((m) => (
+            <button
+              key={m}
+              role="radio"
+              aria-checked={p.mode === m}
+              onClick={() => {
+                p.onMode(m);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                  e.preventDefault();
+                  const other = m === "size" ? "alloc" : "size";
+                  p.onMode(other);
+                  (
+                    e.currentTarget.parentElement?.querySelector(`[data-mode="${other}"]`) as HTMLElement | null
+                  )?.focus();
+                }
+              }}
+              data-mode={m}
+              tabIndex={p.mode === m ? 0 : -1}
+              title={m === "size" ? "Logical file size" : "Space actually allocated on disk"}
+              className={`rounded px-2.5 py-0.5 font-medium whitespace-nowrap focus-ring transition-colors ${
+                p.mode === m ? "bg-raised text-fg shadow-sm" : "text-fg-muted hover:text-fg"
+              }`}
+            >
+              {m === "size" ? "Size" : "On disk"}
+            </button>
+          ))}
+        </div>
+        <button
+          className="no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
+          title={`Settings (${isMac ? "⌘" : "Ctrl+"},)`}
+          aria-label="Settings"
+          aria-haspopup="dialog"
+          onClick={p.onSettings}
+        >
+          <Settings className="size-4" />
+        </button>
       </div>
-      <button
-        className="no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
-        title={`Settings (${isMac ? "⌘" : "Ctrl+"},)`}
-        aria-label="Settings"
-        aria-haspopup="dialog"
-        onClick={p.onSettings}
-      >
-        <Settings className="size-4" />
-      </button>
       <WindowButtons />
     </header>
   );
@@ -333,8 +380,8 @@ export function StatusBar({
     content = (
       <span role="alert" className="flex min-w-0 flex-1 items-center gap-1.5 text-danger-text">
         <TriangleAlert className="size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate select-text" title={error}>
-          {error}
+        <span className="min-w-0 flex-1 truncate select-text" title={displayName(error)}>
+          {displayName(error)}
         </span>
         <button
           className="flex size-5 shrink-0 items-center justify-center rounded text-fg-subtle focus-ring hover:bg-hover hover:text-fg"
@@ -359,7 +406,7 @@ export function StatusBar({
           <Count value={formatDuration(progress.elapsedMs)} width="min-w-[6ch]" />
         </span>
         <span className="min-w-0 truncate font-mono text-[11px] text-fg-subtle">
-          {middleEllipsis(progress.current, 120)}
+          {middleEllipsis(displayName(progress.current), 120)}
         </span>
       </span>
     );
@@ -455,7 +502,7 @@ export function Welcome({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <div className={`min-w-0 flex-1 truncate font-semibold ${v.available ? "" : "text-fg-muted"}`}>
-                    <bdi>{volumeName(v)}</bdi>
+                    <Name text={volumeName(v)} />
                   </div>
                   {v.available && volumeExtra?.(v)}
                 </div>

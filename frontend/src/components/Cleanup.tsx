@@ -7,6 +7,8 @@ import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
 import { InsightGroups } from "./Insights";
 import type { MenuItem } from "./ContextMenu";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
 
@@ -325,8 +327,8 @@ function Group({
                   className={`size-4 shrink-0 ${it.isDir ? "fill-folder/25 text-folder" : "text-fg-subtle"}`}
                   strokeWidth={1.75}
                 />
-                <span className="min-w-0 flex-1 truncate" title={it.path}>
-                  <bdi>{rel || "."}</bdi>
+                <span className="min-w-0 flex-1 truncate" title={displayName(it.path)}>
+                  <Name text={rel || "."} />
                 </span>
                 <span className="tabular shrink-0 text-[12px] text-fg-subtle">
                   {it.newest > 0 ? formatAge(it.newest) : ""}

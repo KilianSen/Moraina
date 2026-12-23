@@ -4,6 +4,7 @@ import { Disk, type RecentScan } from "../lib/api";
 import { formatBytes } from "../lib/format";
 import { formatTaken } from "../lib/snapshots";
 import { Button } from "./Chrome";
+import { displayName } from "../lib/display";
 
 /** Another open tab the scan can be compared with. */
 export interface OpenTabBaseline {
@@ -15,6 +16,8 @@ export interface OpenTabBaseline {
 }
 
 interface Props {
+  /** Icon only (a narrow window). */
+  compact?: boolean;
   /** The generation of the scan shown, 0 for none. */
   generation: number;
   /** The scan shown, if any: it can be saved and compared once it finished. */
@@ -116,9 +119,15 @@ export function ScanMenu(p: Props) {
 
   return (
     <div ref={ref} className="relative" onKeyDown={onKeyDown}>
-      <Button expanded={open} onClick={toggle} title="Open, save and compare scans">
-        <FileClock className="size-4" /> Scans <ChevronDown className="size-3.5 opacity-60" />
-      </Button>
+      <Button
+        expanded={open}
+        onClick={toggle}
+        compact={p.compact}
+        icon={<FileClock className="size-4" />}
+        label="Scans"
+        after={<ChevronDown className="size-3.5 opacity-60" />}
+        title="Open, save and compare scans"
+      />
       {open && (
         <div
           ref={listRef}
@@ -186,7 +195,7 @@ export function ScanMenu(p: Props) {
                 <Item
                   key={t.generation}
                   icon={PanelTop}
-                  label={t.label}
+                  label={displayName(t.label)}
                   detail={`${formatTaken(t.takenAt)} · ${formatBytes(t.bytes)}`}
                   hint="Compare with the scan open in this tab"
                   inset

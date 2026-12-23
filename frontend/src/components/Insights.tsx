@@ -4,6 +4,8 @@ import { type Insight, type InsightGroup, type InsightItem, type InsightsInfo, t
 import { formatAgo, formatBytes, formatCount } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 import type { MenuItem } from "./ContextMenu";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
 
@@ -185,8 +187,8 @@ function Finding({ finding: f, info, mode, rootPath, ...actions }: FindingProps)
           className={`mt-0.5 size-3.5 shrink-0 text-fg-subtle transition-transform duration-100 ${open ? "rotate-90" : ""}`}
         />
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium" title={f.title}>
-            <bdi>{f.title}</bdi>
+          <span className="block truncate font-medium" title={displayName(f.title)}>
+            <Name text={f.title} />
           </span>
           <span className="block text-[12px] leading-snug text-fg-subtle">{f.note}</span>
         </span>
@@ -282,8 +284,8 @@ function ItemRow({
         className={`size-4 shrink-0 ${it.isDir ? "fill-folder/25 text-folder" : "text-fg-subtle"}`}
         strokeWidth={1.75}
       />
-      <span className="min-w-0 flex-1 truncate" title={it.path}>
-        <bdi>{rel || "."}</bdi>
+      <span className="min-w-0 flex-1 truncate" title={displayName(it.path)}>
+        <Name text={rel || "."} />
       </span>
       {role && (
         <span className="shrink-0 rounded-full bg-sunken px-1.5 text-[11px] leading-[16px] text-fg-muted">{role}</span>

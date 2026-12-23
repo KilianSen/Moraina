@@ -3,6 +3,8 @@ import { Clipboard } from "@wailsio/runtime";
 import { ChevronDown, Copy, LoaderCircle, ShieldAlert, X } from "lucide-react";
 import { Disk, type DeniedInfo, Elevation, type Progress, type StartupInfo } from "../lib/api";
 import { formatCount } from "../lib/format";
+import { displayName } from "../lib/display";
+import { Name } from "./Name";
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -23,6 +25,7 @@ export function ElevationBanner({
   rootPath,
   onRescan,
   offer,
+  otherTabs = 0,
 }: {
   startup: StartupInfo | null;
   /** The progress of the scan shown, or null. */
@@ -32,6 +35,8 @@ export function ElevationBanner({
   onRescan: () => void;
   /** False when the user turned the offer off (Settings > Permissions). */
   offer: boolean;
+  /** How many other tabs are open: they go along to the elevated window. */
+  otherTabs?: number;
 }) {
   const generation = progress?.generation ?? 0;
   const stopped = !!progress?.done;
@@ -72,16 +77,18 @@ export function ElevationBanner({
   let hint: string;
   if (kind === Elevation.KindAdmin && !startup.elevated) {
     text = `${folders(d.count)} could not be read: access denied.`;
-    hint = startup.adminUser
-      ? "Windows will ask you to confirm. The current window closes and the scan runs again as administrator."
-      : "Windows will ask for an administrator's user name and password. The scan then runs again as administrator.";
+    hint = `${
+      startup.adminUser
+        ? "Windows will ask you to confirm. DiskVis then reopens as administrator and scans this folder again."
+        : "Windows will ask for an administrator's user name and password. DiskVis then reopens as administrator and scans this folder again."
+    }${otherTabs > 0 ? ` Your other ${otherTabs === 1 ? "tab reopens" : `${formatCount(otherTabs)} tabs reopen`} there too.` : ""}`;
     action = (
       <BannerButton
         disabled={busy}
         onClick={() => {
           setBusy(true);
           setMessage(null);
-          Disk.RescanElevated(rootPath)
+          Disk.RescanElevatedTabs(generation)
             .catch((e: unknown) => {
               setMessage(errorText(e));
             })
@@ -149,9 +156,9 @@ export function ElevationBanner({
           {message && <span className="ml-1 font-medium text-danger-text">{message}</span>}
         </span>
         <button
-          className="flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-hover"
+          className="flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 focus-ring hover:bg-hover"
           aria-expanded={open}
-          title={paths.join("\n")}
+          title={paths.map(displayName).join("\n")}
           onClick={() => {
             setOpen((o) => !o);
           }}
@@ -160,7 +167,7 @@ export function ElevationBanner({
         </button>
         {action}
         <button
-          className="flex size-5 shrink-0 items-center justify-center rounded hover:bg-hover"
+          className="flex size-5 shrink-0 items-center justify-center rounded focus-ring hover:bg-hover"
           title="Dismiss"
           aria-label="Dismiss"
           onClick={() => {
@@ -178,8 +185,8 @@ export function ElevationBanner({
       {open && (
         <ul className="mt-1 max-h-32 overflow-auto pl-6 font-mono text-[11px] select-text">
           {paths.map((p) => (
-            <li key={p} className="truncate" title={p}>
-              {p}
+            <li key={p} className="truncate" title={displayName(p)}>
+              <Name text={p} />
             </li>
           ))}
           {more > 0 && <li className="font-sans opacity-70">…and {formatCount(more)} more</li>}
