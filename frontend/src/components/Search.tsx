@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { File, Folder, LoaderCircle, Search as SearchIcon, SearchX, TriangleAlert, X } from "lucide-react";
+import { CircleHelp, File, Folder, LoaderCircle, Search as SearchIcon, SearchX, TriangleAlert, X } from "lucide-react";
 import { Disk, type Mode, type Rule, isMac, sizeOf } from "../lib/api";
 import type { SearchItem, SearchResult } from "../../bindings/diskvis/internal/scan/models";
-import { formatBytes, formatCount, formatDate } from "../lib/format";
+import { formatBytes, formatCount, formatDate, middleEllipsis } from "../lib/format";
 import { useLive } from "../lib/hooks";
 import { type Filter, filterValue, removeRange, setFilter } from "../lib/searchQuery";
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
@@ -17,33 +17,37 @@ import { Segmented } from "./Segmented";
 const ROW_HEIGHT = 42;
 const PAGE = 500;
 const MAX_LIMIT = 20000;
-export const SEARCH_INPUT_ID = "search-input";
 const shortcut = isMac ? "⌘F" : "Ctrl+F";
 
-/** The search field in the toolbar. It is small until focused or filled. */
+/**
+ * The search field, at the top of the Search view. Escape clears it; on an
+ * empty field (or with ×) it goes back to the view the search was started
+ * from (onLeave).
+ */
 export function SearchBox({
+  id,
   query,
   onQuery,
+  onLeave,
   onFocusResults,
-  compact,
 }: {
-  /** A narrow window: it grows less when focused. */
-  compact?: boolean;
+  id: string;
   query: string;
   onQuery: (q: string) => void;
+  /** The search was cleared: back to where it came from. */
+  onLeave: () => void;
   /** Enter or ArrowDown: on to the results. */
   onFocusResults: () => void;
 }) {
   return (
-    <div className="no-drag relative flex shrink-0 items-center">
+    <div className="relative flex min-w-40 flex-1 items-center">
       <SearchIcon className="pointer-events-none absolute left-2 size-3.5 text-fg-subtle" />
       <input
-        id={SEARCH_INPUT_ID}
+        id={id}
         type="search"
         role="searchbox"
         aria-label="Search this scan"
-        placeholder="Search"
-        title={`Search names, sizes, dates… (${shortcut})`}
+        placeholder={`Search names, sizes, dates… (${shortcut})`}
         spellCheck={false}
         autoComplete="off"
         value={query}
@@ -53,19 +57,18 @@ export function SearchBox({
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.preventDefault();
+            e.stopPropagation();
             if (query) {
               onQuery("");
             } else {
-              e.currentTarget.blur();
+              onLeave();
             }
           } else if (e.key === "Enter" || e.key === "ArrowDown") {
             e.preventDefault();
             onFocusResults();
           }
         }}
-        className={`h-7 rounded-md border border-line-strong bg-surface pr-6 pl-7 text-[12px] text-fg transition-[width] duration-150 outline-none placeholder:text-fg-subtle focus:border-accent focus:shadow-[0_0_0_1px_var(--color-accent)] [&::-webkit-search-cancel-button]:hidden ${
-          compact ? `focus:w-52 ${query ? "w-40" : "w-28"}` : `focus:w-72 ${query ? "w-56" : "w-32"}`
-        }`}
+        className="h-7 w-full rounded-md border border-control bg-surface pr-7 pl-7 text-[12px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent focus:shadow-[0_0_0_1px_var(--color-accent)] [&::-webkit-search-cancel-button]:hidden"
       />
       {query && (
         <button
@@ -73,10 +76,7 @@ export function SearchBox({
           title="Clear the search"
           aria-label="Clear the search"
           tabIndex={-1}
-          onClick={() => {
-            onQuery("");
-            document.getElementById(SEARCH_INPUT_ID)?.focus();
-          }}
+          onClick={onLeave}
         >
           <X className="size-3.5" />
         </button>
@@ -160,9 +160,10 @@ interface Props {
   generation: number;
   rootId: number;
   rootPath: string;
-  /** The folder the right-hand panel shows: "In this folder" searches it. */
+  /** The folder the right-hand panel shows (its breadcrumbs). */
   focusId: number;
-  focusName: string;
+  /** Search only in focusId ("In <folder>", the switch beside the breadcrumbs), else the whole scan. */
+  inFolder: boolean;
   mode: Mode;
   /** Hidden items are listed (Settings > Display); off, they are not searched unless the query says is:hidden. */
   showHidden: boolean;
@@ -170,6 +171,10 @@ interface Props {
   tick: number;
   query: string;
   onQuery: (q: string) => void;
+  /** Clears the search and goes back to the view it was started from. */
+  onLeave: () => void;
+  /** The id of the search field (unique per tab). */
+  inputId: string;
   rules: Rule[];
   sel: Selection;
   /** A plain click: selects the item and shows it in the tree. */
@@ -188,11 +193,10 @@ type Result = SearchResult & { items: SearchItem[]; query: string };
 /** The Search tab: filters, a summary and the results. */
 export function Search(p: Props) {
   const { generation, query, onQuery, mode, sel, showHidden } = p;
-  const [scopeAll, setScopeAll] = useState(true);
   const [sortKey, setSortKey] = useState<SortKey>("size");
   const [limit, setLimit] = useState(PAGE);
   const debounced = useDebounced(query.trim(), 180);
-  const scope = scopeAll ? p.rootId : p.focusId;
+  const scope = p.inFolder ? p.focusId : p.rootId;
   const { sort, reverse } = SORTS[sortKey];
 
   // Back to the first page when the search changes.
@@ -256,6 +260,37 @@ export function Search(p: Props) {
 
   return (
     <div className="flex h-full flex-col">
+      <div className="flex shrink-0 items-center gap-1.5 px-3 pt-2">
+        <SearchBox
+          id={p.inputId}
+          query={query}
+          onQuery={onQuery}
+          onLeave={p.onLeave}
+          onFocusResults={() => {
+            document.getElementById(p.resultsId)?.focus();
+          }}
+        />
+        <SyntaxHelp
+          onQuery={(q) => {
+            onQuery(q);
+            document.getElementById(p.inputId)?.focus();
+          }}
+        />
+        <select
+          aria-label="Sort by"
+          className="h-7 shrink-0 rounded-md border border-control bg-surface px-1.5 text-[12px] text-fg focus-ring"
+          value={sortKey}
+          onChange={(e) => {
+            setSortKey(e.target.value as SortKey);
+          }}
+        >
+          {Object.entries(SORTS).map(([k, s]) => (
+            <option key={k} value={k}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+      </div>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-3 py-2">
         <Segmented
           label="Kind"
@@ -392,40 +427,22 @@ export function Search(p: Props) {
           )}
         </span>
         {(pending || stale) && <LoaderCircle className="size-3.5 shrink-0 animate-spin text-accent" />}
-        <select
-          aria-label="Where to search"
-          className="h-7 max-w-44 shrink-0 truncate rounded-md border border-line-strong bg-surface px-1.5 text-[12px] text-fg focus-ring"
-          value={scopeAll ? "all" : "focus"}
-          onChange={(e) => {
-            setScopeAll(e.target.value === "all");
-          }}
-        >
-          <option value="all">Everywhere</option>
-          <option value="focus" disabled={p.focusId === p.rootId}>
-            In {p.focusName}
-          </option>
-        </select>
-        <select
-          aria-label="Sort by"
-          className="h-7 shrink-0 rounded-md border border-line-strong bg-surface px-1.5 text-[12px] text-fg focus-ring"
-          value={sortKey}
-          onChange={(e) => {
-            setSortKey(e.target.value as SortKey);
-          }}
-        >
-          {Object.entries(SORTS).map(([k, s]) => (
-            <option key={k} value={k}>
-              {s.label}
-            </option>
-          ))}
-        </select>
       </div>
 
       <div className="min-h-0 flex-1 border-t border-line">
         {!debounced ? (
-          <Help onQuery={onQuery} />
+          <Help
+            onQuery={(q) => {
+              onQuery(q);
+              document.getElementById(p.inputId)?.focus();
+            }}
+          />
         ) : shown && !shown.error && shown.items.length === 0 ? (
-          <EmptyState icon={SearchX} title="No matches" hint="Try fewer filters, or search everywhere." />
+          <EmptyState
+            icon={SearchX}
+            title="No matches"
+            hint={p.inFolder ? "Try fewer filters, or search the whole scan." : "Try fewer filters."}
+          />
         ) : (
           shown &&
           !shown.error && (
@@ -453,13 +470,10 @@ function formatDuration(ms: number) {
   return ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
-function Help({ onQuery }: { onQuery: (q: string) => void }) {
+/** The example queries and the rest of the syntax, in the empty view and the ? popover. */
+function Syntax({ onQuery }: { onQuery: (q: string) => void }) {
   return (
-    <div className="h-full overflow-auto bg-canvas px-4 py-4 text-[12px] text-fg-muted">
-      <p className="mb-3">
-        Type in the search box above ({shortcut}). Words match parts of names; combine filters with spaces, and put a{" "}
-        <code className="font-mono text-fg">-</code> before one to exclude.
-      </p>
+    <>
       <ul className="space-y-1">
         {EXAMPLES.map((ex) => (
           <li key={ex.query} className="flex items-baseline gap-3">
@@ -467,7 +481,6 @@ function Help({ onQuery }: { onQuery: (q: string) => void }) {
               className="shrink-0 rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-[12px] text-fg focus-ring hover:border-accent hover:text-accent-text"
               onClick={() => {
                 onQuery(ex.query);
-                document.getElementById(SEARCH_INPUT_ID)?.focus();
               }}
             >
               {ex.query}
@@ -476,18 +489,93 @@ function Help({ onQuery }: { onQuery: (q: string) => void }) {
           </li>
         ))}
       </ul>
-      <p className="mt-3 text-fg-subtle">
+      <p className="mt-3 text-fg-muted">
         Also: <code className="font-mono">ext:iso,img</code> · <code className="font-mono">size:1GB..4GB</code> ·{" "}
         <code className="font-mono">age&lt;30d</code> · <code className="font-mono">modified:2024</code> ·{" "}
         <code className="font-mono">is:empty</code> · <code className="font-mono">is:error</code> ·{" "}
         <code className="font-mono">is:hidden</code> · <code className="font-mono">path:&quot;Program Files&quot;</code>
       </p>
-      <p className="mt-2 text-fg-subtle">
+    </>
+  );
+}
+
+function Help({ onQuery }: { onQuery: (q: string) => void }) {
+  return (
+    <div className="h-full overflow-auto bg-canvas px-4 py-4 text-[12px] text-fg-muted">
+      <p className="mb-3">
+        Words match parts of names; combine filters with spaces, and put a <code className="font-mono text-fg">-</code>{" "}
+        before one to exclude.
+      </p>
+      <Syntax onQuery={onQuery} />
+      <p className="mt-2 text-fg-muted">
         Sizes in a search are always binary, whatever units sizes are shown in:{" "}
         <code className="font-mono">size&gt;1GB</code> means over 1 GiB (1024³ bytes), and KB and KiB are the same.
         While hidden items are not shown (Settings › Display), they are not searched; add{" "}
         <code className="font-mono">is:hidden</code> to find them.
       </p>
+    </div>
+  );
+}
+
+/** The ? beside the search field: the syntax, also while a search is shown. */
+function SyntaxHelp({ onQuery }: { onQuery: (q: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const close = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+    };
+  }, [open]);
+  return (
+    <div
+      ref={ref}
+      className="relative shrink-0"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(false);
+          ref.current?.querySelector("button")?.focus();
+        }
+      }}
+    >
+      <button
+        className="flex size-7 items-center justify-center rounded-md border border-control bg-surface text-fg-muted focus-ring hover:bg-hover hover:text-fg"
+        title="Search syntax"
+        aria-label="Search syntax"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => {
+          setOpen(!open);
+        }}
+      >
+        <CircleHelp className="size-4" />
+      </button>
+      {open && (
+        <div
+          id={panelId}
+          role="region"
+          aria-label="Search syntax"
+          className="absolute top-8 right-0 z-20 w-[min(30rem,calc(100vw-2rem))] rounded-lg border border-line bg-raised p-3 text-[12px] text-fg-muted shadow-xl"
+        >
+          <Syntax
+            onQuery={(q) => {
+              setOpen(false);
+              onQuery(q);
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -515,7 +603,7 @@ function FilterSelect({
         onChange(e.target.value);
       }}
       className={`h-7 max-w-44 truncate rounded-md border px-1.5 text-[12px] focus-ring ${
-        active ? "border-accent/50 bg-select text-accent-text" : "border-line-strong bg-surface text-fg"
+        active ? "border-accent/50 bg-select text-accent-text" : "border-control bg-surface text-fg"
       }`}
     >
       {options.map((o) => (
@@ -703,7 +791,7 @@ function Results({
                   )}
                 </div>
                 <div className="truncate text-[12px] text-fg-subtle" title={displayName(f.dir)}>
-                  <Name text={dir || "."} />
+                  <Name text={middleEllipsis(dir || ".", 72)} />
                 </div>
               </div>
               <span className="tabular w-20 shrink-0 text-right font-medium">{formatBytes(sizeOf(f, mode))}</span>

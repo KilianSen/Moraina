@@ -1,5 +1,18 @@
 import { useState } from "react";
-import { Check, ChevronRight, Copy, EyeOff, File, Folder, Info, LoaderCircle, Terminal, Trash2 } from "lucide-react";
+import {
+  Check,
+  ChevronRight,
+  Copy,
+  EyeOff,
+  File,
+  Folder,
+  Info,
+  Lightbulb,
+  LoaderCircle,
+  Terminal,
+  Trash2,
+} from "lucide-react";
+import { EmptyState } from "./EmptyState";
 import { type Insight, type InsightGroup, type InsightItem, type InsightsInfo, type Mode, sizeOf } from "../lib/api";
 import { formatAgo, formatBytes, formatCount } from "../lib/format";
 import { SAFETY } from "../lib/safety";
@@ -40,6 +53,31 @@ const ROLE_LABEL: Record<string, string> = {
   info: "",
 };
 
+/**
+ * The Patterns view: what the cleanup heuristics found beyond the rules,
+ * or why there is nothing (yet).
+ */
+export function Patterns(props: Props) {
+  const { info } = props;
+  if (!info) {
+    return null;
+  }
+  if (!info.pending && (info.result?.groups ?? []).length === 0) {
+    return (
+      <EmptyState
+        icon={Lightbulb}
+        title="No patterns found in this folder"
+        hint="Duplicated folders, old versions, forgotten downloads and the like show up here once the scan has finished."
+      />
+    );
+  }
+  return (
+    <div className="h-full overflow-auto bg-canvas pt-3">
+      <InsightGroups {...props} />
+    </div>
+  );
+}
+
 /** The cleanup heuristics: patterns that fixed rules cannot express. */
 export function InsightGroups({ info, mode, rootPath, ...actions }: Props) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
@@ -70,7 +108,7 @@ export function InsightGroups({ info, mode, rootPath, ...actions }: Props) {
   return (
     <section aria-label="Patterns found" className="px-3 pb-3">
       <div className="flex items-baseline gap-2 px-1 pt-2 pb-2">
-        <h3 className="text-[13px] font-semibold text-fg">Patterns found</h3>
+        <h2 className="text-[13px] font-semibold text-fg">Patterns found</h2>
         <span className="text-[12px] text-fg-subtle">
           Worked out from names, sizes and dates; no file was read.
           {info.result?.partial && " The search stopped early on this large folder: some may be missing."}

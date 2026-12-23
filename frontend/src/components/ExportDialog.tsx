@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
 import {
@@ -97,7 +97,21 @@ export function ExportDialog({ generation, id, name, mode, initialFormat, onClos
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const { ref: modalRef, onKeyDown: onModalKey } = useModal({ onClose, canClose: !busy, initialFocus: primaryRef });
+
+  // The button pressed was disabled while busy, which drops focus: once it is
+  // done, focus goes to Done (the next step), or back to the button to retry.
+  useEffect(() => {
+    if (busy) {
+      return;
+    }
+    if (done) {
+      closeRef.current?.focus();
+    } else if (error) {
+      primaryRef.current?.focus();
+    }
+  }, [busy, done, error]);
 
   const set = (patch: Partial<Saved>) => {
     const next = { ...v, ...patch };
@@ -141,7 +155,7 @@ export function ExportDialog({ generation, id, name, mode, initialFormat, onClos
 
   const fmt = FORMATS.find((f) => f.id === v.format) ?? FORMATS[0];
   const select =
-    "h-7 rounded-md border border-line-strong bg-surface px-2 text-[12px] text-fg focus-ring disabled:opacity-45";
+    "h-7 rounded-md border border-control bg-surface px-2 text-[12px] text-fg focus-ring disabled:opacity-45";
 
   return createPortal(
     <div
@@ -291,6 +305,7 @@ export function ExportDialog({ generation, id, name, mode, initialFormat, onClos
         </div>
         <div className="flex justify-end gap-2 border-t border-line bg-canvas px-6 py-4">
           <button
+            ref={closeRef}
             className="h-8 rounded-md border border-line-strong bg-surface px-3 font-medium focus-ring hover:bg-sunken active:bg-pressed disabled:opacity-50"
             disabled={busy}
             onClick={onClose}

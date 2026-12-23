@@ -82,8 +82,12 @@ export function SelectionBar({
         <BarButton onClick={onCopyPaths} title="One path per line">
           <Clipboard className="size-3.5" /> Copy paths
         </BarButton>
-        <BarButton onClick={onReveal} disabled={remote} title={remote ? REMOTE : `${revealLabel} (the first item)`}>
-          <FolderSearch className="size-3.5" /> Reveal
+        <BarButton
+          onClick={onReveal}
+          disabled={remote}
+          title={remote ? REMOTE : `${revealLabel}: the item the keyboard is on`}
+        >
+          <FolderSearch className="size-3.5" /> {revealLabel}
         </BarButton>
         <BarButton onClick={onClear} title="Clear the selection (Esc)">
           <X className="size-3.5" /> Clear

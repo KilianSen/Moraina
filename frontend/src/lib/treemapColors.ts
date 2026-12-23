@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Disk } from "./api";
-import { HUES } from "./colors";
+import { categoryColor } from "./colors";
+import { contrast, oklch } from "./contrast";
 
 /** What the treemap's colors show (settings: treemap.coloring). */
 export type Coloring = "folder" | "type" | "age";
@@ -11,38 +12,15 @@ export const COLORINGS: { id: Coloring; label: string }[] = [
   { id: "age", label: "Age" },
 ];
 
-/** An sRGB color as a hex string, from HSL in degrees and percent. */
-function hslHex(h: number, s: number, l: number): string {
-  const sat = s / 100;
-  const light = l / 100;
-  const a = sat * Math.min(light, 1 - light);
-  const f = (n: number) => {
-    const k = (n + h / 30) % 12;
-    const v = light - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-    return Math.round(v * 255)
-      .toString(16)
-      .padStart(2, "0");
-  };
-  return `#${f(0)}${f(8)}${f(4)}`;
-}
+/** Label inks on a light tile and on a dark one. Muted is the size line: at least 4.5:1 too. */
+export const INKS = {
+  onLight: { text: "rgba(0,0,0,0.88)", muted: "rgba(0,0,0,0.8)" },
+  onDark: { text: "rgba(255,255,255,0.96)", muted: "rgba(255,255,255,0.86)" },
+};
 
-/** Relative luminance (WCAG) of a hex color. */
-function luminance(hex: string): number {
-  const c = [1, 3, 5].map((i) => {
-    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * (c[0] ?? 0) + 0.7152 * (c[1] ?? 0) + 0.0722 * (c[2] ?? 0);
-}
-
-/** Label inks for text on a tile of the given fill: whichever of black and white contrasts more. */
+/** Label inks for text on a tile of the given fill (hex): whichever of dark and light contrasts more. */
 export function inkOn(hex: string): { text: string; muted: string } {
-  const l = luminance(hex);
-  const onBlack = (l + 0.05) / 0.05;
-  const onWhite = 1.05 / (l + 0.05);
-  return onBlack >= onWhite
-    ? { text: "rgba(0,0,0,0.88)", muted: "rgba(0,0,0,0.66)" }
-    : { text: "rgba(255,255,255,0.96)", muted: "rgba(255,255,255,0.74)" };
+  return contrast(INKS.onLight.muted, hex) >= contrast(INKS.onDark.muted, hex) ? INKS.onLight : INKS.onDark;
 }
 
 // ---- By file type ---------------------------------------------------------
@@ -67,15 +45,11 @@ export const OTHER_TYPE = -1;
 
 /**
  * The color of a type group: the File types tab's swatch colors
- * (categoryColor) by group, so the same hue table, saturation and
- * lightness; gray for other files.
+ * (categoryColor) by group, so the same hue table and lightness; gray for
+ * other files.
  */
 export function typeColor(group: number, dark: boolean): string {
-  const hue = group >= 0 ? HUES[group] : undefined;
-  if (hue === undefined) {
-    return dark ? hslHex(240, 4, 46) : hslHex(240, 5, 65);
-  }
-  return hslHex(hue, dark ? 55 : 60, dark ? 52 : 55);
+  return categoryColor(group >= 0 && group < TYPE_GROUPS.length ? group : -1, dark);
 }
 
 let groupsPromise: Promise<Map<string, number>> | null = null;
@@ -146,17 +120,21 @@ export const AGE_BUCKETS: { key: string; short: string; months: number }[] = [
 export const UNKNOWN_AGE = AGE_BUCKETS.length;
 
 /**
- * One blue ramp from new to old, checked with the dataviz validator
- * (monotone lightness, visible steps, single hue: readable with any color
- * vision). On light, old is dark; on dark, old is bright: the further from
- * the background, the older.
+ * One blue ramp from new to old (OKLCH lightness steps, single hue: readable
+ * with any color vision). On light, old is dark; on dark, old is bright: the
+ * further from the background, the older. The ramp skips the mid-tones
+ * between its third and fourth step, where neither dark nor light labels
+ * reach 4.5:1 on a tile.
  */
-const AGE_LIGHT = ["#84b9f3", "#519ced", "#257de0", "#1b64be", "#0f4a96", "#0b3266"];
-const AGE_DARK = ["#0f4a96", "#1b64be", "#257de0", "#519ced", "#84b9f3", "#b6d5f8"];
+const AGE_L = [0.92, 0.82, 0.71, 0.46, 0.38, 0.3];
+const AGE_HUE = 255;
+const AGE_LIGHT = AGE_L.map((L) => oklch(L, 0.12, AGE_HUE));
+const AGE_DARK = [...AGE_LIGHT].reverse();
+const AGE_UNKNOWN = { light: oklch(0.84, 0, 0), dark: oklch(0.38, 0, 0) };
 
 export function ageColor(bucket: number, dark: boolean): string {
   const c = (dark ? AGE_DARK : AGE_LIGHT)[bucket];
-  return c ?? (dark ? "#4a4a4a" : "#c8c8c8");
+  return c ?? (dark ? AGE_UNKNOWN.dark : AGE_UNKNOWN.light);
 }
 
 /** The bucket boundaries for now (unix seconds), newest first: a time >= bounds[i] is in bucket i. */

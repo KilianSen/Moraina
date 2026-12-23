@@ -16,11 +16,14 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   and hard links accounted for).
 - Tree view with size bars, percent of parent, counts and dates; treemap
   coloured by folder, file type or age; largest files; file types; age view.
-- Several scans side by side in tabs; optional session restore.
+- Several scans side by side in tabs, in the title bar as in a browser; each
+  tab has its own toolbar (rescan, saved scans, search); optional session
+  restore.
 - **Cleanup insights**: rules for dependency folders, build output, caches,
   VM disks, temp folders and more (*safe*, *rebuildable*, *review*), plus
   patterns: duplicated folders, archives beside their extracted folder,
-  version folders, large logs, stale projects, tiny-file hotspots.
+  version folders, large logs, stale projects, tiny-file hotspots (their own
+  **Patterns** view).
 - **Disk map**: where the scanned files lie on the volume, cell by cell as
   UltraDefrag drew it, with fragmented files, the NTFS master file table
   and (run as administrator) free space marked; click a cell for its files,
@@ -42,9 +45,12 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   PATH). A sleeping hard disk is not woken up to read it.
 - **Duplicate finder** (size, then partial and full SHA-256; hard links and
   cloud files handled).
-- **Search** with a query syntax (`*.iso size>1GB age>1y rule:node-modules`)
-  and multi-select everywhere.
-- **Saved scans**: autosave, open instantly, compare with an earlier scan
+- **Search** with a query syntax (`*.iso size>1GB age>1y rule:node-modules`),
+  in the whole scan or only the folder shown, and multi-select everywhere.
+- Keyboard throughout: item menus with the Menu key or Shift+F10, Ctrl+C /
+  Ctrl+O on items, Alt+Up, a shortcuts reference (`?`); colourblind-safe
+  comparison colours, AA-contrast labels, reduced motion respected.
+- **Saved scans** (start screen and Scans menu): autosave, open instantly, compare with an earlier scan
   ("what grew"), open scans made on other machines with `diskvis-cli`.
 - **Live refresh** after a scan from file-system notifications.
 - File actions: show in Explorer/Finder/Files, open, copy paths, move to the

@@ -1,11 +1,22 @@
-import { useRef, useState } from "react";
-import { Check, ChevronRight, Copy, EyeOff, File, Folder, SearchCheck, Terminal, Trash2 } from "lucide-react";
-import { type CleanupGroup, type InsightsInfo, type Mode, sizeOf } from "../lib/api";
+import { useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  ChevronRight,
+  Copy,
+  EyeOff,
+  File,
+  Folder,
+  Lightbulb,
+  SearchCheck,
+  Terminal,
+  Trash2,
+} from "lucide-react";
+import { type CleanupGroup, type Mode, sizeOf } from "../lib/api";
 import { formatAge, formatAgo, formatBytes, formatCount } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
-import { InsightGroups } from "./Insights";
 import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
@@ -32,45 +43,46 @@ interface Actions {
 
 interface Props extends Actions {
   groups: CleanupGroup[] | undefined;
-  /** The patterns found beyond the rules (Insights.tsx), shown below the rule groups. */
-  insights?: InsightsInfo;
+  /** How many patterns beyond the rules were found (the Patterns view); null while worked out. */
+  patterns?: number | null;
+  onShowPatterns?: () => void;
   mode: Mode;
   rootPath: string;
   sel: Selection;
 }
 
 /** Recognized kinds of space under the focused folder, grouped by rule. */
-export function Cleanup({ groups, insights, mode, rootPath, sel, ...actions }: Props) {
+export function Cleanup({ groups, patterns, onShowPatterns, mode, rootPath, sel, ...actions }: Props) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
 
   if (!groups) {
     return null;
   }
-  const patterns = (
-    <InsightGroups
-      info={insights}
-      mode={mode}
-      rootPath={rootPath}
-      scanning={actions.scanning}
-      trashOff={actions.trashOff}
-      onSelect={actions.onSelect}
-      onContextMenu={actions.onContextMenu}
-      onTrash={actions.onTrash}
-      onError={actions.onError}
-      onIgnore={actions.onIgnore}
-    />
-  );
-  const anyPatterns = !!insights && (insights.pending || (insights.result?.groups?.length ?? 0) > 0);
-  if (groups.length === 0 && anyPatterns) {
-    return <div className="h-full overflow-auto bg-canvas pt-3">{patterns}</div>;
-  }
+  const patternsLink =
+    onShowPatterns && patterns !== undefined && patterns !== 0 ? (
+      <button
+        className="inline-flex items-center gap-1 rounded text-[12px] font-medium text-accent-text focus-ring hover:underline"
+        onClick={onShowPatterns}
+      >
+        <Lightbulb className="size-3.5" aria-hidden />
+        {patterns === null
+          ? "Looking for more patterns…"
+          : `${formatCount(patterns)} more ${patterns === 1 ? "pattern" : "patterns"} found beyond these rules`}
+        <ArrowRight className="size-3.5" aria-hidden />
+      </button>
+    ) : null;
   if (groups.length === 0) {
     return (
-      <EmptyState
-        icon={SearchCheck}
-        title="Nothing recognized in this folder"
-        hint="Caches, build output, installers and the like show up here."
-      />
+      <div className="flex h-full flex-col">
+        <div className="min-h-0 flex-1">
+          <EmptyState
+            icon={SearchCheck}
+            title="Nothing recognized in this folder"
+            hint="Caches, build output, installers and the like show up here."
+          />
+        </div>
+        {patternsLink && <div className="flex shrink-0 justify-center pb-6">{patternsLink}</div>}
+      </div>
     );
   }
 
@@ -98,6 +110,7 @@ export function Cleanup({ groups, insights, mode, rootPath, sel, ...actions }: P
           </span>
         </div>
         <div className="mt-0.5 text-[12px] text-fg-subtle">Items go to the {trashName} only after you confirm.</div>
+        {patternsLink && <div className="mt-1.5">{patternsLink}</div>}
       </div>
       <div className="space-y-2 px-3 pb-3">
         {groups.map((g) => (
@@ -116,7 +129,6 @@ export function Cleanup({ groups, insights, mode, rootPath, sel, ...actions }: P
           />
         ))}
       </div>
-      {patterns}
     </div>
   );
 }
@@ -173,12 +185,20 @@ function Group({
   const remove = contentsOnly ? onEmpty : onTrash;
   const staleSize = mode === "alloc" ? g.staleAlloc : g.staleSize;
   const order = items.map((it) => it.id);
-  // Focus that comes with a Ctrl/Shift selection must not select the item alone.
-  const quietFocus = useRef(false);
-  const focusQuietly = (el: HTMLElement) => {
-    quietFocus.current = true;
-    el.focus();
-    quietFocus.current = false;
+  // One Tab stop per list: the cursor's item, else the first. Focus alone
+  // never selects (Tab passes through without changing the selection); the
+  // row's buttons follow it in the Tab order.
+  const stop = order.includes(sel.cursor) ? sel.cursor : order[0];
+  /** "Don't show again" on an item: the whole selection if the item is part of it. */
+  const ignoreFrom = (id: number, path: string) => {
+    onIgnore(
+      sel.multi && sel.ids.has(id)
+        ? sel.list().flatMap((x) => {
+            const p = pathOf.get(x);
+            return p === undefined ? [] : [p];
+          })
+        : [path],
+    );
   };
   /** Delete on an item: the whole selection if the item is part of it. */
   const removeFrom = (id: number) => {
@@ -260,22 +280,18 @@ function Group({
             const Icon = it.isDir ? Folder : File;
             const selected = sel.ids.has(it.id);
             const rel = it.path.startsWith(rootPath) ? it.path.slice(rootPath.length).replace(/^[\\/]/, "") : it.path;
+            const tab = it.id === stop ? 0 : -1;
             return (
               <div
                 key={it.id}
                 data-id={it.id}
                 data-item=""
-                tabIndex={0}
+                tabIndex={tab}
                 role="option"
                 aria-selected={selected}
                 className={`group flex h-8 cursor-default items-center gap-2 pr-2 pl-9 outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)] ${
                   selected ? "bg-select" : "hover:bg-hover"
                 }`}
-                onFocus={() => {
-                  if (!quietFocus.current && !(sel.multi && selected)) {
-                    onSelect(it.id);
-                  }
-                }}
                 onMouseDown={(e) => {
                   if (e.button === 2 && selected) {
                     e.preventDefault(); // right-click on the selection: the menu acts on all of it
@@ -284,10 +300,10 @@ function Group({
                   const mods = modsOf(e);
                   if (mods.toggle || mods.range) {
                     e.preventDefault();
-                    focusQuietly(e.currentTarget);
+                    e.currentTarget.focus();
                     sel.click(order, it.id, mods);
-                  } else if (sel.multi && selected) {
-                    onSelect(it.id); // a plain click on the selection selects the item alone
+                  } else {
+                    onSelect(it.id); // a plain click selects the item alone
                   }
                 }}
                 onContextMenu={(e) => {
@@ -322,14 +338,13 @@ function Group({
                     if (!next) {
                       return;
                     }
+                    next.focus();
                     if (mods.range) {
-                      focusQuietly(next);
                       sel.extend(order, id);
                     } else if (mods.toggle) {
-                      focusQuietly(next);
                       sel.moveCursor(id);
                     } else {
-                      next.focus();
+                      onSelect(id);
                     }
                   } else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) {
                     e.preventDefault();
@@ -349,27 +364,33 @@ function Group({
                 </span>
                 <span className="tabular w-20 shrink-0 text-right">{formatBytes(sizeOf(it, mode))}</span>
                 <button
-                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
-                  tabIndex={-1}
+                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 focus-ring group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
+                  tabIndex={tab}
                   title="Don't show again (Settings > Cleanup lists hidden matches)"
                   aria-label={`Don't show ${it.path} again`}
+                  onMouseDown={(e) => {
+                    e.stopPropagation(); // the selection stays as it is
+                  }}
                   onClick={() => {
-                    onIgnore([it.path]);
+                    ignoreFrom(it.id, it.path);
                   }}
                 >
                   <EyeOff className="size-3.5" />
                 </button>
                 {!noTrash && !trashOff && (
                   <button
-                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent disabled:hover:text-fg-subtle"
-                    tabIndex={-1}
+                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 focus-ring group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fg-subtle"
+                    tabIndex={tab}
                     disabled={scanning}
                     title={
                       scanning ? SCAN_HINT : contentsOnly && it.isDir ? contentsLabel : `Move to the ${trashName}…`
                     }
                     aria-label={`Move ${contentsOnly && it.isDir ? (olderThan ? "the older contents of " : "the contents of ") : ""}${it.path} to the ${trashName}`}
+                    onMouseDown={(e) => {
+                      e.stopPropagation(); // the selection stays as it is
+                    }}
                     onClick={() => {
-                      remove([it.id]);
+                      removeFrom(it.id);
                     }}
                   >
                     <Trash2 className="size-3.5" />

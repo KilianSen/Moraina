@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
+import { FolderDown } from "lucide-react";
 import {
   AppLaunch,
   Disk,
@@ -16,8 +17,9 @@ import { Toolbar } from "./components/Chrome";
 import { type ScanRequest, ScanView, type TabState } from "./components/ScanView";
 import { type TabItem, TabStrip } from "./components/TabStrip";
 import { SettingsSheet, type SectionId } from "./components/Settings";
-import { UpdateBanner } from "./components/UpdateBanner";
-import { useUpdateStatus } from "./lib/updates";
+import { UpdateBadge, UpdateBanner } from "./components/UpdateBanner";
+import { updateNotice, useUpdateStatus } from "./lib/updates";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ElevationOffer, SizeMode, modeOf, useSettingsState } from "./lib/settings";
 import { baseName, formatTaken, isSnapshotPath, useRecentScans } from "./lib/snapshots";
 import { HistorySheet } from "./components/History";
@@ -105,6 +107,13 @@ export default function App() {
   // The settings section to open with (the history's "Turn it on").
   const [settingsSection, setSettingsSection] = useState<SectionId | undefined>();
   const updateStatus = useUpdateStatus();
+  // A new version: a badge on the Settings button instead of a banner.
+  const notice = updateNotice(updateStatus);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const onOpenSettings = useCallback((section: SectionId) => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  }, []);
   // "Free space over time" (History.tsx), open for a drive.
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   // "Drive health" (DriveHealth.tsx), open at a drive's health ID ("" for none).
@@ -387,6 +396,39 @@ export default function App() {
     [showSomewhere],
   );
 
+  // While files are dragged over the window: say what dropping them does.
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    const enter = (e: DragEvent) => {
+      if (hasFiles(e)) {
+        depth++;
+        setDragging(true);
+      }
+    };
+    const leave = (e: DragEvent) => {
+      if (hasFiles(e) && --depth <= 0) {
+        depth = 0;
+        setDragging(false);
+      }
+    };
+    const end = () => {
+      depth = 0;
+      setDragging(false);
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", end);
+    window.addEventListener("dragend", end);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", end);
+      window.removeEventListener("dragend", end);
+    };
+  }, []);
+
   // The backend remembers the tab order, to restore the tabs next time.
   const order = tabs
     .map((t) => states.get(t.key)?.generation ?? 0)
@@ -397,7 +439,7 @@ export default function App() {
   }, [order]);
 
   // Window-wide shortcuts: settings, and the tabs.
-  const modalOpen = settingsOpen || historyFor !== null || healthFor !== null;
+  const modalOpen = settingsOpen || shortcutsOpen || historyFor !== null || healthFor !== null;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const ctrl = isMac ? e.metaKey : e.ctrlKey;
@@ -411,6 +453,17 @@ export default function App() {
         return;
       }
       if (modalOpen || document.querySelector('[aria-modal="true"]')) {
+        return;
+      }
+      // ? or Ctrl+/ (Cmd+/): the keyboard shortcuts, unless typing.
+      const typing =
+        e.target instanceof HTMLElement && !!e.target.closest("input, textarea, select, [contenteditable='true']");
+      if (
+        ((e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) || (e.key === "/" && ctrl && !e.altKey)) &&
+        !typing
+      ) {
+        e.preventDefault();
+        setShortcutsOpen(true);
         return;
       }
       const key = e.key.toLowerCase();
@@ -535,7 +588,6 @@ export default function App() {
             run: () => Disk.RescanElevated(volume),
           };
   }, [canElevate, activeGeneration]);
-  const showStrip = tabs.length > 1 || !!activeState?.generation || !!activeState?.starting;
 
   // Finished scans, for "Compare with a tab"; the same array while nothing
   // about them changes, so the views do not render again.
@@ -559,10 +611,6 @@ export default function App() {
     [finishedKey],
   );
 
-  // The toolbar's slots for the tab shown (its scan controls and search box).
-  const [scanSlot, setScanSlot] = useState<HTMLElement | null>(null);
-  const [searchSlot, setSearchSlot] = useState<HTMLElement | null>(null);
-
   return (
     <div className="flex h-full flex-col" data-file-drop-target>
       <Toolbar
@@ -580,27 +628,38 @@ export default function App() {
           }
         }}
         onPickFolder={pickFolder}
-        recentScans={recentScans}
-        onOpenScan={onOpenInNewTab}
+        onHistory={() => {
+          setHistoryFor(volumes.find((v) => v.available)?.path ?? "");
+        }}
         onSettings={() => {
+          if (notice) {
+            setSettingsSection("updates");
+          }
           setSettingsOpen(true);
         }}
-        scanSlot={setScanSlot}
-        searchSlot={setSearchSlot}
+        settingsBadge={<UpdateBadge status={updateStatus} />}
+        settingsNotice={notice?.text}
+        tabs={
+          <TabStrip
+            tabs={items}
+            activeKey={activeKey}
+            memory={memory}
+            onSelect={selectTab}
+            onClose={closeTab}
+            onNew={() => {
+              newTab(null);
+            }}
+          />
+        }
       />
-      {showStrip && (
-        <TabStrip
-          tabs={items}
-          activeKey={activeKey}
-          memory={memory}
-          onSelect={selectTab}
-          onClose={closeTab}
-          onNew={() => {
-            newTab(null);
+      <UpdateBanner status={updateStatus} activeGeneration={activeState?.generation ?? 0} badged />
+      {shortcutsOpen && (
+        <ShortcutsDialog
+          onClose={() => {
+            setShortcutsOpen(false);
           }}
         />
       )}
-      <UpdateBanner status={updateStatus} activeGeneration={activeState?.generation ?? 0} />
       {dropError && (
         <div
           role="alert"
@@ -617,15 +676,15 @@ export default function App() {
           </button>
         </div>
       )}
-      <div className="relative min-h-0 flex-1">
+      <main className="relative min-h-0 flex-1">
         {tabs.map((t) => {
           const isActive = t.key === activeKey;
           return (
             <div
               key={t.key}
               id={`scan-panel-${t.key}`}
-              role={showStrip ? "tabpanel" : undefined}
-              aria-labelledby={showStrip ? `scan-tab-${t.key}` : undefined}
+              role="tabpanel"
+              aria-labelledby={`scan-tab-${t.key}`}
               className={`absolute inset-0 flex flex-col ${isActive ? "" : "invisible"}`}
               inert={!isActive}
             >
@@ -639,20 +698,33 @@ export default function App() {
                 onRefreshVolumes={refreshVolumes}
                 histories={histories}
                 recentScans={recentScans}
-                scanSlot={scanSlot}
-                searchSlot={searchSlot}
                 otherTabs={otherTabs}
                 tabCount={scanTabs}
                 onState={onState}
                 onOpenInNewTab={onOpenInNewTab}
                 onHistory={onHistory}
                 onHealth={onHealth}
+                onOpenSettings={onOpenSettings}
                 sameRoot={sameRoot}
               />
             </div>
           );
         })}
-      </div>
+      </main>
+      {dragging && (
+        <div
+          aria-hidden
+          className="pointer-events-none fixed inset-x-0 top-(--titlebar-height) bottom-0 z-40 flex items-center justify-center bg-canvas/70 p-6"
+        >
+          <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-accent bg-raised px-10 py-8 text-center shadow-xl">
+            <FolderDown className="size-8 text-accent-text" strokeWidth={1.5} />
+            <div className="text-[15px] font-semibold">Drop to open</div>
+            <div className="text-[12px] text-fg-muted">
+              A folder is scanned, a saved scan (.diskvis) opens; each in a tab of its own.
+            </div>
+          </div>
+        </div>
+      )}
       {historyFor !== null && (
         <HistorySheet
           volumes={volumes}
@@ -660,7 +732,7 @@ export default function App() {
           recording={(settings?.integration.historyMinutes ?? 0) > 0}
           onOpenSettings={() => {
             setHistoryFor(null);
-            setSettingsSection("integration");
+            setSettingsSection("history");
             setSettingsOpen(true);
           }}
           onClose={() => {

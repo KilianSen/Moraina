@@ -42,19 +42,7 @@ export function SnapshotBanner({ origin, onRescan }: { origin: Origin; onRescan:
 }
 
 /** The bar shown while the scan is compared with a baseline. */
-export function CompareBar({
-  info,
-  mode,
-  treemapByChange,
-  onTreemapByChange,
-  onStop,
-}: {
-  info: CompareInfo;
-  mode: Mode;
-  treemapByChange: boolean;
-  onTreemapByChange: (on: boolean) => void;
-  onStop: () => void;
-}) {
+export function CompareBar({ info, mode, onStop }: { info: CompareInfo; mode: Mode; onStop: () => void }) {
   const delta = sizeOf(info.change, mode);
   return (
     <div
@@ -78,24 +66,12 @@ export function CompareBar({
         <span className="tabular text-fg-muted"> · {formatCountDelta(info.change.files)} files</span>
         {info.cancelled && <span className="text-warn-text"> · that scan was stopped early</span>}
       </span>
-      <label className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-hover">
-        <input
-          type="checkbox"
-          className="accent-(--color-accent)"
-          checked={treemapByChange}
-          onChange={(e) => {
-            onTreemapByChange(e.target.checked);
-          }}
-        />
-        Color the treemap by change
-      </label>
       <button
-        className="flex size-5 shrink-0 items-center justify-center rounded hover:bg-hover"
-        title="Stop comparing"
-        aria-label="Stop comparing"
+        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-control bg-surface px-2 font-medium text-fg focus-ring hover:bg-hover active:bg-pressed"
+        title="Back to the scan alone (Scans › Compare… compares again)"
         onClick={onStop}
       >
-        <X className="size-3.5" />
+        <X className="size-3.5" /> Stop comparing
       </button>
     </div>
   );

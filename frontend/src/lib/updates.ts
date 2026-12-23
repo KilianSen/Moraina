@@ -72,3 +72,20 @@ export function whenText(ms: number, now = Date.now()): string {
   }
   return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
+
+/**
+ * The update worth a badge on the Settings button: a newer version that is
+ * available or downloaded and ready, and not skipped. null otherwise.
+ */
+export function updateNotice(s: Status | null): { text: string; ready: boolean } | null {
+  if (!s?.latest || s.skipped) {
+    return null;
+  }
+  if (s.state === State.StateReady) {
+    return { text: `DiskVis ${s.latest} is ready: restart to update`, ready: true };
+  }
+  if (s.state === State.StateAvailable) {
+    return { text: `DiskVis ${s.latest} is available`, ready: false };
+  }
+  return null;
+}

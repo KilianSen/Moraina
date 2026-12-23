@@ -8,6 +8,7 @@ const Disk = vi.hoisted(() => ({
   DuplicateGroups: vi.fn(),
   FindDuplicates: vi.fn(),
   CancelDuplicates: vi.fn(),
+  Node: vi.fn(),
 }));
 const listeners = vi.hoisted(() => new Set<(ev: { data: unknown }) => void>());
 vi.mock("../lib/api", () => ({ Disk }));
@@ -46,14 +47,15 @@ const sel = { ids: new Set<number>(), multi: false, selectAll: vi.fn() } as unkn
   selectAll: ReturnType<typeof vi.fn>;
 };
 
-function view(generation = 1) {
+function view(generation = 1, focusId = 1, inFolder = false) {
   return (
     <Duplicates
       generation={generation}
       rootId={1}
       rootPath="C:\root"
-      focusId={1}
-      focusName="root"
+      focusId={focusId}
+      focusName="sub"
+      inFolder={inFolder}
       mode="size"
       scanning={false}
       remote={false}
@@ -167,5 +169,37 @@ describe("Duplicates", () => {
     }
     expect(screen.getByRole("button", { name: "Search again" })).toBeTruthy();
     expect(screen.getByText(/3 groups/)).toBeTruthy();
+  });
+
+  it("searches in the folder the scope switch says, and flags results of another scope", async () => {
+    const summary = {
+      rootId: 1,
+      minSize: 1,
+      candidates: 4,
+      elapsedMs: 3,
+      bytesRead: 40,
+      links: 0,
+      changed: 0,
+      unreadable: 0,
+      offline: 0,
+      cancelled: false,
+    };
+    Disk.DuplicateGroups.mockImplementation((_g: number, offset: number, limit: number) =>
+      Promise.resolve({ ...pageOf(2, offset, limit), summary }),
+    );
+    Disk.FindDuplicates.mockResolvedValue(undefined);
+    const { rerender } = render(view(1, 5, false));
+    await settle();
+    await settle();
+    // The shown result is for the whole scan, as asked: nothing to update.
+    expect(screen.getByRole("button", { name: "Search again" })).toBeTruthy();
+    expect(screen.getByText(/compared in the whole scan/)).toBeTruthy();
+
+    // "In sub": the result shown no longer matches; updating searches the folder.
+    rerender(view(1, 5, true));
+    const update = screen.getByRole("button", { name: "Update results" });
+    expect(screen.getByRole("status").textContent).toMatch(/for the whole scan/);
+    fireEvent.click(update);
+    expect(Disk.FindDuplicates).toHaveBeenCalledWith(1, 5, { minSize: 1 });
   });
 });

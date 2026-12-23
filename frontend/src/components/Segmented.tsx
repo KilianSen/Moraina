@@ -20,6 +20,7 @@ export function Segmented<T extends string | number>({
   onChange,
   size = "md",
   className = "",
+  disabled = false,
 }: {
   label: string;
   value: T;
@@ -28,6 +29,8 @@ export function Segmented<T extends string | number>({
   onChange: (v: T) => unknown;
   size?: keyof typeof SIZES;
   className?: string;
+  /** Shown, but nothing can be chosen (e.g. while a search runs). */
+  disabled?: boolean;
 }) {
   const s = SIZES[size];
   const values = options.map(([v]) => v);
@@ -37,9 +40,12 @@ export function Segmented<T extends string | number>({
     <div
       role="radiogroup"
       aria-label={label}
-      className={`flex shrink-0 rounded-md border border-line-strong bg-sunken ${s.group} ${className}`}
+      aria-disabled={disabled || undefined}
+      className={`flex shrink-0 rounded-md border border-control bg-sunken ${s.group} ${disabled ? "opacity-60" : ""} ${className}`}
       onKeyDown={(e) => {
-        onRadioGroupKey(e, values, value, (v) => void onChange(v));
+        if (!disabled) {
+          onRadioGroupKey(e, values, value, (v) => void onChange(v));
+        }
       }}
     >
       {options.map(([v, text, title]) => {
@@ -52,11 +58,14 @@ export function Segmented<T extends string | number>({
             aria-checked={on}
             tabIndex={v === stop ? 0 : -1}
             title={title}
+            disabled={disabled && !on}
             onClick={() => {
-              void onChange(v);
+              if (!disabled) {
+                void onChange(v);
+              }
             }}
             className={`${s.radio} font-medium whitespace-nowrap focus-ring transition-colors ${
-              on ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg"
+              on ? "bg-surface text-fg shadow-sm" : "text-fg-muted enabled:hover:text-fg disabled:cursor-not-allowed"
             }`}
           >
             {text}

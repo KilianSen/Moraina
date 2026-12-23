@@ -2,12 +2,15 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
 import {
+  BellRing,
   Brush,
   CircleArrowUp,
   CopyCheck,
   ExternalLink,
   FileCog,
   History,
+  Keyboard,
+  FolderOpen,
   FolderSearch,
   LoaderCircle,
   Plug,
@@ -41,14 +44,25 @@ import { formatBytes } from "../lib/format";
 import { MIN_SIZE_PRESETS } from "../lib/duplicates";
 import { UpdateMode } from "../../bindings/diskvis/internal/settings/models";
 import { kindLabel, percent, UpdateState, useUpdateStatus, whenText } from "../lib/updates";
-import { isWindows, trashName } from "../lib/platform";
+import { fileManagerName, isWindows, modKey, trashName } from "../lib/platform";
 import { errorText } from "../lib/errors";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
 import { Segmented } from "./Segmented";
+import { ConfirmDialog } from "./ContextMenu";
+import { ShortcutsDialog } from "./ShortcutsDialog";
 
 export type SectionId =
-  "scan" | "snapshots" | "display" | "cleanup" | "duplicates" | "files" | "elevation" | "integration" | "updates";
+  | "scan"
+  | "snapshots"
+  | "display"
+  | "cleanup"
+  | "duplicates"
+  | "files"
+  | "elevation"
+  | "history"
+  | "integration"
+  | "updates";
 
 /**
  * The sections, in order. To add one:
@@ -67,6 +81,7 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: "duplicates", label: "Duplicates", icon: CopyCheck },
   { id: "files", label: "File actions", icon: Trash2 },
   { id: "elevation", label: "Permissions", icon: ShieldAlert },
+  { id: "history", label: "Disk history & alerts", icon: BellRing },
   { id: "integration", label: "Integration", icon: Plug },
   { id: "updates", label: "Updates", icon: CircleArrowUp },
 ];
@@ -91,6 +106,9 @@ interface Props {
  */
 export function SettingsSheet({ state, platform, onRescan, onClose, initialSection, activeGeneration = 0 }: Props) {
   const [section, setSection] = useState<SectionId>(initialSection ?? "scan");
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
   const titleId = useId();
   const { ref: modalRef, onKeyDown: onModalKey } = useModal({ onClose });
 
@@ -145,14 +163,6 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
             </span>
           )}
           <div className="flex-1" />
-          <SmallButton
-            onClick={() => {
-              void state.reset();
-            }}
-            title="Restore every setting to its default"
-          >
-            <RotateCcw className="size-3.5" /> Reset to defaults
-          </SmallButton>
           <button
             className="flex size-8 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
             title="Close (Esc)"
@@ -205,11 +215,59 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
             {section === "duplicates" && <DuplicatesSection s={s} update={update} />}
             {section === "files" && <FilesSection s={s} update={update} />}
             {section === "elevation" && <ElevationSection s={s} update={update} platform={platform} />}
+            {section === "history" && <HistorySection s={s} update={update} platform={platform} />}
             {section === "integration" && <IntegrationSection s={s} update={update} platform={platform} />}
             {section === "updates" && <UpdatesSection s={s} update={update} activeGeneration={activeGeneration} />}
           </div>
         </div>
+        {/* Far from Close, and confirmed: it undoes every choice at once. */}
+        <footer className="flex h-12 shrink-0 items-center gap-2 border-t border-line bg-surface px-4">
+          <SmallButton
+            onClick={() => {
+              setConfirmReset(true);
+            }}
+            title="Restore every setting to its default"
+          >
+            <RotateCcw className="size-3.5" /> Reset to defaults…
+          </SmallButton>
+          <div className="flex-1" />
+          <SmallButton
+            onClick={() => {
+              setShortcuts(true);
+            }}
+            title={`All keyboard shortcuts (? or ${modKey}/)`}
+          >
+            <Keyboard className="size-3.5" /> Keyboard shortcuts
+          </SmallButton>
+        </footer>
       </div>
+      {shortcuts && (
+        <ShortcutsDialog
+          onClose={() => {
+            setShortcuts(false);
+          }}
+        />
+      )}
+      {confirmReset && (
+        <ConfirmDialog
+          title="Reset every setting to its default?"
+          confirmLabel="Reset"
+          busy={resetting}
+          onCancel={() => {
+            setConfirmReset(false);
+          }}
+          onConfirm={() => {
+            setResetting(true);
+            void state.reset().finally(() => {
+              setResetting(false);
+              setConfirmReset(false);
+            });
+          }}
+        >
+          Your exclusions, protected paths, hidden matches, alert thresholds and every other choice here are replaced by
+          the defaults. This cannot be undone.
+        </ConfirmDialog>
+      )}
     </div>,
     document.body,
   );
@@ -248,6 +306,7 @@ function ScanSection({ s, update, onRescan }: SectionProps & { onRescan?: () => 
           onChange={(exclude) => set({ exclude })}
           pick={(v) => v.scan.exclude}
           invalid="Not added: a path must be absolute."
+          browse
         />
       </Group>
       <Group title="Reading">
@@ -606,7 +665,7 @@ function DuplicatesSection({ s, update }: SectionProps) {
             const v = Number(e.target.value);
             void update((cur) => ({ ...cur, duplicates: { ...cur.duplicates, minSize: v } }));
           }}
-          className="h-7 rounded-md border border-line-strong bg-surface px-2 focus-ring"
+          className="h-7 rounded-md border border-control bg-surface px-2 focus-ring"
         >
           {sizes.map((n) => (
             <option key={n} value={n}>
@@ -644,6 +703,7 @@ function FilesSection({ s, update }: SectionProps) {
           onChange={(list) => set({ protected: list })}
           pick={(v) => v.fileActions.protected}
           invalid="Not added: use an absolute path."
+          browse
         />
       </Group>
     </>
@@ -874,27 +934,17 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
   const set = (patch: Partial<Settings["integration"]>) =>
     update((cur) => ({ ...cur, integration: { ...cur.integration, ...patch } }));
   const [status, setStatus] = useState<IntegrationStatus | null>(null);
-  const [busy, setBusy] = useState<"autostart" | "menu" | "test" | null>(null);
+  const [busy, setBusy] = useState<"autostart" | "menu" | null>(null);
   // The outcome of the last action, shown under its row.
-  const [result, setResult] = useState<{ what: "autostart" | "menu" | "test"; ok: boolean; text: string } | null>(null);
-  const [drives, setDrives] = useState<Volume[]>([]);
+  const [result, setResult] = useState<{ what: "autostart" | "menu"; ok: boolean; text: string } | null>(null);
   useEffect(() => {
     Integration.Status().then(setStatus, (e: unknown) => {
       console.error(e);
     });
-    Disk.Volumes().then(
-      (list) => {
-        setDrives((list ?? []).filter((d) => d.available));
-      },
-      (e: unknown) => {
-        console.error(e);
-      },
-    );
   }, []);
 
   const trayName = platform === "darwin" ? "menu bar" : "notification area";
   const tray = platform === "darwin" ? "menu bar" : "tray";
-  const fileManager = platform === "windows" ? "Explorer" : platform === "darwin" ? "Finder" : "the file manager";
 
   const act = (what: "autostart" | "menu", call: () => Promise<IntegrationStatus>, done: string) => {
     setBusy(what);
@@ -916,7 +966,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
   const autostart = status?.autostart;
   const menu = status?.contextMenu;
   const readOnly = !!status?.elevated && platform === "windows";
-  const resultFor = (what: "autostart" | "menu" | "test") =>
+  const resultFor = (what: "autostart" | "menu") =>
     result?.what === what && (
       <p role="status" className={`mt-1.5 text-[12px] ${result.ok ? "text-fg-muted" : "text-danger-text"}`}>
         {result.text}
@@ -981,7 +1031,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
       </Group>
       <Group title="Context menu">
         <Row
-          label={`“Scan with DiskVis” in ${fileManager}`}
+          label={`“Scan with DiskVis” in ${fileManagerName}`}
           description={
             menu?.supported
               ? `${menu.installed ? (menu.current ? "Installed." : "Installed for another copy of DiskVis: install again to use this one.") : "Not installed."} ${menu.note ?? ""}`
@@ -1022,6 +1072,36 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
         )}
         {resultFor("menu")}
       </Group>
+    </>
+  );
+}
+
+/** Recording free space and drive health, and the notifications about them. */
+function HistorySection({ s, update, platform }: SectionProps & { platform: string }) {
+  const v = s.integration;
+  const set = (patch: Partial<Settings["integration"]>) =>
+    update((cur) => ({ ...cur, integration: { ...cur.integration, ...patch } }));
+  const [status, setStatus] = useState<IntegrationStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [drives, setDrives] = useState<Volume[]>([]);
+  useEffect(() => {
+    Integration.Status().then(setStatus, (e: unknown) => {
+      console.error(e);
+    });
+    Disk.Volumes().then(
+      (list) => {
+        setDrives((list ?? []).filter((d) => d.available));
+      },
+      (e: unknown) => {
+        console.error(e);
+      },
+    );
+  }, []);
+  const tray = platform === "darwin" ? "menu bar" : "tray";
+
+  return (
+    <>
       <Group title="Disk history">
         <Row
           label="Record the free space of every drive"
@@ -1080,30 +1160,33 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
         />
         <div className="mt-3 flex items-center gap-3">
           <SmallButton
-            disabled={busy === "test"}
+            disabled={busy}
             onClick={() => {
-              setBusy("test");
+              setBusy(true);
               setResult(null);
               Integration.TestAlert()
                 .then(() => {
                   setResult({
-                    what: "test",
                     ok: true,
                     text: "Sent. If nothing appeared, check the system’s notification settings.",
                   });
                 })
                 .catch((e: unknown) => {
-                  setResult({ what: "test", ok: false, text: errorText(e) });
+                  setResult({ ok: false, text: errorText(e) });
                 })
                 .finally(() => {
-                  setBusy(null);
+                  setBusy(false);
                 });
             }}
           >
             Send a test notification
           </SmallButton>
         </div>
-        {resultFor("test")}
+        {result && (
+          <p role="status" className={`mt-1.5 text-[12px] ${result.ok ? "text-fg-muted" : "text-danger-text"}`}>
+            {result.text}
+          </p>
+        )}
       </Group>
     </>
   );
@@ -1213,12 +1296,29 @@ function Code({ children }: { children: ReactNode }) {
   return <code className="rounded bg-sunken px-1 font-mono text-[11px] text-fg">{children}</code>;
 }
 
+/**
+ * A setting with its controls at the right. The row is a group named by its
+ * label and described by its description, so a screen reader reads both when
+ * focus enters one of the controls.
+ */
 function Row({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
+  const id = useId();
   return (
-    <div className="flex items-start gap-4 border-b border-line py-3 last:border-b-0">
+    <div
+      role="group"
+      aria-labelledby={`${id}-label`}
+      aria-describedby={description ? `${id}-desc` : undefined}
+      className="flex items-start gap-4 border-b border-line py-3 last:border-b-0"
+    >
       <div className="min-w-0 flex-1">
-        <div className="font-medium">{label}</div>
-        {description && <div className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">{description}</div>}
+        <div id={`${id}-label`} className="font-medium">
+          {label}
+        </div>
+        {description && (
+          <div id={`${id}-desc`} className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">
+            {description}
+          </div>
+        )}
       </div>
       <div className="shrink-0">{children}</div>
     </div>
@@ -1245,12 +1345,17 @@ function SwitchRow({
         <label htmlFor={id} className="font-medium">
           {label}
         </label>
-        {description && <div className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">{description}</div>}
+        {description && (
+          <div id={`${id}-desc`} className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">
+            {description}
+          </div>
+        )}
       </div>
       <button
         id={id}
         role="switch"
         aria-checked={checked}
+        aria-describedby={description ? `${id}-desc` : undefined}
         disabled={disabled}
         onClick={() => {
           void onChange(!checked);
@@ -1270,7 +1375,11 @@ function SwitchRow({
   );
 }
 
-/** A whole number between min and max, saved whenever it is valid. */
+/**
+ * A whole number between min and max, saved whenever it is valid. A number
+ * out of range is not corrected behind the user's back: it stays as typed,
+ * marked invalid, with the range and the value still in use below it.
+ */
 function NumberInput({
   label,
   value,
@@ -1290,40 +1399,45 @@ function NumberInput({
 }) {
   const [text, setText] = useState(String(value));
   const [shown, setShown] = useState(value);
+  const errorId = useId();
   if (shown !== value) {
     setShown(value);
     setText(String(value));
   }
   const n = Number(text);
-  const valid = text.trim() !== "" && Number.isInteger(n) && n >= min && n <= max;
+  // A disabled field shows the value in use: there is nothing to correct.
+  const valid = !!disabled || (text.trim() !== "" && Number.isInteger(n) && n >= min && n <= max);
   return (
-    <span className="flex items-center gap-2">
-      <input
-        type="number"
-        inputMode="numeric"
-        aria-label={label}
-        aria-invalid={!valid}
-        min={min}
-        max={max}
-        disabled={disabled}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          const v = Number(e.target.value);
-          if (e.target.value.trim() !== "" && Number.isInteger(v) && v >= min && v <= max) {
-            void onChange(v);
-          }
-        }}
-        onBlur={() => {
-          if (!valid) {
-            setText(String(value));
-          }
-        }}
-        className={`tabular h-7 w-16 rounded-md border bg-surface px-2 text-right focus-ring disabled:opacity-50 ${
-          valid ? "border-line-strong" : "border-danger"
-        }`}
-      />
-      {suffix && <span className="text-fg-muted">{suffix}</span>}
+    <span className="inline-flex flex-col items-end">
+      <span className="flex items-center gap-2">
+        <input
+          type="number"
+          inputMode="numeric"
+          aria-label={label}
+          aria-invalid={!valid}
+          aria-describedby={valid ? undefined : errorId}
+          min={min}
+          max={max}
+          disabled={disabled}
+          value={disabled ? String(value) : text}
+          onChange={(e) => {
+            setText(e.target.value);
+            const v = Number(e.target.value);
+            if (e.target.value.trim() !== "" && Number.isInteger(v) && v >= min && v <= max) {
+              void onChange(v);
+            }
+          }}
+          className={`tabular h-7 w-16 rounded-md border bg-surface px-2 text-right focus-ring disabled:opacity-50 ${
+            valid ? "border-line-strong" : "border-danger"
+          }`}
+        />
+        {suffix && <span className="text-fg-muted">{suffix}</span>}
+      </span>
+      {!valid && (
+        <span id={errorId} className="mt-1 max-w-56 text-right text-[11px] text-danger-text">
+          {`A whole number from ${min} to ${max}; ${value} is used meanwhile.`}
+        </span>
+      )}
     </span>
   );
 }
@@ -1368,6 +1482,7 @@ function StringList({
   onChange,
   pick,
   invalid,
+  browse = false,
 }: {
   label: string;
   placeholder: string;
@@ -1376,16 +1491,21 @@ function StringList({
   /** Finds the list in the stored settings. */
   pick: (s: Settings) => string[] | null;
   invalid: string;
+  /** Offers "Browse…" to add a folder chosen in the system's folder picker. */
+  browse?: boolean;
 }) {
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
-  const add = () => {
-    const entry = text.trim();
+  const add = (entry = text.trim()) => {
     if (!entry) {
       return;
     }
+    // A folder from Browse… leaves what is typed alone.
+    const typed = entry === text.trim();
     if (values.includes(entry)) {
-      setText("");
+      if (typed) {
+        setText("");
+      }
       return;
     }
     setProblem(null);
@@ -1397,7 +1517,7 @@ function StringList({
       // the entry was refused if the list did not grow.
       if ((pick(stored) ?? []).length < values.length + 1) {
         setProblem(invalid);
-      } else {
+      } else if (typed) {
         setText("");
       }
     });
@@ -1444,9 +1564,32 @@ function StringList({
           }}
           className="h-7 min-w-0 flex-1 rounded-md border border-line-strong bg-surface px-2 font-mono text-[12px] focus-ring select-text placeholder:text-fg-subtle"
         />
-        <SmallButton onClick={add} disabled={!text.trim()}>
+        <SmallButton
+          onClick={() => {
+            add();
+          }}
+          disabled={!text.trim()}
+        >
           <Plus className="size-3.5" /> Add
         </SmallButton>
+        {browse && (
+          <SmallButton
+            title="Choose a folder to add"
+            onClick={() => {
+              setProblem(null);
+              Disk.PickFolder().then(
+                (path) => {
+                  add(path);
+                },
+                (e: unknown) => {
+                  setProblem(errorText(e));
+                },
+              );
+            }}
+          >
+            <FolderOpen className="size-3.5" /> Browse…
+          </SmallButton>
+        )}
       </div>
       {problem && <p className="mt-1.5 text-[12px] text-danger-text">{problem}</p>}
     </div>
