@@ -1223,9 +1223,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
             {/* Where the panel is, and how big it is. */}
             <div className="flex h-10 shrink-0 items-center gap-1.5 px-2">
               <button
-                className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed disabled:pointer-events-none disabled:opacity-35"
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring enabled:hover:bg-hover enabled:hover:text-fg enabled:active:bg-pressed disabled:cursor-not-allowed disabled:opacity-35"
                 disabled={!parentCrumb}
-                title="Up one level"
+                title={parentCrumb ? "Up one level" : "Up one level (this is the scanned folder)"}
                 aria-label="Up one level"
                 onClick={() => {
                   if (parentCrumb) {
@@ -1421,6 +1421,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           mode={mode}
           scanning={scanning}
           remote={!!origin?.remote}
+          preparing={fileActions.preparing}
           trashOff={trashOff}
           onTrash={() => {
             trash(sel.list());

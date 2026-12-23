@@ -226,9 +226,13 @@ function Finding({ finding: f, info, mode, rootPath, ...actions }: FindingProps)
           ))}
           {removable.length > 1 && !actions.trashOff && (
             <button
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-fg focus-ring hover:border-danger/40 hover:bg-danger/8 hover:text-danger-text disabled:pointer-events-none disabled:opacity-45"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-fg focus-ring enabled:hover:border-danger/40 enabled:hover:bg-danger/8 enabled:hover:text-danger-text disabled:cursor-not-allowed disabled:opacity-45"
               disabled={actions.scanning}
-              title="Asks for confirmation first"
+              title={
+                actions.scanning
+                  ? `Wait for the scan to finish before moving items to the ${trashName}.`
+                  : "Asks for confirmation first"
+              }
               onClick={() => {
                 actions.onTrash(removable.map((it) => it.id));
               }}

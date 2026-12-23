@@ -1,4 +1,4 @@
-import { Clipboard, FolderSearch, Trash2, X } from "lucide-react";
+import { Clipboard, FolderSearch, LoaderCircle, Trash2, X } from "lucide-react";
 import { type Mode } from "../lib/api";
 import type { SelectionInfo } from "../../bindings/diskvis/internal/scan/models";
 import { formatBytes, formatCount } from "../lib/format";
@@ -13,6 +13,8 @@ interface Props {
   scanning: boolean;
   /** A saved scan made on another computer: its files are not here, so only copying paths works. */
   remote?: boolean;
+  /** True while the confirmation is prepared: the button shows it is busy. */
+  preparing?: boolean;
   /** Why nothing can be moved to the trash in this window: the button goes. */
   trashOff?: string;
   onTrash: () => void;
@@ -28,6 +30,7 @@ export function SelectionBar({
   mode,
   scanning,
   remote = false,
+  preparing = false,
   trashOff,
   onTrash,
   onCopyPaths,
@@ -61,7 +64,8 @@ export function SelectionBar({
         {!trashOff && (
           <BarButton
             danger
-            disabled={scanning || remote}
+            disabled={scanning || remote || preparing}
+            busy={preparing}
             title={
               remote
                 ? REMOTE
@@ -71,7 +75,8 @@ export function SelectionBar({
             }
             onClick={onTrash}
           >
-            <Trash2 className="size-3.5" /> Move to {trashName}…
+            {preparing ? <LoaderCircle className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />} Move to{" "}
+            {trashName}…
           </BarButton>
         )}
         <BarButton onClick={onCopyPaths} title="One path per line">
@@ -94,19 +99,22 @@ function BarButton({
   title,
   danger,
   disabled,
+  busy,
 }: {
   children: React.ReactNode;
   onClick: () => void;
   title?: string;
   danger?: boolean;
   disabled?: boolean;
+  busy?: boolean;
 }) {
   return (
     <button
       title={title}
       disabled={disabled}
+      aria-busy={busy}
       onClick={onClick}
-      className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 font-medium whitespace-nowrap focus-ring enabled:hover:bg-hover enabled:active:bg-pressed disabled:opacity-45 ${
+      className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 font-medium whitespace-nowrap focus-ring enabled:hover:bg-hover enabled:active:bg-pressed disabled:cursor-not-allowed disabled:opacity-45 ${
         danger ? "text-danger-text enabled:hover:bg-danger/10" : "text-fg"
       }`}
     >

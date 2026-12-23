@@ -129,7 +129,7 @@ describe("useFileActions: move to trash", () => {
     expect(Disk.PrepareTrash).toHaveBeenCalledTimes(1);
     expect(Disk.Trash).toHaveBeenCalledTimes(1);
     expect(onTrashed).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("does not replace the confirmation a first Delete opens", async () => {
@@ -151,7 +151,7 @@ describe("useFileActions: move to trash", () => {
     await settle();
 
     expect(Disk.PrepareTrash).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("dialog").getAttribute("aria-label")).toBe("Move “item2” to the Trash?");
+    expect(screen.getByRole("heading").textContent).toBe("Move “item2” to the Trash?");
   });
 
   it("can ask again once the confirmation was cancelled", async () => {
@@ -162,14 +162,14 @@ describe("useFileActions: move to trash", () => {
     });
     await settle();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
 
     act(() => {
       actions.trash([2]);
     });
     await settle();
     expect(Disk.PrepareTrash).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
   });
 
   it("can ask again after the backend refused to prepare", async () => {
@@ -184,7 +184,7 @@ describe("useFileActions: move to trash", () => {
       actions.trash([2]);
     });
     await settle();
-    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
   });
 
   it("opens no confirmation for a scan that was replaced meanwhile", async () => {
@@ -198,7 +198,7 @@ describe("useFileActions: move to trash", () => {
     prep.resolve([candidate(2)]);
     await settle();
 
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(Disk.Trash).not.toHaveBeenCalled();
   });
 
@@ -213,7 +213,7 @@ describe("useFileActions: move to trash", () => {
     prep.resolve([candidate(2)]);
     await settle();
 
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(Disk.Trash).not.toHaveBeenCalled();
   });
 
@@ -244,7 +244,7 @@ describe("ConfirmDialog focus", () => {
     // Enter on a focused button clicks it: the dialog closes, nothing is moved.
     fireEvent.click(cancel);
     expect(Disk.Trash).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("moves the items with the confirm button", async () => {
@@ -261,7 +261,7 @@ describe("ConfirmDialog focus", () => {
     await settle();
     expect(Disk.Trash).toHaveBeenCalledTimes(1);
     expect(onTrashed).toHaveBeenCalledWith([expect.objectContaining({ id: 2 })]);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });
 
@@ -275,5 +275,135 @@ describe("context menu of a remote saved scan", () => {
     expect(trash.hasAttribute("disabled")).toBe(true);
     expect(trash.getAttribute("title")).toMatch(/another computer/);
     expect(screen.getByRole("menuitem", { name: /Copy 2 paths/ }).hasAttribute("disabled")).toBe(false);
+  });
+});
+
+describe("what the confirmation says", () => {
+  it("is an alertdialog described by what it lists", async () => {
+    Disk.Selection.mockResolvedValue({ topIds: [2, 3] });
+    Disk.PrepareTrash.mockResolvedValue([candidate(2, { unscanned: true }, { isDir: true }), candidate(3)]);
+    render(<Harness />);
+    act(() => {
+      actions.trash([2, 3]);
+    });
+    await settle();
+    const dialog = screen.getByRole("alertdialog");
+    const title = document.getElementById(dialog.getAttribute("aria-labelledby") ?? "");
+    const body = document.getElementById(dialog.getAttribute("aria-describedby") ?? "");
+    expect(title?.textContent).toBe("Move 2 items to the Trash?");
+    expect(body?.textContent).toMatch(/Size unknown/);
+    expect(body?.textContent).toMatch(/item2/);
+  });
+
+  it("lists the first items and shows the rest on request", async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => i + 2);
+    Disk.Selection.mockResolvedValue({ topIds: ids });
+    Disk.PrepareTrash.mockResolvedValue(ids.map((id) => candidate(id)));
+    render(<Harness />);
+    act(() => {
+      actions.trash(ids);
+    });
+    await settle();
+    const list = screen.getByRole("list", { name: "Items to move" });
+    expect(list.querySelectorAll("li")).toHaveLength(7); // 6 and "and 4 more…"
+    fireEvent.click(screen.getByRole("button", { name: "and 4 more…" }));
+    expect(list.querySelectorAll("li")).toHaveLength(10);
+  });
+
+  it("lists what it leaves out, with the reason, instead of an error behind it", async () => {
+    Disk.Selection.mockResolvedValue({ topIds: [2, 3] });
+    Disk.PrepareTrash.mockResolvedValue([candidate(2), candidate(3, { refused: "it is a system folder" })]);
+    render(<Harness />);
+    act(() => {
+      actions.trash([2, 3]);
+    });
+    await settle();
+    expect(onError).not.toHaveBeenCalled();
+    const left = screen.getByRole("list", { name: "Items left out" });
+    expect(left.textContent).toMatch(/item3/);
+    expect(left.textContent).toMatch(/it is a system folder/);
+    expect(screen.getByRole("alertdialog").getAttribute("aria-labelledby")).toBeTruthy();
+  });
+
+  it("still reports a refusal when nothing is left to confirm", async () => {
+    Disk.PrepareTrash.mockResolvedValue([candidate(2, { refused: "protected" })]);
+    render(<Harness />);
+    act(() => {
+      actions.trash([2]);
+    });
+    await settle();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onError).toHaveBeenCalledWith("“item2” cannot be moved to the Trash: protected");
+  });
+});
+
+describe("after the move", () => {
+  it("lists every item that could not be moved, to copy", async () => {
+    Disk.Selection.mockResolvedValue({ topIds: [2, 3, 4] });
+    Disk.PrepareTrash.mockResolvedValue([candidate(2), candidate(3), candidate(4)]);
+    Disk.Trash.mockResolvedValue([
+      { id: 2, ok: true },
+      { id: 3, ok: false, error: "in use" },
+      { id: 4, ok: false, error: "access denied" },
+    ]);
+    Disk.CopyPaths.mockResolvedValue(undefined);
+    render(<Harness />);
+    act(() => {
+      actions.trash([2, 3, 4]);
+    });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    await settle();
+
+    const notice = screen.getByRole("alertdialog");
+    expect(notice.textContent).toMatch(/2 items could not be moved/);
+    expect(notice.textContent).toMatch(/The other 1 was moved/);
+    const list = screen.getByRole("list", { name: "Items not moved" });
+    expect(list.textContent).toMatch(/item3.*in use/);
+    expect(list.textContent).toMatch(/item4.*access denied/);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy paths" }));
+    expect(Disk.CopyPaths).toHaveBeenCalledWith(1, [3, 4]);
+    expect(onTrashed).toHaveBeenCalledWith([expect.objectContaining({ id: 2 })]);
+  });
+
+  it("says what was moved in a note that goes by itself", async () => {
+    vi.useFakeTimers();
+    try {
+      Disk.Selection.mockResolvedValue({ topIds: [2, 3] });
+      Disk.PrepareTrash.mockResolvedValue([candidate(2), candidate(3)]);
+      Disk.Trash.mockResolvedValue([
+        { id: 2, ok: true },
+        { id: 3, ok: true },
+      ]);
+      render(<Harness />);
+      act(() => {
+        actions.trash([2, 3]);
+      });
+      await settle();
+      fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+      await settle();
+      expect(screen.getByRole("status").textContent).toBe("Moved 2 items (200 B) to the Trash");
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is busy while the confirmation is prepared", async () => {
+    const prep = deferred<TrashCandidate[]>();
+    Disk.PrepareTrash.mockReturnValue(prep.promise);
+    render(<Harness />);
+    expect(latest.current?.preparing).toBe(false);
+    act(() => {
+      actions.trash([2]);
+    });
+    expect(latest.current?.preparing).toBe(true);
+    prep.resolve([candidate(2)]);
+    await settle();
+    expect(latest.current?.preparing).toBe(false);
   });
 });

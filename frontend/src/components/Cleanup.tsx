@@ -236,7 +236,7 @@ function Group({
         {noTrash && items.length > 0 && <p className="text-fg-subtle">{NO_TRASH_HINT}</p>}
         {!noTrash && !trashOff && items.length > 0 && (
           <button
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-fg focus-ring hover:border-danger/40 hover:bg-danger/8 hover:text-danger-text active:bg-danger/12 disabled:pointer-events-none disabled:opacity-45"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-fg focus-ring enabled:hover:border-danger/40 enabled:hover:bg-danger/8 enabled:hover:text-danger-text enabled:active:bg-danger/12 disabled:cursor-not-allowed disabled:opacity-45"
             disabled={scanning}
             title={scanning ? SCAN_HINT : `Asks for confirmation first`}
             onClick={() => {

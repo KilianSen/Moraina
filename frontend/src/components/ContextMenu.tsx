@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
 import { LoaderCircle, type LucideIcon } from "lucide-react";
@@ -165,6 +165,7 @@ export function ConfirmDialog({
   children: ReactNode;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const id = useId();
   const { ref: modalRef, onKeyDown: onModalKey } = useModal({
     onClose: onCancel,
     canClose: !busy,
@@ -182,15 +183,23 @@ export function ConfirmDialog({
       }}
       onKeyDown={onModalKey}
     >
+      {/* An alertdialog: screen readers read the title and what it lists
+          (the item count, the warnings) when it opens. */}
       <div
-        role="dialog"
+        role="alertdialog"
         aria-modal="true"
-        aria-label={title}
+        aria-labelledby={`${id}-title`}
+        aria-describedby={`${id}-body`}
+        aria-busy={busy}
         className="w-full max-w-md overflow-hidden rounded-xl border border-line bg-raised shadow-[0_24px_64px_rgb(0_0_0/0.22)]"
       >
         <div className="px-6 pt-5 pb-5">
-          <h2 className="text-[17px] leading-snug font-semibold [overflow-wrap:anywhere]">{title}</h2>
-          <div className="mt-3 text-fg-muted">{children}</div>
+          <h2 id={`${id}-title`} className="text-[17px] leading-snug font-semibold [overflow-wrap:anywhere]">
+            {title}
+          </h2>
+          <div id={`${id}-body`} className="mt-3 text-fg-muted">
+            {children}
+          </div>
         </div>
         <div className="grid grid-cols-2 gap-2 border-t border-line bg-canvas px-6 py-4">
           <button
@@ -208,6 +217,74 @@ export function ConfirmDialog({
           >
             {busy && <LoaderCircle className="size-3.5 animate-spin" />}
             {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * A modal notice: something the user must see (what could not be done),
+ * with Close focused and, optionally, actions beside it (Copy paths).
+ */
+export function NoticeDialog({
+  title,
+  actions = [],
+  onClose,
+  children,
+}: {
+  title: string;
+  actions?: { label: string; onClick: () => void }[];
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const { ref: modalRef, onKeyDown: onModalKey } = useModal({ onClose, initialFocus: closeRef });
+  return createPortal(
+    <div
+      ref={modalRef}
+      className={`${MODAL_OVERLAY} flex items-center justify-center bg-black/30 p-6 dark:bg-black/50`}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+      onKeyDown={onModalKey}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={`${id}-title`}
+        aria-describedby={`${id}-body`}
+        className="w-full max-w-md overflow-hidden rounded-xl border border-line bg-raised shadow-[0_24px_64px_rgb(0_0_0/0.22)]"
+      >
+        <div className="px-6 pt-5 pb-5">
+          <h2 id={`${id}-title`} className="text-[17px] leading-snug font-semibold [overflow-wrap:anywhere]">
+            {title}
+          </h2>
+          <div id={`${id}-body`} className="mt-3 text-fg-muted">
+            {children}
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 border-t border-line bg-canvas px-6 py-4">
+          {actions.map((a) => (
+            <button
+              key={a.label}
+              className="h-8 rounded-md border border-line-strong bg-surface px-3 font-medium focus-ring hover:bg-sunken active:bg-pressed"
+              onClick={a.onClick}
+            >
+              {a.label}
+            </button>
+          ))}
+          <button
+            ref={closeRef}
+            className="h-8 rounded-md bg-accent px-4 font-medium text-on-accent focus-ring hover:bg-accent-hover"
+            onClick={onClose}
+          >
+            Close
           </button>
         </div>
       </div>
