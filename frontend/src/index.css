@@ -20,6 +20,110 @@
   }
 }
 
+/*
+ * Semantic colors (bg-surface, text-fg-muted, border-line, …). Each one
+ * switches with the system theme, so components need no dark: variants
+ * for them. Text colors meet WCAG AA on canvas, surface and raised.
+ */
+@theme inline {
+  /* Window background: title bar, status bar, panel headers. */
+  --color-canvas: var(--dv-canvas);
+  /* Content: the tree, lists, cards. */
+  --color-surface: var(--dv-surface);
+  /* Menus, dialogs, tooltips. */
+  --color-raised: var(--dv-raised);
+  /* Wells inside content: code, column headers, chips. */
+  --color-sunken: var(--dv-sunken);
+  --color-line: var(--dv-line);
+  --color-line-strong: var(--dv-line-strong);
+  --color-fg: var(--dv-fg);
+  --color-fg-muted: var(--dv-fg-muted);
+  --color-fg-subtle: var(--dv-fg-subtle);
+  --color-hover: var(--dv-hover);
+  --color-pressed: var(--dv-pressed);
+  --color-accent: var(--dv-accent);
+  --color-accent-hover: var(--dv-accent-hover);
+  --color-on-accent: var(--dv-on-accent);
+  --color-accent-text: var(--dv-accent-text);
+  --color-select: var(--dv-select);
+  --color-select-focus: var(--dv-select-focus);
+  --color-track: var(--dv-track);
+  --color-bar: var(--dv-bar);
+  --color-danger: var(--dv-danger);
+  --color-danger-hover: var(--dv-danger-hover);
+  --color-danger-text: var(--dv-danger-text);
+  --color-warn: var(--dv-warn);
+  --color-warn-text: var(--dv-warn-text);
+  --color-folder: var(--dv-folder);
+}
+
+:root {
+  --dv-canvas: #f3f3f3;
+  --dv-surface: #ffffff;
+  --dv-raised: #ffffff;
+  --dv-sunken: #f5f5f5;
+  --dv-line: #e5e5e5;
+  --dv-line-strong: #cfcfcf;
+  --dv-fg: #1b1b1b;
+  --dv-fg-muted: #555555;
+  --dv-fg-subtle: #6b6b6b;
+  --dv-hover: rgb(0 0 0 / 0.045);
+  --dv-pressed: rgb(0 0 0 / 0.075);
+  --dv-accent: #0067c0;
+  --dv-accent-hover: #1a75c4;
+  --dv-on-accent: #ffffff;
+  --dv-accent-text: #005fb8;
+  --dv-select: rgb(0 103 192 / 0.1);
+  --dv-select-focus: rgb(0 103 192 / 0.17);
+  --dv-track: rgb(0 0 0 / 0.07);
+  --dv-bar: #3b8ad4;
+  --dv-danger: #c42b1c;
+  --dv-danger-hover: #ad2416;
+  --dv-danger-text: #b52819;
+  --dv-warn: #d97706;
+  --dv-warn-text: #8a5200;
+  --dv-folder: #e0a526;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --dv-canvas: #202020;
+    --dv-surface: #1a1a1a;
+    --dv-raised: #2c2c2c;
+    --dv-sunken: #262626;
+    --dv-line: #313131;
+    --dv-line-strong: #474747;
+    --dv-fg: #ececec;
+    --dv-fg-muted: #b8b8b8;
+    --dv-fg-subtle: #9c9c9c;
+    --dv-hover: rgb(255 255 255 / 0.055);
+    --dv-pressed: rgb(255 255 255 / 0.085);
+    --dv-accent: #60cdff;
+    --dv-accent-hover: #56b9e6;
+    --dv-on-accent: #000000;
+    --dv-accent-text: #6cceff;
+    --dv-select: rgb(96 205 255 / 0.11);
+    --dv-select-focus: rgb(96 205 255 / 0.19);
+    --dv-track: rgb(255 255 255 / 0.08);
+    --dv-bar: #4aa8e0;
+    --dv-danger: #c42b1c;
+    --dv-danger-hover: #d13a2a;
+    --dv-danger-text: #ff9a8f;
+    --dv-warn: #f2b33d;
+    --dv-warn-text: #f5c25c;
+    --dv-folder: #e8b53a;
+  }
+}
+
+/* A keyboard focus ring that fits both themes. */
+@utility focus-ring {
+  outline: none;
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+  }
+}
+
 html,
 body,
 #root {
@@ -27,7 +131,7 @@ body,
 }
 
 body {
-  @apply overflow-hidden bg-zinc-50 text-[13px] text-zinc-800 antialiased select-none dark:bg-zinc-900 dark:text-zinc-200;
+  @apply overflow-hidden bg-canvas text-[13px] text-fg antialiased select-none;
   color-scheme: light dark;
 }
 
@@ -46,5 +150,5 @@ body {
 /* Slim scrollbars that fit both themes. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgb(161 161 170 / 0.45) transparent;
+  scrollbar-color: rgb(128 128 128 / 0.45) transparent;
 }
