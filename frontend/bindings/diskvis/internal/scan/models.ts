@@ -6,6 +6,81 @@
 import * as patterns$0 from "../patterns/models.js";
 
 /**
+ * AgeBucket sums up the files last modified in one span of time.
+ */
+export interface AgeBucket {
+    /**
+     * Key names the bucket: "1mo", "6mo", "1y", "2y", "5y", "old" or
+     * "unknown".
+     */
+    "key": string;
+    "label": string;
+
+    /**
+     * From and To bound the modification times in the bucket, unix
+     * seconds: From <= mtime < To. 0 leaves that end open. Both are 0 for
+     * the unknown bucket (files without a modification time).
+     */
+    "from": number;
+    "to": number;
+
+    /**
+     * Query is the search (see ParseQuery) that lists the bucket's files,
+     * or "" if there is none (unknown times match no time filter).
+     */
+    "query": string;
+    "size": number;
+    "alloc": number;
+    "files": number;
+}
+
+/**
+ * AgeFolder is a folder nothing in which was modified for a long time.
+ */
+export interface AgeFolder {
+    "id": number;
+    "path": string;
+    "size": number;
+    "alloc": number;
+    "files": number;
+
+    /**
+     * Newest is the latest modification time in the folder (its own
+     * included, as Cleanup counts it), unix seconds.
+     */
+    "newest": number;
+}
+
+/**
+ * AgeReport is the age analysis of a folder.
+ */
+export interface AgeReport {
+    /**
+     * Buckets go from the newest to the oldest, then unknown; all of them
+     * are always present.
+     */
+    "buckets": AgeBucket[] | null;
+
+    /**
+     * Oldest lists the largest folders whose newest file is older than
+     * StaleAfter, outermost only (a stale folder inside a stale folder is
+     * part of it), largest first, at most maxAgeFolders.
+     */
+    "oldest": AgeFolder[] | null;
+
+    /**
+     * StaleBefore is the time a folder's newest file must be older than to
+     * be listed in Oldest, unix seconds.
+     */
+    "staleBefore": number;
+
+    /**
+     * Now is the time the buckets were measured from, unix seconds.
+     */
+    "now": number;
+}
+
+/**
  * Change is how a node differs from the baseline it is compared with.
  */
 export interface Change {
@@ -385,4 +460,9 @@ export interface TMNode {
     "dir"?: boolean;
     "other"?: number;
     "c"?: (TMNode | null)[] | null;
+
+    /**
+     * T is a modification time, unix seconds, set by TreemapAges only.
+     */
+    "t"?: number;
 }

@@ -28,6 +28,15 @@ import * as volumes$0 from "./internal/volumes/models.js";
 import * as $models from "./models.js";
 
 /**
+ * Age measures the files under id by modification time and lists the
+ * largest folders under it untouched for the Cleanup tab's staleness
+ * threshold (see scan.Tree.Age).
+ */
+export function Age(id: number, mode: string): $CancellablePromise<scan$0.AgeReport> {
+    return $Call.ByID(2375425407, id, mode);
+}
+
+/**
  * Ancestors returns the IDs from the root down to the node's parent.
  */
 export function Ancestors(id: number): $CancellablePromise<number[] | null> {
@@ -373,6 +382,14 @@ export function Trash(generation: number, ids: number[] | null): $CancellablePro
  */
 export function Treemap(id: number, mode: string): $CancellablePromise<scan$0.TMNode | null> {
     return $Call.ByID(2347435538, id, mode);
+}
+
+/**
+ * TreemapAges is Treemap with each tile's modification time, for coloring
+ * the treemap by age.
+ */
+export function TreemapAges(id: number, mode: string): $CancellablePromise<scan$0.TMNode | null> {
+    return $Call.ByID(3447859850, id, mode);
 }
 
 /**

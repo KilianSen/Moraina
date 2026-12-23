@@ -157,8 +157,7 @@ export interface Scan {
 
 /**
  * Settings is everything the user can set. Sections that later versions
- * add (integration: context menu, tray, start with the system; treemap
- * colouring) go next to the others; until then their keys are kept in the
+ * add (integration: context menu, tray, start with the system) go next to the others; until then their keys are kept in the
  * file untouched.
  */
 export interface Settings {
@@ -172,6 +171,7 @@ export interface Settings {
     "fileActions": FileActions;
     "elevation": Elevation;
     "snapshots": Snapshots;
+    "treemap": Treemap;
 }
 
 /**
@@ -221,6 +221,44 @@ export enum Theme {
     ThemeSystem = "system",
     ThemeLight = "light",
     ThemeDark = "dark",
+};
+
+/**
+ * Treemap settings.
+ */
+export interface Treemap {
+    /**
+     * Coloring is what the colors show; the chooser under the treemap
+     * changes it. While scans are compared the map shows growth instead.
+     */
+    "coloring": TreemapColoring;
+}
+
+/**
+ * TreemapColoring is what the treemap's colors show.
+ */
+export enum TreemapColoring {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The treemap colorings.
+     *
+     * ColorByFolder gives each subfolder its own hue.
+     */
+    ColorByFolder = "folder",
+
+    /**
+     * ColorByType colors files by kind (video, image, archive, …).
+     */
+    ColorByType = "type",
+
+    /**
+     * ColorByAge colors by modification time, from new to old.
+     */
+    ColorByAge = "age",
 };
 
 /**

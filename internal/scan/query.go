@@ -195,6 +195,8 @@ type TMNode struct {
 	Dir   bool      `json:"dir,omitempty"`
 	Other int       `json:"other,omitempty"`
 	C     []*TMNode `json:"c,omitempty"`
+	// T is a modification time, unix seconds, set by TreemapAges only.
+	T int64 `json:"t,omitempty"`
 }
 
 // Treemap returns the subtree under id for drawing. Directories are
