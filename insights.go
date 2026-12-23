@@ -23,7 +23,7 @@ type InsightsInfo struct {
 	Result  *scan.InsightResult `json:"result,omitempty"`
 }
 
-// insightCache keeps the last insights worked out.
+// insightCache keeps the last insights worked out for an open scan.
 type insightCache struct {
 	mu     sync.Mutex // held while working out, so that two calls do it once
 	key    string
@@ -32,11 +32,12 @@ type insightCache struct {
 
 // Insights returns the insights for the subtree of id; mode is "size" or
 // "alloc". While the scan runs it only says they are pending.
-func (s *DiskService) Insights(id uint32, mode string) (InsightsInfo, error) {
-	sc := s.current()
-	if sc == nil {
-		return InsightsInfo{}, errNoScan
+func (s *DiskService) Insights(generation int, id uint32, mode string) (InsightsInfo, error) {
+	t, err := s.tabFor(generation)
+	if err != nil {
+		return InsightsInfo{}, err
 	}
+	sc := t.sc
 	if !idle(sc) {
 		return InsightsInfo{Pending: true}, nil
 	}
@@ -49,7 +50,7 @@ func (s *DiskService) Insights(id uint32, mode string) (InsightsInfo, error) {
 	key := fmt.Sprintf("%d|%d|%s|%v|%d|%d|%d|%d|%s", sc.Generation, id, mode, sc.Tree.ShowsHidden(),
 		cleanup.StaleMonths, root.Size, root.Alloc, root.Files, strings.Join(slices.Sorted(slices.Values(cleanup.Ignored)), "\n"))
 
-	c := &s.insights
+	c := &t.insights
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.key != key || c.result == nil {
@@ -63,13 +64,13 @@ func (s *DiskService) Insights(id uint32, mode string) (InsightsInfo, error) {
 		}
 		c.key, c.result = key, res
 	}
-	return InsightsInfo{Result: s.withGrowth(c.result, m)}, nil
+	return InsightsInfo{Result: withGrowth(t, c.result, m)}, nil
 }
 
-// withGrowth adds to the large logs how much they grew since the scan the
-// current one is compared with, if it is. The cached result is not changed.
-func (s *DiskService) withGrowth(res *scan.InsightResult, m scan.Mode) *scan.InsightResult {
-	d, err := s.diffFor()
+// withGrowth adds to the large logs how much they grew since the scan t is
+// compared with, if it is. The cached result is not changed.
+func withGrowth(t *openScan, res *scan.InsightResult, m scan.Mode) *scan.InsightResult {
+	d, err := t.diff()
 	if err != nil {
 		return res
 	}

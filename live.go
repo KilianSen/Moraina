@@ -46,6 +46,9 @@ const (
 	LiveOff LiveState = "off"
 	// LiveUnavailable: the folder cannot be watched; Reason says why.
 	LiveUnavailable LiveState = "unavailable"
+	// LiveStopped: the user stopped watching (to eject the drive or
+	// rename the folder); a rescan watches again.
+	LiveStopped LiveState = "stopped"
 )
 
 // LiveStatus tells whether the scan of Generation is kept up to date.
@@ -74,29 +77,29 @@ type LiveChange struct {
 	Removed []uint32 `json:"removed"`
 }
 
-// liveState is the DiskService's live refresh.
+// liveState is an open scan's live refresh.
 type liveState struct {
-	mu     sync.Mutex
-	scan   *scan.Scan // the scan the status is about
-	live   *scan.Live
-	status LiveStatus
+	mu sync.Mutex
+	// started: startLive took the scan (it has finished).
+	started bool
+	live    *scan.Live
+	status  LiveStatus
 	// epoch counts starts and stops: callbacks of a live refresh that
 	// was stopped or replaced meanwhile find it changed and do nothing.
 	epoch int
 }
 
-// LiveStatus returns whether the current scan is kept up to date.
-func (s *DiskService) LiveStatus() LiveStatus {
-	sc := s.current()
-	l := &s.live
+// LiveStatus returns whether the scan of generation is kept up to date.
+func (s *DiskService) LiveStatus(generation int) LiveStatus {
+	t, err := s.tabFor(generation)
+	if err != nil {
+		return LiveStatus{Generation: generation}
+	}
+	l := &t.live
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if sc == nil || l.scan != sc {
-		gen := 0
-		if sc != nil {
-			gen = sc.Generation
-		}
-		return LiveStatus{Generation: gen}
+	if !l.started {
+		return LiveStatus{Generation: generation}
 	}
 	return l.status
 }
@@ -112,52 +115,53 @@ func (s *DiskService) Nearest(generation int, id uint32) (uint32, error) {
 	return sc.Tree.Nearest(id), nil
 }
 
-// setLive records and emits the status of sc. Caller holds s.live.mu and
-// has checked that sc is still l.scan.
-func (s *DiskService) setLive(sc *scan.Scan, st LiveStatus) {
-	l := &s.live
-	st.Generation = sc.Generation
-	l.status = st
+// setLive records and emits the status of t. Caller holds t.live.mu.
+func setLive(t *openScan, st LiveStatus) {
+	st.Generation = t.sc.Generation
+	t.live.status = st
 	if app := application.Get(); app != nil {
 		app.Event.Emit(EventLive, st)
 	}
 }
 
-// startLive starts keeping sc up to date if the settings say so; reportProgress
-// calls it when the scan finished. A stopped or saved scan is left alone.
-func (s *DiskService) startLive(sc *scan.Scan) {
-	l := &s.live
+// startLive starts keeping t up to date if the settings say so;
+// reportProgress calls it when the scan finished. A stopped or saved scan
+// is left alone.
+func (s *DiskService) startLive(t *openScan) {
+	sc := t.sc
+	l := &t.live
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if s.current() != sc || l.scan == sc {
+	if t.closed() || l.started {
 		return
 	}
-	s.stopLiveLocked()
-	l.scan = sc
+	l.started = true
+	stopLiveLocked(t)
 	if sc.Origin() != nil || sc.Progress().Cancelled {
-		s.setLive(sc, LiveStatus{State: LiveNone})
+		setLive(t, LiveStatus{State: LiveNone})
 		return
 	}
 	if !s.store().Get().Scan.Live {
-		s.setLive(sc, LiveStatus{State: LiveOff})
+		setLive(t, LiveStatus{State: LiveOff})
 		return
 	}
-	s.setLive(sc, LiveStatus{State: LiveStarting})
-	go s.runLive(sc, l.epoch)
+	setLive(t, LiveStatus{State: LiveStarting})
+	go runLive(t, l.epoch)
 }
 
 // runLive sets up the watch, which on Linux takes a while for a large
-// tree, without holding s.live.mu.
-func (s *DiskService) runLive(sc *scan.Scan, epoch int) {
+// tree, without holding t.live.mu.
+func runLive(t *openScan, epoch int) {
+	sc := t.sc
 	lv, err := sc.Live(scan.LiveOptions{
-		OnChange: func(r scan.RefreshResult) { s.liveChanged(sc, epoch, r) },
-		OnStop:   func(err error) { s.liveStopped(sc, epoch, err) },
+		OnChange: func(r scan.RefreshResult) { liveChanged(t, epoch, r) },
+		OnStop:   func(err error) { liveStopped(t, epoch, err) },
 	})
-	l := &s.live
+	l := &t.live
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.scan != sc || l.epoch != epoch {
-		// Turned off, or another scan took over, while starting.
+	if l.epoch != epoch || t.closed() {
+		// Turned off, or the scan was closed, while starting.
 		if err == nil {
 			go lv.Stop()
 		}
@@ -169,24 +173,25 @@ func (s *DiskService) runLive(sc *scan.Scan, epoch int) {
 			reason = err.Error()
 		}
 		if errors.Is(err, scan.ErrNotLive) || errors.Is(err, scan.ErrScanning) {
-			s.setLive(sc, LiveStatus{State: LiveNone})
+			setLive(t, LiveStatus{State: LiveNone})
 			return
 		}
-		s.setLive(sc, LiveStatus{State: LiveUnavailable, Reason: reason})
+		setLive(t, LiveStatus{State: LiveUnavailable, Reason: reason})
 		return
 	}
 	l.live = lv
-	s.setLive(sc, LiveStatus{State: LiveOn, Reason: lv.Note(), Version: sc.Version()})
+	setLive(t, LiveStatus{State: LiveOn, Reason: lv.Note(), Version: sc.Version()})
 }
 
-func (s *DiskService) liveChanged(sc *scan.Scan, epoch int, r scan.RefreshResult) {
-	l := &s.live
+func liveChanged(t *openScan, epoch int, r scan.RefreshResult) {
+	sc := t.sc
+	l := &t.live
 	l.mu.Lock()
-	if l.scan == sc && l.epoch == epoch {
+	if l.epoch == epoch {
 		st := l.status
 		st.Version = r.Version
 		st.Changed = time.Now().UnixMilli()
-		s.setLive(sc, st)
+		setLive(t, st)
 	}
 	l.mu.Unlock()
 	app := application.Get()
@@ -205,26 +210,25 @@ func (s *DiskService) liveChanged(sc *scan.Scan, epoch int, r scan.RefreshResult
 	})
 }
 
-func (s *DiskService) liveStopped(sc *scan.Scan, epoch int, err error) {
-	l := &s.live
+func liveStopped(t *openScan, epoch int, err error) {
+	l := &t.live
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.scan != sc || l.epoch != epoch {
+	if l.epoch != epoch {
 		return
 	}
 	l.live = nil
 	if err == nil {
-		s.setLive(sc, LiveStatus{State: LiveNone}) // the scan was replaced
+		setLive(t, LiveStatus{State: LiveNone}) // the scan was closed
 		return
 	}
-	s.setLive(sc, LiveStatus{State: LiveUnavailable, Reason: "Watching stopped: " + err.Error(), Version: sc.Version()})
+	setLive(t, LiveStatus{State: LiveUnavailable, Reason: "Watching stopped: " + err.Error(), Version: t.sc.Version()})
 }
 
-// stopLiveLocked stops live refresh of the scan it is for, in the
-// background: Stop waits for the callbacks, which take s.live.mu. Caller
-// holds s.live.mu.
-func (s *DiskService) stopLiveLocked() {
-	l := &s.live
+// stopLiveLocked stops live refresh of t, in the background: Stop waits
+// for the callbacks, which take t.live.mu. Caller holds t.live.mu.
+func stopLiveLocked(t *openScan) {
+	l := &t.live
 	l.epoch++
 	if lv := l.live; lv != nil {
 		go lv.Stop()
@@ -232,28 +236,56 @@ func (s *DiskService) stopLiveLocked() {
 	}
 }
 
+// stopLive stops live refresh of a scan that is being closed.
+func (s *DiskService) stopLive(t *openScan) {
+	t.live.mu.Lock()
+	stopLiveLocked(t)
+	t.live.mu.Unlock()
+}
+
+// StopWatching stops live refresh of the scan of generation until it is
+// scanned again (the Live indicator's menu): the folder is no longer held
+// open, so a drive can be ejected and the folder renamed.
+func (s *DiskService) StopWatching(generation int) error {
+	t, err := s.tabFor(generation)
+	if err != nil {
+		return err
+	}
+	l := &t.live
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.started {
+		return nil
+	}
+	stopLiveLocked(t)
+	setLive(t, LiveStatus{State: LiveStopped, Version: t.sc.Version()})
+	return nil
+}
+
 // applyLive follows the live setting at once: settingsChanged calls it.
 func (s *DiskService) applyLive(v settings.Settings) {
-	sc := s.current()
-	if sc == nil {
-		return
+	for _, t := range s.allScans() {
+		s.applyLiveTo(t, v)
 	}
-	l := &s.live
+}
+
+func (s *DiskService) applyLiveTo(t *openScan, v settings.Settings) {
+	l := &t.live
 	l.mu.Lock()
-	if l.scan != sc {
+	if !l.started {
 		l.mu.Unlock()
 		return // still scanning: startLive reads the setting when it is done
 	}
 	state := l.status.State
 	switch {
-	case !v.Scan.Live && (state == LiveOn || state == LiveStarting || state == LiveUnavailable):
-		s.stopLiveLocked()
-		s.setLive(sc, LiveStatus{State: LiveOff, Version: sc.Version()})
+	case !v.Scan.Live && (state == LiveOn || state == LiveStarting || state == LiveUnavailable || state == LiveStopped):
+		stopLiveLocked(t)
+		setLive(t, LiveStatus{State: LiveOff, Version: t.sc.Version()})
 		l.mu.Unlock()
 	case v.Scan.Live && state == LiveOff:
-		l.scan = nil // let startLive take it again
+		l.started = false // let startLive take it again
 		l.mu.Unlock()
-		s.startLive(sc)
+		s.startLive(t)
 	default:
 		l.mu.Unlock()
 	}

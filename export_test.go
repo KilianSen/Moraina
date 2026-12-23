@@ -66,15 +66,15 @@ func TestInsightsService(t *testing.T) {
 	writeFile(t, filepath.Join(root, "dl", "bvh.zip"), 2<<20)
 	writeFile(t, filepath.Join(root, "dl", "bvh", "a.bvh"), 3<<20)
 	s := &DiskService{}
-	if _, err := s.Insights(0, "size"); err == nil {
+	if _, err := s.Insights(1, 0, "size"); err == nil {
 		t.Fatal("insights without a scan")
 	}
 	sc := s.testScan(t, root)
-	info, err := s.Insights(sc.Tree.Root.ID, "size")
+	info, err := s.Insights(sc.Generation, sc.Tree.Root.ID, "size")
 	if err != nil || info.Pending || info.Result == nil || len(info.Result.Groups) != 1 {
 		t.Fatalf("insights = %+v, %v", info, err)
 	}
-	again, _ := s.Insights(sc.Tree.Root.ID, "size")
+	again, _ := s.Insights(sc.Generation, sc.Tree.Root.ID, "size")
 	if again.Result != info.Result {
 		t.Error("not cached")
 	}
@@ -83,7 +83,7 @@ func TestInsightsService(t *testing.T) {
 	if _, err := s.store().Update(func(v *settings.Settings) { v.Cleanup.Ignored = []string{path} }); err != nil {
 		t.Fatal(err)
 	}
-	if after, _ := s.Insights(sc.Tree.Root.ID, "size"); len(after.Result.Groups) != 0 {
+	if after, _ := s.Insights(sc.Generation, sc.Tree.Root.ID, "size"); len(after.Result.Groups) != 0 {
 		t.Errorf("ignored archive still found: %+v", after.Result.Groups)
 	}
 }

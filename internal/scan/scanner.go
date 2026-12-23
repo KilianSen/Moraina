@@ -70,7 +70,13 @@ type Progress struct {
 	Method string `json:"method"`
 	// Snapshot is set for a scan read back from a saved snapshot.
 	Snapshot *Origin `json:"snapshot,omitempty"`
+	// Memory estimates the memory the tree takes, in bytes.
+	Memory int64 `json:"memory"`
 }
+
+// BytesPerNode estimates the memory a node of the tree takes with its name
+// and index entry, measured on a tree of 1M nodes (about 140 bytes).
+const BytesPerNode = 140
 
 // Scan is one scan of a directory tree.
 type Scan struct {
@@ -287,6 +293,7 @@ func (s *Scan) Progress() Progress {
 		Method:     s.mft.methodName(),
 		Snapshot:   s.origin,
 	}
+	p.Memory = (p.Files + p.Dirs + 1) * BytesPerNode
 	select {
 	case <-s.done:
 		p.Done = true

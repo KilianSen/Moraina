@@ -165,5 +165,5 @@ func TestCancelDuplicates(t *testing.T) {
 	if err != nil || !sum.Cancelled {
 		t.Errorf("cancelled search: %+v, %v", sum, err)
 	}
-	s.CancelDuplicates() // nothing running: no effect
+	s.CancelDuplicates(sc.Generation) // nothing running: no effect
 }

@@ -16,7 +16,7 @@ import (
 )
 
 // Duplicate files: FindDuplicates compares the contents of the files of
-// the current scan (internal/dupes) and keeps the result for
+// a scan (internal/dupes) and keeps the result for
 // DuplicateGroups to page through. Nothing is ever deleted here: the
 // frontend selects copies, and the usual move-to-trash flow (PrepareTrash,
 // Trash) moves them, refusing to move every copy of a file.
@@ -107,14 +107,17 @@ type DupPage struct {
 	Summary DupSummary `json:"summary"`
 }
 
-// duplicates is the DiskService's state for finding duplicates.
+// duplicates is an open scan's search for duplicates.
 type duplicates struct {
 	mu     sync.Mutex
 	seq    uint64
 	cancel context.CancelFunc
-	cache  *dupes.Cache
 	result *dupResult
 }
+
+// dupCache keeps the hashes of files read, for every scan: a rescan or
+// another tab of the same folder reads only what changed.
+var dupCache = sync.OnceValue(dupes.NewCache)
 
 type dupResult struct {
 	summary DupSummary
@@ -129,14 +132,16 @@ var (
 
 // FindDuplicates looks for files with the same contents below rootID in
 // the scan of the given generation, emitting EventDuplicates as it goes,
-// and keeps the result for DuplicateGroups. A search still running is
-// stopped first. Stopped by CancelDuplicates (or a new search), it keeps
-// the groups found so far and returns with Cancelled set.
+// and keeps the result for DuplicateGroups. A search of the same scan
+// still running is stopped first. Stopped by CancelDuplicates (or a new
+// search), it keeps the groups found so far and returns with Cancelled
+// set. Closing the scan stops it too.
 func (s *DiskService) FindDuplicates(ctx context.Context, generation int, rootID uint32, opts DupOptions) (DupSummary, error) {
-	sc, err := s.scanFor(generation)
+	t, err := s.tabFor(generation)
 	if err != nil {
 		return DupSummary{}, err
 	}
+	sc := t.sc
 	if err := checkLocal(sc); err != nil {
 		return DupSummary{}, err
 	}
@@ -151,7 +156,7 @@ func (s *DiskService) FindDuplicates(ctx context.Context, generation int, rootID
 		minSize = s.store().Get().Duplicates.MinSize
 	}
 
-	d := &s.dupes
+	d := &t.dupes
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.mu.Lock()
@@ -161,28 +166,12 @@ func (s *DiskService) FindDuplicates(ctx context.Context, generation int, rootID
 	d.seq++
 	my := d.seq
 	d.cancel = cancel
-	if d.cache == nil {
-		d.cache = dupes.NewCache()
-	}
-	cache := d.cache
 	d.mu.Unlock()
+	cache := dupCache()
 
-	// A new scan makes the result useless: stop reading for it.
-	go func() {
-		tick := time.NewTicker(500 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-				if s.current() != sc {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
+	// Closing the scan makes the result useless: stop reading for it.
+	stop := context.AfterFunc(t.ctx, cancel)
+	defer stop()
 
 	start := time.Now()
 	files := sc.Tree.DupCandidates(rootID, minSize)
@@ -218,9 +207,14 @@ func (s *DiskService) FindDuplicates(ctx context.Context, generation int, rootID
 	return sum, nil
 }
 
-// CancelDuplicates stops the running search for duplicates.
-func (s *DiskService) CancelDuplicates() {
-	d := &s.dupes
+// CancelDuplicates stops the running search for duplicates of the scan of
+// generation.
+func (s *DiskService) CancelDuplicates(generation int) {
+	t, err := s.tabFor(generation)
+	if err != nil {
+		return
+	}
+	d := &t.dupes
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.cancel != nil {
@@ -242,11 +236,12 @@ func (d *duplicates) resultFor(generation int) *dupResult {
 // result, most wasted space first in mode ("size" or "alloc"). Copies
 // moved to the trash since are left out, and so are groups left with one.
 func (s *DiskService) DuplicateGroups(generation, offset, limit int, mode string) (DupPage, error) {
-	sc, err := s.scanFor(generation)
+	t, err := s.tabFor(generation)
 	if err != nil {
 		return DupPage{}, err
 	}
-	r := s.dupes.resultFor(generation)
+	sc := t.sc
+	r := t.dupes.resultFor(generation)
 	if r == nil {
 		return DupPage{}, errNoDupes
 	}
@@ -315,7 +310,11 @@ const allCopiesRefusal = "every copy of this file is chosen (found by Duplicates
 // all copies is not refused; choosing the copies one by one, as the
 // Duplicates tab does, is.
 func (s *DiskService) allCopies(sc *scan.Scan, ids []uint32) map[uint32]bool {
-	r := s.dupes.resultFor(sc.Generation)
+	t, err := s.tabFor(sc.Generation)
+	if err != nil {
+		return nil
+	}
+	r := t.dupes.resultFor(sc.Generation)
 	if r == nil || len(ids) < 2 {
 		return nil
 	}

@@ -25,14 +25,20 @@ const rowLimit = 2000
 
 // DiskService is the API the frontend calls.
 type DiskService struct {
-	mu         sync.Mutex
-	scan       *scan.Scan
+	// mu guards the open scans (scans.go).
+	mu    sync.Mutex
+	scans map[int]*openScan
+	// replaced maps the generation of a scan that is no longer open to
+	// the one that replaced it in its tab, 0 if its tab was closed.
+	replaced map[int]int
+	// order is the open scans' generations in tab order.
+	order      []int
 	generation int
 	// startPath is the folder to scan at startup (the command line's).
 	startPath string
 	// openPath is the saved scan to open at startup (the command line's).
 	openPath string
-	// snap holds saved scans and the comparison (snapshots.go).
+	// snap holds the autosaves (snapshots.go).
 	snap snapshots
 
 	// The settings (settings_service.go).
@@ -40,14 +46,9 @@ type DiskService struct {
 	prefsOnce sync.Once
 	rules     ruleCache
 
-	// live keeps the finished scan up to date (live.go).
-	live liveState
-
-	// insights caches the cleanup heuristics (insights.go).
-	insights insightCache
-
-	// dupes holds the search for duplicate files (dupes.go).
-	dupes duplicates
+	// crossCompare serializes comparisons between two open scans, which
+	// read-lock both trees (snapshots.go).
+	crossCompare sync.Mutex
 }
 
 // ScanInfo identifies a started scan. Node IDs belong to one generation.
@@ -59,23 +60,15 @@ type ScanInfo struct {
 	Snapshot *scan.Origin `json:"snapshot,omitempty"`
 }
 
-var errNoScan = errors.New("no scan")
-
-// ServiceShutdown stops a running scan when the app quits.
+// ServiceShutdown stops the running scans when the app quits.
 //
 //nolint:unparam // the signature is fixed by application.ServiceShutdown
 func (s *DiskService) ServiceShutdown() error {
-	if sc := s.current(); sc != nil {
-		sc.Cancel()
+	for _, t := range s.allScans() {
+		t.cancel()
+		t.sc.Cancel()
 	}
-	s.CancelDuplicates()
 	return nil
-}
-
-func (s *DiskService) current() *scan.Scan {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.scan
 }
 
 // Volumes lists the drives or mount points that can be scanned.
@@ -93,82 +86,78 @@ func (s *DiskService) PickFolder() (string, error) {
 		PromptForSingleSelection()
 }
 
-// errSuperseded is returned by a StartScan overtaken by a later one.
-var errSuperseded = errors.New("another scan was started")
-
-// StartScan starts scanning path and then cancels the scan it replaces. If
-// path cannot be scanned, the running scan goes on. The path is checked
-// without holding s.mu: on a dead network share that can take a minute,
-// and every other call would wait for it.
-func (s *DiskService) StartScan(path string) (ScanInfo, error) {
-	s.mu.Lock()
-	s.generation++
-	gen := s.generation
-	s.mu.Unlock()
-
+// StartScan starts scanning path: in a new tab (replace 0) or instead of
+// the scan of generation replace (a rescan, or another folder in the same
+// tab), which is then closed. If path cannot be scanned, the scan it would
+// replace goes on. The path is checked without holding s.mu: on a dead
+// network share that can take a minute, and every other call would wait
+// for it.
+func (s *DiskService) StartScan(path string, replace int) (ScanInfo, error) {
+	if err := s.canOpen(replace); err != nil {
+		return ScanInfo{}, err
+	}
+	gen := s.nextGeneration()
 	sc, err := scan.Start(path, gen, s.scanOptions())
 	if err != nil {
 		return ScanInfo{}, err
 	}
-	s.mu.Lock()
-	if s.scan != nil && s.scan.Generation > gen {
-		// A later StartScan finished first. (One that failed does not
-		// count: this scan then still replaces the running one.)
-		s.mu.Unlock()
-		sc.Cancel()
-		return ScanInfo{}, errSuperseded
-	}
-	old := s.scan
-	s.scan = sc
-	s.mu.Unlock()
-	if old != nil {
-		old.Cancel()
+	t, err := s.install(sc, replace)
+	if err != nil {
+		return ScanInfo{}, err
 	}
 	s.scanStarted(sc)
 
-	go s.reportProgress(sc)
+	go s.reportProgress(t)
 	return ScanInfo{Generation: sc.Generation, RootID: sc.Tree.Root.ID, RootPath: sc.Tree.RootPath}, nil
 }
 
-func (s *DiskService) reportProgress(sc *scan.Scan) {
+func (s *DiskService) reportProgress(t *openScan) {
+	sc := t.sc
 	app := application.Get()
+	emit := func() {
+		if app != nil {
+			app.Event.Emit(EventProgress, sc.Progress())
+		}
+	}
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
 		case <-sc.Done():
-			app.Event.Emit(EventProgress, sc.Progress())
-			s.scanFinished(sc)
-			s.startLive(sc)
+			emit()
+			if !t.closed() {
+				s.scanFinished(sc)
+				s.startLive(t)
+			}
 			return
 		case <-tick.C:
-			app.Event.Emit(EventProgress, sc.Progress())
+			emit()
 		}
 	}
 }
 
-// CancelScan stops the running scan, keeping what was read so far.
-func (s *DiskService) CancelScan() {
-	if sc := s.current(); sc != nil {
+// CancelScan stops the scan of generation, keeping what was read so far.
+func (s *DiskService) CancelScan(generation int) {
+	if sc, err := s.scanFor(generation); err == nil {
 		sc.Cancel()
 	}
 }
 
-// Progress returns the state of the current scan.
-func (s *DiskService) Progress() (scan.Progress, error) {
-	sc := s.current()
-	if sc == nil {
-		return scan.Progress{}, errNoScan
+// Progress returns the state of the scan of generation.
+func (s *DiskService) Progress(generation int) (scan.Progress, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return scan.Progress{}, err
 	}
 	return sc.Progress(), nil
 }
 
 // Rows returns the visible rows of the tree view for the given expanded
 // directories. mode is "size" or "alloc".
-func (s *DiskService) Rows(expanded []uint32, mode string) ([]scan.Item, error) {
-	sc := s.current()
-	if sc == nil {
-		return nil, errNoScan
+func (s *DiskService) Rows(generation int, expanded []uint32, mode string) ([]scan.Item, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return nil, err
 	}
 	set := make(map[uint32]bool, len(expanded))
 	for _, id := range expanded {
@@ -178,10 +167,10 @@ func (s *DiskService) Rows(expanded []uint32, mode string) ([]scan.Item, error) 
 }
 
 // Node returns one node.
-func (s *DiskService) Node(id uint32) (scan.Item, error) {
-	sc := s.current()
-	if sc == nil {
-		return scan.Item{}, errNoScan
+func (s *DiskService) Node(generation int, id uint32) (scan.Item, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return scan.Item{}, err
 	}
 	it, ok := sc.Tree.Node(id)
 	if !ok {
@@ -191,74 +180,59 @@ func (s *DiskService) Node(id uint32) (scan.Item, error) {
 }
 
 // Path returns the absolute path of a node.
-func (s *DiskService) Path(id uint32) string {
-	if sc := s.current(); sc != nil {
-		return sc.Tree.Path(id)
-	}
-	return ""
+func (s *DiskService) Path(generation int, id uint32) (string, error) {
+	return s.path(generation, id)
 }
 
 // Ancestors returns the IDs from the root down to the node's parent.
-func (s *DiskService) Ancestors(id uint32) []uint32 {
-	if sc := s.current(); sc != nil {
-		return sc.Tree.Ancestors(id)
+func (s *DiskService) Ancestors(generation int, id uint32) ([]uint32, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	return sc.Tree.Ancestors(id), nil
 }
 
 // Breadcrumbs returns the path from the scan root to id.
-func (s *DiskService) Breadcrumbs(id uint32) []scan.Crumb {
-	if sc := s.current(); sc != nil {
-		return sc.Tree.Breadcrumbs(id)
+func (s *DiskService) Breadcrumbs(generation int, id uint32) ([]scan.Crumb, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	return sc.Tree.Breadcrumbs(id), nil
 }
 
 // Treemap returns the treemap data for the subtree under id.
-func (s *DiskService) Treemap(id uint32, mode string) (*scan.TMNode, error) {
-	sc := s.current()
-	if sc == nil {
-		return nil, errNoScan
+func (s *DiskService) Treemap(generation int, id uint32, mode string) (*scan.TMNode, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return nil, err
 	}
 	return sc.Tree.Treemap(id, scan.ParseMode(mode)), nil
 }
 
 // TopFiles returns the largest files under id.
-func (s *DiskService) TopFiles(id uint32, limit int, mode string) ([]scan.FileItem, error) {
-	sc := s.current()
-	if sc == nil {
-		return nil, errNoScan
+func (s *DiskService) TopFiles(generation int, id uint32, limit int, mode string) ([]scan.FileItem, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return nil, err
 	}
 	return sc.Tree.TopFiles(id, min(max(limit, 1), 10000), scan.ParseMode(mode)), nil
 }
 
 // Extensions groups the files under id by extension.
-func (s *DiskService) Extensions(id uint32, mode string) ([]scan.ExtStat, error) {
-	sc := s.current()
-	if sc == nil {
-		return nil, errNoScan
+func (s *DiskService) Extensions(generation int, id uint32, mode string) ([]scan.ExtStat, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return nil, err
 	}
 	return sc.Tree.Extensions(id, scan.ParseMode(mode)), nil
 }
 
-// File actions: reveal, open, copy path and move to trash. They take the
-// generation of the scan the IDs came from: IDs are reused by every scan,
-// so an ID from an older one would name a different item.
-
-// errStale is returned when the frontend acts on IDs of an older scan.
-var errStale = errors.New("the folder was rescanned since this item was shown; try again")
-
-// scanFor returns the current scan if it is the given generation.
-func (s *DiskService) scanFor(generation int) (*scan.Scan, error) {
-	sc := s.current()
-	switch {
-	case sc == nil:
-		return nil, errNoScan
-	case sc.Generation != generation:
-		return nil, errStale
-	}
-	return sc, nil
-}
+// File actions: reveal, open, copy path and move to trash. Like every call
+// about nodes they take the generation of the scan the IDs came from: IDs
+// are reused by every scan, so an ID from another one would name a
+// different item.
 
 // path returns the absolute path of a node of the given scan generation.
 func (s *DiskService) path(generation int, id uint32) (string, error) {
@@ -529,18 +503,19 @@ func ownerWindow() uintptr {
 }
 
 // Cleanup groups the cleanup-rule matches under id by rule, largest first.
-func (s *DiskService) Cleanup(id uint32, mode string) ([]scan.CleanupGroup, error) {
-	sc := s.current()
-	if sc == nil {
-		return nil, errNoScan
+func (s *DiskService) Cleanup(generation int, id uint32, mode string) ([]scan.CleanupGroup, error) {
+	sc, err := s.scanFor(generation)
+	if err != nil {
+		return nil, err
 	}
 	return sc.Tree.CleanupWith(id, scan.ParseMode(mode), time.Now(), s.cleanupOptions(sc)), nil
 }
 
-// Rules lists the cleanup rules of the current scan (those of the next one
-// if there is none); Item.Tag t refers to Rules()[t-1].
-func (s *DiskService) Rules() []patterns.Rule {
-	if sc := s.current(); sc != nil {
+// Rules lists the cleanup rules the scan of generation was tagged with
+// (those of the next scan for 0 or a scan that is not open); Item.Tag t
+// refers to Rules(generation)[t-1].
+func (s *DiskService) Rules(generation int) []patterns.Rule {
+	if sc, err := s.scanFor(generation); err == nil {
 		return sc.Tree.Rules()
 	}
 	return s.ruleSet(true).Matcher.Rules()

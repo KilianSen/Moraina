@@ -13,8 +13,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// searches cancels the running search when the next one starts: a search
-// box sends one per keystroke, and only the newest answer matters.
+// searches cancels an open scan's running search when the next one starts:
+// a search box sends one per keystroke, and only the newest answer matters.
 type searches struct {
 	mu     sync.Mutex
 	seq    uint64
@@ -41,19 +41,20 @@ func (s *searches) start(parent context.Context) (context.Context, func()) {
 	}
 }
 
-var running searches
-
 // Search finds the nodes of the given scan generation that match the
-// query. A search still running when the next one starts is cancelled
-// and fails with "context canceled".
+// query. A search of the same scan still running when the next one starts
+// is cancelled and fails with "context canceled"; so is one whose scan is
+// closed. Searches of different scans (tabs) do not cancel each other.
 func (s *DiskService) Search(ctx context.Context, generation int, req scan.SearchRequest) (scan.SearchResult, error) {
-	sc, err := s.scanFor(generation)
+	t, err := s.tabFor(generation)
 	if err != nil {
 		return scan.SearchResult{}, err
 	}
-	ctx, done := running.start(ctx)
+	ctx, done := t.search.start(ctx)
 	defer done()
-	return sc.Tree.Search(ctx, req, time.Now())
+	stop := context.AfterFunc(t.ctx, done)
+	defer stop()
+	return t.sc.Tree.Search(ctx, req, time.Now())
 }
 
 // Selection sums up the selected nodes, counting a node inside another

@@ -25,21 +25,17 @@ func writeFile(t *testing.T, path string, size int) {
 	}
 }
 
-// finishedScan scans root to the end and makes it the service's scan.
+// testScan scans root to the end and opens it in a new tab.
 func (s *DiskService) testScan(t *testing.T, root string) *scan.Scan {
 	t.Helper()
-	s.mu.Lock()
-	s.generation++
-	gen := s.generation
-	s.mu.Unlock()
-	sc, err := scan.Start(root, gen, scan.Options{Workers: 2})
+	sc, err := scan.Start(root, s.nextGeneration(), scan.Options{Workers: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	<-sc.Idle()
-	s.mu.Lock()
-	s.scan = sc
-	s.mu.Unlock()
+	if _, err := s.install(sc, 0); err != nil {
+		t.Fatal(err)
+	}
 	return sc
 }
 
@@ -53,14 +49,14 @@ func TestAutosaveAndCompare(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.Compare(""); err == nil {
+	if _, err := s.Compare(1, ""); err == nil {
 		t.Fatal("compare without a scan")
 	}
 	first := s.testScan(t, root)
 	if _, err := s.autosave(first); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Compare(""); err == nil || !strings.Contains(err.Error(), "no earlier scan") {
+	if _, err := s.Compare(first.Generation, ""); err == nil || !strings.Contains(err.Error(), "no earlier scan") {
 		t.Fatalf("compare with only its own autosave: %v", err)
 	}
 
@@ -70,21 +66,21 @@ func TestAutosaveAndCompare(t *testing.T) {
 	if _, err := s.autosave(second); err != nil {
 		t.Fatal(err)
 	}
-	if b := s.Baselines(); len(b) != 1 || b[0].TakenAt != first.StartedAt().UnixMilli() {
+	if b := s.Baselines(second.Generation); len(b) != 1 || b[0].TakenAt != first.StartedAt().UnixMilli() {
 		t.Fatalf("baselines = %+v", b)
 	}
-	info, err := s.Compare("")
+	info, err := s.Compare(second.Generation, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info.Change.Size != 5000 || !info.SameRoot || info.Generation != second.Generation {
 		t.Fatalf("compare = %+v", info)
 	}
-	rows, err := s.CompareRows([]uint32{second.Tree.Root.ID}, "size", true)
+	rows, err := s.CompareRows(second.Generation, []uint32{second.Tree.Root.ID}, "size", true)
 	if err != nil || len(rows) < 2 || rows[1].Name != "a" || rows[1].Change == nil || rows[1].Change.Size != 5000 {
 		t.Fatalf("compare rows = %+v, %v", rows, err)
 	}
-	grew, err := s.GrewMost(second.Tree.Root.ID, 10, "size")
+	grew, err := s.GrewMost(second.Generation, second.Tree.Root.ID, 10, "size")
 	if err != nil || len(grew) != 1 || grew[0].Name != "two.bin" {
 		t.Fatalf("grew most = %+v, %v", grew, err)
 	}
@@ -92,8 +88,8 @@ func TestAutosaveAndCompare(t *testing.T) {
 	// A third scan: only the newest two autosaves of the folder are kept.
 	time.Sleep(5 * time.Millisecond)
 	third := s.testScan(t, root)
-	if _, err := s.CompareRows(nil, "size", false); !errors.Is(err, errNoCompare) {
-		t.Fatalf("rows of the old comparison after a new scan: %v", err)
+	if _, err := s.CompareRows(third.Generation, nil, "size", false); !errors.Is(err, errNoCompare) {
+		t.Fatalf("rows of another tab's comparison: %v", err)
 	}
 	if _, err := s.autosave(third); err != nil {
 		t.Fatal(err)
@@ -115,17 +111,17 @@ func TestOpenScan(t *testing.T) {
 	sc := s.testScan(t, root)
 
 	local := filepath.Join(t.TempDir(), "local"+snapshot.Ext)
-	if err := s.SaveScanTo(local); err != nil {
+	if err := s.SaveScanTo(sc.Generation, local); err != nil {
 		t.Fatal(err)
 	}
-	info, err := s.OpenScan(local)
+	info, err := s.OpenScan(local, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info.Snapshot == nil || info.Snapshot.Remote || info.Generation <= sc.Generation {
 		t.Fatalf("open = %+v", info)
 	}
-	rows, _ := s.Rows([]uint32{info.RootID}, "size")
+	rows, _ := s.Rows(info.Generation, []uint32{info.RootID}, "size")
 	if len(rows) != 2 || rows[1].Name != "f.bin" {
 		t.Fatalf("rows = %+v", rows)
 	}
@@ -153,11 +149,11 @@ func TestOpenScan(t *testing.T) {
 	if err := snapshot.WriteFile(context.Background(), remote, tr, meta); err != nil {
 		t.Fatal(err)
 	}
-	info, err = s.OpenScan(remote)
+	info, err = s.OpenScan(remote, info.Generation)
 	if err != nil || !info.Snapshot.Remote || info.Snapshot.Host != "elsewhere" {
 		t.Fatalf("open remote = %+v, %v", info, err)
 	}
-	rows, _ = s.Rows([]uint32{info.RootID}, "size")
+	rows, _ = s.Rows(info.Generation, []uint32{info.RootID}, "size")
 	if err := s.Reveal(info.Generation, rows[1].ID); !errors.Is(err, errRemote) {
 		t.Fatalf("reveal on a remote scan: %v", err)
 	}
@@ -177,7 +173,7 @@ func TestOpenScan(t *testing.T) {
 	// Not a snapshot at all.
 	bogus := filepath.Join(t.TempDir(), "x"+snapshot.Ext)
 	writeFile(t, bogus, 10)
-	if _, err := s.OpenScan(bogus); !errors.Is(err, errNoSnapshot) {
+	if _, err := s.OpenScan(bogus, 0); !errors.Is(err, errNoSnapshot) {
 		t.Fatalf("open a bogus file: %v", err)
 	}
 }
@@ -218,17 +214,18 @@ func TestSnapshotSettings(t *testing.T) {
 	}
 	// Opening a saved scan follows showHidden.
 	path := filepath.Join(t.TempDir(), "s"+snapshotExt)
-	if err := s.SaveScanTo(path); err != nil {
+	if err := s.SaveScanTo(sc.Generation, path); err != nil {
 		t.Fatal(err)
 	}
 	v.Display.ShowHidden = false
 	if _, err := s.SetSettings(v); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.OpenScan(path); err != nil {
+	info, err := s.OpenScan(path, 0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if s.current().Tree.ShowsHidden() {
+	if opened, _ := s.scanFor(info.Generation); opened.Tree.ShowsHidden() {
 		t.Error("the opened scan shows hidden items")
 	}
 }
