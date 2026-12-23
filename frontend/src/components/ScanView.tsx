@@ -8,6 +8,7 @@ import {
   CopyCheck,
   Files,
   Grid3x3,
+  HeartPulse,
   LayoutGrid,
   LineChart,
   RefreshCw,
@@ -192,6 +193,8 @@ export interface ScanViewProps {
   /** Opens a saved scan in a new tab (the Scans menu, recent scans). */
   onOpenInNewTab: (path: string) => void;
   onHistory: (path: string) => void;
+  /** Opens "Drive health", at a drive if its health ID is given. */
+  onHealth: (id: string) => void;
   /** The folders scans are compared by: case-insensitive on Windows and macOS. */
   sameRoot: (a: string, b: string) => boolean;
 }
@@ -1164,14 +1167,25 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
               recent={<RecentScansSection scans={p.recentScans} onOpen={openScan} />}
               volumeExtra={(v) => <Sparkline samples={p.histories.get(v.path)} />}
               drivesAction={
-                <button
-                  onClick={() => {
-                    p.onHistory(p.volumes.find((v) => v.available)?.path ?? "");
-                  }}
-                  className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
-                >
-                  <LineChart className="size-3.5" /> Free space over time
-                </button>
+                <>
+                  <button
+                    onClick={() => {
+                      p.onHealth("");
+                    }}
+                    title="What each drive says about itself: temperature, wear, errors"
+                    className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
+                  >
+                    <HeartPulse className="size-3.5" /> Drive health
+                  </button>
+                  <button
+                    onClick={() => {
+                      p.onHistory(p.volumes.find((v) => v.available)?.path ?? "");
+                    }}
+                    className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
+                  >
+                    <LineChart className="size-3.5" /> Free space over time
+                  </button>
+                </>
               }
             />
           )}
@@ -1373,6 +1387,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                     !startup.elevated &&
                     settings?.elevation.offer !== ElevationOffer.ElevationNever
                   }
+                  onHealth={p.onHealth}
                   onSelect={reveal}
                   onContextMenu={openMenu}
                   onError={setError}
