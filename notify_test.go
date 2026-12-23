@@ -46,3 +46,29 @@ func TestNotifierShutdownWhileStarting(t *testing.T) {
 		t.Errorf("start after shutdown: %v", err)
 	}
 }
+
+// A notification sent while the app quits, or whose service start was
+// overtaken by the quit, is dropped: no command-line fallback runs then.
+func TestNotifierQuitting(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{})
+	n := &notifier{startup: func() (*notifications.NotificationService, error) {
+		close(started)
+		<-release
+		return nil, nil //nolint:nilnil // a start that "succeeded" just as the app quit
+	}}
+	got := make(chan error, 1)
+	go func() {
+		_, err := n.start()
+		got <- err
+	}()
+	<-started
+	n.shutdown()
+	close(release)
+	if err := <-got; !errors.Is(err, errQuitting) {
+		t.Errorf("start overtaken by shutdown: %v, want errQuitting", err)
+	}
+	if err := n.send("id", "title", "body", ""); err != errQuitting { //nolint:errorlint // no fallback error may be joined to it
+		t.Errorf("send after shutdown = %v, want errQuitting alone", err)
+	}
+}

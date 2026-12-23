@@ -16,6 +16,7 @@ import (
 	"diskvis/internal/elevate"
 	"diskvis/internal/fileops"
 	"diskvis/internal/scan"
+	"diskvis/internal/settings"
 	"diskvis/internal/snapshot"
 )
 
@@ -88,9 +89,7 @@ func legacyList() []string {
 		list = []string{}
 	}
 	data, _ = json.Marshal(list)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-		_ = os.WriteFile(path, data, 0o600)
-	}
+	_ = settings.WriteAtomic(path, data)
 	return list
 }
 

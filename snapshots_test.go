@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -270,5 +271,28 @@ func TestAutosaveStopsWithTab(t *testing.T) {
 	dir, _ := autosaveDir()
 	if list, _ := os.ReadDir(dir); len(list) != 0 {
 		t.Errorf("left %d files", len(list))
+	}
+}
+
+// An autosave is not remembered as a recent file, however the case of its
+// folder is spelled where names ignore case.
+func TestAddRecentSkipsAutosaves(t *testing.T) {
+	t.Setenv(configdir.EnvOverride, t.TempDir())
+	dir, err := autosaveDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spelled := dir
+	if snapshot.FoldCase(runtime.GOOS) {
+		spelled = strings.ToUpper(dir)
+	}
+	addRecent(filepath.Join(spelled, "auto"+snapshot.Ext))
+	if got := readRecent(); len(got) != 0 {
+		t.Errorf("recent = %v, want no autosave", got)
+	}
+	mine := filepath.Join(t.TempDir(), "mine"+snapshot.Ext)
+	addRecent(mine)
+	if got := readRecent(); len(got) != 1 || got[0] != mine {
+		t.Errorf("recent = %v, want %s", got, mine)
 	}
 }

@@ -40,7 +40,7 @@ type notifier struct {
 var errQuitting = errors.New("the application is quitting")
 
 // start starts the notifications service once; later callers wait for
-// the first one.
+// the first one. After shutdown it returns errQuitting.
 func (n *notifier) start() (*notifications.NotificationService, error) {
 	n.mu.Lock()
 	if n.starting != nil {
@@ -49,6 +49,9 @@ func (n *notifier) start() (*notifications.NotificationService, error) {
 		<-ch
 		n.mu.Lock()
 		defer n.mu.Unlock()
+		if n.closed {
+			return nil, errQuitting
+		}
 		return n.ns, n.err
 	}
 	ch := make(chan struct{})
@@ -65,11 +68,30 @@ func (n *notifier) start() (*notifications.NotificationService, error) {
 		}
 		ns, err = startup()
 	}
+	started := ns
 	n.mu.Lock()
+	// Shut down while starting: shutdown found no service to stop, so it
+	// is stopped here rather than left running.
+	late := n.closed && ns != nil
+	if n.closed {
+		ns, err = nil, errQuitting
+	}
 	n.ns, n.err = ns, err
 	n.mu.Unlock()
+	if late {
+		stopService(started)
+	}
 	close(ch)
 	return ns, err
+}
+
+// stopService shuts the notifications service down. On Windows its
+// shutdown only writes the (unused) notification categories to the
+// registry, so it is skipped there.
+func stopService(ns *notifications.NotificationService) {
+	if ns != nil && runtime.GOOS != "windows" {
+		_ = ns.ServiceShutdown()
+	}
 }
 
 // startService starts the Wails notifications service. It waits for the
@@ -105,6 +127,9 @@ func (n *notifier) startService() (*notifications.NotificationService, error) {
 // notification scans it.
 func (n *notifier) send(id, title, body, path string) error {
 	ns, err := n.start()
+	if errors.Is(err, errQuitting) {
+		return err // no osascript or notify-send while the app quits
+	}
 	if err == nil {
 		data := map[string]any{}
 		if path != "" {
@@ -121,17 +146,15 @@ func (n *notifier) send(id, title, body, path string) error {
 	return nil
 }
 
-// shutdown stops the service if it was started. On Windows its shutdown
-// only writes the (unused) notification categories to the registry, so it
-// is skipped there.
+// shutdown stops the service if it was started (see stopService); one
+// still starting is stopped when it has.
 func (n *notifier) shutdown() {
 	n.mu.Lock()
 	n.closed = true
 	ns := n.ns
+	n.ns = nil
 	n.mu.Unlock()
-	if ns != nil && runtime.GOOS != "windows" {
-		_ = ns.ServiceShutdown()
-	}
+	stopService(ns)
 }
 
 // fallbackNotify shows a plain notification with the system's command-line

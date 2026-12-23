@@ -5,10 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 
 	"diskvis/internal/configdir"
+	"diskvis/internal/dupes"
+	"diskvis/internal/scan"
 	"diskvis/internal/settings"
 )
 
@@ -166,4 +169,43 @@ func TestCancelDuplicates(t *testing.T) {
 		t.Errorf("cancelled search: %+v, %v", sum, err)
 	}
 	s.CancelDuplicates(sc.Generation) // nothing running: no effect
+}
+
+// A copy whose first name was moved to the trash stays in its group under
+// a hard link that is still there.
+func TestLiveGroupsHardLink(t *testing.T) {
+	t.Setenv(configdir.EnvOverride, t.TempDir())
+	root := t.TempDir()
+	data := make([]byte, 64<<10)
+	for i := range data {
+		data[i] = byte(i * 5)
+	}
+	writeBytes(t, filepath.Join(root, "x"), data)
+	writeBytes(t, filepath.Join(root, "z"), data)
+	if err := os.Link(filepath.Join(root, "x"), filepath.Join(root, "y")); err != nil {
+		t.Skipf("no hard links here: %v", err)
+	}
+	s := &DiskService{}
+	sc := s.testScan(t, root)
+	file := func(name string) scan.DupFile {
+		id, ok := sc.Tree.Lookup(filepath.Join(root, name))
+		if !ok {
+			t.Fatalf("%s not scanned", name)
+		}
+		it, _ := sc.Tree.Node(id)
+		return scan.DupFile{ID: id, Path: filepath.Join(root, name), Size: it.Size, Alloc: it.Alloc, MTime: it.MTime}
+	}
+	x, y, z := file("x"), file("y"), file("z")
+	groups := []dupes.Group{{Size: int64(len(data)), Files: []dupes.Member{{File: x, Links: []scan.DupFile{y}}, {File: z}}}}
+	if err := sc.Remove(x.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := liveGroups(sc.Tree, groups, scan.ModeSize)
+	if len(got) != 1 || got[0].Count != 2 {
+		t.Fatalf("groups = %+v, want one of two copies (y and z)", got)
+	}
+	paths := []string{got[0].Files[0].Path, got[0].Files[1].Path}
+	if !slices.Equal(paths, []string{y.Path, z.Path}) {
+		t.Errorf("copies %v, want %s and %s", paths, y.Path, z.Path)
+	}
 }
