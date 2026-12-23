@@ -5,6 +5,7 @@ import {
   FileCog,
   History,
   FolderSearch,
+  Plug,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -15,9 +16,10 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { Disk, type Rule } from "../lib/api";
+import { Disk, Integration, type IntegrationStatus, type Rule, type Volume } from "../lib/api";
 import type { RulesInfo } from "../../bindings/diskvis/models";
 import { SAFETY } from "../lib/safety";
+import type { DriveAlert } from "../../bindings/diskvis/internal/settings/models";
 import {
   Density,
   ElevationOffer,
@@ -33,13 +35,11 @@ import { formatBytes } from "../lib/format";
 const isWindows = navigator.userAgent.includes("Windows");
 const trashName = isWindows ? "Recycle Bin" : "Trash";
 
-type SectionId = "scan" | "snapshots" | "display" | "cleanup" | "files" | "elevation";
+type SectionId = "scan" | "snapshots" | "display" | "cleanup" | "files" | "elevation" | "integration";
 
 /**
- * The sections, in order. To add one (next: "Integration" for the context
- * menu, tray and start with the system, after "Permissions"; treemap
- * colouring as a group in "Display", or a "Treemap" section after it if it
- * grows):
+ * The sections, in order. To add one (next: treemap colouring as a group
+ * in "Display", or a "Treemap" section after it if it grows):
  *  1. a struct in internal/settings.Settings with its defaults in
  *     Defaults() and its clamping in Normalize() (the store already keeps
  *     unknown keys, so older builds leave them alone), then regenerate the
@@ -54,6 +54,7 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: "cleanup", label: "Cleanup", icon: Sparkles },
   { id: "files", label: "File actions", icon: Trash2 },
   { id: "elevation", label: "Permissions", icon: ShieldAlert },
+  { id: "integration", label: "Integration", icon: Plug },
 ];
 
 function errorText(e: unknown): string {
@@ -67,6 +68,8 @@ interface Props {
   /** Scans the shown folder again, or undefined when nothing was scanned. */
   onRescan?: () => void;
   onClose: () => void;
+  /** The section shown first, "scan" by default. */
+  initialSection?: SectionId;
 }
 
 const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex='0']";
@@ -76,10 +79,10 @@ const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disa
  * behind it is inert while it is open; Escape closes it and focus returns to
  * where it was.
  */
-export function SettingsSheet({ state, platform, onRescan, onClose }: Props) {
+export function SettingsSheet({ state, platform, onRescan, onClose, initialSection }: Props) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
-  const [section, setSection] = useState<SectionId>("scan");
+  const [section, setSection] = useState<SectionId>(initialSection ?? "scan");
   const titleId = useId();
 
   useLayoutEffect(() => {
@@ -239,6 +242,7 @@ export function SettingsSheet({ state, platform, onRescan, onClose }: Props) {
             {section === "cleanup" && <CleanupSection s={s} update={update} />}
             {section === "files" && <FilesSection s={s} update={update} />}
             {section === "elevation" && <ElevationSection s={s} update={update} platform={platform} />}
+            {section === "integration" && <IntegrationSection s={s} update={update} platform={platform} />}
           </div>
         </div>
       </div>
@@ -646,6 +650,317 @@ function ElevationSection({ s, update, platform }: SectionProps & { platform: st
   );
 }
 
+const HISTORY_OFF = "0";
+
+function IntegrationSection({ s, update, platform }: SectionProps & { platform: string }) {
+  const v = s.integration;
+  const set = (patch: Partial<Settings["integration"]>) =>
+    update((cur) => ({ ...cur, integration: { ...cur.integration, ...patch } }));
+  const [status, setStatus] = useState<IntegrationStatus | null>(null);
+  const [busy, setBusy] = useState<"autostart" | "menu" | "test" | null>(null);
+  // The outcome of the last action, shown under its row.
+  const [result, setResult] = useState<{ what: "autostart" | "menu" | "test"; ok: boolean; text: string } | null>(null);
+  const [drives, setDrives] = useState<Volume[]>([]);
+  useEffect(() => {
+    Integration.Status().then(setStatus, (e: unknown) => {
+      console.error(e);
+    });
+    Disk.Volumes().then(
+      (list) => {
+        setDrives((list ?? []).filter((d) => d.available));
+      },
+      (e: unknown) => {
+        console.error(e);
+      },
+    );
+  }, []);
+
+  const trayName = platform === "darwin" ? "menu bar" : "notification area";
+  const tray = platform === "darwin" ? "menu bar" : "tray";
+  const fileManager = platform === "windows" ? "Explorer" : platform === "darwin" ? "Finder" : "the file manager";
+
+  const act = (what: "autostart" | "menu", call: () => Promise<IntegrationStatus>, done: string) => {
+    setBusy(what);
+    setResult(null);
+    call()
+      .then((st) => {
+        setStatus(st);
+        setResult({ what, ok: true, text: done });
+      })
+      .catch((e: unknown) => {
+        setResult({ what, ok: false, text: errorText(e) });
+        Integration.Status().then(setStatus, console.error);
+      })
+      .finally(() => {
+        setBusy(null);
+      });
+  };
+
+  const autostart = status?.autostart;
+  const menu = status?.contextMenu;
+  const readOnly = !!status?.elevated && platform === "windows";
+  const resultFor = (what: "autostart" | "menu" | "test") =>
+    result?.what === what && (
+      <p role="status" className={`mt-1.5 text-[12px] ${result.ok ? "text-fg-muted" : "text-danger-text"}`}>
+        {result.text}
+      </p>
+    );
+
+  return (
+    <>
+      {readOnly && (
+        <Note>
+          <TriangleAlert className="size-3.5 shrink-0" />
+          DiskVis runs as administrator: start it normally to change starting with the system or the context menu, so
+          that they are set up for your account.
+        </Note>
+      )}
+      <Group title={platform === "darwin" ? "Menu bar" : "Tray icon"}>
+        <SwitchRow
+          label={`Show DiskVis in the ${trayName}`}
+          description="Its menu lists your drives with their free space; pick one to scan it."
+          checked={v.tray}
+          onChange={(on) => set({ tray: on, closeToTray: on && v.closeToTray })}
+        />
+        <SwitchRow
+          label={`Keep running in the ${tray} when the window is closed`}
+          description={`Quit from the ${tray} menu. Disk history and alerts go on while the window is closed.`}
+          checked={v.closeToTray}
+          disabled={!v.tray}
+          onChange={(closeToTray) => set({ closeToTray })}
+        />
+      </Group>
+      <Group title="Start with the system">
+        <SwitchRow
+          label="Start DiskVis when I log in"
+          description={
+            <>
+              {v.tray ? `It starts in the ${tray}, without a window.` : "It starts minimised."} {autostart?.note}
+              {autostart?.installed &&
+                !autostart.current &&
+                " It is set up for another copy of DiskVis: turn it off and on to use this one."}
+            </>
+          }
+          checked={!!autostart?.installed}
+          disabled={!autostart?.supported || busy === "autostart" || readOnly}
+          onChange={(on) => {
+            act(
+              "autostart",
+              () => Integration.SetAutostart(on),
+              on ? "DiskVis will start when you log in." : "Removed.",
+            );
+            if (on && !v.tray) {
+              void set({ tray: true });
+            }
+          }}
+        />
+        {resultFor("autostart")}
+      </Group>
+      <Group title="Context menu">
+        <Row
+          label={`“Scan with DiskVis” in ${fileManager}`}
+          description={
+            menu?.supported
+              ? `${menu.installed ? (menu.current ? "Installed." : "Installed for another copy of DiskVis: install again to use this one.") : "Not installed."} ${menu.note ?? ""}`
+              : "Not available on this system."
+          }
+        >
+          <span className="flex gap-2">
+            <SmallButton
+              disabled={!menu?.supported || busy === "menu" || readOnly}
+              onClick={() => {
+                act(
+                  "menu",
+                  () => Integration.SetContextMenu(true),
+                  "Installed. Right-click a folder or drive to use it.",
+                );
+              }}
+            >
+              {menu?.installed ? "Reinstall" : "Install"}
+            </SmallButton>
+            <SmallButton
+              disabled={!menu?.installed || busy === "menu" || readOnly}
+              onClick={() => {
+                act("menu", () => Integration.SetContextMenu(false), "Removed.");
+              }}
+            >
+              Remove
+            </SmallButton>
+          </span>
+        </Row>
+        {menu?.installed && (menu.where ?? []).length > 0 && (
+          <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-fg-subtle select-text">
+            {(menu.where ?? []).map((w) => (
+              <li key={w} className="truncate" title={w}>
+                {w}
+              </li>
+            ))}
+          </ul>
+        )}
+        {resultFor("menu")}
+      </Group>
+      <Group title="Disk history">
+        <Row
+          label="Record the free space of every drive"
+          description={`While DiskVis runs${v.tray ? ` (also in the ${tray})` : ""}, for the “Free space over time” chart on the start screen. Kept for a year, thinned out to hourly after a week and daily after 90 days${status?.historyPath ? `, in ${status.historyPath}` : ""}.`}
+        >
+          <Segmented
+            label="Record the free space"
+            value={String(v.historyMinutes)}
+            options={[
+              [HISTORY_OFF, "Off"],
+              ["15", "Every 15 min"],
+              ["60", "Hourly"],
+            ]}
+            onChange={(m) => set({ historyMinutes: Number(m) })}
+          />
+        </Row>
+      </Group>
+      <Group title="Low-space alerts">
+        <SwitchRow
+          label="Notify me when a drive runs low on space"
+          description={`Checked every 15 minutes while DiskVis runs. Once a day per drive, and again if it drops further. Clicking the notification scans the drive.`}
+          checked={v.alerts}
+          onChange={(alerts) => set({ alerts })}
+        />
+        <Row
+          label="Low means less free than"
+          description="Whichever is smaller: a percentage suits small drives, a fixed size big ones. 0 GB uses the percentage alone."
+        >
+          <span className="flex items-center gap-3">
+            <NumberInput
+              label="Percent of the drive"
+              value={v.alertPercent}
+              min={1}
+              max={90}
+              suffix="%"
+              disabled={!v.alerts}
+              onChange={(alertPercent) => set({ alertPercent })}
+            />
+            <NumberInput
+              label="Gigabytes"
+              value={v.alertGB}
+              min={0}
+              max={100000}
+              suffix="GB"
+              disabled={!v.alerts}
+              onChange={(alertGB) => set({ alertGB })}
+            />
+          </span>
+        </Row>
+        {v.alerts && drives.length > 0 && <DriveThresholds drives={drives} s={s} set={set} />}
+        <div className="mt-3 flex items-center gap-3">
+          <SmallButton
+            disabled={busy === "test"}
+            onClick={() => {
+              setBusy("test");
+              setResult(null);
+              Integration.TestAlert()
+                .then(() => {
+                  setResult({
+                    what: "test",
+                    ok: true,
+                    text: "Sent. If nothing appeared, check the system’s notification settings.",
+                  });
+                })
+                .catch((e: unknown) => {
+                  setResult({ what: "test", ok: false, text: errorText(e) });
+                })
+                .finally(() => {
+                  setBusy(null);
+                });
+            }}
+          >
+            Send a test notification
+          </SmallButton>
+        </div>
+        {resultFor("test")}
+      </Group>
+    </>
+  );
+}
+
+type DriveMode = "default" | "custom" | "off";
+
+/** Per-drive thresholds: the default, one of its own, or no alerts. */
+function DriveThresholds({
+  drives,
+  s,
+  set,
+}: {
+  drives: Volume[];
+  s: Settings;
+  set: (patch: Partial<Settings["integration"]>) => Promise<Settings | null>;
+}) {
+  const list = s.integration.drives ?? [];
+  const find = (path: string) => list.find((d) => d.path.toLowerCase() === path.toLowerCase());
+  const change = (path: string, next: DriveAlert | null) => {
+    const rest = list.filter((d) => d.path.toLowerCase() !== path.toLowerCase());
+    void set({ drives: next ? [...rest, next] : rest });
+  };
+  return (
+    <div className="mt-2 overflow-hidden rounded-lg border border-line bg-surface">
+      {drives.map((d) => {
+        const own = find(d.path);
+        const mode: DriveMode = !own ? "default" : own.off ? "off" : "custom";
+        const name = d.label && d.label !== d.path ? `${d.label} (${d.path.replace(/\\$/, "")})` : d.path;
+        return (
+          <div key={d.path} className="flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0">
+            <span className="min-w-0 flex-1 truncate" title={`${formatBytes(d.free)} free of ${formatBytes(d.total)}`}>
+              {name}
+            </span>
+            {own && mode === "custom" && (
+              <span className="flex items-center gap-2">
+                <NumberInput
+                  label={`Percent for ${d.path}`}
+                  value={own.percent}
+                  min={1}
+                  max={90}
+                  suffix="%"
+                  onChange={(percent) => {
+                    change(d.path, { ...own, percent });
+                  }}
+                />
+                <NumberInput
+                  label={`Gigabytes for ${d.path}`}
+                  value={own.gb}
+                  min={0}
+                  max={100000}
+                  suffix="GB"
+                  onChange={(gb) => {
+                    change(d.path, { ...own, gb });
+                  }}
+                />
+              </span>
+            )}
+            <Segmented<DriveMode>
+              label={`Alerts for ${d.path}`}
+              value={mode}
+              options={[
+                ["default", "Default"],
+                ["custom", "Custom"],
+                ["off", "Off"],
+              ]}
+              onChange={(m) => {
+                if (m === "default") {
+                  change(d.path, null);
+                } else {
+                  change(d.path, {
+                    path: d.path,
+                    off: m === "off",
+                    percent: own?.percent ?? s.integration.alertPercent,
+                    gb: own?.gb ?? s.integration.alertGB,
+                  });
+                }
+              }}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // Building blocks.
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
@@ -686,11 +1001,13 @@ function SwitchRow({
   description,
   checked,
   onChange,
+  disabled,
 }: {
   label: string;
-  description?: string;
+  description?: ReactNode;
   checked: boolean;
   onChange: (v: boolean) => unknown;
+  disabled?: boolean;
 }) {
   const id = useId();
   return (
@@ -705,10 +1022,11 @@ function SwitchRow({
         id={id}
         role="switch"
         aria-checked={checked}
+        disabled={disabled}
         onClick={() => {
           void onChange(!checked);
         }}
-        className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+        className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-45 ${
           checked ? "border-accent bg-accent" : "border-line-strong bg-sunken"
         }`}
       >
