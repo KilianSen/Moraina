@@ -138,18 +138,15 @@ export function ElevationBanner({
   const paths = d.paths ?? [];
   const more = d.count - paths.length;
   return (
-    <div
-      role="status"
-      className="shrink-0 border-b border-amber-300/60 bg-amber-50 px-3 py-1.5 text-[12px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-100"
-    >
+    <div role="status" className="shrink-0 border-b border-warn/40 bg-warn/10 px-3 py-1.5 text-[12px] text-fg">
       <div className="flex items-center gap-2">
-        <ShieldAlert className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+        <ShieldAlert className="size-4 shrink-0 text-warn-text" />
         <span className="min-w-0 flex-1">
           <span className="font-medium">{text}</span> <span className="opacity-80">{hint}</span>
-          {message && <span className="ml-1 font-medium text-red-700 dark:text-red-300">{message}</span>}
+          {message && <span className="ml-1 font-medium text-danger-text">{message}</span>}
         </span>
         <button
-          className="flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-amber-200/60 dark:hover:bg-amber-900/60"
+          className="flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-hover"
           aria-expanded={open}
           title={paths.join("\n")}
           onClick={() => {
@@ -160,7 +157,7 @@ export function ElevationBanner({
         </button>
         {action}
         <button
-          className="flex size-5 shrink-0 items-center justify-center rounded hover:bg-amber-200/60 dark:hover:bg-amber-900/60"
+          className="flex size-5 shrink-0 items-center justify-center rounded hover:bg-hover"
           title="Dismiss"
           aria-label="Dismiss"
           onClick={() => {
@@ -171,7 +168,7 @@ export function ElevationBanner({
         </button>
       </div>
       {kind === Elevation.KindSudo && d.command && (
-        <code className="mt-1 block truncate rounded bg-amber-100 px-2 py-0.5 font-mono text-[11px] select-all dark:bg-amber-900/50">
+        <code className="mt-1 block truncate rounded bg-sunken px-2 py-0.5 font-mono text-[11px] select-all">
           {d.command}
         </code>
       )}
@@ -202,7 +199,7 @@ function BannerButton({
     <button
       disabled={disabled}
       onClick={onClick}
-      className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-amber-600 px-2.5 font-medium text-white shadow-sm hover:bg-amber-500 disabled:opacity-60"
+      className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 font-medium text-on-accent shadow-sm focus-ring hover:bg-accent-hover disabled:opacity-60"
     >
       {children}
     </button>
