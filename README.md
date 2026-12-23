@@ -57,6 +57,24 @@ go test ./internal/...
 go run ./cmd/scanbench C:\Users          # add -std to compare with the stdlib lister
 ```
 
+### Lint, format and git hooks
+
+Go uses [golangci-lint v2](https://golangci-lint.run) with a strict config
+(`.golangci.yml`, including gofumpt and goimports); the frontend uses ESLint
+(typescript-eslint `strictTypeChecked`, React hooks rules) and Prettier with
+Tailwind class sorting. [lefthook](https://lefthook.dev) runs them as git
+hooks: formatting and lint on staged files before each commit, and the full
+checks (tests, lint for Windows/Linux/macOS, frontend check) before each push.
+
+```sh
+go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+(cd frontend && npm ci)
+go tool lefthook install       # once per clone
+
+golangci-lint fmt ./... && golangci-lint run ./...
+(cd frontend && npm run format && npm run check)
+```
+
 ## Known issues and plans
 
 See [TODO.md](TODO.md).
