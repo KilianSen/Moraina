@@ -21,6 +21,7 @@ declare module "@wailsio/runtime" {
             "app:launch": main$0.LaunchRequest;
             "dupes:progress": main$0.DupProgress;
             "scan:changed": main$0.LiveChange;
+            "scan:insights": number;
             "scan:live": main$0.LiveStatus;
             "scan:progress": scan$0.Progress;
             "settings:changed": settings$0.Settings;

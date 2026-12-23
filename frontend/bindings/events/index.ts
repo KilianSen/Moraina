@@ -24,6 +24,11 @@ export const DupesProgress = "dupes:progress";
 export const ScanChanged = "scan:changed";
 
 /**
+ * Name of the custom event "scan:insights".
+ */
+export const ScanInsights = "scan:insights";
+
+/**
  * Name of the custom event "scan:live".
  */
 export const ScanLive = "scan:live";
