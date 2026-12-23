@@ -280,3 +280,83 @@ func TestDiffRejectsTruncatedBaseline(t *testing.T) {
 		}
 	}
 }
+
+// withFlags rebuilds tr with extra record flags on the nodes named.
+func withFlags(t *testing.T, tr *Tree, flags map[string]uint32) *Tree {
+	t.Helper()
+	recs := exportAll(t, tr)
+	for i := range recs {
+		recs[i].Flags |= flags[recs[i].Name]
+	}
+	out, err := Build("/root", recordReader(recs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestDiffExcluded(t *testing.T) {
+	old := treeOf(t, map[string]int64{
+		"now-excluded/a.bin": 1000,
+		"was-excluded/":      0,
+		"keep/k.bin":         10,
+	})
+	old = withFlags(t, old, map[string]uint32{"was-excluded": RecExcluded})
+	cur := treeOf(t, map[string]int64{
+		"now-excluded/":      0,
+		"was-excluded/b.bin": 500,
+		"keep/k.bin":         20,
+	})
+	cur = withFlags(t, cur, map[string]uint32{"now-excluded": RecExcluded})
+	d, err := NewDiff(cur, true, recordReader(exportAll(t, old)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := rowsByPath(d, false)
+	// A folder excluded in either scan is not compared: no change, nothing
+	// gone or new in it, and the root changes only by keep's growth.
+	for _, p := range []string{"now-excluded", "was-excluded", "was-excluded/b.bin"} {
+		r, ok := rows[p]
+		if !ok || r.Change == nil || r.Change.Size != 0 || r.Change.New || r.Change.Removed {
+			t.Errorf("%s: %+v", p, r.Change)
+		}
+	}
+	if _, ok := rows["now-excluded/a.bin"]; ok {
+		t.Error("a file of a folder excluded now is listed as gone")
+	}
+	if c := rows[""].Change; c == nil || c.Size != 10 {
+		t.Errorf("root change %+v, want +10", c)
+	}
+}
+
+func TestDiffHidden(t *testing.T) {
+	old := treeOf(t, map[string]int64{"vis/a.bin": 10, "hid/b.bin": 10, "gone-hid": 5})
+	old = withFlags(t, old, map[string]uint32{"gone-hid": RecHidden})
+	cur := treeOf(t, map[string]int64{"vis/a.bin": 20, "hid/b.bin": 1000})
+	findNode(t, cur, "hid").setFlag(flagHidden)
+	d, err := NewDiff(cur, true, recordReader(exportAll(t, old)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := rowsByPath(d, false); rows["hid"].Change == nil || rows["gone-hid"].Change == nil {
+		t.Fatalf("shown: rows %v", rows)
+	}
+	if g := d.GrewMost(cur.Root.ID, 10, ModeSize); len(g) == 0 || g[0].Name != "b.bin" {
+		t.Errorf("shown: grew most %+v", g)
+	}
+	cur.SetShowHidden(false)
+	rows := rowsByPath(d, true) // sorted by growth: the same rows
+	for _, p := range []string{"hid", "hid/b.bin", "gone-hid"} {
+		if _, ok := rows[p]; ok {
+			t.Errorf("hidden: %s listed", p)
+		}
+	}
+	if _, ok := rows["vis/a.bin"]; !ok {
+		t.Error("hidden: vis/a.bin missing")
+	}
+	for _, g := range d.GrewMost(cur.Root.ID, 10, ModeSize) {
+		if g.Name == "b.bin" || g.Name == "hid" {
+			t.Errorf("hidden: grew most lists %s", g.Name)
+		}
+	}
+}

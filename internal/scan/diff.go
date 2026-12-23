@@ -135,7 +135,13 @@ func (b *diffBuilder) dir(cur *Node, count int) (sums, error) {
 		var own sums
 		var err error
 		if j < len(kids) && b.compare(kids[j].Name, rec.Name) == 0 {
-			own, err = b.match(kids[j], &rec)
+			if excludedEither(kids[j], &rec) {
+				// Excluded now or then: not compared (see unmeasured).
+				own, err = b.unmeasured(kids[j], &rec)
+				flags = RecDir
+			} else {
+				own, err = b.match(kids[j], &rec)
+			}
 			j++
 		} else {
 			own, err = b.gone(cur, &rec, true)
@@ -163,6 +169,35 @@ func (b *diffBuilder) match(c *Node, rec *Record) (sums, error) {
 	b.d.base[c.ID] = baseTotals{own.size, own.alloc, own.files}
 	b.d.matched[c.ID] = true
 	return own, err
+}
+
+// excludedEither reports whether the folder c, matched with the baseline
+// record rec, was excluded from either scan.
+func excludedEither(c *Node, rec *Record) bool {
+	return c.IsDir() && rec.Flags&RecDir != 0 && (c.has(flagExcluded) || rec.Flags&RecExcluded != 0)
+}
+
+// unmeasured matches a folder that one of the two scans excluded, so that
+// its size is known in only one of them. Rather than show it as emptied
+// or as all new, it counts as unchanged: the baseline is taken to have
+// held what the current scan holds (nothing, if excluded now), for it and
+// everything in it, and the parents' changes leave it out.
+func (b *diffBuilder) unmeasured(c *Node, rec *Record) (sums, error) {
+	if _, err := b.skip(rec.Children); err != nil {
+		return sums{}, err
+	}
+	var mark func(n *Node)
+	mark = func(n *Node) {
+		if int(n.ID) < len(b.d.base) {
+			b.d.base[n.ID] = baseTotals{n.size.Load(), n.alloc.Load(), n.files.Load()}
+			b.d.matched[n.ID] = true
+		}
+		for _, k := range n.children {
+			mark(k)
+		}
+	}
+	mark(c)
+	return sums{c.size.Load(), c.alloc.Load(), c.files.Load(), c.dirs.Load()}, nil
 }
 
 // gone adds the baseline node rec, which is no longer there, and its
@@ -317,14 +352,24 @@ type diffRanked struct {
 	change Change
 }
 
+// hidden reports whether n is left out of the views: the tree hides hidden
+// items (Tree.SetShowHidden) and n is one, now or, for an item that is
+// gone, in the baseline.
+func (d *Diff) hidden(n *Node) bool {
+	return d.t.hideHidden.Load() && n.has(flagHidden)
+}
+
 // children returns the children of n, those that are gone included, in
-// the order of the query: by size, or by growth with byChange. Caller
-// holds r.
+// the order of the query: by size, or by growth with byChange. Hidden
+// items are left out while the tree hides them. Caller holds r.
 func (d *Diff) children(r *reader, n *Node, m Mode, byChange bool) []diffRanked {
 	gone := d.removedKids[n]
 	r.visited(len(n.children) + len(gone))
 	out := make([]diffRanked, 0, len(n.children)+len(gone))
 	for _, k := range slices.Concat(n.children, gone) {
+		if d.hidden(k) {
+			continue
+		}
 		x := diffRanked{n: k, change: d.change(k)}
 		if !x.change.Removed {
 			x.size = k.sizeBy(m)
@@ -444,6 +489,11 @@ func (d *Diff) GrewMost(id uint32, limit int, m Mode) []GrowthItem {
 		r.visited(len(n.children))
 		var biggest int64
 		for _, k := range n.children {
+			if d.hidden(k) {
+				// Not listed; a folder that grew by it may be, as growth
+				// spread over what it holds.
+				continue
+			}
 			c := d.change(k)
 			g := c.by(m)
 			biggest = max(biggest, g)
