@@ -124,20 +124,47 @@ Flags: `--depth N` (-1 = everything), `--top N` per folder, `--min-size 100MB`,
 
 ## CI and releases
 
-- **CI** (`.github/workflows/ci.yml`, on pushes to master and on PRs):
-  golangci-lint for Windows, Linux and macOS; frontend check and build;
-  `go test` on all three OSes plus a CLI smoke test; `wails3 build` per OS,
-  failing if `frontend/bindings` or `go.mod`/`go.sum` are out of date.
-- **Releases**: push a tag `vX.Y.Z` (or `vX.Y.Z-rc.N`). `release.yml` stamps
-  the version into the packages (`build/set-version.sh`) and both binaries,
-  builds the AppImage, deb, rpm and Arch package, the Windows NSIS installer
-  and a portable exe, a universal macOS .app, and CLI binaries for six
-  platforms, and attaches them with SHA256SUMS to a **draft** GitHub release.
-  Nothing is code-signed yet; the workflow header lists the secrets needed.
-- To set the version locally: `build/set-version.sh 1.2.3`, then
-  `VERSION=1.2.3 wails3 package`.
+- **CI** (`.github/workflows/ci.yml`, on pushes to master and staging and on
+  PRs into them): golangci-lint for Windows, Linux and macOS; frontend check
+  and build; `go test` on all three OSes plus a CLI smoke test; `wails3
+  build` per OS, failing if `frontend/bindings` or `go.mod`/`go.sum` are out
+  of date.
 - Actions are pinned by commit SHA; Dependabot updates actions, Go modules
   and npm weekly.
+
+## Releases and updates
+
+- Work lands on **staging**; a pull request from staging into **master**
+  (`branch-policy.yml` fails PRs into master from anywhere else) releases it.
+- **Versions** are CalVer `YYYY.M.N` (UTC month, no leading zeros, N counts
+  the month's releases from 0): `2026.12.0`, `2026.12.1`, `2027.1.0`.
+  `git tag --list 'v*' | go run ./tools/nextversion` prints the next one.
+- **On every push to master** `auto-release.yml` tags the commit `vYYYY.M.N`
+  and calls `release.yml`, which stamps the version into the packages
+  (`build/set-version.sh`) and both binaries, builds the AppImage, deb, rpm
+  and Arch package, the Windows NSIS installer and portable exe, a universal
+  macOS .app and CLI binaries for six platforms, and publishes them as the
+  latest GitHub release with generated notes, `SHA256SUMS` and its signature
+  `SHA256SUMS.sig`. A `v*` tag pushed by hand still makes a **draft** release.
+- **The app updates itself** from those releases (Settings › Updates:
+  automatic, notify only or off). It checks 30 s after starting and daily,
+  downloads the file for its install (NSIS installer, portable exe, .app zip
+  or AppImage), and installs it only if its checksum is in `SHA256SUMS` and
+  that file is signed with the ed25519 key whose public half is committed in
+  `internal/update/pubkey.go`. "Restart to update" reopens the open tabs; a
+  per-machine install asks for administrator rights once. deb/rpm/Arch
+  installs, unwritable locations and unsigned releases only get a notice with
+  a link to the download page. Development builds, builds without
+  `UPDATE_REPO`, and DiskVis running as administrator never update. The
+  updater reads releases without signing in, so it only sees them while the
+  repository is public.
+- **Signing key**: `go run ./tools/updatekey generate` prints a key pair. Put
+  the private key in the repository secret `UPDATE_SIGNING_KEY` and the
+  public key in `internal/update/pubkey.go`. Until then releases are
+  published unsigned and the app only announces them.
+- Locally: `build/set-version.sh 2026.12.0`, then
+  `VERSION=2026.12.0 UPDATE_REPO=owner/name wails3 package`. Nothing is
+  code-signed yet; the `release.yml` header lists the secrets needed.
 
 ## Known issues and plans
 

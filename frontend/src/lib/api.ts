@@ -1,4 +1,8 @@
-export { DiskService as Disk, IntegrationService as Integration } from "../../bindings/diskvis";
+export {
+  DiskService as Disk,
+  IntegrationService as Integration,
+  UpdateService as Updates,
+} from "../../bindings/diskvis";
 export type { IntegrationStatus, LaunchRequest } from "../../bindings/diskvis/models";
 export type { Sample, Series } from "../../bindings/diskvis/internal/history/models";
 export type { ScanInfo, StartupInfo, DeniedInfo } from "../../bindings/diskvis/models";
@@ -20,6 +24,7 @@ export {
   ScanLive,
   ScanProgress,
   SnapshotsChanged,
+  UpdateStatus,
   WindowFilesDropped,
 } from "../../bindings/events";
 

@@ -7,7 +7,8 @@ export {
     SizeMode,
     Theme,
     TreemapColoring,
-    Units
+    Units,
+    UpdateMode
 } from "./models.js";
 
 export type {
@@ -21,5 +22,6 @@ export type {
     Scan,
     Settings,
     Snapshots,
-    Treemap
+    Treemap,
+    Updates
 } from "./models.js";

@@ -24,6 +24,19 @@ func (s *DiskService) RescanElevatedTabs(generation int) error {
 // elevatedTabArgs is the command line that reopens the open tabs in an
 // elevated instance, with the scan of generation scanned again.
 func (s *DiskService) elevatedTabArgs(generation int) ([]string, error) {
+	args, found := s.tabArgs(generation, true)
+	if !found {
+		return nil, errNoScan
+	}
+	return args, nil
+}
+
+// tabArgs is the command line that reopens the open tabs, in their order:
+// each one that has a saved scan (opened from one, or autosaved) reopens
+// from it, the others are scanned again. The tab of the scan of active is
+// shown first, and scanned again if rescan is set; found reports whether
+// it is open.
+func (s *DiskService) tabArgs(active int, rescan bool) (args []string, found bool) {
 	s.mu.Lock()
 	list := make([]*openScan, 0, len(s.order))
 	for _, g := range s.order {
@@ -32,13 +45,14 @@ func (s *DiskService) elevatedTabArgs(generation int) ([]string, error) {
 		}
 	}
 	s.mu.Unlock()
-	var args []string
-	active := -1
+	index := -1
 	for i, t := range list {
 		sc := t.sc
+		if sc.Generation == active {
+			index = i
+		}
 		switch file := s.ownFile(sc); {
-		case sc.Generation == generation:
-			active = i
+		case sc.Generation == active && rescan:
 			args = append(args, "--scan", sc.Tree.RootPath)
 		case file != "":
 			args = append(args, "--open", file)
@@ -46,13 +60,10 @@ func (s *DiskService) elevatedTabArgs(generation int) ([]string, error) {
 			args = append(args, "--scan", sc.Tree.RootPath)
 		}
 	}
-	if active < 0 {
-		return nil, errNoScan
+	if len(list) > 1 && index >= 0 {
+		args = append(args, "--active", strconv.Itoa(index))
 	}
-	if len(list) > 1 {
-		args = append(args, "--active", strconv.Itoa(active))
-	}
-	return args, nil
+	return args, index >= 0
 }
 
 // startupTabs is Startup for a command line that gave several tabs.

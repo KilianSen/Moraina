@@ -172,3 +172,60 @@ func Protected(string) bool { return false }
 
 // Command is only offered on Linux and other Unix systems.
 func Command(string) string { return "" }
+
+const seeMaskNoCloseProcess = 0x40 // SEE_MASK_NOCLOSEPROCESS: return the process handle
+
+// RunAndWait starts the program file with params through the shell, so
+// that Windows asks for administrator rights (UAC) if its manifest
+// requires them, waits for it to exit and returns its exit code. The
+// prompt is owned by the window owner (0 for none). It returns
+// ErrCancelled if the user declined. The updater runs the installer with
+// it, after the user chose to update.
+func RunAndWait(file, params string, owner uintptr) (uint32, error) {
+	f, err := windows.UTF16PtrFromString(file)
+	if err != nil {
+		return 0, err
+	}
+	p, err := windows.UTF16PtrFromString(params)
+	if err != nil {
+		return 0, err
+	}
+	dir, err := windows.UTF16PtrFromString(filepath.Dir(file))
+	if err != nil {
+		return 0, err
+	}
+	info := shellExecuteInfo{
+		fMask:      seeMaskNoAsync | seeMaskNoCloseProcess,
+		hwnd:       owner,
+		file:       f,
+		parameters: p,
+		directory:  dir,
+		show:       windows.SW_SHOWNORMAL,
+	}
+	info.cbSize = uint32(unsafe.Sizeof(info))
+
+	runtime.LockOSThread()
+	cerr := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE)
+	err = shellExecute(&info)
+	if cerr == nil || errors.Is(cerr, syscall.Errno(windows.S_FALSE)) {
+		windows.CoUninitialize()
+	}
+	runtime.UnlockOSThread()
+	switch {
+	case errors.Is(err, windows.ERROR_CANCELLED):
+		return 0, ErrCancelled
+	case err != nil:
+		return 0, err
+	case info.process == 0:
+		return 0, errors.New("the program was not started")
+	}
+	defer func() { _ = windows.CloseHandle(info.process) }()
+	if _, err := windows.WaitForSingleObject(info.process, windows.INFINITE); err != nil {
+		return 0, err
+	}
+	var code uint32
+	if err := windows.GetExitCodeProcess(info.process, &code); err != nil {
+		return 0, err
+	}
+	return code, nil
+}

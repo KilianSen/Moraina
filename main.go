@@ -5,10 +5,12 @@ import (
 	"embed"
 	"log"
 	"os"
+	"time"
 
 	"diskvis/internal/elevate"
 	"diskvis/internal/scan"
 	"diskvis/internal/settings"
+	"diskvis/internal/update"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -26,20 +28,38 @@ func init() {
 	application.RegisterEvent[settings.Settings](EventSettings)
 }
 
+// updateWait bounds how long a DiskVis restarted to update waits for the
+// old one to quit.
+const updateWait = time.Minute
+
 func main() {
+	// Installing an update on Windows: DiskVis runs as the installer
+	// helper, from a copy outside the install folder (internal/update).
+	if len(os.Args) > 1 && os.Args[1] == update.HelperFlag {
+		os.Exit(update.RunHelper(os.Args[2:]))
+	}
 	launch := parseArgs(os.Args[1:])
+	if launch.waitPID > 0 {
+		// Restarted after an update: the old instance still holds the
+		// single instance lock until it has quit.
+		update.WaitForExit(launch.waitPID, updateWait)
+	}
 	prefs := openSettings()
 	// The tray icon, disk history, alerts and second launches: integration.go.
 	integration := newIntegrationService(prefs, launch)
+	disk := &DiskService{
+		startPath: launch.scanPath, openPath: launch.openPath,
+		startTabs: launch.tabs, activeTab: launch.active, prefs: prefs,
+	}
+	// Updates from GitHub releases: update_service.go.
+	updates := newUpdateService(prefs, disk, integration, updateConfig(updateRepo, version))
 	app := application.New(application.Options{
 		Name:        "DiskVis",
 		Description: "See what takes up space on your disks (version " + version + ")",
 		Services: []application.Service{
-			application.NewService(&DiskService{
-				startPath: launch.scanPath, openPath: launch.openPath,
-				startTabs: launch.tabs, activeTab: launch.active, prefs: prefs,
-			}),
+			application.NewService(disk),
 			application.NewService(integration),
+			application.NewService(updates),
 		},
 		// A second launch hands its folder to this instance.
 		SingleInstance: integration.singleInstance(),

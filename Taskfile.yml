@@ -12,6 +12,11 @@ vars:
   # Version baked into production builds (-X main.version). The release
   # workflow sets it from the tag through the VERSION environment variable.
   VERSION: '{{.VERSION | default "dev"}}'
+  # GitHub repository ("owner/name") the app updates from (-X
+  # main.updateRepo). The release workflow sets it to $GITHUB_REPOSITORY
+  # through the UPDATE_REPO environment variable; builds without it never
+  # look for updates.
+  UPDATE_REPO: '{{.UPDATE_REPO | default ""}}'
 
 includes:
   common: ./build/Taskfile.yml
