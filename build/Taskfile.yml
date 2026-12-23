@@ -199,9 +199,12 @@ tasks:
       - "appicon.icon"
     generates:
       - "darwin/icons.icns"
-      - "windows/icon.ico"
+    # windows/icon.ico is not generated: it is committed, its 16-48 px images
+    # drawn on the pixel grid (windows/icon-sizes/*.svg) so they stay sharp,
+    # 64-256 px scaled from appicon.svg. Regenerate it by hand after changing
+    # the logo.
     cmds:
-      - wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -windowsfilename windows/icon.ico -iconcomposerinput appicon.icon -macassetdir darwin
+      - wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -windowsfilename "" -iconcomposerinput appicon.icon -macassetdir darwin
 
   dev:frontend:
     summary: Runs the frontend in development mode
