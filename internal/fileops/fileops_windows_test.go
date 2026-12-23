@@ -26,7 +26,7 @@ func TestTrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{file, folder} {
-		if err := Trash(p); err != nil {
+		if err := Trash(p, expectOf(t, p), 0); err != nil {
 			t.Fatalf("Trash(%q) = %v", p, err)
 		}
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {

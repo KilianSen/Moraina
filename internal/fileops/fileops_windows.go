@@ -17,6 +17,11 @@ import (
 )
 
 func reveal(path string) error {
+	// A drive or share root ends in a backslash, which explorer's command
+	// line would read as escaping the closing quote; let the shell select it.
+	if strings.HasSuffix(path, `\`) {
+		return revealRoot(path)
+	}
 	winDir, err := windows.GetWindowsDirectory()
 	if err != nil {
 		return err
@@ -36,6 +41,35 @@ func reveal(path string) error {
 	return nil
 }
 
+var (
+	shell32                       = windows.NewLazySystemDLL("shell32.dll")
+	procSHParseDisplayName        = shell32.NewProc("SHParseDisplayName")
+	procSHOpenFolderAndSelectItem = shell32.NewProc("SHOpenFolderAndSelectItems")
+)
+
+// revealRoot opens the parent of path (This PC for a drive, the server for
+// a share) with path selected, through the shell instead of a command line.
+func revealRoot(path string) error {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	return withCOM(func() error {
+		var pidl unsafe.Pointer
+		hr, _, _ := procSHParseDisplayName.Call(uintptr(unsafe.Pointer(name)), 0, uintptr(unsafe.Pointer(&pidl)), 0, 0)
+		if int32(hr) < 0 {
+			return &fs.PathError{Op: "reveal", Path: path, Err: syscall.Errno(uint32(hr))}
+		}
+		defer windows.CoTaskMemFree(pidl) // allocated by the shell with the COM allocator
+		// With no child items the PIDL itself is selected in its parent.
+		hr, _, _ = procSHOpenFolderAndSelectItem.Call(uintptr(pidl), 0, 0, 0)
+		if int32(hr) < 0 {
+			return &fs.PathError{Op: "reveal", Path: path, Err: syscall.Errno(uint32(hr))}
+		}
+		return nil
+	})
+}
+
 func open(path string) error {
 	file, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -50,7 +84,7 @@ func open(path string) error {
 	})
 }
 
-var procSHFileOperationW = windows.NewLazySystemDLL("shell32.dll").NewProc("SHFileOperationW")
+var procSHFileOperationW = shell32.NewProc("SHFileOperationW")
 
 // shFileOpStruct is SHFILEOPSTRUCTW with the natural alignment of 64-bit
 // Windows (the 32-bit header packs it to 1 byte, which Wails does not target).
@@ -79,16 +113,15 @@ const (
 // whatever cannot be recycled (a network share, a drive without a Recycle
 // Bin, a file too large for it); FOF_WANTNUKEWARNING makes Windows ask the
 // user first in that case, and "No" is reported as cancelled.
-func trash(path string) error {
-	if err := recyclable(path); err != nil {
-		return err
-	}
+// owner (the app's window) owns that prompt, so it cannot end up behind it.
+func trash(path string, owner uintptr) error {
 	from, err := windows.UTF16FromString(path)
 	if err != nil {
 		return err
 	}
 	from = append(from, 0) // pFrom is a list ended by an empty string
 	op := shFileOpStruct{
+		hwnd:   owner,
 		wFunc:  foDelete,
 		pFrom:  &from[0],
 		fFlags: fofAllowUndo | fofNoConfirmation | fofSilent | fofNoErrorUI | fofWantNukeWarning,
@@ -114,6 +147,70 @@ func trash(path string) error {
 	}
 	return nil
 }
+
+// canTrash refuses what the Recycle Bin call would mishandle (see recyclable).
+func canTrash(path string) error {
+	if err := recyclable(path); err != nil {
+		return &fs.PathError{Op: opTrash, Path: path, Err: err}
+	}
+	return nil
+}
+
+// identify describes what is at path the way the scanner's lister does:
+// a reparse point with a name-surrogate tag (symlink, junction) is a link,
+// other reparse points (OneDrive placeholders, deduplicated files) are
+// ordinary files and directories.
+func identify(path string) (Expect, error) {
+	p, err := windows.UTF16PtrFromString(longPath(path))
+	if err != nil {
+		return Expect{}, err
+	}
+	var fd windows.Win32finddata
+	h, err := windows.FindFirstFile(p, &fd)
+	if err != nil {
+		return Expect{}, &fs.PathError{Op: "stat", Path: path, Err: err}
+	}
+	_ = windows.FindClose(h)
+	const tagNameSurrogate = 0x20000000
+	switch {
+	case fd.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && fd.Reserved0&tagNameSurrogate != 0:
+		return Expect{Kind: KindLink}, nil
+	case fd.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0:
+		return Expect{Kind: KindDir}, nil
+	}
+	const filetimeUnixEpoch = 116444736000000000 // 100 ns intervals from 1601 to 1970
+	mtime := int64(fd.LastWriteTime.HighDateTime)<<32 | int64(fd.LastWriteTime.LowDateTime)
+	return Expect{
+		Kind:  KindFile,
+		Size:  int64(fd.FileSizeHigh)<<32 | int64(fd.FileSizeLow),
+		MTime: (mtime - filetimeUnixEpoch) / 10_000_000,
+	}, nil
+}
+
+// longPath adds the \\?\ prefix so paths longer than MAX_PATH work.
+func longPath(path string) string {
+	switch {
+	case strings.HasPrefix(path, `\\?\`):
+		return path
+	case strings.HasPrefix(path, `\\`):
+		return `\\?\UNC\` + path[2:]
+	default:
+		return `\\?\` + path
+	}
+}
+
+// protectedDirs: Windows keeps its trash and system data in the folders
+// protectedName recognizes, at the top of every drive.
+func protectedDirs() []string { return nil }
+
+// protectedName reports whether a path component is the Recycle Bin or a
+// system folder.
+func protectedName(name string) bool {
+	return strings.EqualFold(name, "$Recycle.Bin") || strings.EqualFold(name, "System Volume Information")
+}
+
+// sameName compares names the way NTFS does by default: ignoring case.
+func sameName(a, b string) bool { return strings.EqualFold(a, b) }
 
 // shellError maps a result of SHFileOperation to an error. Besides Win32
 // error codes it returns its own DE_* codes from before Win32 (0x71-0xB7).
