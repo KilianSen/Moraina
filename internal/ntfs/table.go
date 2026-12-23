@@ -1,0 +1,240 @@
+package ntfs
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+)
+
+// File holds what the MFT says about one file or folder, its extension
+// records merged in. It is indexed by record number in Table.Files.
+type File struct {
+	// Size, Alloc and Total describe the unnamed data stream, see Stream.
+	Size, Alloc, Total int64
+	// Streams is the space taken by named streams (alternate data streams).
+	Streams int64
+	MTime   int64  // last write, FILETIME
+	Attrs   uint32 // FILE_ATTRIBUTE_* from $STANDARD_INFORMATION
+	Tag     uint32 // reparse tag, if a reparse point
+	first   int32  // first name in Table.names, -1 for none
+	Seq     uint16
+	flags   uint16
+}
+
+const (
+	fileInUse uint16 = 1 << iota
+	fileDir
+	fileSparse   // the unnamed data stream is sparse
+	fileResident // the unnamed data stream is resident
+)
+
+// InUse reports whether the record holds a file (its base record was in use).
+func (f *File) InUse() bool { return f.flags&fileInUse != 0 }
+
+// IsDir reports whether f is a folder.
+func (f *File) IsDir() bool { return f.flags&fileDir != 0 }
+
+// Sparse reports whether the unnamed data stream is sparse.
+func (f *File) Sparse() bool { return f.flags&fileSparse != 0 }
+
+// Resident reports whether the unnamed data is stored in the record itself.
+func (f *File) Resident() bool { return f.flags&fileResident != 0 }
+
+// IsReparse reports whether f is a reparse point of any kind.
+func (f *File) IsReparse() bool { return f.Attrs&AttrReparsePoint != 0 || f.Tag != 0 }
+
+// IsLink reports whether f is a reparse point that points elsewhere
+// (symlink, junction, mount point), which a scan never follows.
+func (f *File) IsLink() bool { return f.IsReparse() && f.Tag&TagNameSurrogate != 0 }
+
+// File attributes in $STANDARD_INFORMATION.
+const (
+	AttrReadOnly           = 0x1
+	AttrHidden             = 0x2
+	AttrSystem             = 0x4
+	AttrSparse             = 0x200
+	AttrReparsePoint       = 0x400
+	AttrCompressed         = 0x800
+	AttrOffline            = 0x1000
+	AttrRecallOnOpen       = 0x40000
+	AttrRecallOnDataAccess = 0x400000
+)
+
+// nameRec is one name, chained per record.
+type nameRec struct {
+	name      string
+	parent    uint32
+	next      int32
+	parentSeq uint16
+	space     uint8
+}
+
+// Table is the whole MFT, merged by base record.
+type Table struct {
+	Files   []File
+	names   []nameRec
+	targets map[uint32]string // link targets by record
+	// Skipped counts records that could not be parsed (damaged).
+	Skipped int
+	// Records is the number of MFT records read.
+	Records uint64
+}
+
+// RootRecord is the record number of the root folder.
+const RootRecord = 5
+
+// FirstUserRecord is the first record that is not a metafile ($MFT,
+// $LogFile, …).
+const FirstUserRecord = 16
+
+// Target returns where the link in record rec points, or "".
+func (t *Table) Target(rec uint32) string { return t.targets[rec] }
+
+// NameRef is one name of a file as a link in its parent folder.
+type NameRef struct {
+	Name   string
+	Parent uint32
+}
+
+// Names calls fn for each name of record rec as it appears in folders: a
+// DOS short name is left out when the file has a long name in the same
+// folder, and names whose parent is not a live folder (stale entries)
+// are dropped.
+func (t *Table) Names(rec uint32, fn func(NameRef)) {
+	if int(rec) >= len(t.Files) {
+		return
+	}
+	for i := t.Files[rec].first; i >= 0; i = t.names[i].next {
+		n := &t.names[i]
+		if !t.liveParent(n) {
+			continue
+		}
+		if n.space == NamespaceDOS && t.hasLongName(rec, n.parent) {
+			continue
+		}
+		fn(NameRef{n.name, n.parent})
+	}
+}
+
+func (t *Table) liveParent(n *nameRec) bool {
+	if int(n.parent) >= len(t.Files) {
+		return false
+	}
+	p := &t.Files[n.parent]
+	return p.InUse() && p.IsDir() && (n.parentSeq == 0 || p.Seq == n.parentSeq)
+}
+
+func (t *Table) hasLongName(rec, parent uint32) bool {
+	for i := t.Files[rec].first; i >= 0; i = t.names[i].next {
+		if n := &t.names[i]; n.parent == parent && n.space != NamespaceDOS {
+			return true
+		}
+	}
+	return false
+}
+
+// Progress is called while ReadTable runs with the records read so far.
+type Progress func(done, total uint64)
+
+// ReadTable reads every record of the MFT into a Table. progress, if not
+// nil, is called after each chunk from the calling goroutine.
+func (v *Volume) ReadTable(ctx context.Context, progress Progress) (*Table, error) {
+	total := v.Records()
+	t := &Table{Files: make([]File, total)}
+	for i := range t.Files {
+		t.Files[i].first = -1
+	}
+	workers := min(max(runtime.NumCPU()/2, 1), 4)
+	err := v.ReadRecords(ctx, workers, func(b *Batch) error {
+		t.Skipped += b.Skipped
+		t.Records += b.Count
+		for i := range b.Records {
+			if err := t.add(&b.Records[i]); err != nil {
+				return err
+			}
+		}
+		if progress != nil {
+			progress(t.Records, total)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// add merges a record into the table: a base record's own fields, and the
+// names, data and reparse point of base and extension records alike.
+func (t *Table) add(r *Record) error {
+	target := r.Num
+	if r.Extension {
+		target = r.Base
+	}
+	if target >= uint64(len(t.Files)) {
+		t.Skipped++
+		return nil
+	}
+	f := &t.Files[target]
+	if !r.Extension {
+		f.flags |= fileInUse
+		f.Seq = r.Seq
+		if r.Dir {
+			f.flags |= fileDir
+		}
+		if r.HasInfo {
+			f.MTime, f.Attrs = r.MTime, r.Attrs
+		}
+	}
+	for _, n := range r.Names {
+		if n.Parent >= uint64(len(t.Files)) {
+			continue
+		}
+		if len(t.names) >= maxRecords {
+			return fmt.Errorf("ntfs: too many names: %w", ErrCorrupt)
+		}
+		t.names = append(t.names, nameRec{name: n.Name, parent: uint32(n.Parent), parentSeq: n.ParentSeq, space: n.Namespace, next: f.first})
+		f.first = int32(len(t.names) - 1)
+	}
+	if r.HasData {
+		f.Size, f.Alloc, f.Total = r.Data.Size, r.Data.Alloc, r.Data.Total
+		f.flags &^= fileSparse | fileResident
+		if r.Data.Sparse {
+			f.flags |= fileSparse
+		}
+		if r.Data.Resident {
+			f.flags |= fileResident
+		}
+	}
+	f.Streams += r.Streams
+	if r.HasReparse {
+		f.Tag = r.Tag
+		if r.Target != "" {
+			if t.targets == nil {
+				t.targets = map[uint32]string{}
+			}
+			t.targets[uint32(target)] = r.Target
+		}
+	}
+	return nil
+}
+
+// Filetime is the number of 100 ns intervals in a second and the
+// FILETIME of the unix epoch.
+const (
+	filetimePerSecond = 10_000_000
+	filetimeUnixEpoch = 116444736000000000
+)
+
+// UnixSeconds converts a FILETIME to unix seconds, rounding down; 0 stays 0.
+func UnixSeconds(ft int64) int64 {
+	if ft == 0 {
+		return 0
+	}
+	d := ft - filetimeUnixEpoch
+	s := d / filetimePerSecond
+	if d%filetimePerSecond < 0 {
+		s--
+	}
+	return s
+}

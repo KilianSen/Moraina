@@ -1,0 +1,377 @@
+package scan
+
+import (
+	"bytes"
+	"compress/gzip"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+var (
+	mftImageMu sync.Mutex
+	mftImages  = map[string][]byte{}
+)
+
+// mftImage returns a decompressed NTFS test image from internal/ntfs.
+func mftImage(t testing.TB, name string) []byte {
+	t.Helper()
+	mftImageMu.Lock()
+	defer mftImageMu.Unlock()
+	if b, ok := mftImages[name]; ok {
+		return b
+	}
+	f, err := os.Open(filepath.Join("..", "ntfs", "testdata", name+".raw.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mftImages[name] = b
+	return b
+}
+
+// useImage makes scans read the MFT of an image, with the scan root at
+// rel below the image's root, until the test ends.
+func useImage(t *testing.T, r io.ReaderAt, rel ...string) {
+	t.Helper()
+	old := openMFTHook
+	openMFTHook = func(string) (*mftSource, error) {
+		return &mftSource{r: r, close: func() {}, device: "image", rel: rel}, nil
+	}
+	t.Cleanup(func() { openMFTHook = old })
+}
+
+// scanImage scans an image to the end and returns the scan.
+func scanImage(t *testing.T, name string, rel ...string) *Scan {
+	t.Helper()
+	useImage(t, bytes.NewReader(mftImage(t, name)), rel...)
+	s, err := Start(t.TempDir(), 1, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.Idle():
+	case <-time.After(30 * time.Second):
+		t.Fatal("scan did not finish")
+	}
+	return s
+}
+
+// nodeAt returns the node at the slash-separated path below the root.
+func nodeAt(t *testing.T, tr *Tree, path string) *Node {
+	t.Helper()
+	n := tr.Root
+	for name := range strings.SplitSeq(path, "/") {
+		var next *Node
+		for _, c := range n.children {
+			if c.Name == name {
+				next = c
+			}
+		}
+		if next == nil {
+			t.Fatalf("%s: no %q", path, name)
+		}
+		n = next
+	}
+	return n
+}
+
+func TestMFTScan(t *testing.T) {
+	for _, img := range []string{"c4k", "c512", "c64k"} {
+		t.Run(img, func(t *testing.T) {
+			s := scanImage(t, img)
+			p := s.Progress()
+			if p.Method != "mft" || !p.Done || p.Cancelled || s.MFTFallback() != "" {
+				t.Fatalf("progress %+v, fallback %q", p, s.MFTFallback())
+			}
+			tr := s.Tree
+			checkTotals(t, tr.Root)
+			if p.Files != tr.Root.files.Load() || p.Bytes != tr.Root.Size() {
+				t.Errorf("progress %d files %d bytes, root %d, %d", p.Files, p.Bytes, tr.Root.files.Load(), tr.Root.Size())
+			}
+			for i, n := range tr.nodes {
+				if n.ID != uint32(i) {
+					t.Fatalf("node %d has ID %d", i, n.ID)
+				}
+			}
+
+			// Hard links: listed everywhere, allocated once.
+			links := nodeAt(t, tr, "links")
+			if got, want := links.Size(), int64(3*10000+121*5000); got != want {
+				t.Errorf("links size %d, want %d", got, want)
+			}
+			cs := int64(map[string]int{"c4k": 4096, "c512": 512, "c64k": 65536}[img])
+			round := func(n int64) int64 { return (n + cs - 1) / cs * cs }
+			if got, want := links.Alloc(), round(10000)+round(5000); got != want {
+				t.Errorf("links alloc %d, want %d", got, want)
+			}
+			if got := links.files.Load(); got != 3+121 {
+				t.Errorf("links files %d, want 124", got)
+			}
+
+			// Reparse points: links, never followed, with targets.
+			for path, want := range map[string]string{
+				"reparse/junction":   `C:\reparse\target`,
+				"reparse/mountpoint": `\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`,
+				"reparse/rel-link":   `target\t.txt`,
+				"reparse/dir-link":   `..\names`,
+			} {
+				n := nodeAt(t, tr, path)
+				if !n.has(flagLink) || n.IsDir() || len(n.children) != 0 || n.Size() != 0 {
+					t.Errorf("%s: flags %#x, %d children, size %d", path, n.flags.Load(), len(n.children), n.Size())
+				}
+				if got := tr.linkTargets[n.ID]; got != want {
+					t.Errorf("%s: target %q, want %q", path, got, want)
+				}
+			}
+
+			// Sizes: alternate data streams are not counted; sparse files
+			// count what is allocated.
+			if n := nodeAt(t, tr, "ads/file.txt"); n.Size() != 5 {
+				t.Errorf("ads/file.txt size %d, want 5", n.Size())
+			}
+			if n := nodeAt(t, tr, "sparse/holes.bin"); n.Size() != 20<<20 || n.Alloc() != 2*round(4096) {
+				t.Errorf("sparse/holes.bin size %d alloc %d", n.Size(), n.Alloc())
+			}
+			if n := nodeAt(t, tr, "small/resident"); n.Size() != 600 || n.Alloc() != 600 {
+				t.Errorf("small/resident size %d alloc %d, want 600, 600", n.Size(), n.Alloc())
+			}
+			if n := nodeAt(t, tr, "small/tiny"); n.MTime != 981173106 {
+				t.Errorf("small/tiny mtime %d", n.MTime)
+			}
+			if img != "c64k" {
+				if n := nodeAt(t, tr, "compressed/c1.txt"); n.Size() != 200000 || n.Alloc() >= 200000 {
+					t.Errorf("compressed/c1.txt size %d alloc %d, want compressed", n.Size(), n.Alloc())
+				}
+			}
+
+			// Metafiles appear under the root of a volume scan.
+			mft := nodeAt(t, tr, "$MFT")
+			if mft.Size() <= 0 || mft.Alloc() < mft.Size() {
+				t.Errorf("$MFT size %d alloc %d", mft.Size(), mft.Alloc())
+			}
+			if n := nodeAt(t, tr, "$Extend"); !n.IsDir() {
+				t.Error("$Extend is not a folder")
+			}
+
+			deep := nodeAt(t, tr, "deep")
+			if deep.dirs.Load() != 40 || deep.files.Load() != 1 {
+				t.Errorf("deep: %d dirs, %d files", deep.dirs.Load(), deep.files.Load())
+			}
+			if n := nodeAt(t, tr, "names/Grüße – 日本語 – 😀.txt"); n.Size() != 8 {
+				t.Errorf("unicode name size %d", n.Size())
+			}
+		})
+	}
+}
+
+// checkTotals checks that every folder's totals are the sums of its
+// children's, recursively.
+func checkTotals(t *testing.T, n *Node) {
+	t.Helper()
+	var size, alloc, files, dirs int64
+	for _, c := range n.children {
+		if c.Parent != n {
+			t.Fatalf("%s: wrong parent", c.Name)
+		}
+		size += c.Size()
+		alloc += c.Alloc()
+		switch {
+		case c.has(flagLink):
+		case c.IsDir():
+			checkTotals(t, c)
+			files += c.files.Load()
+			dirs += c.dirs.Load() + 1
+		default:
+			files++
+		}
+	}
+	if size != n.Size() || alloc != n.Alloc() || files != n.files.Load() || dirs != n.dirs.Load() {
+		t.Errorf("%s: totals %d/%d/%d/%d, children sum to %d/%d/%d/%d", n.Name,
+			n.Size(), n.Alloc(), n.files.Load(), n.dirs.Load(), size, alloc, files, dirs)
+	}
+	if n.IsDir() && !n.has(flagLink) && !n.has(flagCloud) && !n.has(flagListed) {
+		t.Errorf("%s: not marked listed", n.Name)
+	}
+}
+
+func TestMFTSubfolder(t *testing.T) {
+	s := scanImage(t, "c4k", "LINKS") // case-insensitive, like Windows
+	if s.Progress().Method != "mft" {
+		t.Fatalf("method %q, fallback %q", s.Progress().Method, s.MFTFallback())
+	}
+	root := s.Tree.Root
+	if len(root.children) != 3 || root.files.Load() != 124 || root.dirs.Load() != 3 {
+		t.Errorf("links: %d children, %d files, %d dirs", len(root.children), root.files.Load(), root.dirs.Load())
+	}
+	checkTotals(t, root)
+
+	s = scanImage(t, "c4k", "deep", "level1", "level2")
+	if s.Tree.Root.dirs.Load() != 38 {
+		t.Errorf("deep/level1/level2: %d dirs, want 38", s.Tree.Root.dirs.Load())
+	}
+}
+
+func TestMFTFallback(t *testing.T) {
+	// A root the MFT does not have: the scan lists the (empty) folder.
+	s := scanImage(t, "c4k", "no such folder")
+	if p := s.Progress(); p.Method != "listing" || !p.Done || s.MFTFallback() == "" {
+		t.Errorf("progress %+v, fallback %q", p, s.MFTFallback())
+	}
+	// A link on the way.
+	s = scanImage(t, "c4k", "reparse", "junction")
+	if s.Progress().Method != "listing" {
+		t.Error("scanned through a junction")
+	}
+	// A damaged volume.
+	img := append([]byte(nil), mftImage(t, "c4k")...)
+	img[3] = 'X'
+	useImage(t, bytes.NewReader(img))
+	s, err := Start(t.TempDir(), 1, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-s.Idle()
+	if s.Progress().Method != "listing" || !strings.Contains(s.MFTFallback(), "NTFS") {
+		t.Errorf("method %q, fallback %q", s.Progress().Method, s.MFTFallback())
+	}
+}
+
+func TestMFTOptions(t *testing.T) {
+	useImage(t, bytes.NewReader(mftImage(t, "c4k")))
+	for _, o := range []Options{{Method: MethodListing}, {StdLister: true}} {
+		s, err := Start(t.TempDir(), 1, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-s.Idle()
+		if p := s.Progress(); p.Method != "listing" {
+			t.Errorf("%+v: method %q", o, p.Method)
+		}
+	}
+	if _, err := Start(t.TempDir(), 1, Options{Method: MethodMFT, StdLister: true}); !errors.Is(err, ErrMFTUnavailable) {
+		t.Errorf("forced MFT with the std lister: %v", err)
+	}
+	openMFTHook = func(string) (*mftSource, error) { return nil, errors.New("denied") }
+	if _, err := Start(t.TempDir(), 1, Options{Method: MethodMFT}); !errors.Is(err, ErrMFTUnavailable) {
+		t.Errorf("forced MFT, cannot open: %v", err)
+	}
+	for in, want := range map[string]Method{"": MethodAuto, "auto": MethodAuto, "mft": MethodMFT, "listing": MethodListing} {
+		if got, err := ParseMethod(in); err != nil || got != want {
+			t.Errorf("ParseMethod(%q) = %q, %v", in, got, err)
+		}
+	}
+	if _, err := ParseMethod("fast"); err == nil {
+		t.Error("ParseMethod accepted fast")
+	}
+}
+
+// slowReader blocks reads until released, to cancel a scan mid-read.
+type slowReader struct {
+	r       io.ReaderAt
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+	n       int
+	mu      sync.Mutex
+}
+
+func (s *slowReader) ReadAt(p []byte, off int64) (int, error) {
+	s.mu.Lock()
+	s.n++
+	n := s.n
+	s.mu.Unlock()
+	if n > 2 { // after the boot sector and $MFT
+		s.once.Do(func() { close(s.started) })
+		<-s.release
+	}
+	return s.r.ReadAt(p, off)
+}
+
+func TestMFTCancel(t *testing.T) {
+	sr := &slowReader{r: bytes.NewReader(mftImage(t, "c4k")), started: make(chan struct{}), release: make(chan struct{})}
+	useImage(t, sr)
+	s, err := Start(t.TempDir(), 1, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-sr.started
+	if p := s.Progress(); !strings.Contains(p.Current, "master file table") || p.Method != "mft" {
+		t.Errorf("while reading: %+v", p)
+	}
+	s.Cancel()
+	<-s.Done()
+	close(sr.release)
+	select {
+	case <-s.Idle():
+	case <-time.After(10 * time.Second):
+		t.Fatal("not idle after cancel")
+	}
+	p := s.Progress()
+	if !p.Cancelled || p.Method != "mft" || len(s.Tree.Root.children) != 0 {
+		t.Errorf("after cancel: %+v, %d children", p, len(s.Tree.Root.children))
+	}
+	if info, _ := s.Tree.Subtree(0); !info.Unscanned {
+		t.Error("a cancelled MFT scan does not report the root unscanned")
+	}
+}
+
+func BenchmarkMFTScan(b *testing.B) {
+	img := mftImage(b, "c4k")
+	old := openMFTHook
+	defer func() { openMFTHook = old }()
+	openMFTHook = func(string) (*mftSource, error) {
+		return &mftSource{r: bytes.NewReader(img), close: func() {}, device: "image"}, nil
+	}
+	root := b.TempDir()
+	b.ReportAllocs()
+	for b.Loop() {
+		s, err := Start(root, 1, Options{})
+		if err != nil {
+			b.Fatal(err)
+		}
+		<-s.Idle()
+	}
+}
+
+func TestCompareTrees(t *testing.T) {
+	a := scanImage(t, "c4k").Tree
+	b := scanImage(t, "c4k").Tree
+	if c := CompareTrees(a, b, 0); c.Count != 0 || c.A != c.B {
+		t.Fatalf("same image: %d differences %+v", c.Count, c.Diffs)
+	}
+	// The 512-byte cluster image has the same files but other
+	// allocations, and its own fragmentation files.
+	c512 := scanImage(t, "c512").Tree
+	c := CompareTrees(a, c512, 5)
+	if c.Count == 0 || len(c.Diffs) != 5 {
+		t.Fatalf("c4k vs c512: %d differences, %d listed", c.Count, len(c.Diffs))
+	}
+	for i := 1; i < len(c.Diffs); i++ {
+		if c.Diffs[i].weight() > c.Diffs[i-1].weight() {
+			t.Errorf("not sorted: %+v", c.Diffs)
+		}
+	}
+	found := false
+	for _, d := range CompareTrees(a, c512, 0).Diffs {
+		if strings.HasPrefix(d.Path, "links") && d.A.Alloc == 12288 && d.B.Alloc == 10240 && d.A.Size == 10000 {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("the hard-linked data.bin: allocation difference not reported")
+	}
+}
