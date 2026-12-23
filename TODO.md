@@ -32,7 +32,6 @@ mocked UI so far:
 - [ ] The duplicates hash cache is not kept between sessions; reader count doesn't adapt to HDD vs SSD.
 - [ ] Windows 11: "Scan with DiskVis" only appears under "Show more options" (the modern menu needs an IExplorerCommand in a sparse package).
 - [ ] macOS: native notifications need a signed bundle (falls back to osascript, not clickable).
-- [ ] `build/linux/appimage/build.sh` still downloads linuxdeploy "continuous"; nothing calls it. Delete it or pin it.
 
 ## Features
 
