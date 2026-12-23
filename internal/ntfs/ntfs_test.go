@@ -322,7 +322,7 @@ func BenchmarkParseChunk(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		copy(buf, mft) // parsing undoes the fixups in place
-		used = len(v.parseChunk(buf, 0, v.MFTSize).Records)
+		used = len(v.parseChunk(buf, 0, v.MFTSize, false).Records)
 	}
 	b.ReportMetric(float64(v.Records())*float64(b.N)/b.Elapsed().Seconds(), "records/s")
 	b.ReportMetric(float64(used), "used")

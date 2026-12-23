@@ -38,6 +38,7 @@ type openScan struct {
 	dupes    duplicates
 	insights insightCache
 	cmp      comparison
+	dmap     diskMapState
 }
 
 // comparison is an open scan's comparison with a baseline (snapshots.go).

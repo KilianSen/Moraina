@@ -7,6 +7,7 @@ import {
   ChartPie,
   CopyCheck,
   Files,
+  Grid3x3,
   LayoutGrid,
   LineChart,
   RefreshCw,
@@ -20,6 +21,7 @@ import {
   type Change,
   type CompareInfo,
   Disk,
+  Elevation,
   type Item,
   type LiveChange,
   type Origin,
@@ -52,6 +54,7 @@ import { Age } from "./Age";
 import type { Coloring } from "../lib/treemapColors";
 import { Cleanup } from "./Cleanup";
 import { Duplicates } from "./Duplicates";
+import { DiskMap } from "./DiskMap";
 import { ElevationBanner } from "./ElevationBanner";
 import { SEARCH_INPUT_ID, Search, SearchBox } from "./Search";
 import { SelectionBar } from "./SelectionBar";
@@ -64,7 +67,7 @@ import { GrewMost } from "./GrewMost";
 import { Sparkline } from "./History";
 import { displayName } from "../lib/display";
 
-type Tab = "map" | "files" | "types" | "age" | "cleanup" | "dupes" | "search" | "grew";
+type Tab = "map" | "files" | "types" | "age" | "cleanup" | "dupes" | "diskmap" | "search" | "grew";
 
 const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "map", label: "Treemap", icon: LayoutGrid },
@@ -73,6 +76,7 @@ const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "age", label: "Age", icon: CalendarClock },
   { id: "cleanup", label: "Cleanup", icon: Sparkles },
   { id: "dupes", label: "Duplicates", icon: CopyCheck },
+  { id: "diskmap", label: "Disk map", icon: Grid3x3 },
   { id: "search", label: "Search", icon: SearchIcon },
 ];
 /** Shown while comparing with a baseline. */
@@ -1352,6 +1356,25 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   onSelect={reveal}
                   onContextMenu={openMenu}
                   onTrash={trash}
+                  onError={setError}
+                />
+              )}
+              {tab === "diskmap" && (
+                <DiskMap
+                  key={gen}
+                  generation={gen}
+                  rootId={scan.rootId}
+                  rootPath={scan.rootPath}
+                  active={active}
+                  scanning={scanning}
+                  sel={sel}
+                  canElevate={
+                    startup?.elevation === Elevation.KindAdmin &&
+                    !startup.elevated &&
+                    settings?.elevation.offer !== ElevationOffer.ElevationNever
+                  }
+                  onSelect={reveal}
+                  onContextMenu={openMenu}
                   onError={setError}
                 />
               )}

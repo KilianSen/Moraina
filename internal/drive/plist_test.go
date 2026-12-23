@@ -1,0 +1,68 @@
+package drive
+
+import "testing"
+
+const diskutilPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>BusProtocol</key>
+	<string>Apple Fabric</string>
+	<key>DeviceIdentifier</key>
+	<string>disk3s5</string>
+	<key>Internal</key>
+	<true/>
+	<key>MediaName</key>
+	<string>APPLE SSD AP0512Z</string>
+	<key>ParentWholeDisk</key>
+	<string>disk3</string>
+	<key>Partitions</key>
+	<array>
+		<dict>
+			<key>SolidState</key>
+			<false/>
+		</dict>
+	</array>
+	<key>SolidState</key>
+	<true/>
+	<key>TotalSize</key>
+	<integer>494384795648</integer>
+</dict>
+</plist>`
+
+func TestParsePlistDict(t *testing.T) {
+	d := parsePlistDict([]byte(diskutilPlist))
+	want := map[string]string{
+		"BusProtocol": "Apple Fabric", "DeviceIdentifier": "disk3s5", "Internal": "true",
+		"MediaName": "APPLE SSD AP0512Z", "ParentWholeDisk": "disk3", "SolidState": "true",
+		"TotalSize": "494384795648",
+	}
+	for k, v := range want {
+		if d[k] != v {
+			t.Errorf("%s = %q, want %q", k, d[k], v)
+		}
+	}
+	if _, ok := d["Partitions"]; ok {
+		t.Errorf("nested array leaked into the top level: %q", d["Partitions"])
+	}
+}
+
+func TestFromPlist(t *testing.T) {
+	info := fromPlist(parsePlistDict([]byte(diskutilPlist)))
+	if info.Kind != KindSSD || info.Bus != "NVMe" || info.Model != "APPLE SSD AP0512Z" || info.Device != "disk3" || info.Removable {
+		t.Errorf("got %+v", info)
+	}
+	hdd := fromPlist(map[string]string{"SolidState": "false", "BusProtocol": "USB", "Internal": "false"})
+	if hdd.Kind != KindHDD || hdd.Bus != "USB" || !hdd.Removable {
+		t.Errorf("got %+v", hdd)
+	}
+	if k := fromPlist(map[string]string{}).Kind; k != KindUnknown {
+		t.Errorf("empty plist: kind %q", k)
+	}
+}
+
+func TestParsePlistGarbage(t *testing.T) {
+	if d := parsePlistDict([]byte("not xml <<<")); len(d) != 0 {
+		t.Errorf("got %v", d)
+	}
+}

@@ -12,6 +12,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as diskmap$0 from "./internal/diskmap/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as patterns$0 from "./internal/patterns/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -37,6 +40,16 @@ export function Age(generation: number, id: number, mode: string): $CancellableP
 }
 
 /**
+ * AnalyzeDiskMap reads where the files of the scan are on the volume and
+ * keeps the map, emitting EventDiskMap as it goes. An analysis of the same
+ * scan still running is stopped first. Stopped by CancelDiskMap, it keeps
+ * what was read so far. Closing the scan stops it too.
+ */
+export function AnalyzeDiskMap(generation: number): $CancellablePromise<$models.DiskMapStatus> {
+    return $Call.ByID(1293577449, generation);
+}
+
+/**
  * Ancestors returns the IDs from the root down to the node's parent.
  */
 export function Ancestors(generation: number, id: number): $CancellablePromise<number[] | null> {
@@ -56,6 +69,13 @@ export function Baselines(generation: number): $CancellablePromise<$models.Recen
  */
 export function Breadcrumbs(generation: number, id: number): $CancellablePromise<scan$0.Crumb[] | null> {
     return $Call.ByID(920504042, generation, id);
+}
+
+/**
+ * CancelDiskMap stops the analysis of the scan, if one runs.
+ */
+export function CancelDiskMap(generation: number): $CancellablePromise<void> {
+    return $Call.ByID(883919707, generation);
 }
 
 /**
@@ -167,6 +187,44 @@ export function CopyTreeText(generation: number, id: number, depth: number, mode
  */
 export function Denied(generation: number): $CancellablePromise<$models.DeniedInfo> {
     return $Call.ByID(131635543, generation);
+}
+
+/**
+ * DiskMapCell lists the files with data in cell of cells, the most bytes in
+ * the cell first.
+ */
+export function DiskMapCell(generation: number, cell: number, cells: number): $CancellablePromise<$models.DiskMapCell> {
+    return $Call.ByID(2542787677, generation, cell, cells);
+}
+
+/**
+ * DiskMapCells draws the map in at most cells cells.
+ */
+export function DiskMapCells(generation: number, cells: number): $CancellablePromise<$models.DiskMapCells> {
+    return $Call.ByID(3312950378, generation, cells);
+}
+
+/**
+ * DiskMapFragmented returns the files in the most pieces, at most limit.
+ */
+export function DiskMapFragmented(generation: number, limit: number): $CancellablePromise<diskmap$0.FileFrags[] | null> {
+    return $Call.ByID(2399285068, generation, limit);
+}
+
+/**
+ * DiskMapHighlight returns, per cell, 1 where the data of the given nodes
+ * (files, or all files below folders) lies.
+ */
+export function DiskMapHighlight(generation: number, ids: number[] | null, cells: number): $CancellablePromise<string | null> {
+    return $Call.ByID(2915015871, generation, ids, cells);
+}
+
+/**
+ * DiskMapStatus returns what is known about the volume of the scan, and the
+ * analysis if one was made.
+ */
+export function DiskMapStatus(generation: number): $CancellablePromise<$models.DiskMapStatus> {
+    return $Call.ByID(1127079287, generation);
 }
 
 /**

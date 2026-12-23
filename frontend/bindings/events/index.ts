@@ -14,6 +14,11 @@ import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 export const AppLaunch = "app:launch";
 
 /**
+ * Name of the custom event "diskmap:progress".
+ */
+export const DiskmapProgress = "diskmap:progress";
+
+/**
  * Name of the custom event "dupes:progress".
  */
 export const DupesProgress = "dupes:progress";

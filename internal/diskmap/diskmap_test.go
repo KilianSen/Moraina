@@ -1,0 +1,165 @@
+package diskmap
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestMerge(t *testing.T) {
+	got := merge([]Extent{
+		{Offset: 0, Length: 10},
+		{Offset: 10, Length: 5}, // contiguous: one fragment
+		{Offset: 20, Length: 0}, // empty: dropped
+		{Offset: 30, Length: 5},
+		{Offset: 35, Length: 5, Shared: true}, // contiguous but shared: kept apart
+	})
+	want := []Extent{{Offset: 0, Length: 15}, {Offset: 30, Length: 5}, {Offset: 35, Length: 5, Shared: true}}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if got := merge(nil); len(got) != 0 {
+		t.Errorf("nil: %v", got)
+	}
+}
+
+// testMap builds a map of a 1000-byte volume in 100 buckets of 10 bytes,
+// without asking the OS.
+func testMap(t *testing.T, withBitmap bool) *Map {
+	t.Helper()
+	recs := []fileRec{
+		{id: 1, path: "a", frags: 1, first: 0, count: 1, bytes: 100},                    // 0-100
+		{id: 2, path: "b", frags: 2, first: 1, count: 2, bytes: 100},                    // 200-250, 600-650
+		{id: NoNode, path: "$MFT", meta: true, frags: 1, first: 3, count: 1, bytes: 50}, // 900-950
+	}
+	extents := []Extent{
+		{Offset: 0, Length: 100},
+		{Offset: 600, Length: 50},
+		{Offset: 200, Length: 50},
+		{Offset: 900, Length: 50},
+	}
+	var bm *bitmap
+	if withBitmap {
+		bm = &bitmap{bucket: 10, used: make([]int64, 100), total: 1000}
+		for b := range 100 {
+			if b < 10 || (b >= 20 && b < 25) || (b >= 60 && b < 65) || (b >= 90 && b < 95) || b == 50 {
+				bm.used[b] = 10 // b == 50: used by a file outside the scan
+			}
+		}
+	}
+	m := build(geometry{total: 1000, clusterSize: 10}, bm, recs, extents, nil)
+	if m.n != 100 && withBitmap {
+		t.Fatalf("buckets: %d", m.n)
+	}
+	return m
+}
+
+func TestCellsWithBitmap(t *testing.T) {
+	m := testMap(t, true)
+	cells := m.Cells(10) // 100 bytes per cell
+	want := []Class{ClassFile, ClassFree, ClassFragmented, ClassFree, ClassFree, ClassUsed, ClassFragmented, ClassFree, ClassFree, ClassMeta}
+	for i, c := range cells {
+		if Class(c) != want[i] {
+			t.Errorf("cell %d: %d, want %d", i, c, want[i])
+		}
+	}
+	if m.summary.Used != 260 {
+		t.Errorf("used %d", m.summary.Used)
+	}
+}
+
+func TestCellsWithoutBitmap(t *testing.T) {
+	m := testMap(t, false)
+	cells := m.Cells(10)
+	if Class(cells[1]) != ClassUnknown || Class(cells[5]) != ClassUnknown {
+		t.Errorf("cells without bitmap: %v", cells)
+	}
+	if Class(cells[0]) != ClassFile {
+		t.Errorf("cell 0: %d", cells[0])
+	}
+}
+
+func TestCellsClamped(t *testing.T) {
+	m := testMap(t, true)
+	if n := len(m.Cells(1 << 20)); n != 100 {
+		t.Errorf("more cells than buckets: %d", n)
+	}
+	if n := len(m.Cells(0)); n != 1 {
+		t.Errorf("zero cells: %d", n)
+	}
+	if c := Class(m.Cells(1)[0]); c != ClassMeta {
+		t.Errorf("one cell: %d", c)
+	}
+}
+
+func TestCellFiles(t *testing.T) {
+	m := testMap(t, true)
+	files, total := m.CellFiles(2, 10, 10)
+	if total != 1 || files[0].ID != 2 || files[0].InCell != 50 || files[0].Fragments != 2 {
+		t.Errorf("cell 2: %+v (%d)", files, total)
+	}
+	// A cell spanning everything: biggest share first.
+	files, total = m.CellFiles(0, 1, 2)
+	if total != 3 || len(files) != 2 || files[0].ID != 1 || files[1].ID != 2 {
+		t.Errorf("whole volume: %+v (%d)", files, total)
+	}
+	if files, total := m.CellFiles(4, 10, 10); total != 0 || len(files) != 0 {
+		t.Errorf("empty cell: %+v", files)
+	}
+}
+
+func TestCellFilesExtentStartsBefore(t *testing.T) {
+	m := testMap(t, true)
+	// Cell 41 of 100 is bytes 410-420; none. Cell 5 (50-60) lies inside
+	// file a's extent 0-100, which starts before it.
+	files, _ := m.CellFiles(5, 100, 10)
+	if len(files) != 1 || files[0].ID != 1 || files[0].InCell != 10 {
+		t.Errorf("got %+v", files)
+	}
+}
+
+func TestHighlight(t *testing.T) {
+	m := testMap(t, true)
+	got := m.Highlight([]uint32{2}, 10)
+	want := []byte{0, 0, 1, 0, 0, 0, 1, 0, 0, 0}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if got := m.Highlight([]uint32{99}, 10); slices.Contains(got, 1) {
+		t.Errorf("unknown id: %v", got)
+	}
+	// Uneven division: 100 buckets in 7 cells.
+	got = m.Highlight([]uint32{1}, 7)
+	if got[0] != 1 || slices.Contains(got[1:], 1) {
+		t.Errorf("7 cells: %v", got)
+	}
+}
+
+func TestCellOf(t *testing.T) {
+	for _, tc := range []struct{ fine, n int }{{100, 7}, {100, 100}, {32768, 1000}, {5, 3}, {1, 1}} {
+		for b := range tc.fine {
+			c := cellOf(b, tc.fine, tc.n)
+			lo, hi := c*tc.fine/tc.n, (c+1)*tc.fine/tc.n
+			if b < lo || b >= hi {
+				t.Fatalf("fine %d n %d: bucket %d in cell %d [%d,%d)", tc.fine, tc.n, b, c, lo, hi)
+			}
+		}
+	}
+}
+
+func TestMostFragmented(t *testing.T) {
+	m := testMap(t, true)
+	got := m.MostFragmented(10)
+	if len(got) != 1 || got[0].ID != 2 || got[0].Fragments != 2 || got[0].Path != "b" {
+		t.Errorf("got %+v", got)
+	}
+	if !m.Mapped(1) || m.Mapped(3) {
+		t.Error("Mapped")
+	}
+}
+
+func TestCellBytes(t *testing.T) {
+	m := testMap(t, true)
+	if lo, hi := m.CellBytes(9, 10); lo != 900 || hi != 1000 {
+		t.Errorf("cell 9: %d-%d", lo, hi)
+	}
+}
