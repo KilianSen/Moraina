@@ -136,11 +136,17 @@ func TestAnalyzeWOF(t *testing.T) {
 	}
 	s := m.Summary()
 	t.Logf("%+v", s)
-	if s.Resident != 0 || !m.Mapped(1) || s.Bytes == 0 {
-		t.Errorf("the WOF file was not mapped (resident %d, mapped %v, bytes %d)", s.Resident, m.Mapped(1), s.Bytes)
+	// The summary counts the MFT too when it can be opened (elevated), so
+	// the file's own bytes are looked at.
+	var mapped int64
+	for _, ref := range m.filesOf(1) {
+		mapped += m.files[ref.fi].bytes
 	}
-	if s.Bytes >= int64(len(data)) {
-		t.Errorf("mapped %d bytes, want the compressed size, below %d", s.Bytes, len(data))
+	if s.Resident != 0 || !m.Mapped(1) || mapped == 0 {
+		t.Errorf("the WOF file was not mapped (resident %d, mapped %v, bytes %d)", s.Resident, m.Mapped(1), mapped)
+	}
+	if mapped >= int64(len(data)) {
+		t.Errorf("mapped %d bytes, want the compressed size, below %d", mapped, len(data))
 	}
 }
 
