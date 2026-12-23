@@ -6,8 +6,7 @@ import { SAFETY } from "../lib/safety";
 import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
-
-const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
+import { trashName } from "../lib/platform";
 
 export interface InsightActions {
   scanning: boolean;

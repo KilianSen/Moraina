@@ -9,8 +9,7 @@ import { InsightGroups } from "./Insights";
 import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
-
-const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
+import { trashName } from "../lib/platform";
 
 interface Actions {
   /** True while a scan runs: nothing can be moved to the trash yet. */

@@ -51,7 +51,7 @@ export type Mode = "size" | "alloc";
 
 export const sizeOf = (x: { size: number; alloc: number }, mode: Mode) => (mode === "alloc" ? x.alloc : x.size);
 
-export const isMac = navigator.userAgent.includes("Mac");
+export { isMac } from "./platform";
 
 /** A drive's name as Explorer shows it: "Local Disk (C:)". */
 export function volumeName(v: Volume) {

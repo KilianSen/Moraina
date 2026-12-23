@@ -41,9 +41,8 @@ import { formatBytes } from "../lib/format";
 import { MIN_SIZE_PRESETS } from "../lib/duplicates";
 import { UpdateMode } from "../../bindings/diskvis/internal/settings/models";
 import { kindLabel, percent, UpdateState, useUpdateStatus, whenText } from "../lib/updates";
-
-const isWindows = navigator.userAgent.includes("Windows");
-const trashName = isWindows ? "Recycle Bin" : "Trash";
+import { isWindows, trashName } from "../lib/platform";
+import { errorText } from "../lib/errors";
 
 export type SectionId =
   "scan" | "snapshots" | "display" | "cleanup" | "duplicates" | "files" | "elevation" | "integration" | "updates";
@@ -68,10 +67,6 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: "integration", label: "Integration", icon: Plug },
   { id: "updates", label: "Updates", icon: CircleArrowUp },
 ];
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 interface Props {
   state: SettingsState & { settings: Settings };

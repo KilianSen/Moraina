@@ -1,11 +1,8 @@
 import { Clipboard, FolderSearch, Trash2, X } from "lucide-react";
-import { type Mode, isMac } from "../lib/api";
+import { type Mode } from "../lib/api";
 import type { SelectionInfo } from "../../bindings/diskvis/internal/scan/models";
 import { formatBytes, formatCount } from "../lib/format";
-
-const isWindows = navigator.userAgent.includes("Windows");
-const trashName = isWindows ? "Recycle Bin" : "Trash";
-const revealLabel = isMac ? "Show in Finder" : isWindows ? "Show in Explorer" : "Show in Files";
+import { trashName, revealLabel } from "../lib/platform";
 
 interface Props {
   count: number;

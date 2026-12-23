@@ -67,6 +67,7 @@ import { CompareBar, SnapshotBanner } from "./CompareBar";
 import { GrewMost } from "./GrewMost";
 import { Sparkline } from "./History";
 import { displayName } from "../lib/display";
+import { errorText } from "../lib/errors";
 
 type Tab = "map" | "files" | "types" | "age" | "cleanup" | "dupes" | "diskmap" | "search" | "grew";
 
@@ -104,10 +105,6 @@ const clampLeft = (w: number, windowWidth: number) => Math.max(MIN_LEFT, Math.mi
 
 /** How often a tab in the background takes a progress update of its scan. */
 const BACKGROUND_PROGRESS_MS = 1000;
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 /** A newer progress snapshot replaces an older one, but never undoes "done". */
 function newerProgress(prev: Progress | null, p: Progress): Progress | null {

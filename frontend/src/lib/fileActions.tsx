@@ -1,15 +1,13 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Clipboard, ExternalLink, FolderSearch, Trash2, TriangleAlert } from "lucide-react";
-import { Disk, type Item, type Mode, isMac, sizeOf } from "./api";
+import { Disk, type Item, type Mode, sizeOf } from "./api";
 import type { TrashCandidate } from "../../bindings/diskvis/models";
 import { formatBytes, formatCount } from "./format";
 import { ConfirmDialog, ContextMenu, type MenuItem } from "../components/ContextMenu";
 import { Name } from "../components/Name";
 import { displayName } from "./display";
-
-const isWindows = navigator.userAgent.includes("Windows");
-const trashName = isWindows ? "Recycle Bin" : "Trash";
-const revealLabel = isMac ? "Show in Finder" : isWindows ? "Show in Explorer" : "Show in Files";
+import { trashName, revealLabel } from "./platform";
+import { errorText } from "./errors";
 
 const ROOT_BLOCKED = `The scanned folder itself cannot be moved to the ${trashName}.`;
 const SCAN_BLOCKED = `Wait for the scan to finish before moving items to the ${trashName}.`;
@@ -27,10 +25,6 @@ function relativePath(path: string, root: string): string {
     return `.${rest}`;
   }
   return path;
-}
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 interface Options {

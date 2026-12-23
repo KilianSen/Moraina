@@ -31,9 +31,9 @@ import { EmptyState } from "./EmptyState";
 import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
+import { isWindows, trashName } from "../lib/platform";
+import { errorText } from "../lib/errors";
 
-const isWindows = navigator.userAgent.includes("Windows");
-const trashName = isWindows ? "Recycle Bin" : "Trash";
 /** Paths are compared ignoring case where the file systems do. */
 const ignoreCase = isWindows || navigator.userAgent.includes("Mac");
 
@@ -41,10 +41,6 @@ const ignoreCase = isWindows || navigator.userAgent.includes("Mac");
 const PAGE = 100;
 /** Groups shown open when a result arrives. */
 const OPEN_FIRST = 3;
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 const sizeLabel = (n: number) => (n <= 1 ? "Any size" : `${formatBytes(n)} or more`);
 

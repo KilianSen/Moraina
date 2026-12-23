@@ -12,6 +12,7 @@ import {
   Units,
 } from "../../bindings/diskvis/internal/settings/models";
 import { setUnits } from "./format";
+import { errorText } from "./errors";
 
 export { Density, ElevationOffer, type Settings, SizeMode, Theme, TreemapColoring, Units };
 
@@ -37,10 +38,6 @@ export interface SettingsState {
   reset: () => Promise<Settings | null>;
   /** The last error saving the settings, or null. */
   error: string | null;
-}
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 /**
