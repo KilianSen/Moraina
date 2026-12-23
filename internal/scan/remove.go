@@ -1,11 +1,16 @@
 package scan
 
-import "errors"
+import (
+	"errors"
+	"runtime"
+	"strings"
+)
 
 var (
-	// ErrScanning is returned by Remove while the scan is still running:
-	// workers may still attach children to the node or add to its totals.
-	ErrScanning = errors.New("the scan is still running")
+	// ErrScanning is returned by Remove while the scan is running, or after
+	// Cancel while a worker is still finishing a directory: workers may still
+	// attach children to the node or add to its totals.
+	ErrScanning = errors.New("the scan is still running or stopping")
 	// ErrUnknownNode is returned for an ID that does not exist or whose node
 	// was already removed.
 	ErrUnknownNode = errors.New("unknown node")
@@ -13,13 +18,21 @@ var (
 	ErrRemoveRoot = errors.New("the scan root cannot be removed")
 )
 
+// flagListed marks a directory whose listing was added to the tree. A
+// directory without it (and not a link or mount point) was never read
+// because the scan was cancelled first. It sits just below tagShift, away
+// from the flags in tree.go.
+const flagListed uint32 = 1 << (tagShift - 1)
+
 // Remove detaches the node with the given ID from the tree, after it was
 // deleted or moved to the trash, and subtracts it from its ancestors'
 // totals. Its ID (and those of its descendants) is rejected by queries
-// afterwards. Only allowed once the scan has finished.
+// afterwards. Only allowed once all workers have returned (Idle): after a
+// Cancel, Done is closed at once while a worker may still be adding a
+// directory it was reading.
 func (s *Scan) Remove(id uint32) error {
 	select {
-	case <-s.done:
+	case <-s.idle:
 	default:
 		return ErrScanning
 	}
@@ -67,4 +80,97 @@ func (t *Tree) remove(id uint32) error {
 		p.dirs.Add(-dirs)
 	}
 	return nil
+}
+
+// addUp marks dir as listed and adds the totals of its listing to it and
+// its ancestors. It holds t.mu, so it is ordered against remove: if dir or
+// an ancestor was removed first, nothing is added (remove already
+// subtracted that subtree's totals, so adding now would leave the
+// ancestors too large). Remove waits for Idle, so this should not happen;
+// the check is a second line of defence.
+func (t *Tree) addUp(dir *Node, size, alloc, files, dirs int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	dir.setFlag(flagListed)
+	for p := dir; p != nil; p = p.Parent {
+		if p.has(flagRemoved) {
+			return
+		}
+	}
+	for p := dir; p != nil; p = p.Parent {
+		p.size.Add(size)
+		p.alloc.Add(alloc)
+		p.files.Add(files)
+		p.dirs.Add(dirs)
+	}
+}
+
+// SubtreeInfo tells how far the totals of a subtree can be trusted, and
+// whether it holds something that must not be moved with it.
+type SubtreeInfo struct {
+	// Mount is the ID of the node itself or of the first descendant that is
+	// a mount point (another filesystem, or on Windows a junction to a
+	// volume), or 0 if there is none. Moving the subtree would move the
+	// live mount with it.
+	Mount uint32 `json:"mount"`
+	// Unscanned is set if some directory was never read because the scan
+	// was cancelled: the totals are too small.
+	Unscanned bool `json:"unscanned"`
+	// Unreadable is set if some directory could not be (fully) read: the
+	// totals may be too small.
+	Unreadable bool `json:"unreadable"`
+}
+
+// Subtree inspects the node with the given ID and everything below it.
+// It walks the whole subtree, so it is meant for single actions such as
+// moving a folder to the trash, not for every row.
+func (t *Tree) Subtree(id uint32) (SubtreeInfo, bool) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	n := t.lookup(id)
+	if n == nil {
+		return SubtreeInfo{}, false
+	}
+	var info SubtreeInfo
+	stack := []*Node{n}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		switch {
+		case n.has(flagMount) || n.has(flagLink) && isVolumeTarget(t.linkTargets[n.ID]):
+			if info.Mount == 0 {
+				info.Mount = n.ID
+			}
+			continue
+		case n.has(flagLink):
+			continue
+		}
+		if n.has(flagErr) {
+			info.Unreadable = true
+		}
+		if n.IsDir() && !n.has(flagListed) {
+			info.Unscanned = true
+		}
+		stack = append(stack, n.children...)
+	}
+	return info, true
+}
+
+// isVolumeTarget reports whether a Windows junction target is a whole
+// volume (a folder mount point such as C:\mnt\usb -> \??\Volume{guid}\, or
+// a junction to a drive root): moving the folder that holds it would move
+// the mount, and emptying the Recycle Bin could then recurse into it.
+func isVolumeTarget(target string) bool {
+	if runtime.GOOS != "windows" || target == "" {
+		return false
+	}
+	t := strings.ToLower(target)
+	for _, p := range []string{`\??\`, `\\?\`, `\\.\`} {
+		t = strings.TrimPrefix(t, p)
+	}
+	if strings.HasPrefix(t, "volume{") {
+		return true
+	}
+	t = strings.TrimSuffix(t, `\`)
+	return len(t) == 2 && t[1] == ':'
 }

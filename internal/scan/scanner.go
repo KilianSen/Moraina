@@ -253,12 +253,7 @@ func (s *Scan) scanDir(it item) {
 	s.Tree.setLinkTargets(links)
 
 	ndirs := int64(len(sub))
-	for p := dir; p != nil; p = p.Parent {
-		p.size.Add(size)
-		p.alloc.Add(alloc)
-		p.files.Add(nfiles)
-		p.dirs.Add(ndirs)
-	}
+	s.Tree.addUp(dir, size, alloc, nfiles, ndirs)
 	s.files.Add(nfiles)
 	s.dirs.Add(ndirs)
 	s.bytes.Add(size)

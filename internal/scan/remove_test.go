@@ -3,6 +3,7 @@ package scan
 import (
 	"errors"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -31,7 +32,7 @@ func TestRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-s.Done()
+	<-s.Idle()
 	tr := s.Tree
 	a := child(t, tr, 0, "a")
 	deep := child(t, tr, a, "deep")
@@ -98,8 +99,117 @@ func TestRemove(t *testing.T) {
 
 func TestRemoveWhileScanning(t *testing.T) {
 	// A scan that has not finished: built by hand so the test does not race the workers.
-	s := &Scan{Tree: newTree(t.TempDir()), done: make(chan struct{})}
+	s := &Scan{Tree: newTree(t.TempDir()), done: make(chan struct{}), idle: make(chan struct{})}
 	if err := s.Remove(0); !errors.Is(err, ErrScanning) {
 		t.Fatalf("Remove while scanning = %v, want ErrScanning", err)
+	}
+}
+
+// After Cancel, Done is closed at once but a worker may still be adding a
+// directory; Remove must wait for Idle, or the worker adds its sizes to
+// ancestors after the removal subtracted them.
+func TestRemoveAfterCancelWaitsForIdle(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "fast", "a.bin"), 5)
+	write(t, filepath.Join(root, "slow", "b.bin"), 1000)
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	slow := func(path string, v *volInfo) ([]entry, error) {
+		if filepath.Base(path) == "slow" {
+			close(entered)
+			<-release
+		}
+		return listDirStd(path, v)
+	}
+	s, err := Start(root, 1, Options{Workers: 2, list: slow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	s.Cancel()
+	<-s.Done()
+	slowID := child(t, s.Tree, 0, "slow")
+	if err := s.Remove(slowID); !errors.Is(err, ErrScanning) {
+		t.Fatalf("Remove with a worker still running = %v, want ErrScanning", err)
+	}
+	close(release)
+	<-s.Idle()
+	if err := s.Remove(slowID); err != nil {
+		t.Fatal(err)
+	}
+	// "fast" may or may not have been read before the cancel.
+	if it, _ := s.Tree.Node(0); it.Size != 0 && it.Size != 5 {
+		t.Fatalf("root size after removing slow = %d, want 0 or 5", it.Size)
+	}
+}
+
+// A listing that arrives for a removed subtree is not added to the ancestors.
+func TestAddUpSkipsRemoved(t *testing.T) {
+	tr := newTree(t.TempDir())
+	dir := &Node{Name: "d", Parent: tr.Root}
+	dir.setFlag(flagDir)
+	sub := &Node{Name: "s", Parent: dir}
+	sub.setFlag(flagDir)
+	tr.attach(tr.Root, []*Node{dir})
+	tr.addUp(tr.Root, 0, 0, 0, 1)
+	tr.attach(dir, []*Node{sub})
+	tr.addUp(dir, 10, 10, 1, 1)
+	if err := tr.remove(dir.ID); err != nil {
+		t.Fatal(err)
+	}
+	tr.addUp(sub, 1000, 1000, 3, 0) // a straggler worker
+	if s, f, d := tr.Root.Size(), tr.Root.files.Load(), tr.Root.dirs.Load(); s != 0 || f != 0 || d != 0 {
+		t.Fatalf("root after remove = size %d, files %d, dirs %d, want all 0", s, f, d)
+	}
+}
+
+func TestSubtree(t *testing.T) {
+	tr := newTree(t.TempDir())
+	mk := func(parent *Node, name string, flags uint32) *Node {
+		n := &Node{Name: name, Parent: parent}
+		n.setFlag(flags)
+		return n
+	}
+	a := mk(tr.Root, "a", flagDir)
+	b := mk(tr.Root, "b", flagDir)
+	tr.attach(tr.Root, []*Node{a, b})
+	tr.addUp(tr.Root, 0, 0, 0, 2)
+	aMount := mk(a, "usb", flagDir|flagMount)
+	aBad := mk(a, "bad", flagDir|flagErr)
+	tr.attach(a, []*Node{aMount, aBad})
+	tr.addUp(a, 0, 0, 0, 1)
+	tr.addUp(aBad, 0, 0, 0, 0)
+	bSkipped := mk(b, "never-read", flagDir) // the scan was cancelled before reading it
+	tr.attach(b, []*Node{bSkipped})
+	tr.addUp(b, 0, 0, 0, 1)
+
+	if info, _ := tr.Subtree(a.ID); info.Mount != aMount.ID || !info.Unreadable || info.Unscanned {
+		t.Fatalf("Subtree(a) = %+v", info)
+	}
+	if info, _ := tr.Subtree(b.ID); info.Mount != 0 || info.Unreadable || !info.Unscanned {
+		t.Fatalf("Subtree(b) = %+v", info)
+	}
+	if info, _ := tr.Subtree(aBad.ID); info.Mount != 0 || !info.Unreadable || info.Unscanned {
+		t.Fatalf("Subtree(bad) = %+v", info)
+	}
+	if _, ok := tr.Subtree(9999); ok {
+		t.Fatal("Subtree(unknown) found")
+	}
+}
+
+func TestIsVolumeTarget(t *testing.T) {
+	cases := map[string]bool{
+		`\??\Volume{1b3b1e2c-0000-0000-0000-100000000000}\`: true,
+		`\\?\Volume{1b3b1e2c-0000-0000-0000-100000000000}\`: true,
+		`D:\`:         true,
+		`\??\D:\`:     true,
+		`C:\Users\x`:  false,
+		`\??\C:\data`: false,
+		``:            false,
+	}
+	for target, want := range cases {
+		if got := isVolumeTarget(target); got != (want && runtime.GOOS == "windows") {
+			t.Errorf("isVolumeTarget(%q) = %v", target, got)
+		}
 	}
 }
