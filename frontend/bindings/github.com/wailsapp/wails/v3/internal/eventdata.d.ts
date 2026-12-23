@@ -19,6 +19,8 @@ declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "app:launch": main$0.LaunchRequest;
+            "scan:changed": main$0.LiveChange;
+            "scan:live": main$0.LiveStatus;
             "scan:progress": scan$0.Progress;
             "settings:changed": settings$0.Settings;
             "snapshots:changed": string;

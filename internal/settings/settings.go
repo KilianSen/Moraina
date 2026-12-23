@@ -60,6 +60,9 @@ type Scan struct {
 	// LastPath is the folder scanned last. The app keeps it up to date;
 	// SetSettings ignores it.
 	LastPath string `json:"lastPath"`
+	// Live keeps a finished scan up to date while files change on disk,
+	// without scanning again. Unlike the others it applies at once.
+	Live bool `json:"live"`
 }
 
 // Theme is the color theme.
@@ -241,6 +244,7 @@ func Defaults() Settings {
 		Scan: Scan{
 			Exclude:   []string{},
 			SkipCloud: true,
+			Live:      true,
 		},
 		Display: Display{
 			Theme:      ThemeSystem,

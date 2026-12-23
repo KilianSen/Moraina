@@ -8,11 +8,17 @@ export {
     IntegrationService
 };
 
+export {
+    LiveState
+} from "./models.js";
+
 export type {
     CompareInfo,
     DeniedInfo,
     IntegrationStatus,
     LaunchRequest,
+    LiveChange,
+    LiveStatus,
     RecentScan,
     RulesInfo,
     ScanInfo,

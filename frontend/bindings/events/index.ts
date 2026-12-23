@@ -14,6 +14,16 @@ import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 export const AppLaunch = "app:launch";
 
 /**
+ * Name of the custom event "scan:changed".
+ */
+export const ScanChanged = "scan:changed";
+
+/**
+ * Name of the custom event "scan:live".
+ */
+export const ScanLive = "scan:live";
+
+/**
  * Name of the custom event "scan:progress".
  */
 export const ScanProgress = "scan:progress";

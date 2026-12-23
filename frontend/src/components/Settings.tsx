@@ -312,6 +312,14 @@ function ScanSection({ s, update, onRescan }: SectionProps & { onRescan?: () => 
           <WorkersInput value={scan.workers} onChange={(workers) => set({ workers })} />
         </Row>
       </Group>
+      <Group title="Live refresh">
+        <SwitchRow
+          label="Keep the scan up to date"
+          description="After a scan, DiskVis watches the folder and shows new, deleted and growing files within seconds, without scanning again. Applies at once. Saved scans, stopped scans and most network folders are not watched."
+          checked={scan.live}
+          onChange={(live) => set({ live })}
+        />
+      </Group>
       <Group title="Startup">
         <SwitchRow
           label="Reopen the last scanned folder"

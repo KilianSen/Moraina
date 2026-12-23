@@ -107,9 +107,10 @@ type Scan struct {
 	deniedMu    sync.Mutex
 	deniedPaths []string // the first maxDeniedPaths folders denied
 
-	mft      mftState // see mft.go
-	origin   *Origin  // set for a scan read back from a snapshot; see Loaded
-	follower follower // with FollowLinks
+	mft      mftState     // see mft.go
+	origin   *Origin      // set for a scan read back from a snapshot; see Loaded
+	follower follower     // with FollowLinks
+	refresh  refreshState // live refresh after the scan; see refresh.go
 }
 
 // maxDeniedPaths is how many denied folders a scan remembers by path.
@@ -337,12 +338,18 @@ func (s *Scan) list(l *listerHandle, path string) (listResult, bool) {
 }
 
 func (s *Scan) scanDir(it item, l *listerHandle) {
+	s.q.push(s.readDir(it, l))
+}
+
+// readDir lists the directory it, adds its entries to the tree and returns
+// the subdirectories to descend into (nil if the scan was cancelled).
+func (s *Scan) readDir(it item, l *listerHandle) []item {
 	dir := it.node
 	s.current.Store(&it.path)
 
 	r, ok := s.list(l, it.path)
 	if !ok {
-		return // cancelled while listing: Progress already reported the totals
+		return nil // cancelled while listing: Progress already reported the totals
 	}
 	entries, err := r.entries, r.err
 	if err != nil {
@@ -381,7 +388,7 @@ func (s *Scan) scanDir(it item, l *listerHandle) {
 		d.kids = append(d.kids, n)
 	}
 	if s.ctx.Err() != nil {
-		return
+		return nil
 	}
 	s.Tree.attach(dir, d.kids)
 	s.Tree.setLinkTargets(d.links)
@@ -392,7 +399,7 @@ func (s *Scan) scanDir(it item, l *listerHandle) {
 	s.dirs.Add(ndirs)
 	s.bytes.Add(d.size)
 	s.alloc.Add(d.alloc)
-	s.q.push(d.sub)
+	return d.sub
 }
 
 // IsPermission reports whether err means access was denied:

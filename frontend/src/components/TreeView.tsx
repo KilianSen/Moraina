@@ -41,6 +41,8 @@ interface Props {
   onSortByChange?: (byChange: boolean) => void;
   /** Compact rows (Settings > Display > Row density). */
   dense?: boolean;
+  /** Rows a live refresh just changed: briefly tinted. */
+  flash?: ReadonlySet<number>;
 }
 
 export function TreeView({
@@ -58,6 +60,7 @@ export function TreeView({
   sortByChange = false,
   onSortByChange,
   dense = false,
+  flash,
 }: Props) {
   const columns = comparing ? COLUMNS_COMPARE : COLUMNS;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -239,6 +242,7 @@ export function TreeView({
               comparing={comparing}
               selected={sel.ids.has(row.id) && !row.more}
               cursor={row.id === selectedId && !row.more}
+              flash={!row.more && !!flash?.has(row.id)}
               top={v.start}
               onSelect={(item, e) => {
                 if (e.button === 2 && sel.ids.has(item.id)) {
@@ -275,6 +279,8 @@ interface RowProps {
   selected: boolean;
   /** The row the keyboard is on. */
   cursor: boolean;
+  /** A live refresh just changed it. */
+  flash: boolean;
   top: number;
   height: number;
   onSelect: (item: Item, e: React.MouseEvent) => void;
@@ -290,6 +296,7 @@ function Row({
   comparing,
   selected,
   cursor,
+  flash,
   top,
   height,
   onSelect,
@@ -348,7 +355,7 @@ function Row({
       aria-expanded={row.hasChildren ? row.expanded : undefined}
       className={`absolute left-0 grid w-full ${columns} cursor-default items-center px-2 ${
         selected ? "bg-select group-focus:bg-select-focus" : "hover:bg-hover"
-      } ${cursor ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""}`}
+      } ${cursor ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""} ${flash ? "live-flash" : ""}`}
       style={{ top, height }}
       onMouseDown={(e) => {
         onSelect(row, e);

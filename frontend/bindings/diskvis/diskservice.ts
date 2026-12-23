@@ -164,6 +164,22 @@ export function IsDir(path: string): $CancellablePromise<boolean> {
 }
 
 /**
+ * LiveStatus returns whether the current scan is kept up to date.
+ */
+export function LiveStatus(): $CancellablePromise<$models.LiveStatus> {
+    return $Call.ByID(3666319096);
+}
+
+/**
+ * Nearest returns id if its node is still in the tree of the scan of the
+ * given generation, else the nearest folder above it that is: after a
+ * live refresh removed the folder a view shows, it shows that one.
+ */
+export function Nearest(generation: number, id: number): $CancellablePromise<number> {
+    return $Call.ByID(122015398, generation, id);
+}
+
+/**
  * Node returns one node.
  */
 export function Node(id: number): $CancellablePromise<scan$0.Item> {

@@ -39,6 +39,9 @@ type DiskService struct {
 	prefs     *settings.Store
 	prefsOnce sync.Once
 	rules     ruleCache
+
+	// live keeps the finished scan up to date (live.go).
+	live liveState
 }
 
 // ScanInfo identifies a started scan. Node IDs belong to one generation.
@@ -129,6 +132,7 @@ func (s *DiskService) reportProgress(sc *scan.Scan) {
 		case <-sc.Done():
 			app.Event.Emit(EventProgress, sc.Progress())
 			s.scanFinished(sc)
+			s.startLive(sc)
 			return
 		case <-tick.C:
 			app.Event.Emit(EventProgress, sc.Progress())

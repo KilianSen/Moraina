@@ -11,11 +11,12 @@ import {
   Square,
   TriangleAlert,
 } from "lucide-react";
-import { type Mode, type Progress, type RecentScan, type Volume, isMac } from "../lib/api";
+import { type LiveStatus, type Mode, type Progress, type RecentScan, type Volume, isMac } from "../lib/api";
 import { formatBytes, formatCount, formatDuration, middleEllipsis } from "../lib/format";
 import { customWindowButtons, titleBarInset, useWindowTitle } from "../lib/window";
 import { AppMark, WindowButtons } from "./TitleBar";
 import { RecentScansMenuItems } from "./RecentScans";
+import { LiveIndicator } from "./LiveIndicator";
 
 export function Button({
   children,
@@ -336,6 +337,7 @@ export function StatusBar({
   mode,
   error,
   badge,
+  live,
   onDismissError,
 }: {
   progress: Progress | null;
@@ -343,6 +345,8 @@ export function StatusBar({
   error: string | null;
   /** Shown at the right, e.g. "Administrator" when running elevated. */
   badge?: string | null;
+  /** Whether the finished scan is kept up to date (LiveIndicator). */
+  live?: LiveStatus | null;
   onDismissError: () => void;
 }) {
   let content: ReactNode = "Ready";
@@ -402,14 +406,17 @@ export function StatusBar({
   return (
     <footer className="flex h-7 shrink-0 items-center overflow-hidden border-t border-line bg-canvas px-3 text-[12px] text-fg-muted">
       {content}
-      {badge && (
-        <span
-          className="ml-auto shrink-0 rounded bg-amber-100 px-1.5 py-px text-[11px] font-semibold text-amber-800 dark:bg-amber-900/60 dark:text-amber-200"
-          title="DiskVis runs with elevated rights"
-        >
-          {badge}
-        </span>
-      )}
+      <span className="ml-auto flex shrink-0 items-center gap-2 pl-3">
+        {progress?.done && <LiveIndicator live={live ?? null} />}
+        {badge && (
+          <span
+            className="shrink-0 rounded bg-amber-100 px-1.5 py-px text-[11px] font-semibold text-amber-800 dark:bg-amber-900/60 dark:text-amber-200"
+            title="DiskVis runs with elevated rights"
+          >
+            {badge}
+          </span>
+        )}
+      </span>
     </footer>
   );
 }

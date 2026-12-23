@@ -119,6 +119,89 @@ export interface LaunchRequest {
 }
 
 /**
+ * LiveChange describes a live refresh that changed the tree.
+ */
+export interface LiveChange {
+    "generation": number;
+    "version": number;
+
+    /**
+     * Progress has the new totals.
+     */
+    "progress": scan$0.Progress;
+
+    /**
+     * Changed lists nodes that are new or changed and the folders above
+     * them, for a short highlight; Removed the nodes that are gone.
+     * Both are capped.
+     */
+    "changed": number[] | null;
+    "removed": number[] | null;
+}
+
+/**
+ * LiveState is whether the shown scan is kept up to date.
+ */
+export enum LiveState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The live states.
+     *
+     * LiveNone: nothing to keep up to date (scanning, a saved scan, a
+     * stopped scan).
+     */
+    LiveNone = "",
+
+    /**
+     * LiveStarting: setting up the watch (on Linux, one per folder).
+     */
+    LiveStarting = "starting",
+
+    /**
+     * LiveOn: changes on disk are applied as they happen.
+     */
+    LiveOn = "on",
+
+    /**
+     * LiveOff: turned off in the settings.
+     */
+    LiveOff = "off",
+
+    /**
+     * LiveUnavailable: the folder cannot be watched; Reason says why.
+     */
+    LiveUnavailable = "unavailable",
+};
+
+/**
+ * LiveStatus tells whether the scan of Generation is kept up to date.
+ */
+export interface LiveStatus {
+    "generation": number;
+    "state": LiveState;
+
+    /**
+     * Reason says why live refresh is unavailable, or what to know about
+     * it while on (a network folder may not report every change).
+     */
+    "reason"?: string;
+
+    /**
+     * Version counts the refreshes that changed the tree.
+     */
+    "version": number;
+
+    /**
+     * Changed is when the tree last changed, unix ms; 0 if never.
+     */
+    "changed": number;
+}
+
+/**
  * RecentScan describes a saved scan for the lists of recent scans and
  * baselines.
  */

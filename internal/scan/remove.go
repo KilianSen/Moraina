@@ -36,7 +36,11 @@ func (s *Scan) Remove(id uint32) error {
 	default:
 		return ErrScanning
 	}
-	return s.Tree.remove(id)
+	if err := s.Tree.remove(id); err != nil {
+		return err
+	}
+	s.syncTotals() // Progress reports the totals without it
+	return nil
 }
 
 func (t *Tree) remove(id uint32) error {
@@ -60,6 +64,7 @@ func (t *Tree) remove(id uint32) error {
 	}
 	n.Parent.children = kids
 	n.setFlag(flagRemoved)
+	t.removals.Add(1)
 
 	// Undo what the scanner added for n: a file counts as one file, a
 	// directory it descended into as one directory plus its subtree. Links,
