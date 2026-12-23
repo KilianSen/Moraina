@@ -1,0 +1,160 @@
+name: Release
+
+# Builds installers/packages and CLI binaries for a v* tag and attaches them
+# to a draft GitHub release, to be reviewed and published by hand.
+#
+# Nothing is signed yet, so no secrets are required. To add signing later,
+# create these repository secrets and the steps marked "Signing:" below:
+#
+#   Windows (Authenticode, `wails3 task windows:sign` / `windows:sign:installer`):
+#     WINDOWS_CERTIFICATE           base64 of the .pfx code-signing certificate
+#     WINDOWS_CERTIFICATE_PASSWORD  its password
+#   macOS (Developer ID signing + notarization; without it Gatekeeper warns
+#   and users must right-click > Open):
+#     APPLE_CERTIFICATE             base64 of the Developer ID Application .p12
+#     APPLE_CERTIFICATE_PASSWORD    its password
+#     APPLE_ID, APPLE_TEAM_ID       for `xcrun notarytool submit --wait`
+#     APPLE_APP_PASSWORD            app-specific password for that Apple ID
+#   Linux (signed .deb/.rpm, `wails3 task linux:sign:packages`):
+#     LINUX_PGP_KEY                 armored private key
+#     LINUX_PGP_PASSPHRASE          its passphrase
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "26"
+  LINUX_DEPS: build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev libx11-dev file
+
+jobs:
+  package:
+    name: Package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Version
+        run: echo "VERSION=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086 # LINUX_DEPS is a space-separated list
+          sudo apt-get install -y --no-install-recommends $LINUX_DEPS
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
+          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Install the Wails CLI (version from go.mod)
+        run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+
+      - name: Package (Linux AppImage, deb, rpm, Arch)
+        if: runner.os == 'Linux'
+        env:
+          # build/linux/nfpm/nfpm.yaml reads these for the package metadata.
+          GOARCH: amd64
+          GIT_COMMITTER_NAME: DiskVis
+          GIT_COMMITTER_EMAIL: diskvis@users.noreply.github.com
+        run: |
+          wails3 package
+          mkdir -p dist
+          cp bin/*.AppImage "dist/diskvis-$VERSION-linux-x86_64.AppImage"
+          cp bin/diskvis.deb "dist/diskvis-$VERSION-linux-amd64.deb"
+          cp bin/diskvis.rpm "dist/diskvis-$VERSION-linux-x86_64.rpm"
+          cp bin/diskvis.pkg.tar.zst "dist/diskvis-$VERSION-linux-x86_64.pkg.tar.zst"
+          tar -C bin -czf "dist/diskvis-$VERSION-linux-amd64.tar.gz" diskvis
+      # Signing: wails3 task linux:sign:packages (needs LINUX_PGP_KEY).
+
+      - name: Package (Windows NSIS installer)
+        if: runner.os == 'Windows'
+        run: |
+          wails3 package
+          mkdir -p dist
+          cp bin/diskvis-amd64-installer.exe "dist/diskvis-$VERSION-windows-amd64-setup.exe"
+          cp bin/diskvis.exe "dist/diskvis-$VERSION-windows-amd64-portable.exe"
+      # Signing: import WINDOWS_CERTIFICATE, then wails3 task windows:sign and
+      # windows:sign:installer before copying to dist/.
+
+      - name: Package (macOS universal .app)
+        if: runner.os == 'macOS'
+        run: |
+          wails3 task darwin:package:universal
+          mkdir -p dist
+          ditto -c -k --keepParent bin/diskvis.app "dist/diskvis-$VERSION-macos-universal.zip"
+      # Signing: import APPLE_CERTIFICATE into a temporary keychain, codesign
+      # with --options runtime, then notarize and staple the .app.
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  cli:
+    name: CLI binaries
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Cross-compile
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist
+          for target in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${target%/*}; arch=${target#*/}
+            ext=""; [ "$os" = windows ] && ext=.exe
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$GITHUB_REF_NAME" \
+              -o "dist/diskvis-cli-$GITHUB_REF_NAME-$os-$arch$ext" ./cmd/diskvis-cli
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    needs: [package, cli]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v3
+        with:
+          draft: true
+          generate_release_notes: true
+          files: dist/*
+          fail_on_unmatched_files: true
