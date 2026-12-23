@@ -111,6 +111,10 @@ type Tree struct {
 
 	// hideHidden leaves hidden items out of Rows, Treemap and TopFiles.
 	hideHidden atomic.Bool
+
+	// removals counts Remove calls, so that a live refresh can tell that a
+	// listing it read may already be out of date (see refresh.go).
+	removals atomic.Uint64
 }
 
 type linkTarget struct {
