@@ -39,6 +39,10 @@ type DiskService struct {
 	startPath string
 	// openPath is the saved scan to open at startup (the command line's).
 	openPath string
+	// startTabs are the tabs given on the command line when there are
+	// several (an elevated instance's), activeTab the one to show.
+	startTabs []LaunchTab
+	activeTab int
 	// snap holds the autosaves (snapshots.go).
 	snap snapshots
 

@@ -115,6 +115,24 @@ export function without(s: SelectionState, gone: ReadonlySet<number>, next: numb
   return { ids, cursor: s.cursor, anchor: gone.has(s.anchor) ? s.cursor : s.anchor };
 }
 
+/**
+ * After a live refresh removed the nodes in `gone`: drops them from the
+ * selection. `to` is the nearest surviving ancestor of `from`, the cursor
+ * when the refresh happened: if the cursor is still there and `from` is gone
+ * (to differs), the cursor moves to `to`. A cursor the user moved meanwhile
+ * stays where it is, unless it is gone too.
+ */
+export function prune(s: SelectionState, gone: Iterable<number>, from: number, to: number): SelectionState {
+  const g = new Set(gone);
+  if (s.cursor === from && to !== from) {
+    g.add(from);
+  }
+  if (!g.has(s.cursor) && ![...s.ids].some((id) => g.has(id))) {
+    return s;
+  }
+  return without(s, g, g.has(s.cursor) ? to : s.cursor);
+}
+
 export interface Selection {
   ids: ReadonlySet<number>;
   cursor: number;
@@ -130,6 +148,7 @@ export interface Selection {
   moveCursor: (id: number) => void;
   clear: () => void;
   without: (gone: ReadonlySet<number>, next: number) => void;
+  prune: (gone: Iterable<number>, from: number, to: number) => void;
 }
 
 /**
@@ -179,6 +198,9 @@ export function useSelection(generation: number, rootId: number): Selection {
       },
       without: (gone: ReadonlySet<number>, next: number) => {
         update((x) => without(x, gone, next));
+      },
+      prune: (gone: Iterable<number>, from: number, to: number) => {
+        update((x) => prune(x, gone, from, to));
       },
     }),
     [update],

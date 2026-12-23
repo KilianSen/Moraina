@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clear, click, extend, initialSelection, moveCursor, selectAll, toggle, without } from "./selection";
+import { clear, click, extend, initialSelection, moveCursor, prune, selectAll, toggle, without } from "./selection";
 
 const ids = (s: { ids: ReadonlySet<number> }) => [...s.ids].sort((a, b) => a - b);
 const order = [10, 11, 12, 13, 14];
@@ -68,5 +68,20 @@ describe("selection", () => {
     expect(ids(s)).toEqual([10, 12]);
     s = without(s, new Set([12]), 13);
     expect(ids(s)).toEqual([13]);
+  });
+
+  it("prunes what a live refresh removed", () => {
+    // The cursor's item is gone: the cursor moves to its nearest ancestor.
+    expect(prune(initialSelection(10), [10], 10, 2)).toEqual(initialSelection(2));
+    // The user moved on meanwhile: the late answer does not move them back.
+    const moved = initialSelection(20);
+    expect(prune(moved, [10], 10, 2)).toBe(moved);
+    // Other removed items leave the selection; the cursor stays.
+    const multi = toggle(toggle(initialSelection(10), 11), 12);
+    const s = prune(multi, [11, 99], 12, 12);
+    expect(ids(s)).toEqual([10, 12]);
+    expect(s.cursor).toBe(12);
+    // Nothing selected was removed: unchanged.
+    expect(prune(multi, [99], 12, 12)).toBe(multi);
   });
 });

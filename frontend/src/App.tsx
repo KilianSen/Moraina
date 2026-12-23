@@ -184,6 +184,23 @@ export default function App() {
     [sameRoot, selectTab, showHere, newTab],
   );
 
+  // Where focus goes once a closed tab is gone: the strip, if it was there,
+  // else the content of the tab shown next.
+  const focusAfterClose = useRef<"strip" | "panel" | null>(null);
+  useEffect(() => {
+    const where = focusAfterClose.current;
+    focusAfterClose.current = null;
+    const focused = document.activeElement;
+    if (!where || (focused && focused !== document.body && focused.isConnected && !focused.closest("[inert]"))) {
+      return; // focus is still somewhere useful
+    }
+    const tab = document.getElementById(`scan-tab-${activeKey}`);
+    const panel = document.getElementById(`scan-panel-${activeKey}`);
+    const content =
+      panel?.querySelector<HTMLElement>("[role='tree']") ?? panel?.querySelector<HTMLElement>("button:not(:disabled)");
+    (where === "strip" ? (tab ?? content) : (content ?? tab))?.focus();
+  }, [tabs, activeKey]);
+
   /** Closes a tab (and its scan); the last tab gives way to an empty one. */
   const closeTab = useCallback((key: number) => {
     const { tabs: list, activeKey: active } = current.current;
@@ -191,6 +208,7 @@ export default function App() {
     if (i < 0) {
       return;
     }
+    focusAfterClose.current = document.activeElement?.closest("[data-tab-strip]") ? "strip" : "panel";
     let rest = list.filter((t) => t.key !== key);
     if (rest.length === 0) {
       rest = [{ key: nextKey.current++, request: null }];
@@ -230,7 +248,18 @@ export default function App() {
         }
         setStartup(info);
         const session = info.session ?? [];
-        if (info.openPath) {
+        const launchTabs = info.tabs ?? [];
+        if (launchTabs.length > 1) {
+          // An elevated instance: the tabs of the window it replaced.
+          const opened = launchTabs.map((t) => ({
+            key: nextKey.current++,
+            request: makeRequest(t.kind === "open" ? "open" : "scan", t.path),
+          }));
+          const shown = (opened[info.activeTab] ?? opened[0])?.key ?? 0;
+          current.current = { ...current.current, tabs: opened, activeKey: shown };
+          setTabs(opened);
+          setActiveKey(shown);
+        } else if (info.openPath) {
           showHere(makeRequest("open", info.openPath));
         } else if (session.length > 0) {
           const restored = session.map((file) => ({ key: nextKey.current++, request: makeRequest("open", file) }));
@@ -247,6 +276,7 @@ export default function App() {
         setStartup({
           scanPath: "",
           session: [],
+          activeTab: 0,
           elevated: false,
           elevation: Elevation.KindNone,
           adminUser: false,
@@ -414,6 +444,7 @@ export default function App() {
     }
     return { key: t.key, label: label(st), title: lines.join("\n"), kind, busy: !!st?.scanning || !!st?.starting };
   });
+  const scanTabs = tabs.filter((t) => states.get(t.key)?.generation).length;
   const memory = [...states.values()].reduce((sum, s) => sum + (s.generation ? s.memory : 0), 0);
   const activeState = states.get(activeKey);
   const showStrip = tabs.length > 1 || !!activeState?.generation || !!activeState?.starting;
@@ -522,6 +553,7 @@ export default function App() {
                 scanSlot={scanSlot}
                 searchSlot={searchSlot}
                 otherTabs={otherTabs}
+                tabCount={scanTabs}
                 onState={onState}
                 onOpenInNewTab={onOpenInNewTab}
                 onHistory={onHistory}
@@ -552,7 +584,8 @@ export default function App() {
           state={{ ...prefs, settings }}
           platform={startup?.platform ?? ""}
           onRescan={
-            activeState?.generation && !activeState.scanning
+            // A saved scan from another computer cannot be scanned here.
+            activeState?.generation && !activeState.scanning && !activeState.snapshot?.remote
               ? () => {
                   setSettingsOpen(false);
                   showHere(makeRequest("scan", activeState.rootPath));

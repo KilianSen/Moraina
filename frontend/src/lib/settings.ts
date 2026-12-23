@@ -46,14 +46,21 @@ function errorText(e: unknown): string {
 /**
  * The settings, loaded from the backend and kept in step with it. Changes
  * are shown at once and saved in the background; the stored (normalized)
- * value replaces them when it arrives, unless a newer change is pending.
+ * value replaces them when it arrives, unless a newer change is pending. A
+ * change that could not be saved is undone: the stored value is shown again.
  * Also applies what the whole page depends on: the theme and the units.
  */
 export function useSettingsState(): SettingsState {
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [stored, setStored] = useState<Settings | null>(null);
+  const [storedState, setStoredState] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef<Settings | null>(null);
+  // The stored value, for undoing a change that could not be saved.
+  const storedRef = useRef<Settings | null>(null);
+  const setStored = useCallback((s: Settings) => {
+    storedRef.current = s;
+    setStoredState(s);
+  }, []);
   const seq = useRef(0);
   const pending = useRef(0);
 
@@ -79,7 +86,7 @@ export function useSettingsState(): SettingsState {
         accept(ev.data);
       }
     });
-  }, [accept]);
+  }, [accept, setStored]);
 
   const save = useCallback(
     (call: () => Promise<Settings>) => {
@@ -97,6 +104,10 @@ export function useSettingsState(): SettingsState {
           },
           (e: unknown) => {
             setError(errorText(e));
+            // Not saved: show what is stored, unless a newer change is on its way.
+            if (my === seq.current && storedRef.current) {
+              accept(storedRef.current);
+            }
             return null;
           },
         )
@@ -104,7 +115,7 @@ export function useSettingsState(): SettingsState {
           pending.current--;
         });
     },
-    [accept],
+    [accept, setStored],
   );
 
   const update = useCallback(
@@ -130,7 +141,7 @@ export function useSettingsState(): SettingsState {
   // Set during render: the children format with the new units in the same render.
   setUnits(settings?.display.units === Units.UnitsDecimal ? "decimal" : "binary");
 
-  return { settings, stored, update, reset, error };
+  return { settings, stored: storedState, update, reset, error };
 }
 
 /** Puts the theme on the page and the native window, following the system for "system". */

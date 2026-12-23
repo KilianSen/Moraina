@@ -5,6 +5,8 @@ import { type FileItem, type Mode, sizeOf } from "../lib/api";
 import { formatBytes, formatDate } from "../lib/format";
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 /** Row heights for the comfortable and compact densities (Settings > Display). */
 const ROW_HEIGHT = 42;
@@ -149,11 +151,11 @@ export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, 
               <span className="tabular w-7 shrink-0 text-right text-[12px] text-fg-subtle">{v.index + 1}</span>
               <File className="size-4 shrink-0 text-fg-subtle" strokeWidth={1.75} />
               <div className="min-w-0 flex-1">
-                <div className="truncate" title={f.name}>
-                  <bdi>{f.name}</bdi>
+                <div className="truncate" title={displayName(f.name)}>
+                  <Name text={f.name} />
                 </div>
-                <div className="truncate text-[12px] text-fg-subtle" title={f.dir}>
-                  <bdi>{dir || "."}</bdi>
+                <div className="truncate text-[12px] text-fg-subtle" title={displayName(f.dir)}>
+                  <Name text={dir || "."} />
                 </div>
               </div>
               <div className="hidden w-28 shrink-0 lg:block">

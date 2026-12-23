@@ -2,6 +2,8 @@ import { FileClock, Globe } from "lucide-react";
 import type { RecentScan } from "../lib/api";
 import { formatBytes, formatCount } from "../lib/format";
 import { formatTaken } from "../lib/snapshots";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 /** One line about a saved scan: when, how big, where it was made. */
 function detail(s: RecentScan) {
@@ -16,7 +18,7 @@ function detail(s: RecentScan) {
 }
 
 function hint(s: RecentScan) {
-  return `${s.path}\nOpens instantly, without scanning again. Use Rescan to see what changed since.`;
+  return `${displayName(s.path)}\nOpens instantly, without scanning again. Use Rescan to see what changed since.`;
 }
 
 /** The welcome screen's list of saved scans, which open without scanning. */
@@ -43,8 +45,8 @@ export function RecentScansSection({ scans, onOpen }: { scans: RecentScan[]; onO
                 <FileClock className="size-5 shrink-0 text-fg-subtle" strokeWidth={1.5} />
               )}
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium" dir="auto">
-                  {s.rootPath}
+                <span className="block truncate font-medium">
+                  <Name text={s.rootPath} />
                 </span>
                 <span className="tabular block truncate text-[12px] text-fg-subtle">{detail(s)}</span>
               </span>
@@ -81,8 +83,8 @@ export function RecentScansMenuItems({ scans, onOpen }: { scans: RecentScan[]; o
             <FileClock className="size-4 shrink-0 text-fg-subtle" strokeWidth={1.75} />
           )}
           <span className="min-w-0 flex-1">
-            <span className="block truncate" dir="auto">
-              {s.rootPath}
+            <span className="block truncate">
+              <Name text={s.rootPath} />
             </span>
             <span className="tabular block truncate text-[11px] text-fg-subtle">{detail(s)}</span>
           </span>

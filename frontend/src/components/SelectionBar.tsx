@@ -13,6 +13,8 @@ interface Props {
   info: SelectionInfo | undefined;
   mode: Mode;
   scanning: boolean;
+  /** Why nothing can be moved to the trash in this window: the button goes. */
+  trashOff?: string;
   onTrash: () => void;
   onCopyPaths: () => void;
   onReveal: () => void;
@@ -20,7 +22,17 @@ interface Props {
 }
 
 /** Shown while several items are selected: their total and what can be done with all of them. */
-export function SelectionBar({ count, info, mode, scanning, onTrash, onCopyPaths, onReveal, onClear }: Props) {
+export function SelectionBar({
+  count,
+  info,
+  mode,
+  scanning,
+  trashOff,
+  onTrash,
+  onCopyPaths,
+  onReveal,
+  onClear,
+}: Props) {
   const size = info ? (mode === "alloc" ? info.alloc : info.size) : undefined;
   const nested = info && info.top < info.count ? info.count - info.top : 0;
   return (
@@ -45,14 +57,16 @@ export function SelectionBar({ count, info, mode, scanning, onTrash, onCopyPaths
         )}
       </span>
       <div className="ml-auto flex shrink-0 items-center gap-1">
-        <BarButton
-          danger
-          disabled={scanning}
-          title={scanning ? `Wait for the scan to finish before moving items to the ${trashName}.` : "Asks first"}
-          onClick={onTrash}
-        >
-          <Trash2 className="size-3.5" /> Move to {trashName}…
-        </BarButton>
+        {!trashOff && (
+          <BarButton
+            danger
+            disabled={scanning}
+            title={scanning ? `Wait for the scan to finish before moving items to the ${trashName}.` : "Asks first"}
+            onClick={onTrash}
+          >
+            <Trash2 className="size-3.5" /> Move to {trashName}…
+          </BarButton>
+        )}
         <BarButton onClick={onCopyPaths} title="One path per line">
           <Clipboard className="size-3.5" /> Copy paths
         </BarButton>

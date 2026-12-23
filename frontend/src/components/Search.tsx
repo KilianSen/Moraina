@@ -9,6 +9,8 @@ import { type Filter, filterValue, removeRange, setFilter } from "../lib/searchQ
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 import { SAFETY } from "../lib/safety";
 import { EmptyState } from "./EmptyState";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 const ROW_HEIGHT = 42;
 const PAGE = 500;
@@ -21,7 +23,10 @@ export function SearchBox({
   query,
   onQuery,
   onFocusResults,
+  compact,
 }: {
+  /** A narrow window: it grows less when focused. */
+  compact?: boolean;
   query: string;
   onQuery: (q: string) => void;
   /** Enter or ArrowDown: on to the results. */
@@ -56,8 +61,8 @@ export function SearchBox({
             onFocusResults();
           }
         }}
-        className={`h-7 rounded-md border border-line-strong bg-surface pr-6 pl-7 text-[12px] text-fg transition-[width] duration-150 outline-none placeholder:text-fg-subtle focus:w-72 focus:border-accent focus:shadow-[0_0_0_1px_var(--color-accent)] [&::-webkit-search-cancel-button]:hidden ${
-          query ? "w-56" : "w-32"
+        className={`h-7 rounded-md border border-line-strong bg-surface pr-6 pl-7 text-[12px] text-fg transition-[width] duration-150 outline-none placeholder:text-fg-subtle focus:border-accent focus:shadow-[0_0_0_1px_var(--color-accent)] [&::-webkit-search-cancel-button]:hidden ${
+          compact ? `focus:w-52 ${query ? "w-40" : "w-28"}` : `focus:w-72 ${query ? "w-56" : "w-32"}`
         }`}
       />
       {query && (
@@ -170,6 +175,8 @@ interface Props {
   onContextMenu: (e: React.MouseEvent, id: number) => void;
   /** Delete (Cmd+Backspace on macOS) on the cursor's item. */
   onTrash: (id: number) => void;
+  /** The id of the results list (unique per tab): the search box moves focus to it. */
+  resultsId: string;
 }
 
 type Result = SearchResult & { items: SearchItem[]; query: string };
@@ -193,9 +200,13 @@ export function Search(p: Props) {
   }
 
   const [pending, setPending] = useState(false);
+  // Counts searches: only the newest one ends the spinner.
+  const searchSeq = useRef(0);
   const result = useLive<Result | null>(
     () => {
+      const my = ++searchSeq.current;
       if (!generation || !debounced) {
+        setPending(false);
         return null;
       }
       setPending(true);
@@ -210,7 +221,9 @@ export function Search(p: Props) {
           throw e;
         })
         .finally(() => {
-          setPending(false);
+          if (my === searchSeq.current) {
+            setPending(false);
+          }
         });
     },
     [generation, debounced, scope, mode, sort, reverse, limit, showHidden],
@@ -535,9 +548,19 @@ interface ResultsProps extends Props {
   onMore?: () => void;
 }
 
-export const SEARCH_RESULTS_ID = "search-results";
-
-function Results({ items, more, onMore, mode, rootPath, rules, sel, onOpen, onContextMenu, onTrash }: ResultsProps) {
+function Results({
+  items,
+  more,
+  onMore,
+  mode,
+  rootPath,
+  rules,
+  sel,
+  onOpen,
+  onContextMenu,
+  onTrash,
+  resultsId,
+}: ResultsProps) {
   const uid = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const footer = more > 0 ? 1 : 0;
@@ -602,7 +625,7 @@ function Results({ items, more, onMore, mode, rootPath, rules, sel, onOpen, onCo
   const cursor = items[cursorIndex];
   return (
     <div
-      id={SEARCH_RESULTS_ID}
+      id={resultsId}
       ref={scrollRef}
       tabIndex={0}
       role="listbox"
@@ -675,8 +698,8 @@ function Results({ items, more, onMore, mode, rootPath, rules, sel, onOpen, onCo
               />
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate" title={f.name}>
-                    <bdi>{f.name}</bdi>
+                  <span className="truncate" title={displayName(f.name)}>
+                    <Name text={f.name} />
                   </span>
                   {rule && (
                     <span
@@ -687,8 +710,8 @@ function Results({ items, more, onMore, mode, rootPath, rules, sel, onOpen, onCo
                     </span>
                   )}
                 </div>
-                <div className="truncate text-[12px] text-fg-subtle" title={f.dir}>
-                  <bdi>{dir || "."}</bdi>
+                <div className="truncate text-[12px] text-fg-subtle" title={displayName(f.dir)}>
+                  <Name text={dir || "."} />
                 </div>
               </div>
               <span className="tabular w-20 shrink-0 text-right font-medium">{formatBytes(sizeOf(f, mode))}</span>

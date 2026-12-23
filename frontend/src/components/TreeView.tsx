@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { memo, useEffect, useId, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRight, Ellipsis, File, Folder, FolderOpen, HardDrive, Link2, TriangleAlert } from "lucide-react";
 import { type Item, type Mode, type Rule, sizeOf } from "../lib/api";
@@ -6,6 +6,8 @@ import { formatBytes, formatCount, formatDate, formatPercent } from "../lib/form
 import { SAFETY } from "../lib/safety";
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 import { CHANGE_WIDTH, ChangeCell, NewChip, RemovedChip } from "./CompareCells";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 /** Row heights for the comfortable and compact densities (Settings > Display). */
 const ROW_HEIGHT = 26;
@@ -45,7 +47,7 @@ interface Props {
   flash?: ReadonlySet<number>;
 }
 
-export function TreeView({
+export const TreeView = memo(function TreeView({
   rows,
   rules,
   mode,
@@ -65,14 +67,16 @@ export function TreeView({
   const columns = comparing ? COLUMNS_COMPARE : COLUMNS;
   const uid = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
   const rowHeight = dense ? ROW_HEIGHT_COMPACT : ROW_HEIGHT;
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowHeight,
     overscan: 16,
-    // The sticky header sits above the rows inside the scroll container.
-    paddingStart: HEADER_HEIGHT,
+    // The sticky header sits above the rows inside the scroll container
+    // (outside the tree, which may only hold rows).
+    scrollMargin: HEADER_HEIGHT,
     scrollPaddingStart: HEADER_HEIGHT,
   });
 
@@ -183,26 +187,17 @@ export function TreeView({
   };
 
   const selectedRow = rows[selectedIndex];
+  const items = virtualizer.getVirtualItems();
+  // Only a row that is rendered can be the active descendant.
+  const activeRendered = items.some((v) => v.index === selectedIndex);
   return (
-    <div
-      ref={scrollRef}
-      tabIndex={0}
-      role="tree"
-      aria-label="Folders and files"
-      aria-multiselectable="true"
-      aria-activedescendant={selectedRow ? rowId(uid, selectedRow) : undefined}
-      onKeyDown={onKeyDown}
-      className="group h-full overflow-auto outline-none"
-    >
-      <div
-        className="relative"
-        style={{ height: virtualizer.getTotalSize(), minWidth: MIN_WIDTH + (comparing ? CHANGE_WIDTH : 0) }}
-      >
+    <div ref={scrollRef} className="group/scroll h-full overflow-auto">
+      <div style={{ minWidth: MIN_WIDTH + (comparing ? CHANGE_WIDTH : 0) }}>
         {/* Inside the scroll container, so it scrolls sideways with the rows
             and leaves the same room for the scrollbar. */}
         <div
           aria-hidden={!comparing}
-          className={`sticky top-0 z-10 grid ${columns} items-center border-b border-line bg-surface px-2 text-[12px] text-fg-muted group-focus-visible:border-accent`}
+          className={`sticky top-0 z-10 grid ${columns} items-center border-b border-line bg-surface px-2 text-[12px] text-fg-muted group-has-[[role=tree]:focus-visible]/scroll:border-accent`}
           style={{ height: HEADER_HEIGHT }}
         >
           <div className="pl-[26px]">Name</div>
@@ -228,47 +223,59 @@ export function TreeView({
           <div className="text-right">Files</div>
           <div className="pr-1 text-right">Modified</div>
         </div>
-        {virtualizer.getVirtualItems().map((v) => {
-          const row = rows[v.index];
-          if (!row) {
-            return null;
-          }
-          return (
-            <Row
-              key={row.more ? `more-${row.id}` : row.id}
-              uid={uid}
-              row={row}
-              rule={row.tag ? rules[row.tag - 1] : undefined}
-              mode={mode}
-              columns={columns}
-              comparing={comparing}
-              selected={sel.ids.has(row.id) && !row.more}
-              cursor={row.id === selectedId && !row.more}
-              flash={!row.more && !!flash?.has(row.id)}
-              top={v.start}
-              onSelect={(item, e) => {
-                if (e.button === 2 && sel.ids.has(item.id)) {
-                  return; // right-click on the selection: the menu acts on all of it
-                }
-                const mods = modsOf(e);
-                if (mods.toggle || mods.range) {
-                  e.preventDefault();
-                  scrollRef.current?.focus();
-                  sel.click(order, item.id, mods);
-                } else {
-                  onSelect(item);
-                }
-              }}
-              height={rowHeight}
-              onToggle={onToggle}
-              onContextMenu={onContextMenu}
-            />
-          );
-        })}
+        <div
+          ref={treeRef}
+          tabIndex={0}
+          role="tree"
+          aria-label="Folders and files"
+          aria-multiselectable="true"
+          aria-activedescendant={selectedRow && activeRendered ? rowId(uid, selectedRow) : undefined}
+          onKeyDown={onKeyDown}
+          className="group relative outline-none"
+          style={{ height: virtualizer.getTotalSize() }}
+        >
+          {items.map((v) => {
+            const row = rows[v.index];
+            if (!row) {
+              return null;
+            }
+            return (
+              <Row
+                key={row.more ? `more-${row.id}` : row.id}
+                uid={uid}
+                row={row}
+                rule={row.tag ? rules[row.tag - 1] : undefined}
+                mode={mode}
+                columns={columns}
+                comparing={comparing}
+                selected={sel.ids.has(row.id) && !row.more}
+                cursor={row.id === selectedId && !row.more}
+                flash={!row.more && !!flash?.has(row.id)}
+                top={v.start - HEADER_HEIGHT}
+                onSelect={(item, e) => {
+                  if (e.button === 2 && sel.ids.has(item.id)) {
+                    return; // right-click on the selection: the menu acts on all of it
+                  }
+                  const mods = modsOf(e);
+                  if (mods.toggle || mods.range) {
+                    e.preventDefault();
+                    treeRef.current?.focus();
+                    sel.click(order, item.id, mods);
+                  } else {
+                    onSelect(item);
+                  }
+                }}
+                height={rowHeight}
+                onToggle={onToggle}
+                onContextMenu={onContextMenu}
+              />
+            );
+          })}
+        </div>
       </div>
     </div>
   );
-}
+});
 
 /** A row's element id; uid keeps the trees of several tabs apart. */
 const rowId = (uid: string, row: Item) => `${uid}tree-row-${row.id}`;
@@ -398,12 +405,12 @@ function Row({
           className={`min-w-12 truncate ${(row.link && !row.followed) || row.mount || row.excluded || removed ? "text-fg-subtle" : ""} ${
             removed ? "line-through decoration-fg-subtle/60" : ""
           } ${row.hidden ? "opacity-70" : ""}`}
-          title={row.linkTarget ? `${row.name} → ${row.linkTarget}` : row.name}
+          title={displayName(row.linkTarget ? `${row.name} → ${row.linkTarget}` : row.name)}
         >
-          <bdi>{row.name}</bdi>
+          <Name text={row.name} />
           {row.linkTarget && (
             <span className="ml-1.5 text-[11px]">
-              → <bdi>{row.linkTarget}</bdi>
+              → <Name text={row.linkTarget} />
             </span>
           )}
         </span>

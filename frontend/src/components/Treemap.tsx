@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { hierarchy, treemap, treemapSquarify, type HierarchyRectangularNode } from "d3-hierarchy";
 import type { Change, Mode, TMNode } from "../lib/api";
 import { GrowthLegend, TooltipChange } from "./CompareTreemap";
@@ -23,6 +23,8 @@ import {
 } from "../lib/treemapColors";
 import { EmptyState } from "./EmptyState";
 import { useDarkMode, useDevicePixelRatio, useSize, useThrottled } from "../lib/hooks";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 type Rect = HierarchyRectangularNode<TMNode>;
 
@@ -144,7 +146,7 @@ interface Props {
   onColoring?: (c: Coloring) => void;
 }
 
-export function Treemap({
+export const Treemap = memo(function Treemap({
   data,
   selectedId,
   onSelect,
@@ -281,7 +283,7 @@ export function Treemap({
         }
         if (w > 70 && h > 18) {
           ctx.font = FONT;
-          drawLabel(ctx, d.name, node.x0 + 5, node.y0 + Math.min(h / 2, 11), w - 10, theme.textMuted);
+          drawLabel(ctx, displayName(d.name), node.x0 + 5, node.y0 + Math.min(h / 2, 11), w - 10, theme.textMuted);
         }
         continue;
       }
@@ -290,7 +292,7 @@ export function Treemap({
         ctx.fillStyle = hsl(hue, theme.frameSat, theme.frameLight(depth));
         ctx.fillRect(node.x0, node.y0, w, h);
         if (h > HEADER + 12 && w > 48) {
-          drawPair(ctx, d.name, formatBytes(d.v), node.x0 + 5, node.y0 + HEADER / 2 + 0.5, w - 10, theme);
+          drawPair(ctx, displayName(d.name), formatBytes(d.v), node.x0 + 5, node.y0 + HEADER / 2 + 0.5, w - 10, theme);
         }
         continue;
       }
@@ -324,12 +326,12 @@ export function Treemap({
       ctx.fillRect(node.x0, node.y0, w, h);
       if (w > 56 && h > 34) {
         ctx.font = FONT_BOLD;
-        drawLabel(ctx, d.name, node.x0 + 5, node.y0 + 11, w - 10, text);
+        drawLabel(ctx, displayName(d.name), node.x0 + 5, node.y0 + 11, w - 10, text);
         ctx.font = FONT;
         drawLabel(ctx, formatBytes(d.v), node.x0 + 5, node.y0 + 25, w - 10, muted);
       } else if (w > 40 && h > 16) {
         ctx.font = FONT;
-        drawLabel(ctx, d.name, node.x0 + 4, node.y0 + h / 2 + 0.5, w - 8, text);
+        drawLabel(ctx, displayName(d.name), node.x0 + 4, node.y0 + h / 2 + 0.5, w - 8, text);
       }
     }
   }, [root, width, height, dark, dpr, changes, mode, units, paint, groups]);
@@ -503,7 +505,7 @@ export function Treemap({
       )}
     </div>
   );
-}
+});
 
 /** What the colors and the striped tiles mean, and the coloring chooser. */
 function Legend({
@@ -657,14 +659,14 @@ function Tooltip({
       style={{ ...position, width: TOOLTIP_WIDTH }}
     >
       <div className="truncate font-semibold">
-        <bdi>{node.data.name}</bdi>
+        <Name text={node.data.name} />
       </div>
       {path.length > 0 && (
         <div className="truncate text-[12px] text-fg-muted">
           {path.map((n, i) => (
             <span key={n.data.id}>
               {i > 0 && " › "}
-              <bdi>{n.data.name}</bdi>
+              <Name text={n.data.name} />
             </span>
           ))}
         </div>

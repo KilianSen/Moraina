@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { MODAL_OVERLAY, useModal } from "../lib/modal";
 import {
   Brush,
   CopyCheck,
@@ -10,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Settings as SettingsIcon,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -75,57 +77,15 @@ interface Props {
   initialSection?: SectionId;
 }
 
-const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex='0']";
-
 /**
  * The settings, in a sheet at the right. Changes apply at once. Everything
  * behind it is inert while it is open; Escape closes it and focus returns to
  * where it was.
  */
 export function SettingsSheet({ state, platform, onRescan, onClose, initialSection }: Props) {
-  const overlayRef = useRef<HTMLDivElement>(null);
-  const sheetRef = useRef<HTMLDivElement>(null);
   const [section, setSection] = useState<SectionId>(initialSection ?? "scan");
   const titleId = useId();
-
-  useLayoutEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const overlay = overlayRef.current;
-    const others = [...document.body.children].filter(
-      (el): el is HTMLElement => el instanceof HTMLElement && el !== overlay && !el.inert,
-    );
-    for (const el of others) {
-      el.inert = true;
-    }
-    sheetRef.current?.querySelector<HTMLElement>("[role='tab'][aria-selected='true']")?.focus();
-    return () => {
-      for (const el of others) {
-        el.inert = false;
-      }
-      if (previous?.isConnected) {
-        previous.focus();
-      }
-    };
-  }, []);
-
-  const trapTab = (e: React.KeyboardEvent) => {
-    const items = [...(sheetRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (!first || !last) {
-      e.preventDefault();
-      return;
-    }
-    const active = document.activeElement as HTMLElement | null;
-    const inside = !!active && items.includes(active);
-    if (e.shiftKey && (active === first || !inside)) {
-      last.focus();
-      e.preventDefault();
-    } else if (!e.shiftKey && (active === last || !inside)) {
-      first.focus();
-      e.preventDefault();
-    }
-  };
+  const { ref: modalRef, onKeyDown: onModalKey } = useModal({ onClose });
 
   const onNavKey = (e: React.KeyboardEvent) => {
     const ids = SECTIONS.map((s) => s.id);
@@ -152,31 +112,23 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
 
   return createPortal(
     <div
-      ref={overlayRef}
-      className="no-drag fixed inset-0 z-50 flex justify-end bg-black/25 dark:bg-black/45"
+      ref={modalRef}
+      className={`${MODAL_OVERLAY} flex justify-end bg-black/25 dark:bg-black/45`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          onClose();
-        } else if (e.key === "Tab") {
-          trapTab(e);
-        }
-        e.stopPropagation();
-      }}
+      onKeyDown={onModalKey}
     >
       <div
-        ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         className="flex h-full w-[min(760px,100%)] flex-col border-l border-line bg-canvas shadow-[0_0_48px_rgb(0_0_0/0.22)]"
       >
-        <header className="flex h-(--titlebar-height) shrink-0 items-center gap-2 border-b border-line bg-surface px-4">
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-4">
+          <SettingsIcon className="size-4 text-fg-muted" aria-hidden />
           <h2 id={titleId} className="text-[15px] font-semibold">
             Settings
           </h2>

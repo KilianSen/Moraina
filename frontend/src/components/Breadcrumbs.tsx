@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { Crumb } from "../lib/api";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 /** Crumbs past this many collapse their middle into "…". */
 const MAX_SHOWN = 4;
@@ -30,7 +32,7 @@ export function Breadcrumbs({ crumbs, onOpen }: { crumbs: Crumb[]; onOpen: (id: 
               <>
                 <button
                   className="shrink-0 rounded-md px-1.5 py-1 text-fg-muted focus-ring hover:bg-hover hover:text-fg"
-                  title={hidden.map((h) => h.name).join(" › ")}
+                  title={hidden.map((h) => displayName(h.name)).join(" › ")}
                   aria-label={`Show ${hidden.length} hidden folders`}
                   onClick={() => {
                     setShowAll(true);
@@ -49,9 +51,9 @@ export function Breadcrumbs({ crumbs, onOpen }: { crumbs: Crumb[]; onOpen: (id: 
               onClick={() => {
                 onOpen(c.id);
               }}
-              title={c.name}
+              title={displayName(c.name)}
             >
-              <bdi>{c.name}</bdi>
+              <Name text={c.name} />
             </button>
           </span>
         );

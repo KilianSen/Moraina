@@ -170,6 +170,11 @@ body {
   app-region: no-drag;
 }
 
+/* While a dialog is open the title bar's own controls are inert (lib/modal.ts): dimmed. */
+.titlebar [inert] {
+  opacity: 0.45;
+}
+
 /* The toolbar's own background, unless Mica shows through it (Windows 11). */
 .titlebar {
   @apply bg-surface;

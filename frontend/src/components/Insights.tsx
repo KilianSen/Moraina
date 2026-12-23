@@ -4,11 +4,15 @@ import { type Insight, type InsightGroup, type InsightItem, type InsightsInfo, t
 import { formatAgo, formatBytes, formatCount } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 import type { MenuItem } from "./ContextMenu";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
 
 export interface InsightActions {
   scanning: boolean;
+  /** Why nothing can be moved to the trash at all: the buttons go. */
+  trashOff?: string;
   onSelect: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, id: number, extra?: MenuItem[]) => void;
   onTrash: (ids: number[]) => void;
@@ -185,8 +189,8 @@ function Finding({ finding: f, info, mode, rootPath, ...actions }: FindingProps)
           className={`mt-0.5 size-3.5 shrink-0 text-fg-subtle transition-transform duration-100 ${open ? "rotate-90" : ""}`}
         />
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium" title={f.title}>
-            <bdi>{f.title}</bdi>
+          <span className="block truncate font-medium" title={displayName(f.title)}>
+            <Name text={f.title} />
           </span>
           <span className="block text-[12px] leading-snug text-fg-subtle">{f.note}</span>
         </span>
@@ -212,7 +216,7 @@ function Finding({ finding: f, info, mode, rootPath, ...actions }: FindingProps)
               {c.command && <CommandBlock command={c.command} onError={actions.onError} />}
             </div>
           ))}
-          {removable.length > 1 && (
+          {removable.length > 1 && !actions.trashOff && (
             <button
               className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-fg focus-ring hover:border-danger/40 hover:bg-danger/8 hover:text-danger-text disabled:pointer-events-none disabled:opacity-45"
               disabled={actions.scanning}
@@ -236,6 +240,7 @@ function ItemRow({
   mode,
   rootPath,
   scanning,
+  trashOff,
   onSelect,
   onContextMenu,
   onTrash,
@@ -282,8 +287,8 @@ function ItemRow({
         className={`size-4 shrink-0 ${it.isDir ? "fill-folder/25 text-folder" : "text-fg-subtle"}`}
         strokeWidth={1.75}
       />
-      <span className="min-w-0 flex-1 truncate" title={it.path}>
-        <bdi>{rel || "."}</bdi>
+      <span className="min-w-0 flex-1 truncate" title={displayName(it.path)}>
+        <Name text={rel || "."} />
       </span>
       {role && (
         <span className="shrink-0 rounded-full bg-sunken px-1.5 text-[11px] leading-[16px] text-fg-muted">{role}</span>
@@ -310,19 +315,21 @@ function ItemRow({
           >
             <EyeOff className="size-3.5" />
           </button>
-          <button
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent"
-            tabIndex={-1}
-            disabled={scanning}
-            title={`Move to the ${trashName}…`}
-            aria-label={`Move ${it.path} to the ${trashName}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onTrash([it.id]);
-            }}
-          >
-            <Trash2 className="size-3.5" />
-          </button>
+          {!trashOff && (
+            <button
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent"
+              tabIndex={-1}
+              disabled={scanning}
+              title={`Move to the ${trashName}…`}
+              aria-label={`Move ${it.path} to the ${trashName}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onTrash([it.id]);
+              }}
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          )}
         </>
       )}
     </div>

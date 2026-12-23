@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -86,6 +87,40 @@ func TestParseArgsQuotedDrive(t *testing.T) {
 	// Explorer's "%V" for a drive: "C:\" reaches the program as C:".
 	if got := parseArgs([]string{"--scan", `C:"`}).scanPath; got != `C:\` {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestParseArgsTabs(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	file := filepath.Join(dir, "s.diskvis")
+	got := parseArgs([]string{"--open", file, "--scan", a, "--scan=" + b, "--active", "1"})
+	want := []LaunchTab{{"open", file}, {"scan", a}, {"scan", b}}
+	if !slices.Equal(got.tabs, want) || got.active != 1 {
+		t.Fatalf("tabs = %+v active %d, want %+v active 1", got.tabs, got.active, want)
+	}
+	if got.scanPath != a || got.openPath != file {
+		t.Fatalf("first scan %q, first open %q", got.scanPath, got.openPath)
+	}
+	for _, tc := range []struct {
+		args   []string
+		tabs   int
+		active int
+	}{
+		{nil, 0, -1},
+		{[]string{a}, 1, -1},
+		{[]string{"--scan", a, "--active=0"}, 1, 0},
+		{[]string{"--scan", a, "--active", "5"}, 1, -1},  // out of range
+		{[]string{"--scan", a, "--active", "-1"}, 1, -1}, // negative
+		{[]string{"--scan", a, "--active", "x"}, 1, -1},
+		{[]string{"--scan", a, "--active"}, 1, -1}, // no value
+		{[]string{"--scan", a, file}, 2, -1},       // a bare saved scan joins
+		{[]string{"--scan", a, "other"}, 1, -1},    // a bare folder does not
+	} {
+		got := parseArgs(tc.args)
+		if len(got.tabs) != tc.tabs || got.active != tc.active {
+			t.Errorf("parseArgs(%q) = %d tabs, active %d; want %d, %d", tc.args, len(got.tabs), got.active, tc.tabs, tc.active)
+		}
 	}
 }
 

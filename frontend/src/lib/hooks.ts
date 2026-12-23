@@ -4,6 +4,10 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState, type Dependen
  * Fetches data when deps change, and again when `tick` changes (a running
  * scan produced new data), at most once per `throttleMs` after the previous
  * fetch finished; a trailing fetch makes sure the last tick is never lost.
+ * The throttle adapts to slow queries: after a fetch that took d ms, the next
+ * tick waits at least 3·d, so a query that takes seconds (a regex search,
+ * the insights of a big tree) does not run back to back while a scan or a
+ * live refresh keeps ticking.
  *
  * A tick never starts a fetch while one is running: it marks the data dirty
  * and the fetch runs when the current one completes, so slow queries neither
@@ -17,6 +21,9 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState, type Dependen
  * While `paused` (a tab in the background), nothing is fetched: the data
  * shown last stays, and a fetch missed meanwhile runs once it resumes.
  */
+/** After a slow fetch, ticks wait this many times as long as it took. */
+const SLOW_FACTOR = 3;
+
 export function useLive<T>(
   fetcher: () => Promise<T> | null,
   deps: DependencyList,
@@ -35,6 +42,8 @@ export function useLive<T>(
   const inFlight = useRef(false);
   const dirty = useRef(false);
   const last = useRef(0);
+  // How long the last completed fetch took, in ms.
+  const took = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   // Bumped when a fetch completes with a tick pending, to schedule it.
   const [settled, setSettled] = useState(0);
@@ -53,6 +62,7 @@ export function useLive<T>(
     }
     const my = ++seq.current;
     inFlight.current = true;
+    const started = Date.now();
     // A null fetcher clears the data, through the same async path.
     const p: Promise<T | undefined> = fetcher() ?? Promise.resolve(undefined);
     p.then(
@@ -70,6 +80,7 @@ export function useLive<T>(
       }
       inFlight.current = false;
       last.current = Date.now();
+      took.current = last.current - started;
       if (dirty.current) {
         setSettled((n) => n + 1);
       }
@@ -82,7 +93,7 @@ export function useLive<T>(
       dirty.current = true;
       return;
     }
-    const wait = throttleMs - (Date.now() - last.current);
+    const wait = Math.max(throttleMs, SLOW_FACTOR * took.current) - (Date.now() - last.current);
     if (wait <= 0) {
       fetchNow();
     } else {

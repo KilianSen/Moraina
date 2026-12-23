@@ -4,6 +4,8 @@ import { Disk, type Item, type Mode, isMac, sizeOf } from "./api";
 import type { TrashCandidate } from "../../bindings/diskvis/models";
 import { formatBytes, formatCount } from "./format";
 import { ConfirmDialog, ContextMenu, type MenuItem } from "../components/ContextMenu";
+import { Name } from "../components/Name";
+import { displayName } from "./display";
 
 const isWindows = navigator.userAgent.includes("Windows");
 const trashName = isWindows ? "Recycle Bin" : "Trash";
@@ -16,6 +18,16 @@ const REMOTE = "This saved scan was made on another computer: its files are not 
 
 /** How many items the confirmation lists by name. */
 const LISTED = 6;
+
+/** path below root, as "./a/b"; the full path if it is not below it. */
+function relativePath(path: string, root: string): string {
+  const base = root.replace(/[\\/]+$/, "");
+  const rest = path.slice(base.length);
+  if (base && path.startsWith(base) && /^[\\/]/.test(rest)) {
+    return `.${rest}`;
+  }
+  return path;
+}
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -30,9 +42,13 @@ interface Options {
   /** The scan generation the node IDs belong to; the backend refuses IDs of another one. */
   generation: number;
   rootId: number;
+  /** The scanned folder: the confirmation lists paths relative to it. */
+  rootPath: string;
   scanning: boolean;
   /** A saved scan made on another computer: only copying paths works. */
   remote?: boolean;
+  /** Why nothing can be moved to the trash in this window at all, if so. */
+  trashOff?: string;
   mode: Mode;
   /** Called with the items that were moved to the trash. */
   onTrashed: (items: Item[]) => void;
@@ -69,8 +85,10 @@ export function useFileActions({
   confirmSingleFile,
   generation,
   rootId,
+  rootPath,
   scanning,
   remote = false,
+  trashOff,
   mode,
   onTrashed,
   onError,
@@ -155,6 +173,10 @@ export function useFileActions({
         return; // a confirmation is open: never replace it behind the user's back
       }
       const wanted = ids.filter((id) => id !== rootId);
+      if (trashOff) {
+        onError(trashOff);
+        return;
+      }
       if (remote) {
         onError(REMOTE);
         return;
@@ -200,7 +222,7 @@ export function useFileActions({
           onError(errorText(e));
         });
     },
-    [pending, generation, rootId, scanning, remote, onError, confirmSingleFile, moveToTrash],
+    [pending, generation, rootId, scanning, remote, trashOff, onError, confirmSingleFile, moveToTrash],
   );
 
   const report = (p: Promise<void>) => {
@@ -234,7 +256,7 @@ export function useFileActions({
 
   const menuItems = (id: number, ids: number[], gen: number): MenuItem[] => {
     if (ids.length > 1) {
-      const blocked = gen !== generation ? STALE : scanning ? SCAN_BLOCKED : undefined;
+      const blocked = trashOff ?? (gen !== generation ? STALE : scanning ? SCAN_BLOCKED : undefined);
       return [
         {
           label: revealLabel,
@@ -264,7 +286,16 @@ export function useFileActions({
       ];
     }
     const trashBlocked =
-      gen !== generation ? STALE : remote ? REMOTE : id === rootId ? ROOT_BLOCKED : scanning ? SCAN_BLOCKED : undefined;
+      trashOff ??
+      (gen !== generation
+        ? STALE
+        : remote
+          ? REMOTE
+          : id === rootId
+            ? ROOT_BLOCKED
+            : scanning
+              ? SCAN_BLOCKED
+              : undefined);
     return [
       {
         label: revealLabel,
@@ -325,7 +356,7 @@ export function useFileActions({
         <ConfirmDialog
           title={
             items.length === 1
-              ? `Move “${items[0]?.name ?? ""}” to the ${trashName}?`
+              ? `Move “${displayName(items[0]?.name ?? "")}” to the ${trashName}?`
               : `Move ${items.length} items to the ${trashName}?`
           }
           confirmLabel={`Move to ${trashName}`}
@@ -337,15 +368,19 @@ export function useFileActions({
         >
           {path && (
             <div className="rounded-md border border-line bg-sunken px-2.5 py-1.5 font-mono text-[12px] break-all text-fg select-text">
-              {path}
+              <Name text={path} />
             </div>
           )}
           {items.length > 1 && (
             <ul className="max-h-48 divide-y divide-line overflow-auto rounded-md border border-line bg-sunken">
-              {items.slice(0, LISTED).map((i) => (
-                <li key={i.id} className="flex h-7 items-center justify-between gap-3 px-2.5">
-                  <span className="truncate text-fg">{i.name}</span>
-                  <span className="tabular shrink-0 text-fg-muted">{formatBytes(sizeOf(i, mode))}</span>
+              {/* Each item's path, not just its name: a name can look like another
+                  (spaces, lookalike letters), its folder tells them apart. */}
+              {confirm.candidates.slice(0, LISTED).map((c) => (
+                <li key={c.item.id} className="flex min-h-7 items-center justify-between gap-3 px-2.5 py-1">
+                  <span className="min-w-0 font-mono text-[12px] break-all text-fg" title={displayName(c.path)}>
+                    <Name text={relativePath(c.path, rootPath)} />
+                  </span>
+                  <span className="tabular shrink-0 text-fg-muted">{formatBytes(sizeOf(c.item, mode))}</span>
                 </li>
               ))}
               {items.length > LISTED && (

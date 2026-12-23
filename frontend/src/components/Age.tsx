@@ -5,6 +5,8 @@ import { formatAgo, formatBytes, formatCount, formatPercent } from "../lib/forma
 import { useDarkMode } from "../lib/hooks";
 import { ageColor } from "../lib/treemapColors";
 import { EmptyState } from "./EmptyState";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 const COLUMNS = "grid-cols-[minmax(110px,1fr)_minmax(80px,1.3fr)_76px_68px_20px]";
 
@@ -129,7 +131,7 @@ export function Age({ report, mode, rootPath, selectedId, staleMonths, onSearch,
                 role="option"
                 aria-selected={on}
                 tabIndex={0}
-                title={`${f.path}\nClick to show it in the tree`}
+                title={`${displayName(f.path)}\nClick to show it in the tree`}
                 className={`relative flex h-[40px] cursor-default items-center gap-3 px-4 focus-ring ${
                   on ? "bg-select" : "hover:bg-hover"
                 }`}
@@ -150,11 +152,11 @@ export function Age({ report, mode, rootPath, selectedId, staleMonths, onSearch,
                 <Folder className="size-4 shrink-0 fill-folder/25 text-folder" strokeWidth={1.75} />
                 <div className="min-w-0 flex-1">
                   <div className="truncate">
-                    <bdi>{name}</bdi>
+                    <Name text={name} />
                   </div>
                   {parent && (
                     <div className="truncate text-[12px] text-fg-muted">
-                      <bdi>{parent}</bdi>
+                      <Name text={parent} />
                     </div>
                   )}
                 </div>

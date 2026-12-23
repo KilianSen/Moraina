@@ -3,15 +3,31 @@ package main
 import (
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
+// LaunchTab is a tab to open at startup: a folder to scan or a saved scan to
+// open.
+type LaunchTab struct {
+	// Kind is "scan" or "open".
+	Kind string `json:"kind"`
+	Path string `json:"path"`
+}
+
 // launchArgs is what DiskVis understands on its command line.
 type launchArgs struct {
-	// scanPath is the folder to scan at startup, "" for the welcome screen.
+	// scanPath is the folder to scan at startup, "" for the welcome screen
+	// (the first one, if several were given).
 	scanPath string
-	// openPath is a saved scan (.diskvis) to open at startup.
+	// openPath is a saved scan (.diskvis) to open at startup (the first
+	// one, if several were given).
 	openPath string
+	// tabs lists every --scan and --open in the order given: an elevated
+	// instance gets all the tabs of the one it replaces (elevation_tabs.go).
+	tabs []LaunchTab
+	// active is the index in tabs of the tab to show first, -1 if not given.
+	active int
 	// tray starts DiskVis minimised to the tray (as the autostart entry
 	// does).
 	tray bool
@@ -30,6 +46,9 @@ type launchArgs struct {
 //	diskvis --tray            start minimised to the tray (autostart)
 //	diskvis -Embedding        a notification was clicked (Windows, COM)
 //
+// --scan and --open may be given several times, each for a tab of its own,
+// with --active <n> naming the tab to show (counted from 0).
+//
 // Anything else is ignored rather than refused, so the arguments the OS
 // or the toolkit add (macOS's -psn_…, WebView flags) do no harm. It does
 // not use the flag package, which would exit on an unknown flag.
@@ -41,30 +60,20 @@ func parseArgs(args []string) launchArgs {
 // the current folder): a second instance's arguments are relative to where
 // that instance was started.
 func parseArgsIn(args []string, dir string) launchArgs {
-	var out launchArgs
+	out := launchArgs{active: -1}
 	var bare string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		name, _, _ := strings.Cut(a, "=")
 		switch {
 		case a == "--":
 			if bare == "" && i+1 < len(args) {
 				bare = args[i+1]
 			}
 			i = len(args)
-		case a == "--scan" || a == "-scan":
-			if i+1 < len(args) {
-				out.scanPath = args[i+1]
-				i++
-			}
-		case strings.HasPrefix(a, "--scan=") || strings.HasPrefix(a, "-scan="):
-			out.scanPath = a[strings.IndexByte(a, '=')+1:]
-		case a == "--open" || a == "-open":
-			if i+1 < len(args) {
-				out.openPath = args[i+1]
-				i++
-			}
-		case strings.HasPrefix(a, "--open=") || strings.HasPrefix(a, "-open="):
-			out.openPath = a[strings.IndexByte(a, '=')+1:]
+		case name == "--scan" || name == "-scan" || name == "--open" || name == "-open" ||
+			name == "--active" || name == "-active":
+			out.tabFlag(strings.TrimLeft(name, "-"), args, &i)
 		case a == "--tray" || a == "-tray":
 			out.tray = true
 		case strings.EqualFold(a, "-Embedding") || strings.EqualFold(a, "/Embedding"):
@@ -84,24 +93,72 @@ func parseArgsIn(args []string, dir string) launchArgs {
 	return out.resolve(bare, dir)
 }
 
+// tabFlag reads --scan, --open or --active (name without dashes) at
+// args[*i]: its value follows "=" or is the next argument (then skipped).
+func (out *launchArgs) tabFlag(name string, args []string, i *int) {
+	v, ok := "", false
+	if _, after, found := strings.Cut(args[*i], "="); found {
+		v, ok = after, true
+	} else if *i+1 < len(args) {
+		*i++
+		v, ok = args[*i], true
+	}
+	switch {
+	case !ok:
+	case name == "active":
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			out.active = n
+		}
+	default:
+		out.tabs = append(out.tabs, LaunchTab{Kind: name, Path: v})
+	}
+}
+
+// hasKind reports whether one of the tabs is of kind.
+func (out launchArgs) hasKind(kind string) bool {
+	for _, t := range out.tabs {
+		if t.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
 // resolve makes a bare path the saved scan to open or the folder to scan,
 // and the paths absolute (relative to dir if given).
 func (out launchArgs) resolve(bare, dir string) launchArgs {
-	if out.openPath == "" && strings.EqualFold(filepath.Ext(bare), snapshotExt) {
-		out.openPath, bare = bare, ""
-	}
-	if out.scanPath == "" && out.openPath == "" {
-		out.scanPath = bare
-	}
-	for _, p := range []*string{&out.scanPath, &out.openPath} {
-		*p = fixQuotedRoot(*p)
-		if *p != "" && dir != "" && !filepath.IsAbs(*p) {
-			*p = filepath.Join(dir, *p)
+	if bare != "" {
+		switch {
+		case !out.hasKind("open") && strings.EqualFold(filepath.Ext(bare), snapshotExt):
+			out.tabs = append(out.tabs, LaunchTab{Kind: "open", Path: bare})
+		case len(out.tabs) == 0:
+			out.tabs = append(out.tabs, LaunchTab{Kind: "scan", Path: bare})
 		}
-		if *p != "" {
-			if abs, err := filepath.Abs(*p); err == nil {
-				*p = abs
-			}
+	}
+	tabs := make([]LaunchTab, 0, len(out.tabs))
+	for _, t := range out.tabs {
+		p := fixQuotedRoot(t.Path)
+		if p == "" {
+			continue
+		}
+		if dir != "" && !filepath.IsAbs(p) {
+			p = filepath.Join(dir, p)
+		}
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		tabs = append(tabs, LaunchTab{Kind: t.Kind, Path: p})
+	}
+	out.tabs = tabs
+	if out.active >= len(tabs) {
+		out.active = -1
+	}
+	for _, t := range tabs {
+		if t.Kind == "scan" && out.scanPath == "" {
+			out.scanPath = t.Path
+		}
+		if t.Kind == "open" && out.openPath == "" {
+			out.openPath = t.Path
 		}
 	}
 	return out

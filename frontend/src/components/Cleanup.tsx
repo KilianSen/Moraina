@@ -7,12 +7,16 @@ import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
 import { InsightGroups } from "./Insights";
 import type { MenuItem } from "./ContextMenu";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
 
 const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
 
 interface Actions {
   /** True while a scan runs: nothing can be moved to the trash yet. */
   scanning: boolean;
+  /** Why nothing can be moved to the trash at all (another account's elevated window): the buttons go. */
+  trashOff?: string;
   onSelect: (id: number) => void;
   /** Opens the item menu (for the selection, if the item is part of it); extra items go at its end. */
   onContextMenu: (e: React.MouseEvent, id: number, extra?: MenuItem[]) => void;
@@ -49,6 +53,7 @@ export function Cleanup({ groups, insights, mode, rootPath, sel, ...actions }: P
       mode={mode}
       rootPath={rootPath}
       scanning={actions.scanning}
+      trashOff={actions.trashOff}
       onSelect={actions.onSelect}
       onContextMenu={actions.onContextMenu}
       onTrash={actions.onTrash}
@@ -146,6 +151,7 @@ function Group({
   pathOf,
   onToggle,
   scanning,
+  trashOff,
   onSelect,
   onContextMenu,
   onTrash,
@@ -229,7 +235,7 @@ function Group({
         </p>
         {g.rule.command && <CommandLine command={g.rule.command} onError={onError} />}
         {noTrash && items.length > 0 && <p className="text-fg-subtle">{NO_TRASH_HINT}</p>}
-        {!noTrash && items.length > 0 && (
+        {!noTrash && !trashOff && items.length > 0 && (
           <button
             className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-fg focus-ring hover:border-danger/40 hover:bg-danger/8 hover:text-danger-text active:bg-danger/12 disabled:pointer-events-none disabled:opacity-45"
             disabled={scanning}
@@ -336,8 +342,8 @@ function Group({
                   className={`size-4 shrink-0 ${it.isDir ? "fill-folder/25 text-folder" : "text-fg-subtle"}`}
                   strokeWidth={1.75}
                 />
-                <span className="min-w-0 flex-1 truncate" title={it.path}>
-                  <bdi>{rel || "."}</bdi>
+                <span className="min-w-0 flex-1 truncate" title={displayName(it.path)}>
+                  <Name text={rel || "."} />
                 </span>
                 <span className="tabular shrink-0 text-[12px] text-fg-subtle">
                   {it.newest > 0 ? formatAge(it.newest) : ""}
@@ -354,7 +360,7 @@ function Group({
                 >
                   <EyeOff className="size-3.5" />
                 </button>
-                {!noTrash && (
+                {!noTrash && !trashOff && (
                   <button
                     className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent disabled:hover:text-fg-subtle"
                     tabIndex={-1}
