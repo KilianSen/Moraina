@@ -5,6 +5,10 @@ type MapFile struct {
 	ID    uint32
 	Name  string // the base name; Tree.Path gives the whole path
 	Alloc int64
+	// NoData: the file has data but no space of its own (inline in its
+	// metadata, or all holes), and is not a further hard link of a file
+	// counted elsewhere. See flagNoData.
+	NoData bool
 }
 
 // MapFiles returns the files below id that take space on the volume, in
@@ -36,7 +40,7 @@ func (t *Tree) MapFiles(id uint32) []MapFile {
 		if f.has(flagCloud|flagRemoved) || (f.Alloc() <= 0 && f.Size() <= 0) {
 			continue
 		}
-		out = append(out, MapFile{ID: f.ID, Name: f.Name, Alloc: f.Alloc()})
+		out = append(out, MapFile{ID: f.ID, Name: f.Name, Alloc: f.Alloc(), NoData: f.Alloc() <= 0 && f.has(flagNoData)})
 	}
 	return out
 }

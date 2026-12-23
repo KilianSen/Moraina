@@ -30,7 +30,11 @@ type Volume struct {
 	RecordSize  int
 	// MFTSize is the size of the MFT in bytes; Records() = MFTSize/RecordSize.
 	MFTSize int64
-	runs    []run
+	// Size is the size of the filesystem in bytes, as its boot sector
+	// gives it (the backup boot sector lies just after); 0 if it gives
+	// none.
+	Size int64
+	runs []run
 }
 
 // run is a contiguous extent of the MFT on disk.
@@ -101,7 +105,11 @@ func parseBoot(b []byte) (*Volume, int64, error) {
 	if lcn <= 0 || lcn > 1<<48 {
 		return nil, 0, fmt.Errorf("%w: MFT cluster %d", ErrNotNTFS, lcn)
 	}
-	return &Volume{SectorSize: sector, ClusterSize: cluster, RecordSize: record}, lcn, nil
+	var size int64
+	if n := le.Uint64(b[0x28:]); n > 0 && n < 1<<48 {
+		size = int64(n) * int64(sector)
+	}
+	return &Volume{SectorSize: sector, ClusterSize: cluster, RecordSize: record, Size: size}, lcn, nil
 }
 
 // Records returns the number of records in the MFT.

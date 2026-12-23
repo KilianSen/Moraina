@@ -1381,6 +1381,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   rootPath={scan.rootPath}
                   active={active}
                   scanning={scanning}
+                  tick={tick}
                   sel={sel}
                   canElevate={
                     startup?.elevation === Elevation.KindAdmin &&

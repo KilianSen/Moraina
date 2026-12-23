@@ -119,6 +119,12 @@ func readMFT(ctx context.Context, files []File, geo geometry, in Input, report f
 	if err != nil {
 		return nil, nil, err
 	}
+	// The extents are checked against the size of the filesystem as its
+	// boot sector gives it: the size Windows reports to a user may be cut
+	// down by a disk quota.
+	if vol.Size > 0 {
+		geo.total = vol.Size
+	}
 	dirs := tab.Dirs()
 	recs, err := matchFiles(ctx, tab, dirs, files, in, rel)
 	if err != nil {
@@ -241,7 +247,9 @@ func (m *matcher) folder(id uint32) uint32 {
 
 // mftExtents decodes the extents of the files found and adds the
 // metafiles no file of the scan stands for. Files not found are left
-// unread, for the per-file path.
+// unread, for the per-file path, and so are files whose runlist cannot be
+// decoded (damaged, or changed while the MFT was read): asked by path,
+// the filesystem may still tell where they are.
 func mftExtents(tab *ntfs.Table, dirs *ntfs.Dirs, files []File, recs []uint32, geo geometry) ([]File, []readResult) {
 	results := make([]readResult, len(files))
 	cs := geo.clusterSize
@@ -250,7 +258,7 @@ func mftExtents(tab *ntfs.Table, dirs *ntfs.Dirs, files []File, recs []uint32, g
 		var err error
 		runs, err = tab.Extents(rec, all, runs[:0])
 		if err != nil {
-			return readResult{err: err, read: true}
+			return readResult{}
 		}
 		if len(runs) == 0 {
 			return readResult{err: errNoExtents, read: true}
@@ -259,7 +267,8 @@ func mftExtents(tab *ntfs.Table, dirs *ntfs.Dirs, files []File, recs []uint32, g
 		for k, r := range runs {
 			ext[k] = Extent{Offset: r.LCN * cs, Length: r.Length * cs}
 			if geo.total > 0 && ext[k].Offset+ext[k].Length > geo.total {
-				return readResult{err: fmt.Errorf("record %d: cluster %d past the end of the volume", rec, r.LCN+r.Length), read: true}
+				// Past the end of the volume: damaged.
+				return readResult{}
 			}
 		}
 		return readResult{ext: merge(ext), read: true}
@@ -285,7 +294,7 @@ func mftExtents(tab *ntfs.Table, dirs *ntfs.Dirs, files []File, recs []uint32, g
 			continue
 		}
 		found[mf.rec] = true
-		if r := decode(mf.rec, true); r.err == nil {
+		if r := decode(mf.rec, true); r.read && r.err == nil {
 			extra = append(extra, File{ID: NoNode, Name: filepath.Base(mf.path), Path: mf.path, Meta: true})
 			results = append(results, r)
 		}

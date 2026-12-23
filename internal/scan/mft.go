@@ -479,6 +479,9 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 			n.setFlag(flagCloud)
 		}
 		word, bit := rec/64, uint64(1)<<(rec%64)
+		if alloc == 0 && size > 0 && !cloud {
+			n.setFlag(flagNoData)
+		}
 		if b.counted[word]&bit != 0 {
 			alloc = 0 // a hard link to data already counted
 		}

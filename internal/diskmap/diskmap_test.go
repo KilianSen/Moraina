@@ -1,6 +1,8 @@
 package diskmap
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 )
@@ -93,16 +95,16 @@ func TestCellsClamped(t *testing.T) {
 
 func TestCellFiles(t *testing.T) {
 	m := testMap(t, true)
-	files, total := m.CellFiles(2, 10, 10)
+	files, total := m.CellFiles(2, 10, 10, nil)
 	if total != 1 || files[0].ID != 2 || files[0].InCell != 50 || files[0].Fragments != 2 {
 		t.Errorf("cell 2: %+v (%d)", files, total)
 	}
 	// A cell spanning everything: biggest share first.
-	files, total = m.CellFiles(0, 1, 2)
+	files, total = m.CellFiles(0, 1, 2, nil)
 	if total != 3 || len(files) != 2 || files[0].ID != 1 || files[1].ID != 2 {
 		t.Errorf("whole volume: %+v (%d)", files, total)
 	}
-	if files, total := m.CellFiles(4, 10, 10); total != 0 || len(files) != 0 {
+	if files, total := m.CellFiles(4, 10, 10, nil); total != 0 || len(files) != 0 {
 		t.Errorf("empty cell: %+v", files)
 	}
 }
@@ -111,7 +113,7 @@ func TestCellFilesExtentStartsBefore(t *testing.T) {
 	m := testMap(t, true)
 	// Cell 41 of 100 is bytes 410-420; none. Cell 5 (50-60) lies inside
 	// file a's extent 0-100, which starts before it.
-	files, _ := m.CellFiles(5, 100, 10)
+	files, _ := m.CellFiles(5, 100, 10, nil)
 	if len(files) != 1 || files[0].ID != 1 || files[0].InCell != 10 {
 		t.Errorf("got %+v", files)
 	}
@@ -148,7 +150,7 @@ func TestCellOf(t *testing.T) {
 
 func TestMostFragmented(t *testing.T) {
 	m := testMap(t, true)
-	got := m.MostFragmented(10)
+	got := m.MostFragmented(10, nil)
 	if len(got) != 1 || got[0].ID != 2 || got[0].Fragments != 2 || got[0].Path != "b" {
 		t.Errorf("got %+v", got)
 	}
@@ -161,5 +163,92 @@ func TestCellBytes(t *testing.T) {
 	m := testMap(t, true)
 	if lo, hi := m.CellBytes(9, 10); lo != 900 || hi != 1000 {
 		t.Errorf("cell 9: %d-%d", lo, hi)
+	}
+}
+
+// TestNoDataNotAsked: files the scan found inline or all holes (NoData)
+// count as resident without being opened, as files with less than a
+// cluster allocated do; a further hard link (nothing allocated, not
+// NoData) is asked.
+func TestNoDataNotAsked(t *testing.T) {
+	geo := geometry{root: "/", clusterSize: 4096, total: 1 << 30}
+	files := []File{
+		{ID: 1, Path: "\x00no such file: inline", NoData: true},
+		{ID: 2, Path: "\x00no such file: link"},
+	}
+	results, err := readExtents(context.Background(), files, geo, Input{}, func(Progress) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := results[0]; !r.read || !errors.Is(r.err, errNoExtents) {
+		t.Errorf("NoData file: %+v, want resident without asking", r)
+	}
+	if r := results[1]; !r.read || r.err == nil || errors.Is(r.err, errNoExtents) {
+		t.Errorf("hard link: %+v, want asked (and failing: no such file)", r)
+	}
+}
+
+// TestExtentsPastTheEnd: an extent beyond the volume's size (Btrfs
+// logical addresses, a damaged record) does not stretch the map; it is
+// left off it.
+func TestExtentsPastTheEnd(t *testing.T) {
+	recs := []fileRec{
+		{id: 1, frags: 1, first: 0, count: 1, bytes: 100},
+		{id: 2, frags: 1, first: 1, count: 1, bytes: 100},
+	}
+	extents := []Extent{{Offset: 0, Length: 100}, {Offset: 1 << 40, Length: 100}}
+	m := build(geometry{total: 1000, clusterSize: 10}, nil, recs, extents, nil)
+	if m.summary.Total != 1000 {
+		t.Errorf("total %d, want the volume's 1000", m.summary.Total)
+	}
+	if c := Class(m.Cells(10)[0]); c != ClassFile {
+		t.Errorf("cell 0: %d", c)
+	}
+	hl := m.Highlight([]uint32{2}, 10)
+	if slices.Contains(hl, 1) {
+		t.Errorf("the extent past the end lit %v", hl)
+	}
+	// Without a known size, the extents tell how far the map goes.
+	if m := build(geometry{clusterSize: 10}, nil, recs[:1], extents[:1], nil); m.summary.Total != 100 {
+		t.Errorf("unknown size: total %d", m.summary.Total)
+	}
+}
+
+func TestNoMapReason(t *testing.T) {
+	for fs, want := range map[string]bool{"Btrfs": true, "btrfs": true, "ext4": false, "NTFS": false, "XFS": false} {
+		if got := noMapReason(fs) != ""; got != want {
+			t.Errorf("%s: %v, want %v", fs, got, want)
+		}
+	}
+}
+
+// TestKeep: files left out by keep (gone from the tree since the
+// analysis) are not listed, nor counted.
+func TestKeep(t *testing.T) {
+	m := testMap(t, true)
+	notB := func(id uint32) bool { return id != 2 }
+	files, total := m.CellFiles(0, 1, 10, notB)
+	if total != 2 || len(files) != 2 || slices.ContainsFunc(files, func(f CellFile) bool { return f.ID == 2 }) {
+		t.Errorf("cell files without b: %+v (%d)", files, total)
+	}
+	if got := m.MostFragmented(10, notB); len(got) != 0 {
+		t.Errorf("most fragmented without b: %+v", got)
+	}
+}
+
+// TestBucketsMatchCellBytes: the ranges the view works out from Buckets
+// are those CellBytes gives, cells of uneven width included.
+func TestBucketsMatchCellBytes(t *testing.T) {
+	m := testMap(t, true)
+	buckets, bucket := m.Buckets()
+	for _, n := range []int{1, 3, 7, 10, 33, 100} {
+		for i := range n {
+			lo, hi := m.CellBytes(i, n)
+			wantLo := int64(i*buckets/n) * bucket
+			wantHi := min(int64((i+1)*buckets/n)*bucket, m.summary.Total)
+			if lo != wantLo || hi != wantHi {
+				t.Errorf("cell %d of %d: [%d,%d), from Buckets [%d,%d)", i, n, lo, hi, wantLo, wantHi)
+			}
+		}
 	}
 }

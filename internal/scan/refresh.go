@@ -592,6 +592,12 @@ func (r *refresher) updateFile(p *patch, c *Node, e *entry, dir string) {
 		// listing has no link count: the file is asked, only for files
 		// that were counted as such a link (or as allocating nothing).
 		alloc = 0
+	default:
+		if e.alloc == 0 && size > 0 && !e.cloud && !e.linked {
+			c.setFlag(flagNoData)
+		} else {
+			c.flags.And(^flagNoData)
+		}
 	}
 	if cloud := e.cloud; cloud != c.has(flagCloud) {
 		if cloud {

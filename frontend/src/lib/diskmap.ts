@@ -146,3 +146,86 @@ export function formatFragmentation(percent: number): string {
   }
   return `${percent >= 10 ? percent.toFixed(0) : percent.toFixed(1)}%`;
 }
+
+/** How the backend divides the volume into cells (DiskMapCells). */
+export interface CellLayout {
+  count: number;
+  /** Fine buckets the volume is summed in, each bucketBytes wide. */
+  buckets: number;
+  bucketBytes: number;
+  total: number;
+}
+
+/**
+ * The byte range of the volume cell `index` covers. Cells cover whole fine
+ * buckets, so they differ by a bucket in width: the range is worked out as
+ * the backend does (diskmap.Map.CellBytes), not as index × bytes per cell.
+ */
+export function cellRange(l: CellLayout, index: number): { from: number; to: number } {
+  if (l.count <= 0 || l.buckets <= 0) {
+    return { from: 0, to: 0 };
+  }
+  const lo = Math.floor((index * l.buckets) / l.count);
+  const hi = Math.floor(((index + 1) * l.buckets) / l.count);
+  return { from: lo * l.bucketBytes, to: Math.min(hi * l.bucketBytes, l.total) };
+}
+
+/**
+ * The cell a key moves the keyboard cursor to in a grid of `cols` columns
+ * and `count` cells, or null for a key that does not move it. Arrows move
+ * by a cell or a row, Home and End to the start and end of the row,
+ * Ctrl+Home and Ctrl+End to the first and last cell, Page Up and Page Down
+ * by `page` rows.
+ */
+export function stepCell(
+  index: number,
+  key: string,
+  cols: number,
+  count: number,
+  page = 8,
+  ctrl = false,
+): number | null {
+  if (count <= 0 || cols <= 0) {
+    return null;
+  }
+  const rowStart = index - (index % cols);
+  let next: number;
+  switch (key) {
+    case "ArrowLeft":
+      next = index - 1;
+      break;
+    case "ArrowRight":
+      next = index + 1;
+      break;
+    case "ArrowUp":
+      next = index - cols;
+      break;
+    case "ArrowDown":
+      next = index + cols;
+      break;
+    case "PageUp":
+      next = index - cols * page;
+      break;
+    case "PageDown":
+      next = index + cols * page;
+      break;
+    case "Home":
+      next = ctrl ? 0 : rowStart;
+      break;
+    case "End":
+      next = ctrl ? count - 1 : rowStart + cols - 1;
+      break;
+    default:
+      return null;
+  }
+  if ((key === "ArrowUp" || key === "PageUp") && next < 0) {
+    next = index % cols; // the top row
+  }
+  if ((key === "ArrowDown" || key === "PageDown") && next >= count) {
+    next = index; // no cell below
+    while (next + cols < count) {
+      next += cols;
+    }
+  }
+  return Math.max(0, Math.min(count - 1, next));
+}

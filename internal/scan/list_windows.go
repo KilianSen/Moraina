@@ -197,7 +197,7 @@ func (v *volInfo) firstLinks(dir string, out []entry, skip func(i int) bool) {
 			if !e.cloud && allocUnits(e.alloc) != page.alloc[rec] {
 				dups = append(dups, i) // the entries disagree
 			}
-			e.alloc = 0 // a hard link to data already counted
+			e.alloc, e.linked = 0, true // a hard link to data already counted
 			continue
 		}
 		*word |= bit

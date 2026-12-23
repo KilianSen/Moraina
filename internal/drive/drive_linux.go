@@ -78,6 +78,7 @@ func fromSysfs(maj, minor uint32) (Info, error) {
 	if err != nil {
 		return info, err
 	}
+	top := dir
 	dir = diskDir(dir)
 	info.Device = "/dev/" + filepath.Base(dir)
 	switch readSys(dir, "queue/rotational") {
@@ -92,12 +93,46 @@ func fromSysfs(maj, minor uint32) (Info, error) {
 			info.TrimSupported = new(n > 0)
 		}
 	}
+	if info.TrimSupported != nil && *info.TrimSupported {
+		info.TrimLayer = trimLayer(top)
+	}
 	info.Removable = readSys(dir, "removable") == "1"
 	vendor := readSys(dir, "device/vendor")
 	model := readSys(dir, "device/model")
 	info.Model = strings.Join(strings.Fields(vendor+" "+model), " ")
 	info.Bus = busOf(dir)
 	return info, nil
+}
+
+// trimLayer returns the first device from top down to the disk that does
+// not pass discards on (discard_max_bytes 0): a LUKS mapping opened
+// without allow-discards, say. Partitions share their disk's queue and
+// are skipped. "" when every layer passes them, or when there is no layer
+// above the disk.
+func trimLayer(top string) string {
+	dir := top
+	for range 8 {
+		if _, err := os.Stat(filepath.Join(dir, "partition")); err == nil {
+			return "" // the partition of the disk: below every layer
+		}
+		slaves, err := os.ReadDir(filepath.Join(dir, "slaves"))
+		if err != nil || len(slaves) == 0 {
+			return "" // the disk
+		}
+		if readSys(dir, "queue/discard_max_bytes") == "0" {
+			name := filepath.Base(dir)
+			if dm := readSys(dir, "dm/name"); dm != "" {
+				name += " (" + dm + ")"
+			}
+			return name
+		}
+		next, err := filepath.EvalSymlinks(filepath.Join(dir, "slaves", slaves[0].Name()))
+		if err != nil {
+			return ""
+		}
+		dir = next
+	}
+	return ""
 }
 
 // diskDir walks from a partition to its disk and from a stacked device to

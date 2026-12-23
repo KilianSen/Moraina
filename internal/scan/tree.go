@@ -31,6 +31,11 @@ const (
 	// flagFollowed marks a link to a folder that Options.FollowLinks
 	// descended into: a directory whose subtree is the link's target.
 	flagFollowed
+	// flagNoData marks a file with data but no space of its own on the
+	// volume, which is not a further hard link of a file counted
+	// elsewhere: its data is inline in its metadata (ext4 inline data) or
+	// all holes. The disk map has nothing to ask about it.
+	flagNoData
 )
 
 // tagShift is where a node's patterns.Tag lives in its flags, so that the

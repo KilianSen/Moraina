@@ -98,6 +98,11 @@ type File struct {
 	// with less than a cluster allocated keeps its data in its metadata
 	// record (NTFS resident data, ext4 inline data) and is not asked.
 	Alloc int64
+	// NoData marks a file the scan found has no space of its own although
+	// it has data, and is not a further hard link: inline in its metadata
+	// (ext4 inline data) or all holes. It is not asked, as resident files
+	// are not.
+	NoData bool
 	// Meta marks filesystem metadata ($MFT and the other NTFS metafiles).
 	Meta bool
 }
@@ -180,6 +185,10 @@ type Summary struct {
 	Method    string `json:"method"`
 	ElapsedMs int64  `json:"elapsedMs"`
 	Cancelled bool   `json:"cancelled"`
+	// NoMapReason, when set, says why the positions read are no places on
+	// the disk (Btrfs): the fragmentation figures hold, but no map should
+	// be drawn from them.
+	NoMapReason string `json:"noMapReason"`
 }
 
 // FileFrags is a mapped file and how many pieces it is in.
@@ -303,9 +312,23 @@ func Analyze(ctx context.Context, in Input) (*Map, error) {
 	sum.HasBitmap, sum.Used = m.hasBitmap, m.summary.Used
 	sum.ElapsedMs = time.Since(start).Milliseconds()
 	sum.Cancelled = ctx.Err() != nil
+	sum.NoMapReason = noMapReason(geo.fs)
 	m.summary = sum
 	report(Progress{Phase: "done", FilesDone: len(files), FilesTotal: len(files)})
 	return m, nil
+}
+
+// noMapReason says why the extents a filesystem reports are no places on
+// its disk, "" when they are. Btrfs answers FIEMAP with addresses in its
+// own logical address space, which spans all its devices and is mapped to
+// them through its chunk tree (RAID profiles, DUP, relocation): a file is
+// still in as many pieces as reported, but where the pieces lie on the
+// disk only btrfs knows (reading the chunk tree takes root).
+func noMapReason(fs string) string {
+	if strings.EqualFold(fs, "btrfs") {
+		return "Btrfs reports where file data lies in its own address space, which spans all its devices and does not match places on the disk, so no map is drawn. The fragmentation figures are right: a file is in as many pieces as shown."
+	}
+	return ""
 }
 
 // readResult is what reading one file's extents gave.
@@ -472,7 +495,7 @@ func readExtents(ctx context.Context, files []File, geo geometry, in Input, repo
 					return
 				}
 				f := files[i]
-				if f.Alloc > 0 && f.Alloc < geo.clusterSize {
+				if noData(f, geo) {
 					results[i] = readResult{nil, errNoExtents, true}
 					done.Add(1)
 					continue
@@ -514,6 +537,13 @@ func readExtents(ctx context.Context, files []File, geo geometry, in Input, repo
 	return results, nil
 }
 
+// noData reports whether the scan already tells that the file has no
+// extents: less than a cluster allocated (resident in the NTFS MFT), or
+// nothing although it has data, and not as a further hard link (NoData).
+func noData(f File, geo geometry) bool {
+	return (f.Alloc > 0 && f.Alloc < geo.clusterSize) || (f.Alloc == 0 && f.NoData)
+}
+
 // merge joins extents that follow each other on the volume (filesystems
 // report long runs in pieces: ext4 at most 128 MiB per extent) and drops
 // empty ones. What remains are the file's fragments.
@@ -539,9 +569,15 @@ func build(geo geometry, bm *bitmap, recs []fileRec, extents []Extent, aliases [
 	if bm != nil {
 		total = bm.total
 	}
-	for _, e := range extents {
-		total = max(total, e.Offset+e.Length)
+	if total <= 0 {
+		// The size is not known: the extents tell how far the map goes.
+		for _, e := range extents {
+			total = max(total, e.Offset+e.Length)
+		}
 	}
+	// Extents past the end of the volume (a damaged record, or positions
+	// that are no places on the disk) are left off the map rather than
+	// stretch it.
 	total = max(total, 1)
 	m := &Map{files: recs, extents: extents}
 	if bm != nil {
@@ -657,6 +693,12 @@ func (m *Map) Cells(n int) []byte {
 	return out
 }
 
+// Buckets returns how many fine buckets the volume is summed in and how
+// many bytes each is wide: cell i of n covers buckets i*buckets/n up to
+// (i+1)*buckets/n (integer division), so cells differ by a bucket in
+// width. CellBytes gives the same ranges.
+func (m *Map) Buckets() (int, int64) { return m.n, m.bucket }
+
 // CellCount returns how many cells Cells(n) returns.
 func (m *Map) CellCount(n int) int { return clampCells(n, m.n) }
 
@@ -692,7 +734,9 @@ func (m *Map) overlapping(lo, hi int64, fn func(k int32, from, to int64)) {
 
 // CellFiles returns the files with data in cell i of n, the most bytes in
 // the cell first, at most limit of them, and how many there are in all.
-func (m *Map) CellFiles(i, n, limit int) ([]CellFile, int) {
+// keep, if not nil, says which files (by ID) to list: those still in the
+// scan's tree.
+func (m *Map) CellFiles(i, n, limit int, keep func(id uint32) bool) ([]CellFile, int) {
 	lo, hi := m.CellBytes(i, n)
 	in := map[int32]int64{}
 	m.overlapping(lo, hi, func(k int32, from, to int64) {
@@ -700,6 +744,9 @@ func (m *Map) CellFiles(i, n, limit int) ([]CellFile, int) {
 	})
 	out := make([]CellFile, 0, len(in))
 	for fi, b := range in {
+		if keep != nil && !keep(m.files[fi].id) {
+			continue
+		}
 		out = append(out, CellFile{FileFrags: m.frags(fi), InCell: b})
 	}
 	slices.SortFunc(out, func(a, b CellFile) int {
@@ -725,10 +772,11 @@ func (m *Map) frags(fi int32) FileFrags {
 }
 
 // MostFragmented returns the files in the most pieces, at most limit.
-func (m *Map) MostFragmented(limit int) []FileFrags {
+// keep, if not nil, says which files (by ID) to list.
+func (m *Map) MostFragmented(limit int, keep func(id uint32) bool) []FileFrags {
 	var idx []int32
 	for fi := range m.files {
-		if m.files[fi].frags > 1 {
+		if m.files[fi].frags > 1 && (keep == nil || keep(m.files[fi].id)) {
 			idx = append(idx, int32(fi))
 		}
 	}
@@ -768,6 +816,9 @@ func (m *Map) Highlight(ids []uint32, n int) []byte {
 
 // markCells sets the cells (of len(out)) that [lo, hi) touches.
 func (m *Map) markCells(out []byte, lo, hi int64) {
+	if lo >= int64(m.n)*m.bucket || hi <= lo {
+		return // past the end of the map
+	}
 	n := len(out)
 	bLo := int(min(lo/m.bucket, int64(m.n-1)))
 	bHi := int(min((hi-1)/m.bucket, int64(m.n-1)))

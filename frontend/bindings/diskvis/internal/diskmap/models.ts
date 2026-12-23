@@ -109,4 +109,11 @@ export interface Summary {
     "method": string;
     "elapsedMs": number;
     "cancelled": boolean;
+
+    /**
+     * NoMapReason, when set, says why the positions read are no places on
+     * the disk (Btrfs): the fragmentation figures hold, but no map should
+     * be drawn from them.
+     */
+    "noMapReason": string;
 }

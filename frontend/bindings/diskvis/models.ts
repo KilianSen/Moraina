@@ -115,9 +115,15 @@ export interface DiskMapCells {
     "count": number;
 
     /**
-     * BytesPerCell is how much of the volume one cell stands for.
+     * BytesPerCell is how much of the volume one cell stands for, on
+     * average: cell i covers the fine buckets i*Buckets/Count up to
+     * (i+1)*Buckets/Count (integer division), each BucketBytes wide, the
+     * last ending at Total.
      */
     "bytesPerCell": number;
+    "buckets": number;
+    "bucketBytes": number;
+    "total": number;
 }
 
 /**
@@ -162,6 +168,13 @@ export interface DiskMapStatus {
      */
     "elevated": boolean;
     "running": boolean;
+
+    /**
+     * Stale is set when the tree changed since the analysis (live
+     * refresh, items moved to the trash): the map shows the files as they
+     * were then.
+     */
+    "stale": boolean;
 
     /**
      * Summary is the analysis, nil before AnalyzeDiskMap.

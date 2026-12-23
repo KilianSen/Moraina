@@ -11,6 +11,7 @@ import {
   RefreshCw,
   ShieldAlert,
   Square,
+  TriangleAlert,
   X,
 } from "lucide-react";
 import {
@@ -27,10 +28,12 @@ import {
 } from "../lib/api";
 import {
   CLASSES,
+  type CellLayout,
   GAP,
   type Grid,
   NO_NODE,
   cellAt,
+  cellRange,
   classColor,
   classLabel,
   decodeBytes,
@@ -39,6 +42,7 @@ import {
   gridOffset,
   legendClasses,
   mapBackground,
+  stepCell,
 } from "../lib/diskmap";
 import { dirOf } from "../lib/duplicates";
 import { formatBytes, formatCount, formatDuration } from "../lib/format";
@@ -93,6 +97,8 @@ interface Props {
   active: boolean;
   /** True while a scan runs: the disk is mapped for a finished scan. */
   scanning: boolean;
+  /** Changes when the tree changed (live refresh, trash): the map may be stale. */
+  tick: number;
   sel: Selection;
   /** Offer to rescan as administrator (Windows, not elevated, the offer on). */
   canElevate: boolean;
@@ -110,7 +116,7 @@ interface Props {
  * The analysis runs on demand and stays in the backend with the scan.
  */
 export function DiskMap(props: Props) {
-  const { generation, rootId, active, scanning, sel, onError } = props;
+  const { generation, rootId, active, scanning, tick, sel, onError } = props;
   const [status, setStatus] = useState<DiskMapStatus | null>(null);
   // An AnalyzeDiskMap call of this view is running.
   const [own, setOwn] = useState(false);
@@ -141,12 +147,13 @@ export function DiskMap(props: Props) {
       });
   }, [generation, onError]);
 
-  // When shown, and when the scan finishes (mapping waits for it).
+  // When shown, when the scan finishes (mapping waits for it), and when the
+  // tree changed (the map may be stale).
   useEffect(() => {
     if (active) {
       refresh();
     }
-  }, [active, scanning, refresh]);
+  }, [active, scanning, tick, refresh]);
 
   useEffect(
     () =>
@@ -177,6 +184,7 @@ export function DiskMap(props: Props) {
 
   const summary = status?.summary ?? null;
   const key = summaryKey(summary);
+  // Again when the tree changed: files gone from it are left out.
   useEffect(() => {
     if (!active || !key) {
       return;
@@ -192,7 +200,7 @@ export function DiskMap(props: Props) {
     return () => {
       live = false;
     };
-  }, [generation, key, active]);
+  }, [generation, key, active, tick]);
   const fragList = fragmented?.key === key ? fragmented.list : null;
 
   const analyze = () => {
@@ -237,7 +245,9 @@ export function DiskMap(props: Props) {
   const blocked = scanning ? "Wait for the scan to finish." : undefined;
   const advice = status?.advice ?? [];
   const showMap = supported && !!summary;
-  const cellShown = cell && showMap ? cell : null;
+  // Btrfs: the fragmentation figures, but no map (the positions are no places on the disk).
+  const noMapReason = summary?.noMapReason ?? "";
+  const cellShown = cell && showMap && !noMapReason ? cell : null;
 
   return (
     <div className="flex h-full flex-col bg-canvas">
@@ -269,22 +279,53 @@ export function DiskMap(props: Props) {
           )}
         </div>
         {running && <ProgressLine progress={progress} />}
+        {!running && showMap && status?.stale && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-1.5 text-[12px] text-fg"
+          >
+            <TriangleAlert className="size-4 shrink-0 text-warn-text" />
+            <span className="min-w-0 flex-1">
+              <span className="font-medium">The folder changed since the analysis.</span>{" "}
+              <span className="opacity-80">The map shows its files as they were then.</span>
+            </span>
+            <button
+              className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 font-medium focus-ring hover:bg-sunken active:bg-pressed disabled:opacity-45"
+              disabled={!!blocked}
+              onClick={analyze}
+            >
+              <RefreshCw className="size-3.5" /> Refresh
+            </button>
+          </div>
+        )}
       </div>
 
       {!status ? null : showMap ? (
         <>
-          <MapCanvas
-            generation={generation}
-            mapKey={key}
-            hasBitmap={summary.hasBitmap}
-            active={active}
-            highlight={highlight}
-            selectedCell={cellShown}
-            onCell={(c) => {
-              setCell(c);
-              setPane("cell");
-            }}
-          />
+          {noMapReason ? (
+            <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
+              <div role="note" className="flex gap-3 rounded-lg border border-line bg-raised px-4 py-3">
+                <Info className="mt-0.5 size-5 shrink-0 text-accent-text" strokeWidth={1.75} />
+                <div>
+                  <div className="font-semibold">No map for this filesystem</div>
+                  <div className="mt-0.5 text-fg-muted">{noMapReason}</div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <MapCanvas
+              generation={generation}
+              mapKey={key}
+              hasBitmap={summary.hasBitmap}
+              active={active}
+              highlight={highlight}
+              selectedCell={cellShown}
+              onCell={(c) => {
+                setCell(c);
+                setPane("cell");
+              }}
+            />
+          )}
           <div className="flex h-[42%] min-h-44 shrink-0 flex-col border-t border-line bg-surface">
             <PaneSwitch pane={pane} onPane={setPane} fragmentedCount={fragList?.length ?? null} hasCell={!!cellShown} />
             <div className="min-h-0 flex-1 overflow-auto">
@@ -367,7 +408,13 @@ function DriveBadges({ drive, error }: { drive: DriveInfo; error: string }) {
   const kind = drive.kind === DriveKind.KindSSD ? "SSD" : drive.kind === DriveKind.KindHDD ? "HDD" : "Unknown drive";
   const unknown = drive.kind !== DriveKind.KindSSD && drive.kind !== DriveKind.KindHDD;
   let trim: React.ReactNode = null;
-  if (drive.trimEnabled === false) {
+  if (drive.trimLayer) {
+    trim = (
+      <Chip warn title={`The drive takes TRIM, but ${drive.trimLayer} does not pass it on`}>
+        TRIM blocked
+      </Chip>
+    );
+  } else if (drive.trimEnabled === false) {
     trim = (
       <Chip warn title="Windows does not send TRIM to this drive (DisableDeleteNotify)">
         TRIM off
@@ -596,6 +643,7 @@ function MapCanvas({
     grid: Grid;
     cells: Uint8Array;
     bytesPerCell: number;
+    layout: CellLayout;
   } | null>(null);
   const hasData = useRef(false);
   useEffect(() => {
@@ -617,6 +665,7 @@ function MapCanvas({
                 grid: { cols, rows, count, pitch },
                 cells: decodeBytes(r.cells).subarray(0, r.count),
                 bytesPerCell: r.bytesPerCell,
+                layout: { count: r.count, buckets: r.buckets, bucketBytes: r.bucketBytes, total: r.total },
               });
             }
           })
@@ -657,6 +706,18 @@ function MapCanvas({
 
   const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null);
   const hoverIndex = hover && data && hover.index < data.cells.length ? hover.index : -1;
+  // The keyboard cursor: a cell of the grid it was moved in, shown while the map has the focus.
+  const [cursor, setCursor] = useState<{ asked: number; index: number } | null>(null);
+  const [focused, setFocused] = useState(false);
+  // After a resize the map has another number of cells: the cursor keeps its place on the volume.
+  const cursorIndex = !data
+    ? 0
+    : cursor
+      ? Math.min(data.cells.length - 1, Math.floor((cursor.index * data.asked) / cursor.asked))
+      : selectedCell?.asked === data.asked && selectedCell.index < data.cells.length
+        ? selectedCell.index
+        : 0;
+  const keyboardIndex = focused && data && data.cells.length > 0 ? cursorIndex : -1;
 
   // The cells.
   useEffect(() => {
@@ -735,7 +796,12 @@ function MapCanvas({
     if (hoverIndex >= 0) {
       ring(hoverIndex, dark ? "rgba(255,255,255,0.9)" : "rgba(0,0,0,0.75)", 1);
     }
-  }, [data, bits, selectedCell, hoverIndex, width, height, dark, dpr]);
+    if (keyboardIndex >= 0) {
+      // The focus ring: wider than the clicked cell's, the accent on a contrasting edge.
+      ring(keyboardIndex, dark ? "#ffffff" : "#000000", 5);
+      ring(keyboardIndex, dark ? "#60cdff" : "#0067c0", 3);
+    }
+  }, [data, bits, selectedCell, hoverIndex, keyboardIndex, width, height, dark, dpr]);
 
   const cellUnder = (e: React.MouseEvent) => {
     if (!data) {
@@ -753,11 +819,53 @@ function MapCanvas({
           index,
           asked: data.asked,
           cls: data.cells[index] ?? 0,
-          from: index * data.bytesPerCell,
-          to: (index + 1) * data.bytesPerCell,
+          ...cellRange(data.layout, index),
         }
       : null;
-  const hovered = hoverIndex >= 0 ? refOf(hoverIndex) : null;
+  // The tooltip: of the hovered cell, else of the keyboard cursor's.
+  const cellPos = (index: number) => {
+    if (!data) {
+      return { x: 0, y: 0 };
+    }
+    const off = gridOffset(data.grid, data.cells.length, width, height);
+    return {
+      x: off.x + (index % data.grid.cols) * data.grid.pitch + data.grid.pitch - GAP,
+      y: off.y + Math.floor(index / data.grid.cols) * data.grid.pitch + data.grid.pitch - GAP,
+    };
+  };
+  const tip =
+    hoverIndex >= 0 && hover
+      ? { index: hoverIndex, x: hover.x, y: hover.y }
+      : keyboardIndex >= 0
+        ? { index: keyboardIndex, ...cellPos(keyboardIndex) }
+        : null;
+  const hovered = tip ? refOf(tip.index) : null;
+  const describe = (c: CellRef) =>
+    `Cell ${formatCount(c.index + 1)} of ${formatCount(data?.cells.length ?? 0)}: ${classLabel(c.cls)}, ` +
+    `${formatBytes(c.from)} to ${formatBytes(c.to)} into the volume` +
+    (bits?.[c.index] ? ", holds data of the selection" : "");
+  const cursorRef = data && data.cells.length > 0 ? refOf(cursorIndex) : null;
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!data || data.cells.length === 0) {
+      return;
+    }
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      const c = refOf(cursorIndex);
+      if (c) {
+        onCell(c);
+      }
+      return;
+    }
+    const page = Math.max(1, Math.floor(height / data.grid.pitch) - 1);
+    const next = stepCell(cursorIndex, e.key, data.grid.cols, data.cells.length, page, e.ctrlKey || e.metaKey);
+    if (next === null) {
+      return;
+    }
+    e.preventDefault();
+    setHover(null);
+    setCursor({ asked: data.asked, index: next });
+  };
 
   return (
     <div className="flex min-h-32 flex-1 flex-col">
@@ -765,9 +873,22 @@ function MapCanvas({
         <canvas ref={canvasRef} className="absolute inset-0" />
         <canvas
           ref={overlayRef}
-          className="absolute inset-0"
-          role="img"
-          aria-label="Disk map: where the files lie on the volume"
+          className="absolute inset-0 outline-none"
+          tabIndex={0}
+          role="application"
+          aria-roledescription="disk map"
+          aria-label={
+            cursorRef
+              ? `Disk map. ${describe(cursorRef)}. Arrow keys move between cells, Enter lists the files of the cell.`
+              : "Disk map: where the files lie on the volume"
+          }
+          onFocus={() => {
+            setFocused(true);
+          }}
+          onBlur={() => {
+            setFocused(false);
+          }}
+          onKeyDown={onKeyDown}
           onMouseMove={(e) => {
             const hit = cellUnder(e);
             setHover(hit && hit.index >= 0 ? hit : null);
@@ -779,14 +900,20 @@ function MapCanvas({
             const hit = cellUnder(e);
             const c = hit && hit.index >= 0 ? refOf(hit.index) : null;
             if (c) {
+              setCursor({ asked: c.asked, index: c.index });
               onCell(c);
             }
           }}
         />
-        {hovered && hover && (
+        {/* Announces the cell the keyboard moves to. */}
+        <div className="sr-only" aria-live="polite">
+          {keyboardIndex >= 0 && cursorRef ? describe(cursorRef) : ""}
+        </div>
+        {hovered && tip && (
           <div
             className="pointer-events-none absolute z-10 rounded-lg border border-line bg-raised px-3 py-2 shadow-[0_8px_24px_rgb(0_0_0/0.14)]"
-            style={{ ...tooltipPosition(hover.x, hover.y, width, height), width: TOOLTIP_WIDTH }}
+            style={{ ...tooltipPosition(tip.x, tip.y, width, height), width: TOOLTIP_WIDTH }}
+            aria-hidden="true"
           >
             <div className="flex items-center gap-1.5 font-semibold">
               <span className="size-3 shrink-0 rounded-[3px]" style={{ background: classColor(hovered.cls, dark) }} />
@@ -798,7 +925,9 @@ function MapCanvas({
             {bits?.[hovered.index] ? (
               <div className="mt-0.5 text-[12px] text-accent-text">Holds data of the selection</div>
             ) : null}
-            <div className="mt-0.5 text-[12px] text-fg-subtle">Click to list its files</div>
+            <div className="mt-0.5 text-[12px] text-fg-subtle">
+              {hoverIndex >= 0 ? "Click to list its files" : "Enter lists its files"}
+            </div>
           </div>
         )}
       </div>
@@ -983,6 +1112,7 @@ function FragmentedList({
 /** The files with data in a cell, the most bytes in it first. */
 function CellPanel({
   generation,
+  tick,
   cell,
   rootPath,
   sel,
@@ -993,6 +1123,7 @@ function CellPanel({
   const dark = useDarkMode();
   const [info, setInfo] = useState<DiskMapCell | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Again when the tree changed: files gone from it are left out.
   useEffect(() => {
     let live = true;
     Disk.DiskMapCell(generation, cell.index, cell.asked)
@@ -1009,7 +1140,7 @@ function CellPanel({
     return () => {
       live = false;
     };
-  }, [generation, cell]);
+  }, [generation, cell, tick]);
   const files: CellFile[] = info?.files ?? [];
   const more = info ? info.total - files.length : 0;
   const rows: Row[] = files.map((f) => ({

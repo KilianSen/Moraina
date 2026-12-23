@@ -38,6 +38,11 @@ type Info struct {
 	// TrimSupported tells whether the device accepts TRIM (discard); nil
 	// when unknown.
 	TrimSupported *bool `json:"trimSupported"`
+	// TrimLayer names a device stacked between the filesystem and the
+	// disk (a LUKS or LVM device mapper target, md RAID) that does not
+	// pass TRIM on although the disk takes it: "dm-0 (cryptroot)". ""
+	// when none blocks it or that is not known (Linux only).
+	TrimLayer string `json:"trimLayer"`
 	// TrimEnabled tells whether the OS sends TRIM for this filesystem: the
 	// Windows DisableDeleteNotify setting. nil when not known (Linux
 	// trims through fstrim or the discard mount option, which this does

@@ -4,6 +4,7 @@ import {
   CellClass,
   GAP,
   cellAt,
+  cellRange,
   classColor,
   classLabel,
   decodeBytes,
@@ -11,6 +12,7 @@ import {
   gridFor,
   gridOffset,
   legendClasses,
+  stepCell,
 } from "./diskmap";
 
 describe("decodeBytes", () => {
@@ -87,5 +89,45 @@ describe("formatFragmentation", () => {
     [Number.NaN, "0%"],
   ])("%s → %s", (p, want) => {
     expect(formatFragmentation(p)).toBe(want);
+  });
+});
+
+describe("cellRange", () => {
+  // 10 fine buckets of 100 bytes in 3 cells: 3, 3 and 4 buckets wide.
+  const l = { count: 3, buckets: 10, bucketBytes: 100, total: 950 };
+  it("covers whole buckets, as the backend does", () => {
+    expect(cellRange(l, 0)).toEqual({ from: 0, to: 300 });
+    expect(cellRange(l, 1)).toEqual({ from: 300, to: 600 });
+    expect(cellRange(l, 2)).toEqual({ from: 600, to: 950 }); // ends at the volume's end
+  });
+  it("is empty without a layout", () => {
+    expect(cellRange({ count: 0, buckets: 0, bucketBytes: 0, total: 0 }, 0)).toEqual({ from: 0, to: 0 });
+  });
+});
+
+describe("stepCell", () => {
+  // 4 columns, 10 cells: the last row holds 8 and 9.
+  it("moves by cells and rows, staying on the map", () => {
+    expect(stepCell(5, "ArrowRight", 4, 10)).toBe(6);
+    expect(stepCell(5, "ArrowLeft", 4, 10)).toBe(4);
+    expect(stepCell(5, "ArrowDown", 4, 10)).toBe(9);
+    expect(stepCell(5, "ArrowUp", 4, 10)).toBe(1);
+    expect(stepCell(0, "ArrowLeft", 4, 10)).toBe(0);
+    expect(stepCell(9, "ArrowRight", 4, 10)).toBe(9);
+    expect(stepCell(2, "ArrowUp", 4, 10)).toBe(2);
+    expect(stepCell(6, "ArrowDown", 4, 10)).toBe(6); // nothing below 6
+  });
+  it("jumps to row and map ends, and by pages", () => {
+    expect(stepCell(5, "Home", 4, 10)).toBe(4);
+    expect(stepCell(5, "End", 4, 10)).toBe(7);
+    expect(stepCell(9, "End", 4, 10)).toBe(9);
+    expect(stepCell(5, "Home", 4, 10, 8, true)).toBe(0);
+    expect(stepCell(5, "End", 4, 10, 8, true)).toBe(9);
+    expect(stepCell(1, "PageDown", 4, 10, 2)).toBe(9);
+    expect(stepCell(9, "PageUp", 4, 10, 2)).toBe(1);
+  });
+  it("ignores other keys", () => {
+    expect(stepCell(5, "a", 4, 10)).toBeNull();
+    expect(stepCell(0, "ArrowRight", 4, 0)).toBeNull();
   });
 });
