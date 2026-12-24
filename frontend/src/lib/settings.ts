@@ -11,7 +11,7 @@ import {
   TreemapColoring,
   Units,
 } from "../../bindings/diskvis/internal/settings/models";
-import { setUnits } from "./format";
+import { type Units as ByteUnits, setUnits } from "./format";
 import { errorText } from "./errors";
 
 export { Density, ElevationOffer, type Settings, SizeMode, Theme, TreemapColoring, Units };
@@ -20,6 +20,10 @@ export { Density, ElevationOffer, type Settings, SizeMode, Theme, TreemapColorin
 const THEME_KEY = "diskvis.theme";
 
 export const modeOf = (s: Settings | null): Mode => (s?.display.sizeMode === SizeMode.SizeOnDisk ? "alloc" : "size");
+
+/** The units byte counts are shown in (binary until the settings are loaded). */
+export const unitsOf = (s: Settings | null): ByteUnits =>
+  s?.display.units === Units.UnitsDecimal ? "decimal" : "binary";
 
 /** A change to the settings: the new value made from the current one. */
 export type SettingsUpdate = (s: Settings) => Settings;
@@ -145,7 +149,7 @@ export function useSettingsState(): SettingsState {
   }, [theme]);
 
   // Set during render: the children format with the new units in the same render.
-  setUnits(settings?.display.units === Units.UnitsDecimal ? "decimal" : "binary");
+  setUnits(unitsOf(settings));
 
   return { settings, stored: storedState, update, reset, error, reload };
 }

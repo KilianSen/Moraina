@@ -2,7 +2,7 @@ import { memo, useEffect, useId, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRight, Ellipsis, File, Folder, FolderOpen, HardDrive, Link2, TriangleAlert } from "lucide-react";
 import { type Item, type Mode, type Rule, sizeOf } from "../lib/api";
-import { formatBytes, formatCount, formatDate, formatPercent } from "../lib/format";
+import { type Units, formatBytes, formatCount, formatDate, formatPercent } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 import { ChangeCell, NewChip, RemovedChip } from "./CompareCells";
@@ -39,6 +39,8 @@ interface Props {
   onContextMenu: (e: React.MouseEvent, item: Item) => void;
   /** Delete (Cmd+Backspace on macOS) on the selected row. */
   onTrash: (item: Item) => void;
+  /** The units sizes are shown in: a change renders the (memoized) tree again. */
+  units: Units;
   /** Comparing with a baseline: rows carry a change, shown in a Change column. */
   comparing?: boolean;
   /** Whether rows are sorted by growth (Change column) instead of size. */

@@ -66,7 +66,7 @@ import { altKey } from "../lib/platform";
 import { Patterns } from "./Insights";
 import { Segmented } from "./Segmented";
 import { modsOf, useSelection } from "../lib/selection";
-import { Density, ElevationOffer, type SettingsState, TreemapColoring, modeOf } from "../lib/settings";
+import { Density, ElevationOffer, type SettingsState, TreemapColoring, modeOf, unitsOf } from "../lib/settings";
 import { type OpenTabBaseline, ScanMenu } from "./ScanMenu";
 import { RecentScansSection } from "./RecentScans";
 import { CompareBar, SnapshotBanner } from "./CompareBar";
@@ -248,6 +248,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const [treemapByChange, setTreemapByChange] = useState(true);
   const settings = prefs.settings;
   const mode = modeOf(settings);
+  // Handed to the memoized tree and treemap, so they render again in new units.
+  const units = unitsOf(settings);
   const { update: updateSettings } = prefs;
   const dense = settings?.display.density === Density.DensityCompact;
   const setColoring = useCallback(
@@ -1525,6 +1527,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
               rows={rows ?? []}
               rules={rules}
               mode={mode}
+              units={units}
               selectedId={selectedId}
               hoveredId={hoveredId}
               onHover={setHoveredId}
@@ -1585,6 +1588,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   onContextMenu={openMenu}
                   changes={activeCompare && treemapByChange ? treemapChanges : null}
                   mode={mode}
+                  units={units}
                   coloring={coloring}
                   onColoring={setColoring}
                   byChange={activeCompare ? { on: treemapByChange, onChange: setTreemapByChange } : undefined}

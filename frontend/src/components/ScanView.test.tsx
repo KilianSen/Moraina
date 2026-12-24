@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SettingsState } from "../lib/settings";
+import { type Settings, type SettingsState, Units } from "../lib/settings";
+import { setUnits } from "../lib/format";
 
 // Every binding call answers null unless a test says otherwise; events are
 // delivered by hand.
@@ -49,6 +50,17 @@ vi.mock("../lib/api", async (importOriginal) => {
   );
   return { ...real, Disk };
 });
+
+// Every row is rendered (happy-dom lays nothing out, so the real one shows none).
+vi.mock("@tanstack/react-virtual", () => ({
+  useVirtualizer: (o: { count: number; estimateSize: () => number }) => ({
+    getVirtualItems: () =>
+      Array.from({ length: o.count }, (_, index) => ({ index, key: index, start: index * o.estimateSize() })),
+    getTotalSize: () => o.count * o.estimateSize(),
+    measure: () => undefined,
+    scrollToIndex: () => undefined,
+  }),
+}));
 
 import { ScanView, type TabState } from "./ScanView";
 import { type Progress, ScanProgress } from "../lib/api";
@@ -272,5 +284,60 @@ describe("ScanView, two scans asked for in an empty tab", () => {
     await flush();
     expect(calls.filter((c) => c.name === "StartScan").map((c) => c.args[1])).toEqual([0, 5]);
     expect(calls.filter((c) => c.name === "CloseScan")).toEqual([]);
+  });
+});
+
+describe("ScanView units", () => {
+  it("shows the tree's sizes in the units just chosen", async () => {
+    answers.set("StartScan", () => ({ generation: 5, rootId: 1, rootPath: "C:\\", snapshot: null }));
+    answers.set("Progress", () => progress(5, true));
+    const row = {
+      id: 1,
+      parent: 1,
+      name: "C:\\",
+      isDir: true,
+      size: 1_500_000,
+      alloc: 1_500_000,
+      files: 1,
+      dirs: 0,
+      mtime: 0,
+      error: false,
+      link: false,
+      linkTarget: "",
+      mount: false,
+      hasChildren: false,
+      depth: 0,
+      expanded: true,
+      parentSize: 1_500_000,
+      more: 0,
+      file: "",
+    };
+    answers.set("Rows", () => [row]);
+    // The settings App hands down; App also sets the units formatBytes uses.
+    const withUnits = (units: Units): SettingsState => ({
+      ...prefs,
+      settings: {
+        display: { units },
+        treemap: {},
+        fileActions: {},
+        elevation: {},
+        cleanup: {},
+        duplicates: {},
+      } as unknown as Settings,
+    });
+    setUnits("binary");
+    const view = render(
+      <ScanView {...viewProps({ seq: 1, kind: "scan", path: "C:\\" })} prefs={withUnits(Units.UnitsBinary)} />,
+    );
+    await flush();
+    const tree = () => document.querySelector("[role='tree']")?.textContent ?? "";
+    expect(tree()).toContain("1.43 MiB");
+    setUnits("decimal");
+    view.rerender(
+      <ScanView {...viewProps({ seq: 1, kind: "scan", path: "C:\\" })} prefs={withUnits(Units.UnitsDecimal)} />,
+    );
+    await flush();
+    setUnits("binary");
+    expect(tree()).toContain("1.50 MB");
   });
 });

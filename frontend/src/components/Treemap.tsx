@@ -6,7 +6,7 @@ import { formatDelta, growthColor } from "../lib/snapshots";
 import { FOLDER_TYPE_EDGE, folderFill, folderTypeFill, hueAt } from "../lib/colors";
 import { fitCount, tooltipPosition } from "../lib/placement";
 import { FolderOpen } from "lucide-react";
-import { formatAgo, formatBytes, formatPercent, getUnits } from "../lib/format";
+import { type Units, formatAgo, formatBytes, formatPercent } from "../lib/format";
 import {
   AGE_BUCKETS,
   COLORINGS,
@@ -141,6 +141,8 @@ interface Props {
   /** While comparing: color tiles by how much they grew or shrank instead of by folder. */
   changes?: Map<number, Change> | null;
   mode?: Mode;
+  /** The units of the size labels: a change renders the (memoized) map again and redraws it. */
+  units: Units;
   /** What the colors show when not comparing; "age" needs data from Disk.TreemapAges. */
   coloring?: Coloring;
   /** Shows the coloring chooser in the legend. */
@@ -160,6 +162,7 @@ export const Treemap = memo(function Treemap({
   onContextMenu,
   changes,
   mode = "size",
+  units,
   coloring = "folder",
   onColoring,
   byChange,
@@ -174,8 +177,6 @@ export const Treemap = memo(function Treemap({
   const tooltipRef = useRef<HTMLDivElement>(null);
   const dark = useDarkMode();
   const dpr = useDevicePixelRatio();
-  // The labels are drawn in these units: draw again when the setting changes.
-  const units = getUnits();
   // Comparing colors by growth; otherwise by the chosen coloring.
   const paint: Coloring | "growth" = changes ? "growth" : coloring;
   const groups = useTypeGroups(paint === "type");
