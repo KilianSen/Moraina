@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"diskvis/internal/configdir"
+	"diskvis/internal/fsutil"
 )
 
 // FileName is the name of the settings file in the config folder.
@@ -241,8 +242,22 @@ func WriteAtomic(path string, data []byte) error {
 
 // WriteAtomicFunc is WriteAtomic for data that write streams (a large
 // report), so that it need not be held in memory. If write fails, path
-// is left as it was.
+// is left as it was. The file is private to the user: for files in the
+// config folder.
 func WriteAtomicFunc(path string, write func(w io.Writer) error) error {
+	return writeAtomic(path, 0o600, write)
+}
+
+// SaveAtomicFunc is WriteAtomicFunc for a file saved where the user chose
+// (an export): it gets the permissions of the file it replaces, or those
+// the umask gives new files, and saving over a link writes the file the
+// link points to.
+func SaveAtomicFunc(path string, write func(w io.Writer) error) error {
+	path = fsutil.SaveTarget(path)
+	return writeAtomic(path, fsutil.SaveMode(path), write)
+}
+
+func writeAtomic(path string, mode os.FileMode, write func(w io.Writer) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
@@ -256,9 +271,13 @@ func WriteAtomicFunc(path string, write func(w io.Writer) error) error {
 	if werr == nil {
 		werr = bw.Flush()
 	}
+	var merr error
+	if werr == nil && mode != 0o600 {
+		merr = tmp.Chmod(mode)
+	}
 	serr := tmp.Sync()
 	cerr := tmp.Close()
-	if err := errors.Join(werr, serr, cerr); err != nil {
+	if err := errors.Join(werr, merr, serr, cerr); err != nil {
 		_ = os.Remove(tmp.Name())
 		return err
 	}

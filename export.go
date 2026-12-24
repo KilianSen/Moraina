@@ -89,7 +89,7 @@ func (s *DiskService) ExportReportTo(generation int, id uint32, opts ExportOptio
 		return err
 	}
 	var reportErr error
-	err = settings.WriteAtomicFunc(path, func(w io.Writer) error {
+	err = settings.SaveAtomicFunc(path, func(w io.Writer) error {
 		reportErr = s.writeReport(w, sc, id, opts)
 		return reportErr
 	})

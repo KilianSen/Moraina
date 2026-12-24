@@ -380,8 +380,11 @@ func WriteAtomic(path string, data []byte) error {
 		return err
 	}
 	_, werr := tmp.Write(data)
+	// Flushed before the rename: after a power cut the file is the old one
+	// or the new one, never an empty one.
+	serr := tmp.Sync()
 	cerr := tmp.Close()
-	if err := errors.Join(werr, cerr); err != nil {
+	if err := errors.Join(werr, serr, cerr); err != nil {
 		_ = os.Remove(tmp.Name())
 		return err
 	}

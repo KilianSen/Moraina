@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"diskvis/internal/configdir"
 	"diskvis/internal/dupes"
@@ -17,7 +21,7 @@ import (
 )
 
 // rewrite saves the snapshot at path again with its metadata changed by fn,
-// as a crafted file would be.
+// as a crafted file would be: unsealed.
 func rewrite(t *testing.T, path string, fn func(m *snapshot.Meta)) string {
 	t.Helper()
 	tr, meta, err := snapshot.LoadFile(path)
@@ -32,13 +36,60 @@ func rewrite(t *testing.T, path string, fn func(m *snapshot.Meta)) string {
 	return out
 }
 
-// A snapshot only counts as made here with this installation's ID; a host
-// name proves nothing.
+// resave saves the snapshot at path again, as DiskVis re-saves a scan it
+// trusts, with the origin changed by fn: sealed.
+func resave(t *testing.T, path string, fn func(o *scan.Origin)) string {
+	t.Helper()
+	tr, meta, err := snapshot.LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &scan.Origin{File: path, TakenAt: meta.TakenAt, Host: meta.Host, OS: meta.OS, Volume: meta.Volume}
+	fn(o)
+	sc := scan.Loaded(tr, 1, meta.Progress(), nil, o)
+	out := filepath.Join(t.TempDir(), "resaved"+snapshot.Ext)
+	if err := snapshot.WriteFile(context.Background(), out, tr, snapshot.MetaFor(sc, "test")); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// tamper edits the metadata of the snapshot at path in place of its bytes,
+// keeping everything else, the seal included: what someone the file was
+// shared with could do.
+func tamper(t *testing.T, path string, fn func(m map[string]any)) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := binary.LittleEndian.Uint32(data[12:16])
+	var m map[string]any
+	if err := json.Unmarshal(data[16:16+n], &m); err != nil {
+		t.Fatal(err)
+	}
+	fn(m)
+	head, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := slices.Clone(data[:16])
+	binary.LittleEndian.PutUint32(out[12:], uint32(len(head)))
+	out = append(append(out, head...), data[16+n:]...)
+	file := filepath.Join(t.TempDir(), "tampered"+snapshot.Ext)
+	writeBytes(t, file, out)
+	return file
+}
+
+// A snapshot counts as made here only if its seal checks out: a host name
+// or an installation ID proves nothing, and neither does a seal over other
+// content.
 func TestMadeHere(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv(configdir.EnvOverride, cfg)
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "f.bin"), 100)
+	writeFile(t, filepath.Join(root, "g.bin"), 50)
 	s := &DiskService{}
 	sc := s.testScan(t, root)
 	saved := filepath.Join(t.TempDir(), "saved"+snapshot.Ext)
@@ -49,19 +100,72 @@ func TestMadeHere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta.InstallID != snapshot.InstallID() || meta.InstallID == "" {
-		t.Fatalf("saved with install ID %q, ours is %q", meta.InstallID, snapshot.InstallID())
+	if meta.InstallID != "" || meta.Seal == "" {
+		t.Fatalf("saved with install ID %q, seal %q", meta.InstallID, meta.Seal)
 	}
-	if !madeHere(&meta, saved) {
-		t.Error("our own snapshot is not trusted")
+	if info, err := s.OpenScan(saved, 0); err != nil || info.Snapshot.Remote {
+		t.Fatalf("our own snapshot: %+v, %v", info, err)
 	}
 
-	// The victim's host name, another installation's ID.
-	other := rewrite(t, saved, func(m *snapshot.Meta) { m.InstallID = strings.Repeat("cd", 16) })
-	// The victim's host name and no ID, as files before IDs: not an
-	// autosave, not listed before.
-	legacy := rewrite(t, saved, func(m *snapshot.Meta) { m.InstallID = "" })
-	for name, file := range map[string]string{"another ID": other, "no ID": legacy} {
+	oldID := strings.Repeat("ef", 16)
+	writeBytes(t, filepath.Join(cfg, "install-id"), []byte(oldID+"\n"))
+
+	// Autosaves of earlier versions, unsealed, with the old ID or (older
+	// still) none and this computer's name, are trusted as long as they
+	// are unchanged; files put there later are not.
+	dir, _ := autosaveDir()
+	oldAuto := filepath.Join(dir, "old-1"+snapshot.Ext)
+	veryOld := filepath.Join(dir, "old-2"+snapshot.Ext)
+	otherID := filepath.Join(dir, "old-3"+snapshot.Ext)
+	for file, id := range map[string]string{oldAuto: oldID, veryOld: "", otherID: strings.Repeat("cd", 16)} {
+		data, err := os.ReadFile(rewrite(t, saved, func(m *snapshot.Meta) { m.InstallID = id }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeBytes(t, file, data)
+	}
+	om, _ := snapshot.ReadMeta(oldAuto)
+	if !madeHere(&om, oldAuto) {
+		t.Error("an old autosave with our old ID is not trusted")
+	}
+	vm, _ := snapshot.ReadMeta(veryOld)
+	if !madeHere(&vm, veryOld) {
+		t.Error("an old autosave without an ID is not trusted")
+	}
+	xm, _ := snapshot.ReadMeta(otherID)
+	if madeHere(&xm, otherID) {
+		t.Error("an old autosave with another ID is trusted")
+	}
+	vm.RootPath = `\\attacker\share\x`
+	if madeHere(&vm, veryOld) {
+		t.Error("a network root is trusted")
+	}
+	// The list is made once.
+	later := filepath.Join(dir, "later"+snapshot.Ext)
+	data, _ := os.ReadFile(oldAuto)
+	writeBytes(t, later, data)
+	if lm, _ := snapshot.ReadMeta(later); madeHere(&lm, later) {
+		t.Error("an autosave added after the list was made is trusted")
+	}
+	// A changed one is not.
+	future := time.Now().Add(time.Hour)
+	if err := os.Chtimes(oldAuto, future, future); err != nil {
+		t.Fatal(err)
+	}
+	if madeHere(&om, oldAuto) {
+		t.Error("a changed old autosave is trusted")
+	}
+
+	// Our installation's old ID, as every file of earlier versions
+	// carried it, in a file that is not an old autosave.
+	crafted := map[string]string{
+		"old install ID": rewrite(t, saved, func(m *snapshot.Meta) { m.InstallID = oldID }),
+		"no ID":          rewrite(t, saved, func(m *snapshot.Meta) { m.InstallID = "" }),
+		// Shared, edited and sent back with its seal: the totals inflated.
+		"edited metadata": tamper(t, saved, func(m map[string]any) { m["bytes"] = 400e9 }),
+		"made-up seal":    tamper(t, saved, func(m map[string]any) { m["seal"] = strings.Repeat("ab", 32) }),
+	}
+	for name, file := range crafted {
 		info, err := s.OpenScan(file, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -77,40 +181,20 @@ func TestMadeHere(t *testing.T) {
 		if info, _ := s.OpenScan(file, 0); !info.Snapshot.Remote {
 			t.Errorf("%s: trusted when opened again", name)
 		}
+		// Nor does saving it again.
+		again := filepath.Join(t.TempDir(), "again"+snapshot.Ext)
+		if err := s.SaveScanTo(info.Generation, again); err != nil {
+			t.Fatal(err)
+		}
+		if info, _ := s.OpenScan(again, 0); !info.Snapshot.Remote {
+			t.Errorf("%s: trusted once saved again", name)
+		}
 	}
 
-	// A file without an ID that was among the recent scans before this
-	// version ran is trusted; its root on a network share never is.
-	cfg2 := t.TempDir()
-	t.Setenv(configdir.EnvOverride, cfg2)
-	writeBytes(t, filepath.Join(cfg2, "recent-scans.json"), []byte(`[`+jsonString(legacy)+`]`))
-	lm, _ := snapshot.ReadMeta(legacy)
-	if !madeHere(&lm, legacy) {
-		t.Error("a file listed before install IDs is not trusted")
-	}
-	lm.RootPath = `\\attacker\share\x`
-	if madeHere(&lm, legacy) {
-		t.Error("a network root is trusted without an install ID")
-	}
-	// The list is made once: files added to the recent list later are not.
-	addRecent(other)
-	if got := legacyList(); len(got) != 1 {
-		t.Errorf("legacy list = %q", got)
-	}
-	// An autosave without an ID is trusted.
-	dir, _ := autosaveDir()
-	auto := filepath.Join(dir, "x"+snapshot.Ext)
-	if m := (snapshot.Meta{RootPath: root, Host: snapshot.Hostname(), OS: lm.OS}); !madeHere(&m, auto) {
-		t.Error("an autosave is not trusted")
-	}
 	// Another system never is.
-	if m := (snapshot.Meta{RootPath: root, OS: "plan9", InstallID: snapshot.InstallID()}); madeHere(&m, auto) {
+	if m := (snapshot.Meta{RootPath: root, OS: "plan9", Sealed: true}); madeHere(&m, saved) {
 		t.Error("a scan of another system is trusted")
 	}
-}
-
-func jsonString(s string) string {
-	return `"` + strings.ReplaceAll(s, `\`, `\\`) + `"`
 }
 
 // A folder of a saved scan is only moved if it still looks as it did.
@@ -150,7 +234,7 @@ func TestSavedFolderCheck(t *testing.T) {
 		t.Fatalf("unchanged folder refused: %s", r)
 	}
 	// Recorded on another volume.
-	g2, id2 := open(rewrite(t, saved, func(m *snapshot.Meta) { m.Volume = "DEADBEEF" }))
+	g2, id2 := open(resave(t, saved, func(o *scan.Origin) { o.Volume = "DEADBEEF" }))
 	if r := refused(g2, id2); !strings.Contains(r, "drive") {
 		t.Errorf("folder on another volume: %q", r)
 	}

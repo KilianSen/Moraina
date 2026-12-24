@@ -32,6 +32,8 @@ type Reader struct {
 	// in counts the compressed bytes read.
 	in    *countingReader
 	names nameArena
+	// sealed hashes the compressed records of a sealed file.
+	sealed *hashingReader
 }
 
 // Limits on what a file may expand to, so that a small crafted file cannot
@@ -146,16 +148,23 @@ func NewReader(r io.Reader) (*Reader, error) {
 		return nil, err
 	}
 	in.base = in.n - int64(src.Buffered())
-	zr, err := gzip.NewReader(src)
+	var body flate.Reader = src
+	var sealed *hashingReader
+	if meta.Seal != "" {
+		sealed = newHashingReader(src)
+		body = sealed
+	}
+	zr, err := gzip.NewReader(body)
 	if err != nil {
 		return nil, corrupt("%v", err)
 	}
 	zr.Multistream(false)
 	return &Reader{
 		Meta: meta, Minor: minorVersion, src: src, zr: zr,
-		br:    bufio.NewReaderSize(&bombGuard{r: zr, in: in}, 64<<10),
-		limit: recordLimit(&meta),
-		in:    in,
+		br:     bufio.NewReaderSize(&bombGuard{r: zr, in: in}, 64<<10),
+		limit:  recordLimit(&meta),
+		in:     in,
+		sealed: sealed,
 	}, nil
 }
 
@@ -263,7 +272,8 @@ func (r *Reader) next(rec *scan.Record) error {
 }
 
 // Finish reads the trailer after the last record and checks that the file
-// ends there, intact.
+// ends there, intact. Then a sealed file's seal is checked: Meta.Sealed
+// tells whether it held.
 func (r *Reader) Finish() error {
 	count, err := r.uvarint()
 	if err != nil {
@@ -291,6 +301,9 @@ func (r *Reader) Finish() error {
 			return corrupt("data after the end")
 		}
 		return err
+	}
+	if r.sealed != nil {
+		r.Meta.Sealed = checkSeal(r.Minor, &r.Meta, r.sealed.sum())
 	}
 	return nil
 }

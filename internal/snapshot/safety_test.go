@@ -208,48 +208,59 @@ func TestRecordLimit(t *testing.T) {
 	}
 }
 
-func TestInstallID(t *testing.T) {
+func TestSecret(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(configdir.EnvOverride, dir)
-	id := InstallID()
-	if len(id) != 32 {
-		t.Fatalf("InstallID = %q", id)
+	key := secret()
+	if len(key) != 2*sealKeySize {
+		t.Fatalf("secret = %q", key)
 	}
-	if again := InstallID(); again != id {
-		t.Errorf("InstallID changed: %q then %q", id, again)
+	if again := secret(); again != key {
+		t.Errorf("secret changed: %q then %q", key, again)
 	}
-	if err := os.WriteFile(dir+"/install-id", []byte("junk"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, sealKeyFile), []byte("junk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := InstallID(); len(got) != 32 || got == id {
-		t.Errorf("a broken ID file gave %q", got)
+	if got := secret(); len(got) != 2*sealKeySize || got == key {
+		t.Errorf("a broken key file gave %q", got)
+	}
+	// The old installation ID is only read, never made.
+	if id := LegacyInstallID(); id != "" {
+		t.Errorf("LegacyInstallID = %q without a file", id)
+	}
+	if _, err := os.Stat(filepath.Join(dir, installIDFile)); err == nil {
+		t.Error("LegacyInstallID created the file")
+	}
+	const old = "0123456789abcdef0123456789abcdef"
+	if err := os.WriteFile(filepath.Join(dir, installIDFile), []byte(old+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if id := LegacyInstallID(); id != old {
+		t.Errorf("LegacyInstallID = %q", id)
 	}
 }
 
-// A second instance starting while the first has created the ID file but
-// not written it yet takes the first one's ID.
-func TestInstallIDFirstRun(t *testing.T) {
+// A second instance starting while the first has created the key file but
+// not written it yet takes the first one's key.
+func TestSecretFirstRun(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(configdir.EnvOverride, dir)
-	path := filepath.Join(dir, installIDFile)
+	path := filepath.Join(dir, sealKeyFile)
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	const first = "0123456789abcdef0123456789abcdef"
+	first := strings.Repeat("0123456789abcdef", 4)
 	written := make(chan error, 1)
 	go func() {
-		time.Sleep(3 * installIDWait)
+		time.Sleep(3 * secretWait)
 		written <- os.WriteFile(path, []byte(first+"\n"), 0o600)
 	}()
-	got := InstallID()
+	got := secret()
 	if err := <-written; err != nil {
 		t.Fatal(err)
 	}
 	if got != first {
-		t.Errorf("InstallID = %q, want the first instance's %q", got, first)
-	}
-	if again := InstallID(); again != first {
-		t.Errorf("then InstallID = %q", again)
+		t.Errorf("secret = %q, want the first instance's %q", got, first)
 	}
 }
 

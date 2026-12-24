@@ -52,6 +52,10 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   comparison colours, AA-contrast labels, reduced motion respected.
 - **Saved scans** (start screen and Scans menu): autosave, open instantly, compare with an earlier scan
   ("what grew"), open scans made on other machines with `diskvis-cli`.
+  Saved scans are sealed with a key that never leaves this computer: only an
+  unchanged file DiskVis wrote here may show, open or trash the files it
+  names; any other (from elsewhere, edited, or saved by a version before
+  sealing, apart from its autosaves) opens for viewing only until rescanned.
 - **Live refresh** after a scan from file-system notifications.
 - File actions: show in Explorer/Finder/Files, open, copy paths, move to the
   Recycle Bin / Trash (always checked against the disk and confirmed).

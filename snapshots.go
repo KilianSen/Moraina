@@ -89,7 +89,7 @@ func recentScan(path string, m *snapshot.Meta, autosave bool) RecentScan {
 	return RecentScan{
 		Path: path, RootPath: m.RootPath, Host: m.Host, OS: m.OS, TakenAt: m.TakenAt,
 		Files: m.Files, Dirs: m.Dirs, Bytes: m.Bytes, Alloc: m.Alloc, Cancelled: m.Cancelled,
-		Autosave: autosave, Remote: !madeHere(m, path),
+		Autosave: autosave, Remote: !looksMadeHere(m, path),
 	}
 }
 
@@ -263,7 +263,6 @@ func addRecent(file string) {
 	if dir, err := autosaveDir(); err == nil && sameRoot(filepath.Dir(file), dir) {
 		return
 	}
-	legacyList() // made from the list as it was before this file joins it
 	recentMu.Lock()
 	defer recentMu.Unlock()
 	list := slices.DeleteFunc(readRecent(), func(p string) bool { return sameRoot(p, file) })
@@ -418,7 +417,7 @@ func (s *DiskService) SaveScanTo(generation int, path string) error {
 		return err
 	}
 	sc := t.sc
-	if err := snapshot.WriteFile(context.Background(), path, sc.Tree, snapshot.MetaFor(sc, "DiskVis "+version)); err != nil {
+	if err := snapshot.SaveFile(context.Background(), path, sc.Tree, snapshot.MetaFor(sc, "DiskVis "+version)); err != nil {
 		return err
 	}
 	addRecent(path)
