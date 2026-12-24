@@ -64,12 +64,17 @@ var refuseTmpfs = true
 // ramfs): their trash is on the same file system, emptied at restart, so
 // they could not be restored afterwards. Otherwise trash finds a trash
 // directory on the item's own filesystem or fails without touching it.
+//
+// The item is renamed within its folder's file system, so that is the one
+// checked: statfs on the item itself would follow a symbolic link (failing
+// on a dangling one, hanging on one into a dead network mount, refusing
+// one into a tmpfs).
 func canTrash(path string, _ Expect) error {
 	if !refuseTmpfs {
 		return nil
 	}
 	var st unix.Statfs_t
-	if err := unix.Statfs(path, &st); err != nil {
+	if err := unix.Statfs(filepath.Dir(path), &st); err != nil {
 		return &fs.PathError{Op: opTrash, Path: path, Err: err}
 	}
 	if st.Type == unix.TMPFS_MAGIC || uint32(st.Type) == unix.RAMFS_MAGIC {
@@ -93,12 +98,12 @@ func trash(path string, _ uintptr) error {
 // trashItem moves path to the home trash if it is on the same filesystem,
 // else to the trash at the top of path's filesystem.
 func trashItem(path string, now time.Time) error {
-	dev, err := devOf(path)
+	dev, err := devOfPath(path)
 	if err != nil {
 		return err
 	}
 	if home, err := homeTrash(); err == nil && makeHomeTrash(home) == nil {
-		if hdev, err := devOf(home); err == nil && hdev == dev {
+		if hdev, err := devOfPath(home); err == nil && hdev == dev {
 			err := moveToTrash(path, home, "", now)
 			// EXDEV: a bind mount shares the device of the filesystem it
 			// shows, but rename cannot cross it. Try the topdir trash.
@@ -172,7 +177,10 @@ func makeTrashDir(dir string) error {
 
 // ensureDir creates dir private to the user (0700), or checks that the
 // existing one is a real directory (not a symlink), owned by the user and
-// not writable by others.
+// not writable by others. On a file system without POSIX modes (FAT,
+// exFAT, NTFS mounted with umask=000, as shared and dual-boot drives often
+// are) every folder looks writable by everyone and chmod does nothing: the
+// owner is checked there, as the file managers (GIO) do.
 func ensureDir(dir string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
@@ -186,11 +194,54 @@ func ensureDir(dir string) error {
 		return fmt.Errorf("%s is not a directory", dir)
 	case int(st.Uid) != os.Getuid():
 		return fmt.Errorf("%s belongs to another user", dir)
-	case st.Mode&0o022 != 0:
+	case st.Mode&0o022 != 0 && !ignoresModes(dir):
 		return fmt.Errorf("%s is writable by other users", dir)
 	}
 	return nil
 }
+
+// File system magic numbers (statfs f_type) of file systems that may not
+// keep POSIX modes. FUSE covers ntfs-3g and exfat-fuse (fuseblk), but also
+// file systems that do keep them (sshfs): ignoresModes tries chmod first.
+const (
+	msdosMagic = 0x4d44     // vfat, msdos
+	exfatMagic = 0x2011bab0 // exfat
+	ntfsMagic  = 0x5346544e // ntfs (read-only legacy driver)
+	ntfs3Magic = 0x7366746e // ntfs3
+	fuseMagic  = 0x65735546 // FUSE, fuseblk
+)
+
+// modelessFS reports whether a file system of type t may not keep POSIX
+// modes.
+func modelessFS(t int64) bool {
+	switch t {
+	case msdosMagic, exfatMagic, ntfsMagic, ntfs3Magic, fuseMagic:
+		return true
+	}
+	return false
+}
+
+// ignoresModes reports whether the user's directory dir is on a file
+// system that cannot hold POSIX modes: one that may not keep them, where
+// making dir private (chmod 0700) does not take. A test replaces it.
+var ignoresModes = func(dir string) bool {
+	var sfs unix.Statfs_t
+	if err := unix.Statfs(dir, &sfs); err != nil || !modelessFS(int64(sfs.Type)) { //nolint:unconvert // Type is int32 on some architectures
+		return false
+	}
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = unix.Close(fd) }()
+	_ = unix.Fchmod(fd, 0o700)
+	var st unix.Stat_t
+	return unix.Fstat(fd, &st) == nil && st.Mode&0o022 != 0
+}
+
+// devOfPath returns the device of path (not following a symbolic link). A
+// test replaces it to fake mount points.
+var devOfPath = devOf
 
 func devOf(path string) (uint64, error) {
 	var st unix.Stat_t
@@ -208,7 +259,7 @@ func mountPoint(path string, dev uint64) (string, error) {
 		if parent == dir {
 			return dir, nil
 		}
-		pdev, err := devOf(parent)
+		pdev, err := devOfPath(parent)
 		if err != nil {
 			return "", err
 		}
@@ -251,7 +302,7 @@ func moveToTrash(path, dir, relTo string, now time.Time) error {
 			werr = cerr
 		}
 		if werr == nil {
-			werr = renameNoReplace(path, dest)
+			werr = renameIntoTrash(path, dest)
 		}
 		if werr != nil {
 			_ = os.Remove(infoPath)
@@ -285,6 +336,10 @@ func trashName(base string, i int) string {
 	}
 	return base + suffix
 }
+
+// renameIntoTrash moves an item into a trash directory (renameNoReplace).
+// A test replaces it to fake a bind mount (EXDEV).
+var renameIntoTrash = renameNoReplace
 
 // renameNoReplace renames src to dst, failing with an error matching
 // fs.ErrExist if dst exists, atomically where the filesystem allows.
