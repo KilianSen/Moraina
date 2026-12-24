@@ -405,7 +405,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     setError(null);
     setStarting(path);
     const my = ++startSeq.current;
-    return call(generation.current)
+    // The scan this one replaces in the backend (0: none, a new one).
+    const replaced = generation.current;
+    return call(replaced)
       .then((info) => {
         if (!mounted.current) {
           // The tab was closed meanwhile.
@@ -413,9 +415,17 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           return null;
         }
         // A scan started after this one owns the view (clicking C:, then
-        // D:): the backend refuses an older one, so this is a safeguard.
+        // D:). A rescan the backend refuses itself; two scans asked for in an
+        // empty tab both went out as new ones, so this one is still open.
         if (info.generation < generation.current) {
+          void Disk.CloseScan(info.generation);
           return null;
+        }
+        // The scan shown is not the one the backend replaced (both asked for
+        // in an empty tab): close it, or it runs on in no tab. (A scan the
+        // backend did replace is gone already; closing it again does nothing.)
+        if (generation.current !== 0 && generation.current !== replaced) {
+          void Disk.CloseScan(generation.current);
         }
         generation.current = info.generation;
         const buffered = early.current?.generation === info.generation ? early.current : null;

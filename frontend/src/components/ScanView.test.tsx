@@ -194,3 +194,83 @@ describe("ScanView", () => {
     );
   });
 });
+
+/** A ScanView's props, for a tab asked to show request. */
+const viewProps = (request: { seq: number; kind: "scan" | "open"; path: string } | null) => ({
+  tabKey: 1,
+  active: true,
+  request,
+  startup: null,
+  prefs,
+  volumes: [],
+  onRefreshVolumes: vi.fn(),
+  histories: new Map(),
+  recentScans: [],
+  tabCount: 1,
+  otherTabs: [],
+  onState: vi.fn(),
+  onOpenInNewTab: vi.fn(),
+  onHistory: vi.fn(),
+  onHealth: vi.fn(),
+  sameRoot: (a: string, b: string) => a === b,
+});
+
+const flush = async () => {
+  for (let i = 0; i < 4; i++) {
+    await act(() => Promise.resolve());
+  }
+};
+
+describe("ScanView, two scans asked for in an empty tab", () => {
+  // Both go out with replace 0 (nothing shown yet), so the backend opens both:
+  // the one that is not shown must be closed, or it runs on unseen.
+  it("closes the first scan when it answers after the second one", async () => {
+    let answerSlow: (v: unknown) => void = () => undefined;
+    answers.set("StartScan", (path: unknown) =>
+      path === "\\\\nas\\share"
+        ? new Promise((r) => {
+            answerSlow = r;
+          })
+        : { generation: 6, rootId: 1, rootPath: "C:\\", snapshot: null },
+    );
+    const view = render(<ScanView {...viewProps({ seq: 1, kind: "scan", path: "\\\\nas\\share" })} />);
+    await flush();
+    view.rerender(<ScanView {...viewProps({ seq: 2, kind: "scan", path: "C:\\" })} />);
+    await flush();
+    answerSlow({ generation: 5, rootId: 1, rootPath: "\\\\nas\\share", snapshot: null });
+    await flush();
+    expect(calls.filter((c) => c.name === "StartScan").map((c) => c.args[1])).toEqual([0, 0]);
+    expect(calls.filter((c) => c.name === "CloseScan").map((c) => c.args)).toEqual([[5]]);
+  });
+
+  it("closes the first scan when the second one answers after it", async () => {
+    const answer = new Map<unknown, (v: unknown) => void>();
+    answers.set(
+      "StartScan",
+      (path: unknown) =>
+        new Promise((r) => {
+          answer.set(path, r);
+        }),
+    );
+    const view = render(<ScanView {...viewProps({ seq: 1, kind: "scan", path: "D:\\" })} />);
+    await flush();
+    view.rerender(<ScanView {...viewProps({ seq: 2, kind: "scan", path: "C:\\" })} />);
+    await flush();
+    answer.get("D:\\")?.({ generation: 5, rootId: 1, rootPath: "D:\\", snapshot: null });
+    await flush();
+    answer.get("C:\\")?.({ generation: 6, rootId: 1, rootPath: "C:\\", snapshot: null });
+    await flush();
+    expect(calls.filter((c) => c.name === "CloseScan").map((c) => c.args)).toEqual([[5]]);
+  });
+
+  it("does not close the scan a rescan replaced, which the backend closed itself", async () => {
+    let next = 5;
+    answers.set("StartScan", () => ({ generation: next++, rootId: 1, rootPath: "C:\\", snapshot: null }));
+    const view = render(<ScanView {...viewProps({ seq: 1, kind: "scan", path: "C:\\" })} />);
+    await flush();
+    view.rerender(<ScanView {...viewProps({ seq: 2, kind: "scan", path: "C:\\" })} />);
+    await flush();
+    expect(calls.filter((c) => c.name === "StartScan").map((c) => c.args[1])).toEqual([0, 5]);
+    expect(calls.filter((c) => c.name === "CloseScan")).toEqual([]);
+  });
+});
