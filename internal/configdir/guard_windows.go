@@ -32,6 +32,11 @@ func isLink(path string) (bool, error) {
 	return attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0, nil
 }
 
+// systemLink trusts no link: Windows' own links (C:\Documents and
+// Settings, junctions in the profile) are never on the way to the config
+// folder.
+func systemLink(string) bool { return false }
+
 // hold opens the folder at path, not following a link, without letting
 // anyone delete or rename it (or, so, any folder above it), checks that it
 // is a folder, not a link, and is at path (no folder above it was a link

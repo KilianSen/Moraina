@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -28,6 +29,7 @@ func link(t *testing.T, target, link string) {
 // them, or a folder above them, that is a link.
 func TestGuard(t *testing.T) {
 	t.Cleanup(Release)
+	trustOnly(t) // as root, the test's own links would be root's
 	base := t.TempDir()
 	dir := filepath.Join(base, "Moraina")
 	if err := Guard(dir, "scans"); err != nil {
@@ -89,4 +91,24 @@ func TestGuard(t *testing.T) {
 		t.Errorf("created in the link's target: %v", entries)
 	}
 	Release()
+}
+
+// trustOnly makes trustedLink trust the given links only.
+func trustOnly(t *testing.T, links ...string) {
+	t.Helper()
+	old := trustedLink
+	trustedLink = func(p string) bool { return slices.Contains(links, p) }
+	t.Cleanup(func() { trustedLink = old })
+}
+
+// The default rule trusts no link a user made.
+func TestSystemLinkUsers(t *testing.T) {
+	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
+		t.Skip("as root, every link made here is root's")
+	}
+	l := filepath.Join(t.TempDir(), "l")
+	link(t, t.TempDir(), l)
+	if systemLink(l) {
+		t.Errorf("a link of the user's trusted: %s", l)
+	}
 }
