@@ -343,6 +343,17 @@ func ataBytes(byID map[int]Attribute, id int) *int64 {
 	return nil
 }
 
+// isSSDATA guesses whether an ATA drive is an SSD from what was read.
+func isSSDATA(attrs []Attribute) bool {
+	for _, a := range attrs {
+		switch a.ID {
+		case 3, 4, 10, 191, 193: // spin-up, start/stop, spin retry, g-sense, load cycles
+			return false
+		}
+	}
+	return true
+}
+
 // wearAttribute finds a vendor attribute whose normalized value is the
 // remaining life in percent.
 func wearAttribute(byID map[int]Attribute, model string) (Attribute, string, bool) {
@@ -352,7 +363,7 @@ func wearAttribute(byID map[int]Attribute, model string) (Attribute, string, boo
 	}
 	cands := []cand{
 		{233, func() bool { return isIntel(model) || nameHas(byID[233], "Wearout", "Life") }},
-		{231, func() bool { return true }},
+		{231, func() bool { return nameHas(byID[231], "Life") }}, // a temperature on some disks
 		{202, func() bool { return isMicron(model) || nameHas(byID[202], "Lifetime", "Life") }},
 		{177, func() bool { return isSamsung(model) }},
 		{169, func() bool { return nameHas(byID[169], "Lifetime", "Life") }},

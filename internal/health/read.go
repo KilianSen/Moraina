@@ -1,6 +1,7 @@
 package health
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"runtime"
@@ -173,8 +174,12 @@ func merge(h *Health, s Health) {
 		}
 	}
 	if h.dataFromAttrs && (s.DataWritten != nil || s.DataRead != nil) {
-		// The native reader guessed the unit of 241/242; smartctl knows it.
-		h.DataWritten, h.DataRead, h.dataFromAttrs = s.DataWritten, s.DataRead, false
+		// The native reader guessed the unit of 241/242; smartctl knows
+		// it. Each is replaced only when smartctl has it, so a value
+		// smartctl lacks is not lost.
+		h.DataWritten = cmp.Or(s.DataWritten, h.DataWritten)
+		h.DataRead = cmp.Or(s.DataRead, h.DataRead)
+		h.dataFromAttrs = false
 	}
 	if h.PercentUsed == nil && s.PercentUsed != nil {
 		h.PercentUsed, h.WearSource = s.PercentUsed, s.WearSource
