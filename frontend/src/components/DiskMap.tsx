@@ -548,6 +548,7 @@ function SummaryBlock({
   const skipped = [
     s.resident > 0 && `${plural(s.resident, "small file")} stored inside the file table (nothing to map)`,
     s.unreadable > 0 && `${formatCount(s.unreadable)} that could not be read (in use or access denied)`,
+    s.otherVolume > 0 && `${formatCount(s.otherVolume)} on another volume (reached through a link or mount)`,
   ].filter(Boolean);
   return (
     <div className="space-y-1">
