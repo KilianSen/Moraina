@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # After removal, refresh what postinstall.sh refreshed, so that menus and
-# file managers forget DiskVis's desktop entry, MIME types and icons.
+# file managers forget Moraina's desktop entry, MIME types and icons.
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q /usr/share/applications || true
 fi

@@ -4,19 +4,19 @@ bin
 frontend/dist
 frontend/node_modules
 .claude/worktrees/
-build/linux/diskvis.desktop
+build/linux/moraina.desktop
 # Wails' desktop entry template, which `update build-assets` (set-version.sh)
-# regenerates; the packages use the generated build/linux/diskvis.desktop.
+# regenerates; the packages use the generated build/linux/moraina.desktop.
 build/linux/desktop
 build/linux/appimage/build/
-/diskvis.exe
-/diskvis-cli.exe
+/moraina.exe
+/moraina-cli.exe
 *.stackdump
 # Local build outputs: go build in the root, the Windows resources a failed
 # wails3 build leaves, the WebView2 bootstrapper the installer task fetches,
 # the CI smoke test's reports.
-/diskvis
-/diskvis-cli
+/moraina
+/moraina-cli
 /*.syso
 build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
 /scan.json

@@ -193,7 +193,7 @@ tasks:
       - xattr -cr "{{.BIN_DIR}}/{{.APP_NAME}}.app"
       - >-
         codesign --force --deep --sign "{{.SIGN_IDENTITY}}"
-        {{if ne .SIGN_IDENTITY "-"}}--options runtime --entitlements build/darwin/DiskVis.entitlements{{end}}
+        {{if ne .SIGN_IDENTITY "-"}}--options runtime --entitlements build/darwin/Moraina.entitlements{{end}}
         "{{.BIN_DIR}}/{{.APP_NAME}}.app"
       - codesign --verify --deep --strict "{{.BIN_DIR}}/{{.APP_NAME}}.app"
     vars:
@@ -233,8 +233,8 @@ tasks:
       - task: package
     cmds:
       # The entitlements let the hardened runtime send Apple Events to Finder
-      # (Move to Trash): see build/darwin/DiskVis.entitlements.
-      - wails3 tool sign --input "{{.BIN_DIR}}/{{.APP_NAME}}.app" --entitlements build/darwin/DiskVis.entitlements {{.CLI_ARGS}}
+      # (Move to Trash): see build/darwin/Moraina.entitlements.
+      - wails3 tool sign --input "{{.BIN_DIR}}/{{.APP_NAME}}.app" --entitlements build/darwin/Moraina.entitlements {{.CLI_ARGS}}
 
   sign:notarize:
     summary: Signs and notarizes the application bundle
@@ -247,4 +247,4 @@ tasks:
     deps:
       - task: package
     cmds:
-      - wails3 tool sign --input "{{.BIN_DIR}}/{{.APP_NAME}}.app" --entitlements build/darwin/DiskVis.entitlements --notarize {{.CLI_ARGS}}
+      - wails3 tool sign --input "{{.BIN_DIR}}/{{.APP_NAME}}.app" --entitlements build/darwin/Moraina.entitlements --notarize {{.CLI_ARGS}}

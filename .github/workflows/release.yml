@@ -5,7 +5,7 @@ name: Release
 #
 #   - called by auto-release.yml after a merge into master, with the CalVer
 #     version it tagged (2026.12.3, tag v2026.12.3): the release is
-#     published at once, as "latest", which is what DiskVis's updater reads;
+#     published at once, as "latest", which is what Moraina's updater reads;
 #   - a v* tag pushed by hand: the release is a draft, to be reviewed and
 #     published by hand (tags pushed by auto-release.yml with GITHUB_TOKEN
 #     do not trigger this);
@@ -19,7 +19,7 @@ name: Release
 #
 # Update signing: the release carries SHA256SUMS (every file's checksum) and
 # SHA256SUMS.sig, its ed25519 signature made with the secret
-# UPDATE_SIGNING_KEY of the environment "release". DiskVis installs an
+# UPDATE_SIGNING_KEY of the environment "release". Moraina installs an
 # update only if the signature matches the public key committed in
 # internal/update/pubkey.go (see `go run ./tools/updatekey generate`). A
 # secret that does not match that key fails the release, and so does a
@@ -125,7 +125,7 @@ jobs:
         run: |
           if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "DiskVis $VERSION" --generate-notes
+              --title "Moraina $VERSION" --generate-notes
           fi
 
   package:
@@ -208,11 +208,11 @@ jobs:
         run: |
           wails3 package
           mkdir -p dist
-          cp bin/*.AppImage "dist/diskvis-$VERSION-linux-x86_64.AppImage"
-          cp bin/diskvis.deb "dist/diskvis-$VERSION-linux-amd64.deb"
-          cp bin/diskvis.rpm "dist/diskvis-$VERSION-linux-x86_64.rpm"
-          cp bin/diskvis.pkg.tar.zst "dist/diskvis-$VERSION-linux-x86_64.pkg.tar.zst"
-          tar -C bin -czf "dist/diskvis-$VERSION-linux-amd64.tar.gz" diskvis diskvis-cli
+          cp bin/*.AppImage "dist/moraina-$VERSION-linux-x86_64.AppImage"
+          cp bin/moraina.deb "dist/moraina-$VERSION-linux-amd64.deb"
+          cp bin/moraina.rpm "dist/moraina-$VERSION-linux-x86_64.rpm"
+          cp bin/moraina.pkg.tar.zst "dist/moraina-$VERSION-linux-x86_64.pkg.tar.zst"
+          tar -C bin -czf "dist/moraina-$VERSION-linux-amd64.tar.gz" moraina moraina-cli
       # Signing: wails3 task linux:sign:packages (needs LINUX_PGP_KEY).
 
       - name: Package (Windows NSIS installer)
@@ -220,8 +220,8 @@ jobs:
         run: |
           wails3 package
           mkdir -p dist
-          cp bin/diskvis-amd64-installer.exe "dist/diskvis-$VERSION-windows-amd64-setup.exe"
-          cp bin/diskvis.exe "dist/diskvis-$VERSION-windows-amd64-portable.exe"
+          cp bin/moraina-amd64-installer.exe "dist/moraina-$VERSION-windows-amd64-setup.exe"
+          cp bin/moraina.exe "dist/moraina-$VERSION-windows-amd64-portable.exe"
       # Signing: import WINDOWS_CERTIFICATE, then wails3 task windows:sign and
       # windows:sign:installer before copying to dist/.
 
@@ -230,9 +230,9 @@ jobs:
         run: |
           wails3 task darwin:package:universal
           mkdir -p dist
-          ditto -c -k --keepParent bin/diskvis.app "dist/diskvis-$VERSION-macos-universal.zip"
+          ditto -c -k --keepParent bin/moraina.app "dist/moraina-$VERSION-macos-universal.zip"
       # Signing: import APPLE_CERTIFICATE into a temporary keychain, codesign
-      # with --options runtime --entitlements build/darwin/DiskVis.entitlements
+      # with --options runtime --entitlements build/darwin/Moraina.entitlements
       # (Move to Trash sends Apple Events to Finder; `wails3 task darwin:sign`
       # passes it), then notarize and staple the .app.
 
@@ -277,7 +277,7 @@ jobs:
             os=${target%/*}; arch=${target#*/}
             ext=""; [ "$os" = windows ] && ext=.exe
             GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$version" \
-              -o "dist/diskvis-cli-$version-$os-$arch$ext" ./cmd/diskvis-cli
+              -o "dist/moraina-cli-$version-$os-$arch$ext" ./cmd/moraina-cli
           done
           ls -l dist
       - name: Hand the files to the upload job
@@ -381,7 +381,7 @@ jobs:
         # neither listed in SHA256SUMS nor signed.
         run: |
           gh release download "$TAG" -D dist -R "$GITHUB_REPOSITORY" \
-            -p "diskvis-$VERSION-*" -p "diskvis-cli-$VERSION-*"
+            -p "moraina-$VERSION-*" -p "moraina-cli-$VERSION-*"
       - name: Checksums and update signature
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
@@ -394,10 +394,10 @@ jobs:
             go run ./tools/updatekey sign dist/SHA256SUMS > dist/SHA256SUMS.sig
             go run ./tools/updatekey verify dist/SHA256SUMS dist/SHA256SUMS.sig
           elif [ "$PUBLISH" = true ]; then
-            echo "::error::UPDATE_SIGNING_KEY is not set: an automatic release would be published unsigned, and DiskVis could not install it."
+            echo "::error::UPDATE_SIGNING_KEY is not set: an automatic release would be published unsigned, and Moraina could not install it."
             exit 1
           else
-            echo "::warning::UPDATE_SIGNING_KEY is not set: the draft is not signed, and DiskVis only announces it instead of installing it."
+            echo "::warning::UPDATE_SIGNING_KEY is not set: the draft is not signed, and Moraina only announces it instead of installing it."
           fi
       - name: Upload the checksums and publish
         env:

@@ -100,16 +100,16 @@ tasks:
         sh: 'wails3 tool docker-mounts'
 
   build:cli:
-    summary: Builds diskvis-cli, which the deb, rpm and Arch packages install
+    summary: Builds moraina-cli, which the deb, rpm and Arch packages install
     desc: |
-      DiskVis suggests `sudo diskvis-cli scan` for folders it cannot read
-      (internal/elevate) when diskvis-cli is next to it or on PATH, else a
+      Moraina suggests `sudo moraina-cli scan` for folders it cannot read
+      (internal/elevate) when moraina-cli is next to it or on PATH, else a
       du command. The AppImage does not carry it: root cannot read the
       AppImage's FUSE mount, so the suggested command would fail. bin/ also
       gets it for the release tarball.
     run: once
     cmds:
-      - go build -trimpath -buildvcs=false -ldflags="-w -s -X main.version={{.VERSION}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}-cli" ./cmd/diskvis-cli
+      - go build -trimpath -buildvcs=false -ldflags="-w -s -X main.version={{.VERSION}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}-cli" ./cmd/moraina-cli
     env:
       GOOS: linux
       CGO_ENABLED: '0'
@@ -196,9 +196,9 @@ tasks:
       - echo "StartupWMClass={{.APP_NAME}}" >> "{{.ROOT_DIR}}/build/linux/{{.APP_NAME}}.desktop"
     vars:
       APP_NAME: '{{.APP_NAME}}'
-      DISPLAY_NAME: 'DiskVis'
-      # %F: a folder opened with DiskVis (or dropped on its launcher) is
-      # scanned; DiskVis takes paths, not URLs.
+      DISPLAY_NAME: 'Moraina'
+      # %F: a folder opened with Moraina (or dropped on its launcher) is
+      # scanned; Moraina takes paths, not URLs.
       EXEC: '{{.APP_NAME}} %F'
       ICON: '{{.APP_NAME}}'
       CATEGORIES: 'Utility;'
