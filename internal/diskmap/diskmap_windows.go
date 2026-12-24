@@ -56,7 +56,8 @@ func volumeGeometry(path string) (geometry, error) {
 		return geometry{}, fmt.Errorf("%w: %s is an optical drive", ErrUnsupported, root)
 	}
 	fsName := make([]uint16, windows.MAX_PATH+1)
-	_ = windows.GetVolumeInformation(&buf[0], nil, 0, nil, nil, nil, &fsName[0], uint32(len(fsName)))
+	var serial uint32
+	volErr := windows.GetVolumeInformation(&buf[0], nil, 0, &serial, nil, nil, &fsName[0], uint32(len(fsName)))
 	var spc, bps, free, total uint32
 	r, _, e := procGetDiskFreeSpace.Call(uintptr(unsafe.Pointer(&buf[0])),
 		uintptr(unsafe.Pointer(&spc)), uintptr(unsafe.Pointer(&bps)),
@@ -69,7 +70,10 @@ func volumeGeometry(path string) (geometry, error) {
 	if size <= 0 {
 		size = int64(total) * cluster
 	}
-	return geometry{root: root, fs: windows.UTF16ToString(fsName), total: size, clusterSize: cluster}, nil
+	return geometry{
+		root: root, fs: windows.UTF16ToString(fsName), total: size, clusterSize: cluster,
+		vol: uint64(serial), volOK: volErr == nil,
+	}, nil
 }
 
 var procNtQueryVolumeInformationFile = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtQueryVolumeInformationFile")
@@ -338,6 +342,10 @@ func fileExtents(path string, geo geometry) ([]Extent, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !onVolume(h, geo) {
+		_ = windows.CloseHandle(h)
+		return nil, errOtherVolume
+	}
 	ext, err := retrievalPointers(h, geo)
 	if (err == nil && len(ext) == 0) || errors.Is(err, errNoExtents) {
 		if isWOF(h) {
@@ -347,6 +355,20 @@ func fileExtents(path string, geo geometry) ([]Extent, error) {
 	}
 	_ = windows.CloseHandle(h)
 	return ext, err
+}
+
+// onVolume reports whether the open file is on the volume mapped: a
+// link or junction the scan followed can lead to another volume, whose
+// clusters would be drawn on this map. True when it cannot tell.
+func onVolume(h windows.Handle, geo geometry) bool {
+	if !geo.volOK {
+		return true
+	}
+	var d windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &d); err != nil {
+		return true
+	}
+	return uint64(d.VolumeSerialNumber) == geo.vol
 }
 
 // wofStream is the named stream WOF keeps a compressed file's data in.
@@ -463,4 +485,11 @@ func longPath(path string) string {
 	default:
 		return `\\?\` + path
 	}
+}
+
+// volID identifies the volume by its serial number; volOK is false when
+// it is not known, and then no file is told apart.
+type volID struct {
+	vol   uint64
+	volOK bool
 }

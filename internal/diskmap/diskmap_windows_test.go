@@ -250,3 +250,28 @@ func TestWaitFlush(t *testing.T) {
 		t.Errorf("flush: %v, ran %v", err, ran)
 	}
 }
+
+// TestOtherVolume: a file whose volume serial number is not the mapped
+// volume's (reached through a junction or followed link) is not mapped.
+func TestOtherVolume(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "f")
+	if err := os.WriteFile(p, make([]byte, 64<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	geo, err := volumeGeometry(dir)
+	if err != nil || !geo.volOK {
+		t.Skip("no volume serial", err)
+	}
+	if _, err := fileExtents(p, geo); err != nil {
+		t.Fatalf("own volume: %v", err)
+	}
+	geo.vol++
+	if _, err := fileExtents(p, geo); !errors.Is(err, errOtherVolume) {
+		t.Errorf("file of another volume: %v", err)
+	}
+	recs, _, _, sum := summarize([]File{{ID: 1, Path: p}}, []readResult{{err: errOtherVolume, read: true}})
+	if len(recs) != 0 || sum.OtherVolume != 1 || sum.Unreadable != 0 {
+		t.Errorf("summary %+v", sum)
+	}
+}
