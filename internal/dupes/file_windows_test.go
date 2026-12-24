@@ -54,3 +54,45 @@ func TestOpenLooksFirst(t *testing.T) {
 	}
 	try("target", nil)
 }
+
+// TestFileID reads the 128-bit FileIdInfo identity: hard links of one file
+// share it, two files do not, and on NTFS its lower half is the 64-bit
+// file index (the layout of FILE_ID_INFO is read right).
+func TestFileID(t *testing.T) {
+	root := t.TempDir()
+	a, b := filepath.Join(root, "a"), filepath.Join(root, "b")
+	write(t, a, data(1, 4096))
+	write(t, b, data(1, 4096))
+	if err := os.Link(a, filepath.Join(root, "a2")); err != nil {
+		t.Fatal(err)
+	}
+	idOf := func(p string) (identity, windows.ByHandleFileInformation) {
+		t.Helper()
+		f, err := openFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		var d windows.ByHandleFileInformation
+		if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &d); err != nil {
+			t.Fatal(err)
+		}
+		info, err := statFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.id, d
+	}
+	ia, da := idOf(a)
+	ia2, _ := idOf(filepath.Join(root, "a2"))
+	ib, _ := idOf(b)
+	if !ia.ok || ia != ia2 || ia == ib {
+		t.Errorf("identities: a %+v, link %+v, b %+v", ia, ia2, ib)
+	}
+	if ia.vol&0xFFFFFFFF != uint64(da.VolumeSerialNumber) {
+		t.Errorf("volume serial %#x, BY_HANDLE says %#x", ia.vol, da.VolumeSerialNumber)
+	}
+	if index := uint64(da.FileIndexHigh)<<32 | uint64(da.FileIndexLow); ia.hi == 0 && ia.ino != index {
+		t.Errorf("NTFS file ID %#x, file index %#x", ia.ino, index)
+	}
+}

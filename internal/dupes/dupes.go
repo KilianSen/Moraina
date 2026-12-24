@@ -96,10 +96,11 @@ type Result struct {
 }
 
 // identity names a file on its volume regardless of its path; ok is false
-// when the file system gives no stable ID (some network shares).
+// when the file system gives no stable ID (some network shares). hi is the
+// upper half of a 128-bit file ID (ReFS), 0 elsewhere.
 type identity struct {
-	vol, ino uint64
-	ok       bool
+	vol, ino, hi uint64
+	ok           bool
 }
 
 // state is one candidate file as Find works through it.
