@@ -80,7 +80,7 @@ footer { margin-top: 32px; color: var(--subtle); font-size: 12px; }
 <header>
   <h1>Disk usage report</h1>
   <div class="path"><bdi>{{name .R.Root}}</bdi></div>
-  <div class="sub">Made {{.Generated.Format "2006-01-02 15:04"}}{{if .X.Generator}} by {{.X.Generator}}{{end}} · sizes by {{.ModeLabel}}</div>
+  <div class="sub">Scanned {{.R.ScannedAt.Local.Format "2006-01-02 15:04"}} · report made {{.Generated.Format "2006-01-02 15:04"}}{{if .X.Generator}} by {{.X.Generator}}{{end}} · sizes by {{.ModeLabel}}</div>
 </header>
 
 <section class="cards" aria-label="Summary">
