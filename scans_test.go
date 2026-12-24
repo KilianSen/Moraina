@@ -234,7 +234,7 @@ func TestSessionRestore(t *testing.T) {
 	s := &DiskService{}
 	sc := s.testScan(t, root)
 	saved := filepath.Join(t.TempDir(), "s"+snapshotExt)
-	if err := s.SaveScanTo(sc.Generation, saved); err != nil {
+	if err := s.saveScanTo(sc.Generation, saved); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.OpenScan(saved, 0); err != nil {

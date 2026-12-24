@@ -112,7 +112,7 @@ func TestOpenScan(t *testing.T) {
 	sc := s.testScan(t, root)
 
 	local := filepath.Join(t.TempDir(), "local"+snapshot.Ext)
-	if err := s.SaveScanTo(sc.Generation, local); err != nil {
+	if err := s.saveScanTo(sc.Generation, local); err != nil {
 		t.Fatal(err)
 	}
 	info, err := s.OpenScan(local, 0)
@@ -216,7 +216,7 @@ func TestSnapshotSettings(t *testing.T) {
 	}
 	// Opening a saved scan follows showHidden.
 	path := filepath.Join(t.TempDir(), "s"+snapshotExt)
-	if err := s.SaveScanTo(sc.Generation, path); err != nil {
+	if err := s.saveScanTo(sc.Generation, path); err != nil {
 		t.Fatal(err)
 	}
 	v.Display.ShowHidden = false

@@ -93,7 +93,7 @@ func TestMadeHere(t *testing.T) {
 	s := &DiskService{}
 	sc := s.testScan(t, root)
 	saved := filepath.Join(t.TempDir(), "saved"+snapshot.Ext)
-	if err := s.SaveScanTo(sc.Generation, saved); err != nil {
+	if err := s.saveScanTo(sc.Generation, saved); err != nil {
 		t.Fatal(err)
 	}
 	meta, err := snapshot.ReadMeta(saved)
@@ -183,7 +183,7 @@ func TestMadeHere(t *testing.T) {
 		}
 		// Nor does saving it again.
 		again := filepath.Join(t.TempDir(), "again"+snapshot.Ext)
-		if err := s.SaveScanTo(info.Generation, again); err != nil {
+		if err := s.saveScanTo(info.Generation, again); err != nil {
 			t.Fatal(err)
 		}
 		if info, _ := s.OpenScan(again, 0); !info.Snapshot.Remote {
@@ -207,7 +207,7 @@ func TestSavedFolderCheck(t *testing.T) {
 	s := &DiskService{}
 	sc := s.testScan(t, root)
 	saved := filepath.Join(t.TempDir(), "saved"+snapshot.Ext)
-	if err := s.SaveScanTo(sc.Generation, saved); err != nil {
+	if err := s.saveScanTo(sc.Generation, saved); err != nil {
 		t.Fatal(err)
 	}
 	open := func(file string) (int, uint32) {

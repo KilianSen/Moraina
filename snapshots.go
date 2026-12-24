@@ -407,11 +407,13 @@ func (s *DiskService) SaveScan(generation int) (string, error) {
 	if filepath.Ext(path) == "" {
 		path += snapshot.Ext
 	}
-	return path, s.SaveScanTo(generation, path)
+	return path, s.saveScanTo(generation, path)
 }
 
-// SaveScanTo saves the scan of generation to path.
-func (s *DiskService) SaveScanTo(generation int, path string) error {
+// saveScanTo saves the scan of generation to path. Not bound: the
+// frontend saves through SaveScan, whose path the user picked, so that
+// script in the window cannot write files where it likes.
+func (s *DiskService) saveScanTo(generation int, path string) error {
 	t, err := s.finishedScan(generation)
 	if err != nil {
 		return err

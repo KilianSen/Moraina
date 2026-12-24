@@ -19,7 +19,7 @@ func TestElevatedTabArgs(t *testing.T) {
 	// B is a saved scan that was opened: it reopens from its file.
 	b := s.testScan(t, rootB)
 	saved := filepath.Join(t.TempDir(), "b"+snapshotExt)
-	if err := s.SaveScanTo(b.Generation, saved); err != nil {
+	if err := s.saveScanTo(b.Generation, saved); err != nil {
 		t.Fatal(err)
 	}
 	opened, err := s.OpenScan(saved, b.Generation)

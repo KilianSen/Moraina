@@ -245,13 +245,6 @@ export function ExportReport(generation: number, id: number, opts: $models.Expor
 }
 
 /**
- * ExportReportTo writes the report of the node id to path.
- */
-export function ExportReportTo(generation: number, id: number, opts: $models.ExportOptions, path: string): $CancellablePromise<void> {
-    return $Call.ByID(259628921, generation, id, opts, path);
-}
-
-/**
  * Extensions groups the files under id by extension.
  */
 export function Extensions(generation: number, id: number, mode: string): $CancellablePromise<scan$0.ExtStat[] | null> {
@@ -472,13 +465,6 @@ export function Rules(generation: number): $CancellablePromise<patterns$0.Rule[]
  */
 export function SaveScan(generation: number): $CancellablePromise<string> {
     return $Call.ByID(1506210036, generation);
-}
-
-/**
- * SaveScanTo saves the scan of generation to path.
- */
-export function SaveScanTo(generation: number, path: string): $CancellablePromise<void> {
-    return $Call.ByID(4051989021, generation, path);
 }
 
 /**
