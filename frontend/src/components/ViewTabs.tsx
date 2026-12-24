@@ -12,6 +12,8 @@ export interface ViewTab<T extends string> {
   icon: LucideIcon;
   /** A count after the label (Patterns: how many were found), or a marker. */
   badge?: ReactNode;
+  /** Its keyboard shortcut as written (Alt+1, ⌥1), for the tooltip. */
+  shortcut?: string;
 }
 
 /**
@@ -77,12 +79,13 @@ export function ViewTabs<T extends string>({
   return (
     <div ref={boxRef} className="flex h-10 min-w-0 shrink-0 items-stretch border-b border-line/70 bg-surface px-2.5">
       <div role="tablist" aria-label="Views" className="flex min-w-0 gap-1" onKeyDown={onKeyDown}>
-        {shown.map(({ id, label, icon: Icon, badge }) => {
+        {shown.map(({ id, label, icon: Icon, badge, shortcut }) => {
           const isActive = active === id;
           return (
             <button
               key={id}
               id={`${idPrefix}tab-${id}`}
+              title={shortcut ? `${label} (${shortcut})` : undefined}
               role="tab"
               aria-selected={isActive}
               aria-controls={`${idPrefix}tabpanel`}

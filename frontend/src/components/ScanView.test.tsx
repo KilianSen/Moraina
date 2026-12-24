@@ -142,4 +142,55 @@ describe("ScanView", () => {
     view.unmount();
     expect(calls.some((c) => c.name === "CloseScan" && c.args[0] === 5)).toBe(true);
   });
+
+  it("switches the view with Alt+1 to Alt+9 by the key's place, as Option+digit types other characters on macOS", async () => {
+    answers.set("StartScan", () => ({ generation: 5, rootId: 1, rootPath: "C:\\", snapshot: null }));
+    answers.set("Progress", () => progress(5, true));
+    render(
+      <ScanView
+        tabKey={1}
+        active
+        request={{ seq: 1, kind: "scan", path: "C:\\" }}
+        startup={null}
+        prefs={prefs}
+        volumes={[]}
+        onRefreshVolumes={vi.fn()}
+        histories={new Map()}
+        recentScans={[]}
+        tabCount={1}
+        otherTabs={[]}
+        onState={vi.fn()}
+        onOpenInNewTab={vi.fn()}
+        onHistory={vi.fn()}
+        onHealth={vi.fn()}
+        sameRoot={(a, b) => a === b}
+      />,
+    );
+    for (let i = 0; i < 4; i++) {
+      await act(() => Promise.resolve());
+    }
+    const selected = () => document.querySelector("[role='tab'][aria-selected='true']")?.textContent;
+    // Option+2, then Option+1 on a US Mac keyboard: "™" and "¡", codes Digit2 and Digit1.
+    act(() => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "™", code: "Digit2", altKey: true, bubbles: true }),
+      );
+    });
+    expect(selected()).toContain("Largest files");
+    act(() => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "¡", code: "Digit1", altKey: true, bubbles: true }),
+      );
+    });
+    expect(selected()).toContain("Treemap");
+    act(() => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "3", code: "Digit3", altKey: true, bubbles: true }),
+      );
+    });
+    expect(selected()).toContain("File types");
+    expect(document.querySelector("[role='tab'][aria-selected='true']")?.getAttribute("title")).toBe(
+      "File types (Alt+3)",
+    );
+  });
 });

@@ -33,6 +33,8 @@ export function shortcutGroups(mac = isMac): { title: string; items: Shortcut[] 
         { keys: ["Enter", "↓"], does: "From the search box: go to the results" },
         { keys: ["Esc"], does: "In the search box: clear it, then leave it" },
         { keys: [mac ? "⌘↑" : `${alt}↑`], does: "Up one level" },
+        { keys: [`${alt}1 … ${alt}9`], does: "Switch the view (Treemap, Largest files, … Search)" },
+        { keys: ["F6"], does: "Move between the tree and the view" },
         { keys: ["←", "→"], does: "On the divider: make the panes narrower or wider; on the view tabs: switch view" },
       ],
     },

@@ -62,6 +62,7 @@ import { ElevationBanner } from "./ElevationBanner";
 import { Search } from "./Search";
 import { SelectionBar } from "./SelectionBar";
 import { type ViewTab, ViewTabs } from "./ViewTabs";
+import { altKey } from "../lib/platform";
 import { Patterns } from "./Insights";
 import { Segmented } from "./Segmented";
 import { modsOf, useSelection } from "../lib/selection";
@@ -81,17 +82,20 @@ import { PANEL_TRANSITION } from "../lib/motion";
 
 type Tab = "map" | "files" | "types" | "age" | "cleanup" | "patterns" | "dupes" | "diskmap" | "search" | "grew";
 
-const TABS: ViewTab<Tab>[] = [
-  { id: "map", label: "Treemap", icon: LayoutGrid },
-  { id: "files", label: "Largest files", icon: Files },
-  { id: "types", label: "File types", icon: ChartPie },
-  { id: "age", label: "Age", icon: CalendarClock },
-  { id: "cleanup", label: "Cleanup", icon: Sparkles },
-  { id: "patterns", label: "Patterns", icon: Lightbulb },
-  { id: "dupes", label: "Duplicates", icon: CopyCheck },
-  { id: "diskmap", label: "Disk map", icon: Grid3x3 },
-  { id: "search", label: "Search", icon: SearchIcon },
-];
+/** The views, in the order of their shortcuts: Alt+1 (⌥1 on macOS) to Alt+9. */
+const TABS: ViewTab<Tab>[] = (
+  [
+    { id: "map", label: "Treemap", icon: LayoutGrid },
+    { id: "files", label: "Largest files", icon: Files },
+    { id: "types", label: "File types", icon: ChartPie },
+    { id: "age", label: "Age", icon: CalendarClock },
+    { id: "cleanup", label: "Cleanup", icon: Sparkles },
+    { id: "patterns", label: "Patterns", icon: Lightbulb },
+    { id: "dupes", label: "Duplicates", icon: CopyCheck },
+    { id: "diskmap", label: "Disk map", icon: Grid3x3 },
+    { id: "search", label: "Search", icon: SearchIcon },
+  ] satisfies ViewTab<Tab>[]
+).map((t, i) => ({ ...t, shortcut: `${altKey}${i + 1}` }));
 /** Shown while comparing with a baseline. */
 const GREW_TAB = { id: "grew" as const, label: "Grew most", icon: TrendingUp };
 const TAB_IDS = [...TABS.map((t) => t.id), GREW_TAB.id];
@@ -991,8 +995,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           e.preventDefault();
           up(parent);
         }
-      } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
-        const target = TABS[Number(e.key) - 1];
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+        // By the key's place, not its character: Option+1 types "¡" on macOS.
+        const target = TABS[Number(e.code.slice(5)) - 1];
         if (target) {
           e.preventDefault();
           setTab(target.id);

@@ -24,6 +24,9 @@ describe("ShortcutsDialog", () => {
     expect(keys(true)).toContain("⌘↑");
     expect(keys(false)).toContain("Ctrl+T");
     expect(keys(false)).toContain("Alt+↑");
+    // The view shortcuts: Option on macOS.
+    expect(keys(true)).toContain("⌥1 … ⌥9");
+    expect(keys(false)).toContain("Alt+1 … Alt+9");
     // Switching tabs takes Ctrl on macOS too, as in browsers.
     expect(keys(true)).toContain("Ctrl+Tab");
   });

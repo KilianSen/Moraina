@@ -190,7 +190,16 @@ export default function App() {
     setActiveKey(key);
   }, []);
 
+  // Where focus goes once the tab shown changes by closing or switching tabs
+  // (see the effect below); null: it stays where it is.
+  const focusAfterClose = useRef<"strip" | "panel" | null>(null);
+
   const selectTab = useCallback((key: number) => {
+    if (key !== current.current.activeKey) {
+      // Focus in the tab left behind would be lost (it goes inert): into the
+      // tab shown next instead (Ctrl+Tab, a tab picked in the palette).
+      focusAfterClose.current = document.activeElement?.closest("[data-tab-strip]") ? "strip" : "panel";
+    }
     current.current = { ...current.current, activeKey: key };
     setActiveKey(key);
   }, []);
@@ -237,13 +246,14 @@ export default function App() {
     [sameRoot, selectTab, showHere, newTab],
   );
 
-  // Keep focus inside the newly active tab when switching tabs or closing one.
-  const focusAfterClose = useRef<"strip" | "panel" | null>(null);
+  // Where focus goes once a tab is closed or switched to (and only then, not
+  // when a scan starts or a drop opens a tab): the strip, if it was there,
+  // else the content of the tab shown next.
   useEffect(() => {
     const where = focusAfterClose.current;
     focusAfterClose.current = null;
     const focused = document.activeElement;
-    if (focused && focused !== document.body && focused.isConnected && !focused.closest("[inert]")) {
+    if (!where || (focused && focused !== document.body && focused.isConnected && !focused.closest("[inert]"))) {
       return; // focus is still somewhere useful
     }
     const tab = document.getElementById(`scan-tab-${activeKey}`);
