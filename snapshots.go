@@ -180,8 +180,21 @@ func (s *DiskService) autosave(ctx context.Context, sc *scan.Scan) (string, erro
 	}
 	s.snap.autosaved[sc.Generation] = path
 	s.snap.mu.Unlock()
-	pruneAutosaves(dir, key, s.store().Get().Snapshots.AutosaveKeep)
+	pruneAutosaves(dir, key, s.store().Get().Snapshots.AutosaveKeep, s.filesInUse())
 	return path, nil
+}
+
+// filesInUse are the saved scans pruning must not delete: those open tabs
+// were opened from or autosaved to, and those the session file lists
+// (maybe another DiskVis's tabs), all to be reopened.
+func (s *DiskService) filesInUse() []string {
+	files := s.sessionFiles()
+	if path, err := sessionFile(); err == nil {
+		sessionMu.Lock()
+		files = append(files, readSession(path)...)
+		sessionMu.Unlock()
+	}
+	return files
 }
 
 // staleTempAge is how old a temporary file of an unfinished save in the
@@ -212,8 +225,9 @@ func sweepAutosaveTemps() {
 	}
 }
 
-// pruneAutosaves keeps the newest keep autosaves whose names start with key.
-func pruneAutosaves(dir, key string, keep int) {
+// pruneAutosaves keeps the newest keep autosaves whose names start with key,
+// and those in inUse.
+func pruneAutosaves(dir, key string, keep int, inUse []string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -228,7 +242,10 @@ func pruneAutosaves(dir, key string, keep int) {
 	}
 	slices.Sort(mine) // by time: the names end in a sortable timestamp
 	for _, n := range mine[:max(len(mine)-keep, 0)] {
-		_ = os.Remove(filepath.Join(dir, n))
+		path := filepath.Join(dir, n)
+		if !slices.ContainsFunc(inUse, func(f string) bool { return sameRoot(f, path) }) {
+			_ = os.Remove(path)
+		}
 	}
 }
 
