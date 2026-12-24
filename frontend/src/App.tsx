@@ -518,10 +518,11 @@ export default function App() {
       } else if (ctrl && !e.altKey && !e.shiftKey && (key === "w" || key === "f4")) {
         e.preventDefault();
         closeTab(current.current.activeKey);
-      } else if (ctrl && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
-        // Ctrl+1 to Ctrl+8 pick a tab, Ctrl+9 the last one.
+      } else if (ctrl && !e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+        // Ctrl+1 to Ctrl+8 pick a tab, Ctrl+9 the last one. By the key's place,
+        // not its character: the digit row types "&é\"'(" on AZERTY.
         const list = current.current.tabs;
-        const n = Number(e.key);
+        const n = Number(e.code.slice(5));
         const t = n === 9 ? list[list.length - 1] : list[n - 1];
         if (t) {
           e.preventDefault();

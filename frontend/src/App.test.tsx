@@ -80,6 +80,25 @@ describe("App focus on tab changes", () => {
   });
 });
 
+describe("App tab shortcuts", () => {
+  it("picks a tab with Ctrl+digit by the key's place, as the digit row types other characters on AZERTY", async () => {
+    render(<App />);
+    await settle();
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    await settle();
+    const selected = () => screen.getAllByRole("tab").findIndex((t) => t.getAttribute("aria-selected") === "true");
+    expect(selected()).toBe(1);
+    // Ctrl+1 on a French keyboard: the key types "&".
+    fireEvent.keyDown(window, { key: "&", code: "Digit1", ctrlKey: true });
+    await settle();
+    expect(selected()).toBe(0);
+    fireEvent.keyDown(window, { key: "_", code: "Digit8", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "ç", code: "Digit9", ctrlKey: true });
+    await settle();
+    expect(selected()).toBe(1);
+  });
+});
+
 describe("App command palette", () => {
   it("opens a dialog picked in the palette with the app behind it locked and the focus in it", async () => {
     const view = render(<App />);
