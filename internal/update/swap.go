@@ -11,15 +11,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"moraina/internal/appenv"
 )
 
-// Command-line flags of the updated DiskVis and of the installer helper.
+// Command-line flags of the updated Moraina and of the installer helper.
 const (
-	// WaitFlag (--wait-pid=<pid>) makes DiskVis wait for the process that
+	// WaitFlag (--wait-pid=<pid>) makes Moraina wait for the process that
 	// started it to exit before it starts: the old instance holds the
 	// single instance lock (and, for the installer, the exe) until then.
 	WaitFlag = "--wait-pid"
-	// HelperFlag, as the first argument, runs DiskVis as the installer
+	// HelperFlag, as the first argument, runs Moraina as the installer
 	// helper (RunHelper) instead of the app.
 	HelperFlag = "--update-helper"
 )
@@ -83,7 +85,7 @@ func replaceFile(target, staged string, want [32]byte, start func() error) ([]st
 // bundle, to be removed at the next start.
 func replaceBundle(bundle, zipPath string, start func(bundle string) error) ([]string, error) {
 	parent := filepath.Dir(bundle)
-	tmp, err := os.MkdirTemp(parent, ".diskvis-update-*")
+	tmp, err := os.MkdirTemp(parent, ".moraina-update-*")
 	if err != nil {
 		return nil, err
 	}
@@ -186,10 +188,13 @@ func writeAtomic(path string, data []byte) error {
 	return nil
 }
 
-// startProcess starts path with args and does not wait for it.
+// startProcess starts path with args and does not wait for it. A new
+// AppImage gets the session's environment, not the one the old AppImage
+// set up (its variables point into the old one's mount).
 func startProcess(path string, args []string) error {
 	cmd := exec.CommandContext(context.Background(), path, args...) //nolint:gosec // our own exe, or open(1)
 	cmd.Dir = filepath.Dir(path)
+	cmd.Env = appenv.ForChild()
 	detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
@@ -199,7 +204,7 @@ func startProcess(path string, args []string) error {
 
 // writable reports why a new file cannot be created in dir, nil if it can.
 func writable(dir string) error {
-	f, err := os.CreateTemp(dir, ".diskvis-write-test-*")
+	f, err := os.CreateTemp(dir, ".moraina-write-test-*")
 	if err != nil {
 		if pe, ok := errors.AsType[*os.PathError](err); ok {
 			return pe.Err

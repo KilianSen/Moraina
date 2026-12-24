@@ -40,7 +40,7 @@ import {
   isMac,
   sizeOf,
 } from "../lib/api";
-import type { Sample } from "../../bindings/diskvis/internal/history/models";
+import type { Sample } from "../../bindings/moraina/internal/history/models";
 import { formatBytes, formatCount } from "../lib/format";
 import { useLive, useStored, useWindowWidth } from "../lib/hooks";
 import { useLiveRefresh } from "../lib/live";
@@ -66,7 +66,7 @@ import { altKey } from "../lib/platform";
 import { Patterns } from "./Insights";
 import { Segmented } from "./Segmented";
 import { modsOf, useSelection } from "../lib/selection";
-import { Density, ElevationOffer, type SettingsState, TreemapColoring, modeOf } from "../lib/settings";
+import { Density, ElevationOffer, type SettingsState, TreemapColoring, modeOf, unitsOf } from "../lib/settings";
 import { type OpenTabBaseline, ScanMenu } from "./ScanMenu";
 import { RecentScansSection } from "./RecentScans";
 import { CompareBar, SnapshotBanner } from "./CompareBar";
@@ -108,10 +108,10 @@ const COLORING_SETTING: Record<Coloring, TreemapColoring> = {
 };
 
 const TRASH_NAME = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
-const FOREIGN_TRASH = `DiskVis runs as another administrator account: moving to the ${TRASH_NAME} is off in this window.`;
+const FOREIGN_TRASH = `Moraina runs as another administrator account: moving to the ${TRASH_NAME} is off in this window.`;
 
 /** The other-account warning, dismissed for this session. */
-const FOREIGN_DISMISSED = "diskvis.foreignDismissed";
+const FOREIGN_DISMISSED = "moraina.foreignDismissed";
 
 /** The split between the tree and the right-hand panel. */
 const MIN_LEFT = 420;
@@ -119,7 +119,7 @@ const MIN_RIGHT = 360;
 const clampLeft = (w: number, windowWidth: number) => Math.max(MIN_LEFT, Math.min(windowWidth - MIN_RIGHT, w));
 
 /** The split, remembered between runs (a fraction of the window's width). */
-const SPLIT_KEY = "diskvis.split";
+const SPLIT_KEY = "moraina.split";
 function readSplit(): number {
   const f = Number(localStorage.getItem(SPLIT_KEY));
   return f >= 0.15 && f <= 0.85 ? f : 0.5;
@@ -240,7 +240,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const [startedAt, setStartedAt] = useState(0);
   const [tick, setTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [storedTab, setTab] = useStored<Tab>("diskvis.tab", "map", TAB_IDS);
+  const [storedTab, setTab] = useStored<Tab>("moraina.tab", "map", TAB_IDS);
   // The comparison with a baseline, for the scan of its generation.
   const [compare, setCompare] = useState<CompareInfo | null>(null);
   const [comparing, setComparing] = useState(false); // a Compare call is running
@@ -248,6 +248,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const [treemapByChange, setTreemapByChange] = useState(true);
   const settings = prefs.settings;
   const mode = modeOf(settings);
+  // Handed to the memoized tree and treemap, so they render again in new units.
+  const units = unitsOf(settings);
   const { update: updateSettings } = prefs;
   const dense = settings?.display.density === Density.DensityCompact;
   const setColoring = useCallback(
@@ -405,7 +407,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     setError(null);
     setStarting(path);
     const my = ++startSeq.current;
-    return call(generation.current)
+    // The scan this one replaces in the backend (0: none, a new one).
+    const replaced = generation.current;
+    return call(replaced)
       .then((info) => {
         if (!mounted.current) {
           // The tab was closed meanwhile.
@@ -413,9 +417,17 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           return null;
         }
         // A scan started after this one owns the view (clicking C:, then
-        // D:): the backend refuses an older one, so this is a safeguard.
+        // D:). A rescan the backend refuses itself; two scans asked for in an
+        // empty tab both went out as new ones, so this one is still open.
         if (info.generation < generation.current) {
+          void Disk.CloseScan(info.generation);
           return null;
+        }
+        // The scan shown is not the one the backend replaced (both asked for
+        // in an empty tab): close it, or it runs on in no tab. (A scan the
+        // backend did replace is gone already; closing it again does nothing.)
+        if (generation.current !== 0 && generation.current !== replaced) {
+          void Disk.CloseScan(generation.current);
         }
         generation.current = info.generation;
         const buffered = early.current?.generation === info.generation ? early.current : null;
@@ -945,6 +957,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
       handlers.current.trashFrom(item.id);
     }
   }, []);
+  const onMapTrash = useCallback((id: number) => {
+    handlers.current.trashFrom(id);
+  }, []);
   // Keyboard use of the items of every view (tree, lists, results, treemap):
   // the ContextMenu key or Shift+F10 opens the item menu at the item, Ctrl+C
   // copies the selection's paths, Ctrl+O opens the item, Alt+Up (Cmd+Up)
@@ -953,6 +968,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   useEffect(() => {
     keyActions.current = { sel, fileActions, parent: parentCrumbId, openDir };
   });
+  // Picks a view as a click on its tab does (Alt+1 to Alt+9, the palette); set below.
+  const pickView = useRef<(id: Tab) => void>(() => undefined);
   useEffect(() => {
     if (!active || !hasScan) {
       return;
@@ -1000,7 +1017,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         const target = TABS[Number(e.code.slice(5)) - 1];
         if (target) {
           e.preventDefault();
-          setTab(target.id);
+          pickView.current(target.id);
         }
       } else if (e.key === "F6" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -1020,7 +1037,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     return () => {
       window.removeEventListener("keydown", onKey);
     };
-  }, [active, hasScan, tabKey, setTab]);
+  }, [active, hasScan, tabKey]);
 
   const selectionInfo = useLive(
     () => (scan && sel.multi ? Disk.Selection(gen, sel.list()) : null),
@@ -1077,20 +1094,18 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         if (parent) {
           up(parent);
         }
-      } else if (cmd === "view:search") {
-        goSearch();
       } else if (cmd.startsWith("view:")) {
         const id = cmd.slice(5) as Tab;
         if (TAB_IDS.includes(id)) {
-          setTab(id);
+          pickView.current(id);
         }
       }
     };
-    window.addEventListener("diskvis:cmd", onCmd);
+    window.addEventListener("moraina:cmd", onCmd);
     return () => {
-      window.removeEventListener("diskvis:cmd", onCmd);
+      window.removeEventListener("moraina:cmd", onCmd);
     };
-  }, [active, scan, scanning, origin, startScan, goSearch, setTab]);
+  }, [active, scan, scanning, origin, startScan]);
   /** Clearing the search: back to the view it was started from, if any. */
   const leaveSearch = () => {
     setQuery("");
@@ -1107,6 +1122,18 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     setSearchFrom(null);
     setTab(id);
   };
+  // A view picked by key or in the palette: as a click on its tab, so a
+  // later Escape in the search does not go back to a view left long ago;
+  // Search as Ctrl+F (back to the view shown, the box focused).
+  useEffect(() => {
+    pickView.current = (id) => {
+      if (id === "search") {
+        goSearch();
+      } else {
+        chooseView(id);
+      }
+    };
+  });
   // Ctrl+F (Cmd+F) goes to the search box of the tab shown.
   const ctrlF = useRef(goSearch);
   useEffect(() => {
@@ -1443,7 +1470,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           </span>
           <button
             className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg"
-            title="Dismiss until DiskVis restarts"
+            title="Dismiss until Moraina restarts"
             aria-label="Dismiss"
             onClick={() => {
               sessionStorage.setItem(FOREIGN_DISMISSED, "1");
@@ -1515,6 +1542,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
               rows={rows ?? []}
               rules={rules}
               mode={mode}
+              units={units}
               selectedId={selectedId}
               hoveredId={hoveredId}
               onHover={setHoveredId}
@@ -1573,8 +1601,10 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   onSelect={reveal}
                   onOpen={openDir}
                   onContextMenu={openMenu}
+                  onTrash={onMapTrash}
                   changes={activeCompare && treemapByChange ? treemapChanges : null}
                   mode={mode}
+                  units={units}
                   coloring={coloring}
                   onColoring={setColoring}
                   byChange={activeCompare ? { on: treemapByChange, onChange: setTreemapByChange } : undefined}
@@ -1598,7 +1628,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   report={age ?? undefined}
                   mode={mode}
                   rootPath={scan.rootPath}
-                  selectedId={selectedId}
+                  sel={sel}
                   staleMonths={settings?.cleanup.staleMonths ?? 6}
                   onSearch={goSearch}
                   onSelect={reveal}
@@ -1635,11 +1665,12 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   items={grewMost}
                   mode={mode}
                   rootPath={scan.rootPath}
-                  selectedId={selectedId}
+                  sel={sel}
                   onSelect={reveal}
                   onContextMenu={openMenu}
                   onTrash={trashFrom}
                   onOpen={openDir}
+                  dense={dense}
                 />
               )}
               {tab === "dupes" && (
@@ -1697,6 +1728,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   onTrash={trash}
                   onError={setError}
                   onIgnore={ignoreMatch}
+                  sel={sel}
+                  onOpen={openDir}
                 />
               )}
               {tab === "cleanup" && (

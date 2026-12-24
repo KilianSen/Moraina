@@ -13,13 +13,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/elevate"
-	"diskvis/internal/history"
-	"diskvis/internal/integrate"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
-	"diskvis/internal/volumes"
+	"moraina/internal/configdir"
+	"moraina/internal/elevate"
+	"moraina/internal/history"
+	"moraina/internal/integrate"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
+	"moraina/internal/snapshot"
+	"moraina/internal/volumes"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -42,8 +43,8 @@ func init() {
 	application.RegisterEvent[LaunchRequest](EventLaunch)
 }
 
-// appID is DiskVis's reverse-DNS identifier.
-const appID = "com.kiliansen.diskvis"
+// appID is Moraina's reverse-DNS identifier.
+const appID = "com.kiliansen.moraina"
 
 // IntegrationService is the API for the system integration: the tray icon,
 // disk history, low-space alerts, starting with the system and the context
@@ -108,20 +109,27 @@ func newIntegrationService(prefs *settings.Store, launch launchArgs) *Integratio
 func (s *IntegrationService) integrator() *integrate.Integrator {
 	s.integOnce.Do(func() {
 		// The AppImage, not its temporary mount: integration_platform.go.
-		s.integ = integrate.New(integrate.App{Exe: integrationExe(), Name: "DiskVis", ID: appID})
+		s.integ = integrate.New(integrate.App{Exe: integrationExe(), Name: "Moraina", ID: appID})
 	})
 	return s.integ
 }
 
-// singleInstanceID is the lock a second DiskVis finds the first one by. An
+// singleInstanceID is the lock a second Moraina finds the first one by. An
 // elevated instance has a lock of its own: it starts while the instance
 // that relaunched it is still running (see RescanElevated), and Windows
-// would not let a normal instance pass it arguments anyway. A test run
-// with its own config folder does not talk to the user's DiskVis; its
-// element starts with a letter, as D-Bus requires on Linux.
+// would not let a normal instance pass it arguments anyway (a normal
+// launch reaches it through the hand-over pipe instead: handover_windows.go).
+// A test run with its own config folder does not talk to the user's
+// Moraina; its element starts with a letter, as D-Bus requires on Linux.
 func singleInstanceID() string {
+	return instanceID(elevate.IsElevated())
+}
+
+// instanceID is singleInstanceID of a normal (elevated: false) or an
+// elevated instance.
+func instanceID(elevated bool) string {
 	id := appID
-	if elevate.IsElevated() {
+	if elevated {
 		id += ".admin"
 	}
 	if d := os.Getenv(configdir.EnvOverride); d != "" {
@@ -133,18 +141,34 @@ func singleInstanceID() string {
 }
 
 // singleInstance makes a second launch hand its arguments to this
-// instance and exit. nil (no lock) where the lock cannot work.
+// instance and exit. nil (no lock) where the lock cannot work, or another
+// program holds it (Windows: lockSquatted), so that Moraina does not exit
+// at start.
+//
+// What a second launch hands over is encrypted with a key derived from
+// this user's secret in the config folder: on macOS the hand-over is a
+// distributed notification any process of the session (sandboxed ones
+// included) could post, to make Moraina scan or open what it likes.
 func (s *IntegrationService) singleInstance() *application.SingleInstanceOptions {
 	if !singleInstanceUsable() {
 		return nil
 	}
-	return &application.SingleInstanceOptions{
-		UniqueID:               singleInstanceID(),
+	id := singleInstanceID()
+	if lockSquatted(id) {
+		log.Printf("the single instance lock is held by another program: running without it")
+		return nil
+	}
+	opts := &application.SingleInstanceOptions{
+		UniqueID:               id,
 		OnSecondInstanceLaunch: s.secondInstance,
 	}
+	if key, ok := snapshot.DeriveKey("single-instance"); ok {
+		opts.EncryptionKey = key
+	}
+	return opts
 }
 
-// secondInstance handles DiskVis started again: a folder or saved scan on
+// secondInstance handles Moraina started again: a folder or saved scan on
 // its command line is shown here; without one, the window comes to the
 // front. A second autostart (--tray alone) changes nothing.
 func (s *IntegrationService) secondInstance(data application.SecondInstanceData) {
@@ -195,7 +219,7 @@ func (s *IntegrationService) attachWindow(w *application.WebviewWindow, maximise
 	s.mu.Lock()
 	s.win, s.maximise = w, maximise
 	s.mu.Unlock()
-	// Closing the window keeps DiskVis in the tray, if the settings say so.
+	// Closing the window keeps Moraina in the tray, if the settings say so.
 	w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		if s.quitting.Load() {
 			return
@@ -226,7 +250,7 @@ func (s *IntegrationService) showWindow() {
 	w.Show().Focus()
 }
 
-// quit ends DiskVis, also when closing to the tray.
+// quit ends Moraina, also when closing to the tray.
 func (s *IntegrationService) quit() {
 	s.quitting.Store(true)
 	if app := application.Get(); app != nil {
@@ -267,6 +291,8 @@ func (s *IntegrationService) ServiceStartup(ctx context.Context, _ application.S
 		s.startToastActivator()
 	})
 	go s.sampler(ctx)
+	// Running as administrator, take normal launches' hand-overs.
+	s.startHandover()
 	return nil
 }
 
@@ -280,6 +306,7 @@ func (s *IntegrationService) ServiceStartup(ctx context.Context, _ application.S
 //nolint:unparam // the signature is fixed by application.ServiceShutdown
 func (s *IntegrationService) ServiceShutdown() error {
 	s.quitting.Store(true)
+	s.stopHandover()
 	s.mu.Lock()
 	s.tray = nil
 	s.mu.Unlock()
@@ -394,6 +421,20 @@ func (s *IntegrationService) sampler(ctx context.Context) {
 	}
 }
 
+// updateTray shows vols in the tray icon t, unless t was removed (or
+// replaced) while the drives were listed, which can take seconds: trayMu
+// keeps apply from removing it meanwhile.
+func (s *IntegrationService) updateTray(t *trayIcon, vols []volumes.Volume, units settings.Units, in settings.Integration) {
+	s.trayMu.Lock()
+	defer s.trayMu.Unlock()
+	s.mu.Lock()
+	current := s.tray == t
+	s.mu.Unlock()
+	if current {
+		t.update(vols, units, in)
+	}
+}
+
 // sample looks at the drives once. History is recorded if it is on and
 // due (or force, after a scan); alerts are checked if they are on.
 func (s *IntegrationService) sample(now time.Time, force bool) {
@@ -415,7 +456,7 @@ func (s *IntegrationService) sample(now time.Time, force bool) {
 	}
 	s.mu.Unlock()
 	if t != nil {
-		t.update(vols, v.Display.Units, in)
+		s.updateTray(t, vols, v.Display.Units, in)
 	}
 	if due {
 		rs := make([]history.Reading, 0, len(vols))
@@ -471,9 +512,9 @@ func (s *IntegrationService) alertLow(vol volumes.Volume, units settings.Units) 
 
 // IntegrationStatus describes the system integration for the settings.
 type IntegrationStatus struct {
-	// Autostart: DiskVis starts when the user logs in.
+	// Autostart: Moraina starts when the user logs in.
 	Autostart integrate.Status `json:"autostart"`
-	// ContextMenu: "Scan with DiskVis" in the file manager.
+	// ContextMenu: "Scan with Moraina" in the file manager.
 	ContextMenu integrate.Status `json:"contextMenu"`
 	// Tray: this platform can show a tray (menu bar) icon.
 	Tray bool `json:"tray"`
@@ -493,7 +534,7 @@ type IntegrationStatus struct {
 // errElevatedIntegration refuses to change registrations as administrator.
 // On Linux and macOS too: as root the entries would go to root's account,
 // or (sudo keeping $HOME) be files owned by root in the user's.
-var errElevatedIntegration = errors.New("DiskVis runs as administrator (root): start it normally to change this, " +
+var errElevatedIntegration = errors.New("Moraina runs as administrator (root): start it normally to change this, " + //nolint:staticcheck // ST1005: shown to the user, starts with the product name
 	"so that the entry is made for your account")
 
 // Status reports the state of the system integration.
@@ -513,7 +554,7 @@ func (s *IntegrationService) Status() IntegrationStatus {
 	return st
 }
 
-// SetAutostart adds or removes the entry that starts DiskVis, minimised to
+// SetAutostart adds or removes the entry that starts Moraina, minimised to
 // the tray, when the user logs in. It returns the new status.
 func (s *IntegrationService) SetAutostart(on bool) (IntegrationStatus, error) {
 	if elevate.IsElevated() {
@@ -523,7 +564,7 @@ func (s *IntegrationService) SetAutostart(on bool) (IntegrationStatus, error) {
 	return s.Status(), err
 }
 
-// SetContextMenu adds or removes "Scan with DiskVis" in the file manager's
+// SetContextMenu adds or removes "Scan with Moraina" in the file manager's
 // context menu. It returns the new status.
 func (s *IntegrationService) SetContextMenu(on bool) (IntegrationStatus, error) {
 	if elevate.IsElevated() {
@@ -564,6 +605,6 @@ func clampPoints(n int) int {
 // TestAlert shows a sample low-space notification, so the user can see
 // that notifications arrive (and allow them, on macOS).
 func (s *IntegrationService) TestAlert() error {
-	return s.notify.send("test", "DiskVis notifications work",
-		"This is how DiskVis tells you that a drive runs low on space.", "")
+	return s.notify.send("test", "Moraina notifications work",
+		"This is how Moraina tells you that a drive runs low on space.", "")
 }

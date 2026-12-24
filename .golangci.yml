@@ -111,13 +111,13 @@ formatters:
     - goimports
   settings:
     gofumpt:
-      module-path: diskvis
+      module-path: moraina
       extra:
         group-params: true
         clothe-returns: true
     goimports:
       local-prefixes:
-        - diskvis
+        - moraina
   exclusions:
     paths:
       - build/

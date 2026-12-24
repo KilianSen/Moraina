@@ -29,6 +29,7 @@ import { type ElevateOffer, HealthSheet } from "./components/DriveHealth";
 import { NoticeDialog } from "./components/ContextMenu";
 import { displayName } from "./lib/display";
 import { errorText } from "./lib/errors";
+import { NoteAnnouncer } from "./components/NoteAnnouncer";
 import { SPARK_DAYS, useHistories } from "./lib/history";
 
 /** A tab: its key, and what it was last asked to show. */
@@ -181,18 +182,24 @@ export default function App() {
     });
   }, []);
 
+  // Where focus goes once the tab shown changes by closing, switching or
+  // opening tabs (see the effect below); null: it stays where it is.
+  const focusAfterClose = useRef<"strip" | "panel" | null>(null);
+
   /** Opens a tab, empty (the welcome screen) or for a request, and shows it. */
   const newTab = useCallback((request: ScanRequest | null) => {
+    // Focus in the tab shown would be lost (it goes inert): into the new tab
+    // instead. Focus anywhere else (the strip, nowhere) is left alone.
+    const panel = document.getElementById(`scan-panel-${current.current.activeKey}`);
+    if (panel?.contains(document.activeElement)) {
+      focusAfterClose.current = "panel";
+    }
     const key = nextKey.current++;
     const next = [...current.current.tabs, { key, request }];
     current.current = { ...current.current, tabs: next, activeKey: key };
     setTabs(next);
     setActiveKey(key);
   }, []);
-
-  // Where focus goes once the tab shown changes by closing or switching tabs
-  // (see the effect below); null: it stays where it is.
-  const focusAfterClose = useRef<"strip" | "panel" | null>(null);
 
   const selectTab = useCallback((key: number) => {
     if (key !== current.current.activeKey) {
@@ -246,9 +253,10 @@ export default function App() {
     [sameRoot, selectTab, showHere, newTab],
   );
 
-  // Where focus goes once a tab is closed or switched to (and only then, not
-  // when a scan starts or a drop opens a tab): the strip, if it was there,
-  // else the content of the tab shown next.
+  // Where focus goes once a tab is closed, switched to or opened while focus
+  // was in the tab left behind (and only then, not when a scan starts or a
+  // drop opens a tab with focus elsewhere): the strip, if it was there, else
+  // the content of the tab shown next.
   useEffect(() => {
     const where = focusAfterClose.current;
     focusAfterClose.current = null;
@@ -397,7 +405,7 @@ export default function App() {
           }
           if (problems.length > 0) {
             setDropError(
-              `${problems.join("; ")}. Drop a folder to scan it, or a saved scan (.diskvis) to open it.`.replace(
+              `${problems.join("; ")}. Drop a folder to scan it, or a saved scan (.moraina) to open it.`.replace(
                 /^./,
                 (c) => c.toUpperCase(),
               ),
@@ -455,16 +463,15 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const ctrl = isMac ? e.metaKey : e.ctrlKey;
-      // Ctrl+K / Cmd+K (or Ctrl+Shift+P / Cmd+Shift+P): command palette.
+      // Ctrl+K / Cmd+K (or Ctrl+Shift+P / Cmd+Shift+P): command palette. (The
+      // palette closes itself on the same keys: keys pressed in a dialog do
+      // not get here.)
       if (
-        ((e.key.toLowerCase() === "k" && ctrl && !e.altKey && !e.shiftKey) ||
-          (e.key.toLowerCase() === "p" && ctrl && e.shiftKey && !e.altKey)) &&
-        !document.querySelector('[aria-modal="true"]:not([data-palette])')
+        (e.key.toLowerCase() === "k" && ctrl && !e.altKey && !e.shiftKey) ||
+        (e.key.toLowerCase() === "p" && ctrl && e.shiftKey && !e.altKey)
       ) {
         e.preventDefault();
-        if (paletteOpen) {
-          setPaletteOpen(false);
-        } else if (!modalOpen) {
+        if (!modalOpen && !document.querySelector('[aria-modal="true"]')) {
           setPaletteOpen(true);
         }
         return;
@@ -473,7 +480,7 @@ export default function App() {
       if (e.key === "F5" || (e.key.toLowerCase() === "r" && ctrl && !e.altKey && !e.shiftKey)) {
         e.preventDefault();
         if (!modalOpen && !document.querySelector('[aria-modal="true"]')) {
-          window.dispatchEvent(new CustomEvent("diskvis:cmd", { detail: "rescan" }));
+          window.dispatchEvent(new CustomEvent("moraina:cmd", { detail: "rescan" }));
         }
         return;
       }
@@ -511,10 +518,11 @@ export default function App() {
       } else if (ctrl && !e.altKey && !e.shiftKey && (key === "w" || key === "f4")) {
         e.preventDefault();
         closeTab(current.current.activeKey);
-      } else if (ctrl && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
-        // Ctrl+1 to Ctrl+8 pick a tab, Ctrl+9 the last one.
+      } else if (ctrl && !e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+        // Ctrl+1 to Ctrl+8 pick a tab, Ctrl+9 the last one. By the key's place,
+        // not its character: the digit row types "&é\"'(" on AZERTY.
         const list = current.current.tabs;
-        const n = Number(e.key);
+        const n = Number(e.code.slice(5));
         const t = n === 9 ? list[list.length - 1] : list[n - 1];
         if (t) {
           e.preventDefault();
@@ -526,7 +534,7 @@ export default function App() {
     return () => {
       window.removeEventListener("keydown", onKey);
     };
-  }, [modalOpen, paletteOpen, cycleTab, newTab, closeTab, selectTab]);
+  }, [modalOpen, cycleTab, newTab, closeTab, selectTab]);
 
   const pickFolder = useCallback(
     (inNewTab: boolean) => {
@@ -613,12 +621,12 @@ export default function App() {
       activeGeneration > 0
         ? {
             label: "Rescan as administrator",
-            hint: `${hint} DiskVis then reopens as administrator with your tabs and scans the shown folder again.`,
+            hint: `${hint} Moraina then reopens as administrator with your tabs and scans the shown folder again.`,
             run: () => Disk.RescanElevatedTabs(activeGeneration),
           }
         : {
             label: `Scan ${volume.replace(/\\$/, "")} as administrator`,
-            hint: `${hint} DiskVis then reopens as administrator and scans this drive.`,
+            hint: `${hint} Moraina then reopens as administrator and scans this drive.`,
             run: () => Disk.RescanElevated(volume),
           };
   }, [canElevate, activeGeneration]);
@@ -690,6 +698,7 @@ export default function App() {
         }
       />
       <UpdateBanner status={updateStatus} activeGeneration={activeState?.generation ?? 0} badged />
+      <NoteAnnouncer />
       <AnimatePresence>
         {shortcutsOpen && (
           <ShortcutsDialog
@@ -722,7 +731,7 @@ export default function App() {
               newTab(null);
             }}
             onScanCommand={(cmd) => {
-              window.dispatchEvent(new CustomEvent("diskvis:cmd", { detail: cmd }));
+              window.dispatchEvent(new CustomEvent("moraina:cmd", { detail: cmd }));
             }}
             onMode={setMode}
             onTheme={(theme) => {
@@ -806,7 +815,7 @@ export default function App() {
             <FolderDown className="size-8 text-accent-text" strokeWidth={1.5} />
             <div className="text-[15px] font-semibold">Drop to open</div>
             <div className="text-[12px] text-fg-muted">
-              A folder is scanned, a saved scan (.diskvis) opens; each in a tab of its own.
+              A folder is scanned, a saved scan (.moraina) opens; each in a tab of its own.
             </div>
           </div>
         </div>

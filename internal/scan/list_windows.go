@@ -58,6 +58,8 @@ var (
 
 var (
 	procGetCompressedFileSize = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetCompressedFileSizeW")
+	procFindFirstFileName     = windows.NewLazySystemDLL("kernel32.dll").NewProc("FindFirstFileNameW")
+	procFindNextFileName      = windows.NewLazySystemDLL("kernel32.dll").NewProc("FindNextFileNameW")
 	dirBufPool                = sync.Pool{New: func() any { b := make([]byte, dirBufSize); return &b }}
 	errMalformed              = errors.New("malformed directory listing")
 )
@@ -69,29 +71,65 @@ type volInfo struct {
 	class atomic.Pointer[dirClass]
 
 	// On NTFS, files are counted once however many hard links they have
-	// (WinSxS shares most of its files with System32): seen has a bit per
-	// MFT record already counted. The listing has no link count, so every
-	// file is checked; a bitmap of MFT record numbers, which are dense,
-	// costs one bit per record (a few hundred KiB for a system drive)
-	// rather than a map entry per file.
+	// (WinSxS shares most of its files with System32): the seen pages
+	// have a bit per MFT record already counted. The listing has no link
+	// count, so every file is checked; a bitmap of MFT record numbers,
+	// which are dense, costs one bit per record (about 600 KiB for a
+	// volume of 5M records) rather than a map entry per file.
 	dedupe bool
 	// volRoot is the root of the scanned volume ("C:\"). Only folders on
 	// it are deduplicated: a link followed to another volume lists file IDs
 	// of that volume, which would collide with this one's.
 	volRoot string
-	seenMu  sync.Mutex
-	seen    map[uint64]*seenPage
+	*linkBits
+	// refresh is set on the volume information of live refreshes, which
+	// share the scan's linkBits (see refreshLinks).
+	refresh *refreshLinks
+}
+
+// linkBits is what a scan of an NTFS volume keeps about the MFT records it
+// counted.
+type linkBits struct {
+	seenMu sync.Mutex
+	seen   map[uint64]*seenPage
+	// dups are the further links the scan found, by node ID (noteLinks),
+	// handed to the scan's hardLinks when it is done (endScan).
+	dups     []linkDup
+	scanDone bool
+}
+
+type linkDup struct {
+	ino  uint64
+	node uint32
 }
 
 const seenPageBits = 1 << 16
 
-// seenPage covers seenPageBits MFT records: whether each was counted, and
-// the allocation counted for it, in units of 8 bytes (what NTFS allocates
-// is a multiple of 8), saturating. The allocation is for links whose
-// directory entries disagree (see firstLinks).
+// seenPage covers seenPageBits MFT records: whether each was counted and,
+// while the scan runs, what for (see seenScan). Only the bits are kept
+// after the scan, for live refreshes.
 type seenPage struct {
-	bits  [seenPageBits / 64]uint64
-	alloc [seenPageBits]uint32
+	bits [seenPageBits / 64]uint64
+	scan *seenScan
+}
+
+// seenScan is what a scan keeps per MFT record until it is done: the
+// allocation counted for it, in units of 8 bytes (what NTFS allocates is
+// a multiple of 8), saturating, for links whose directory entries
+// disagree (see firstLinks); and the ID of the node that carries it, for
+// telling hard links their carrier (noteLinks).
+type seenScan struct {
+	alloc   [seenPageBits]uint32
+	carrier [seenPageBits]uint32
+}
+
+// refreshLinks is what a live refresh asks about the tree when it lists
+// a new file that may be a hard link of one counted already.
+type refreshLinks struct {
+	// known reports whether the file is known as linked, with its carrier.
+	known func(linkKey) bool
+	// find returns the file node at a path that carries its data, or nil.
+	find func(path string) *Node
 }
 
 // newVolInfo picks the listing class for the volume of root. Network
@@ -119,7 +157,7 @@ func newVolInfo(root string) *volInfo {
 		v.class.Store(classIDExtd)
 		v.dedupe = true
 		v.volRoot = volRoot
-		v.seen = map[uint64]*seenPage{}
+		v.linkBits = &linkBits{seen: map[uint64]*seenPage{}}
 	}
 	return v
 }
@@ -166,11 +204,181 @@ func localFinalPath(path string) string {
 // (excluded): a file whose MFT record was already counted gets no
 // allocation. It runs after exclusion, so that a link whose other name is
 // excluded keeps its allocation.
+//
+// During a live refresh (v.refresh set) it is told the new files of a
+// listing only (skip leaves out the others) and works out each one's
+// link count instead: see refreshLinks.
 func (v *volInfo) countLinks(dir string, out []entry, skip func(i int) bool) {
-	if !v.dedupe || !v.onVolume(dir) {
+	if !v.linksByID(dir) {
+		return
+	}
+	if v.refresh != nil {
+		v.refreshLinks(dir, out, skip)
 		return
 	}
 	v.firstLinks(dir, out, skip)
+}
+
+// linksByID reports whether hard links in the folder dir are told apart by
+// their file IDs: on the scan's NTFS volume.
+func (v *volInfo) linksByID(dir string) bool { return v.dedupe && v.onVolume(dir) }
+
+// tracksLinks reports whether a scan tells noteLinks which nodes the
+// files of the folder dir became.
+func (v *volInfo) tracksLinks(dir string) bool { return v.refresh == nil && v.linksByID(dir) }
+
+// noteLinks records, for the files of one folder just added to the tree,
+// which node carries the data of each MFT record and which are further
+// links of one.
+func (v *volInfo) noteLinks(notes []linkNote) {
+	if len(notes) == 0 {
+		return
+	}
+	v.seenMu.Lock()
+	defer v.seenMu.Unlock()
+	for _, nt := range notes {
+		page, rec := v.page(nt.ino)
+		switch {
+		case page.scan == nil:
+		case nt.linked:
+			v.dups = append(v.dups, linkDup{nt.ino, nt.n.ID})
+		default:
+			page.scan.carrier[rec] = nt.n.ID
+		}
+	}
+}
+
+// endScan calls fn with the file ID, carrier and node of each further link
+// the scan found, and then lets go of what only the scan needed.
+func (v *volInfo) endScan(fn func(ino uint64, carrier, link uint32)) {
+	if v == nil || v.linkBits == nil {
+		return
+	}
+	v.seenMu.Lock()
+	defer v.seenMu.Unlock()
+	for _, d := range v.dups {
+		if page := v.seen[(d.ino&(1<<48-1))/seenPageBits]; page != nil && page.scan != nil {
+			fn(d.ino, page.scan.carrier[(d.ino&(1<<48-1))%seenPageBits], d.node)
+		}
+	}
+	v.dups = nil
+	for _, page := range v.seen {
+		page.scan = nil
+	}
+	v.scanDone = true
+}
+
+// markCounted records the MFT records an MFT scan counted (a bit per
+// record), for live refreshes, which list folders.
+func (v *volInfo) markCounted(counted []uint64) {
+	if v == nil || v.linkBits == nil {
+		return
+	}
+	v.seenMu.Lock()
+	defer v.seenMu.Unlock()
+	const words = seenPageBits / 64
+	for w, bits := range counted {
+		if bits == 0 {
+			continue
+		}
+		page := v.seen[uint64(w/words)]
+		if page == nil {
+			page = new(seenPage)
+			v.seen[uint64(w/words)] = page
+		}
+		page.bits[w%words] |= bits
+	}
+	v.scanDone = true
+}
+
+// refreshLinks works out, for each new file of a live refresh's listing of
+// dir, whether it may be a further link of data the tree counts. A file
+// whose MFT record no scan or refresh counted is new data (its record is
+// marked now). For one whose record was counted (a link to it, or a new
+// file in the record of a deleted one: NTFS reuses them at once) the file
+// is asked for its link count; and if it has more than one link, not
+// known yet, its other names are looked up in the tree for the carrier.
+// addEntry then counts it (see hardLinks.see).
+func (v *volInfo) refreshLinks(dir string, out []entry, skip func(i int) bool) {
+	// first maps the records first counted by this listing to their
+	// entries: a link of one in the same listing has its link count too.
+	var first map[uint64]int
+	for i := range out {
+		e := &out[i]
+		if e.dir || e.link || e.cloud || e.ino == 0 || skip != nil && skip(i) {
+			continue
+		}
+		v.seenMu.Lock()
+		page, rec := v.page(e.ino)
+		word, bit := &page.bits[rec/64], uint64(1)<<(rec%64)
+		counted := *word&bit != 0
+		*word |= bit
+		v.seenMu.Unlock()
+		if !counted {
+			if first == nil {
+				first = map[uint64]int{}
+			}
+			first[e.ino] = i
+			continue
+		}
+		path := filepath.Join(dir, e.name)
+		e.nlink = uint64(linkCount(path))
+		if j, ok := first[e.ino]; ok {
+			out[j].nlink = e.nlink // so that addEntry sees it as the carrier
+		}
+		if e.nlink <= 1 || v.refresh.known(linkKey{0, e.ino}) {
+			continue
+		}
+		for _, name := range otherNames(path, v.volRoot) {
+			if c := v.refresh.find(name); c != nil {
+				e.carrier = c
+				break
+			}
+		}
+	}
+}
+
+// otherNames returns the paths of the other hard links of the file at
+// path, on the volume whose root is volRoot.
+func otherNames(path, volRoot string) []string {
+	p, err := windows.UTF16PtrFromString(longPath(path))
+	if err != nil {
+		return nil
+	}
+	vr := strings.TrimSuffix(volRoot, `\`)
+	var out []string
+	buf := make([]uint16, windows.MAX_PATH)
+	n := uint32(len(buf))
+	h, _, callErr := procFindFirstFileName.Call(uintptr(unsafe.Pointer(p)), 0, uintptr(unsafe.Pointer(&n)), uintptr(unsafe.Pointer(&buf[0])))
+	if windows.Handle(h) == windows.InvalidHandle {
+		if errors.Is(callErr, windows.ERROR_MORE_DATA) && n > uint32(len(buf)) && n < 1<<16 {
+			buf = make([]uint16, n)
+			h, _, _ = procFindFirstFileName.Call(uintptr(unsafe.Pointer(p)), 0, uintptr(unsafe.Pointer(&n)), uintptr(unsafe.Pointer(&buf[0])))
+		}
+		if windows.Handle(h) == windows.InvalidHandle {
+			return nil
+		}
+	}
+	defer func() { _ = windows.FindClose(windows.Handle(h)) }()
+	for range 1024 { // NTFS allows 1024 links
+		name := vr + windows.UTF16ToString(buf[:min(int(n), len(buf))])
+		if !strings.EqualFold(name, path) {
+			out = append(out, name)
+		}
+		n = uint32(len(buf))
+		ok, _, callErr := procFindNextFileName.Call(h, uintptr(unsafe.Pointer(&n)), uintptr(unsafe.Pointer(&buf[0])))
+		if ok == 0 {
+			if !errors.Is(callErr, windows.ERROR_MORE_DATA) || n >= 1<<16 {
+				break
+			}
+			buf = make([]uint16, n)
+			n = uint32(len(buf))
+			if ok, _, _ := procFindNextFileName.Call(h, uintptr(unsafe.Pointer(&n)), uintptr(unsafe.Pointer(&buf[0]))); ok == 0 {
+				break
+			}
+		}
+	}
+	return out
 }
 
 // firstLinks clears the allocation of every file in out (in the folder
@@ -194,14 +402,14 @@ func (v *volInfo) firstLinks(dir string, out []entry, skip func(i int) bool) {
 		page, rec := v.page(e.ino)
 		word, bit := &page.bits[rec/64], uint64(1)<<(rec%64)
 		if *word&bit != 0 {
-			if !e.cloud && allocUnits(e.alloc) != page.alloc[rec] {
+			if !e.cloud && allocUnits(e.alloc) != page.scan.alloc[rec] {
 				dups = append(dups, i) // the entries disagree
 			}
 			e.alloc, e.linked = 0, true // a hard link to data already counted
 			continue
 		}
 		*word |= bit
-		page.alloc[rec] = allocUnits(e.alloc)
+		page.scan.alloc[rec] = allocUnits(e.alloc)
 	}
 	v.seenMu.Unlock()
 	if len(dups) == 0 {
@@ -223,9 +431,9 @@ func (v *volInfo) firstLinks(dir string, out []entry, skip func(i int) bool) {
 		e.size = info[j].EndOfFile
 		if units := allocUnits(info[j].AllocationSize); units != maxAllocUnits {
 			page, rec := v.page(e.ino)
-			if counted := page.alloc[rec]; counted != maxAllocUnits && units > counted {
+			if counted := page.scan.alloc[rec]; counted != maxAllocUnits && units > counted {
 				e.alloc = int64(units-counted) * 8
-				page.alloc[rec] = units
+				page.scan.alloc[rec] = units
 			}
 		}
 	}
@@ -238,6 +446,9 @@ func (v *volInfo) page(ino uint64) (*seenPage, uint64) {
 	page := v.seen[rec/seenPageBits]
 	if page == nil {
 		page = new(seenPage)
+		if !v.scanDone {
+			page.scan = new(seenScan)
+		}
 		v.seen[rec/seenPageBits] = page
 	}
 	return page, rec % seenPageBits

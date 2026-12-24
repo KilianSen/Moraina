@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"diskvis/internal/elevate"
+	"moraina/internal/appenv"
+
+	"moraina/internal/elevate"
 )
 
 // SmartctlTimeout bounds one smartctl run.
@@ -40,7 +42,7 @@ func SmartctlFatal(code int) bool { return code&(ExitCommandLine|ExitOpenFailed)
 
 // FindSmartctl returns the smartctl to use, "" if none is installed.
 //
-// DiskVis may run as administrator (root), and then runs this smartctl
+// Moraina may run as administrator (root), and then runs this smartctl
 // with those rights: it must not come from a folder a user can write to.
 // On Windows only smartmontools' own folders below Program Files are
 // looked in (found through the known-folder API, not the environment,
@@ -129,6 +131,7 @@ func RunSmartctl(ctx context.Context, smartctl, dev string) (Health, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, smartctl, "-j", "-a", "-n", "standby", dev) //nolint:gosec // G204: smartctl found by FindSmartctl; the device is one argument, never parsed by a shell
 	hideWindow(cmd)
+	cmd.Env = appenv.ForChild() // not an AppImage's library paths
 	// Once killed, Wait gives up on output still held open (by a child of
 	// smartctl's) after this long.
 	cmd.WaitDelay = smartctlWaitDelay
@@ -288,8 +291,11 @@ func ParseSmartctl(out []byte, exitCode int) (Health, error) {
 		applySmartctlDevStats(&h, j.ATADeviceStats.Pages, int64(sector))
 	}
 	if j.ATAAttributes != nil {
-		ssd := j.RotationRate == nil || *j.RotationRate == 0
-		applyATA(&h, smartctlAttributes(j.ATAAttributes), ssd, false)
+		attrs := smartctlAttributes(j.ATAAttributes)
+		// Rotation rate 0 is "solid state"; older disks and some USB
+		// bridges report none, so then the attributes decide, as natively.
+		ssd := j.RotationRate != nil && *j.RotationRate == 0 || j.RotationRate == nil && isSSDATA(attrs)
+		applyATA(&h, attrs, ssd, false)
 	}
 	if j.SCSIGrownDefects != nil && h.Reallocated == nil {
 		h.Reallocated = numPtr(*j.SCSIGrownDefects)

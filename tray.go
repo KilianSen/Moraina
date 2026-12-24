@@ -6,22 +6,38 @@ import (
 	"runtime"
 	"strings"
 
-	"diskvis/internal/settings"
-	"diskvis/internal/volumes"
+	"moraina/internal/settings"
+	"moraina/internal/volumes"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// trayPNG is the tray icon on macOS and Linux: the app icon at 64 px
-// (scaled from build/appicon.png). Windows takes the icon from the
-// executable's resources.
+// The tray icons: the glyphs in build/tray are drawn on the pixel grid,
+// build/trayicon.png is the app icon at 64 px (see build/Taskfile.yml
+// generate:icons). Each platform gets what its tray expects:
 //
-//go:embed build/trayicon.png
-var trayPNG []byte
+//   - macOS: a template image (black and alpha) the menu bar tints for light
+//     and dark bars. Wails sizes it to the bar's thickness (22 pt), so it is
+//     44 px with a 16 pt glyph: a block rising from a treemap slab.
+//   - Windows: the same glyph in dark ink for a light taskbar and light ink
+//     for a dark one; Wails switches them with the system theme. Each .ico
+//     holds 16, 20, 24 and 32 px, and Windows takes the size its DPI needs.
+//   - Linux: the colour app icon, as the panel's colour is unknown and Wails
+//     has no dark-panel variant there.
+var (
+	//go:embed build/tray/menubar-template.png
+	trayTemplatePNG []byte
+	//go:embed build/tray/windows-light.ico
+	trayLightICO []byte
+	//go:embed build/tray/windows-dark.ico
+	trayDarkICO []byte
+	//go:embed build/trayicon.png
+	trayPNG []byte
+)
 
 // trayIcon is the icon in the notification area (menu bar on macOS). Its
 // menu lists the drives with their free space, each a click away from a
-// scan, and opens or quits DiskVis.
+// scan, and opens or quits Moraina.
 type trayIcon struct {
 	t   *application.SystemTray
 	svc *IntegrationService
@@ -32,10 +48,16 @@ type trayIcon struct {
 func newTrayIcon(app *application.App, svc *IntegrationService) *trayIcon {
 	t := app.SystemTray.New()
 	ti := &trayIcon{t: t, svc: svc}
-	if runtime.GOOS != "windows" {
+	switch runtime.GOOS {
+	case "darwin":
+		t.SetTemplateIcon(trayTemplatePNG)
+	case "windows":
+		t.SetIcon(trayLightICO)
+		t.SetDarkModeIcon(trayDarkICO)
+	default:
 		t.SetIcon(trayPNG)
 	}
-	t.SetTooltip("DiskVis")
+	t.SetTooltip("Moraina")
 	// macOS opens the menu on a click, as menu bar items do; elsewhere a
 	// click opens the window and a right-click the menu.
 	if runtime.GOOS != "darwin" {
@@ -57,7 +79,7 @@ func (ti *trayIcon) update(vols []volumes.Volume, units settings.Units, in setti
 // menu builds the tray menu.
 func (ti *trayIcon) menu(vols []volumes.Volume, units settings.Units, in settings.Integration) *application.Menu {
 	m := application.NewMenu()
-	m.Add("Open DiskVis").OnClick(func(*application.Context) { ti.svc.showWindow() })
+	m.Add("Open Moraina").OnClick(func(*application.Context) { ti.svc.showWindow() })
 	m.AddSeparator()
 	if vols == nil {
 		m.Add("Reading drives…").SetEnabled(false)
@@ -76,7 +98,7 @@ func (ti *trayIcon) menu(vols []volumes.Volume, units settings.Units, in setting
 		})
 	}
 	m.AddSeparator()
-	m.Add("Quit DiskVis").OnClick(func(*application.Context) { ti.svc.quit() })
+	m.Add("Quit Moraina").OnClick(func(*application.Context) { ti.svc.quit() })
 	return m
 }
 
@@ -104,7 +126,7 @@ func trayItemLabel(v volumes.Volume, units settings.Units, in settings.Integrati
 // tooltips at 127 characters).
 func trayTooltip(vols []volumes.Volume, units settings.Units) string {
 	var b strings.Builder
-	b.WriteString("DiskVis")
+	b.WriteString("Moraina")
 	for _, v := range vols {
 		if !v.Available {
 			continue

@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"testing"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/dupes"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
+	"moraina/internal/configdir"
+	"moraina/internal/dupes"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
 )
 
 func writeBytes(t *testing.T, path string, b []byte) {
@@ -207,5 +207,51 @@ func TestLiveGroupsHardLink(t *testing.T) {
 	paths := []string{got[0].Files[0].Path, got[0].Files[1].Path}
 	if !slices.Equal(paths, []string{y.Path, z.Path}) {
 		t.Errorf("copies %v, want %s and %s", paths, y.Path, z.Path)
+	}
+}
+
+// Clones of each other (APFS, reflinks, ReFS block clones) count once in
+// the wasted space, in both modes, and a copy that may share its blocks
+// counts not at all; the copies keep their clone marks for the view.
+func TestLiveGroupsClones(t *testing.T) {
+	t.Setenv(configdir.EnvOverride, t.TempDir())
+	root := t.TempDir()
+	data := make([]byte, 64<<10)
+	for i := range data {
+		data[i] = byte(i * 7)
+	}
+	for _, n := range []string{"a", "b", "c", "d"} {
+		writeBytes(t, filepath.Join(root, n), data)
+	}
+	s := &DiskService{}
+	sc := s.testScan(t, root)
+	file := func(name string) scan.DupFile {
+		id, ok := sc.Tree.Lookup(filepath.Join(root, name))
+		if !ok {
+			t.Fatalf("%s not scanned", name)
+		}
+		it, _ := sc.Tree.Node(id)
+		return scan.DupFile{ID: id, Path: filepath.Join(root, name), Size: it.Size, Alloc: it.Alloc, MTime: it.MTime}
+	}
+	size := int64(len(data))
+	a, b, c, d := file("a"), file("b"), file("c"), file("d")
+	groups := []dupes.Group{{Size: size, Files: []dupes.Member{
+		{File: a, Clone: 1}, {File: b, Clone: 1}, {File: c}, {File: d, MayShare: true},
+	}}}
+	got := liveGroups(sc.Tree, groups, scan.ModeSize)
+	if len(got) != 1 || got[0].Count != 4 || got[0].Wasted != size {
+		t.Fatalf("size mode: %+v, want 4 copies wasting one copy's %d", got, size)
+	}
+	if got[0].Files[0].Clone != 1 || got[0].Files[1].Clone != 1 || got[0].Files[2].Clone != 0 || !got[0].Files[3].MayShare {
+		t.Errorf("marks: %+v", got[0].Files)
+	}
+	// Units: the clone set (at its larger copy) and c; the larger is kept.
+	if alloc := liveGroups(sc.Tree, groups, scan.ModeAlloc); alloc[0].Wasted != min(max(a.Alloc, b.Alloc), c.Alloc) || alloc[0].Wasted <= 0 {
+		t.Errorf("alloc mode wasted %d (allocs %d %d %d)", alloc[0].Wasted, a.Alloc, b.Alloc, c.Alloc)
+	}
+	// Only clones: nothing to free, still listed.
+	only := []dupes.Group{{Size: size, Files: []dupes.Member{{File: a, Clone: 1}, {File: b, Clone: 1}}}}
+	if got := liveGroups(sc.Tree, only, scan.ModeSize); len(got) != 1 || got[0].Wasted != 0 {
+		t.Errorf("clones only: %+v", got)
 	}
 }

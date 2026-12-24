@@ -5,7 +5,7 @@ name: Release
 #
 #   - called by auto-release.yml after a merge into master, with the CalVer
 #     version it tagged (2026.12.3, tag v2026.12.3): the release is
-#     published at once, as "latest", which is what DiskVis's updater reads;
+#     published at once, as "latest", which is what Moraina's updater reads;
 #   - a v* tag pushed by hand: the release is a draft, to be reviewed and
 #     published by hand (tags pushed by auto-release.yml with GITHUB_TOKEN
 #     do not trigger this);
@@ -18,19 +18,26 @@ name: Release
 # (v1.2.3-rc.1) keep the suffix only where it is allowed.
 #
 # Update signing: the release carries SHA256SUMS (every file's checksum) and
-# SHA256SUMS.sig, its ed25519 signature made with the repository secret
-# UPDATE_SIGNING_KEY. DiskVis installs an update only if the signature
-# matches the public key committed in internal/update/pubkey.go (see
-# `go run ./tools/updatekey generate`). A secret that does not match that
-# key fails the release. Without the secret an automatic release (from
-# auto-release.yml) fails too; a draft from a tag pushed by hand is left
-# unsigned, with a warning, and DiskVis would only announce it.
+# SHA256SUMS.sig, its ed25519 signature made with the secret
+# UPDATE_SIGNING_KEY of the environment "release". Moraina installs an
+# update only if the signature matches the public key committed in
+# internal/update/pubkey.go (see `go run ./tools/updatekey generate`). A
+# secret that does not match that key fails the release, and so does a
+# missing one.
 #
-# The package and cli jobs upload into the draft, so they need
-# contents: write; their checkouts do not keep the token
-# (persist-credentials: false), so build tools and npm packages do not get
-# it, and only the upload steps are given it (GH_TOKEN). The frontend's
-# packages are installed with npm ci (build/Taskfile.yml, CI is set).
+# The package and cli jobs run third-party build code (npm packages, the
+# Wails CLI), so they get no write token at all: they hand their files to
+# the upload job through the Actions cache (workflow artifacts would count
+# against the account's artifact storage, which runs full), and only that
+# small job, which runs no build code, uploads them into the draft. The
+# frontend's packages are installed with npm ci (build/Taskfile.yml).
+#
+# The signing key lives in the "release" environment, which only master may
+# use: a v* tag pushed by hand (a draft) is not signed, its release job is
+# refused by the environment, and the draft has no SHA256SUMS. v* tags
+# cannot be moved or deleted (tag ruleset). The
+# release job signs from a fresh checkout without the build cache, so
+# nothing a build job wrote can run next to the key.
 #
 # The binaries themselves are not code-signed yet. To add that, create these
 # repository secrets and the steps marked "Signing:" below:
@@ -58,9 +65,6 @@ on:
         description: CalVer version to release (its tag v<version> must exist)
         type: string
         required: true
-    secrets:
-      UPDATE_SIGNING_KEY:
-        required: false
 
 permissions:
   contents: read
@@ -121,7 +125,7 @@ jobs:
         run: |
           if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "DiskVis $VERSION" --generate-notes
+              --title "Moraina $VERSION" --generate-notes
           fi
 
   package:
@@ -131,7 +135,7 @@ jobs:
     if: ${{ !cancelled() && needs.version.result == 'success' && needs.draft.result != 'failure' }}
     runs-on: ${{ matrix.os }}
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -204,11 +208,11 @@ jobs:
         run: |
           wails3 package
           mkdir -p dist
-          cp bin/*.AppImage "dist/diskvis-$VERSION-linux-x86_64.AppImage"
-          cp bin/diskvis.deb "dist/diskvis-$VERSION-linux-amd64.deb"
-          cp bin/diskvis.rpm "dist/diskvis-$VERSION-linux-x86_64.rpm"
-          cp bin/diskvis.pkg.tar.zst "dist/diskvis-$VERSION-linux-x86_64.pkg.tar.zst"
-          tar -C bin -czf "dist/diskvis-$VERSION-linux-amd64.tar.gz" diskvis
+          cp bin/*.AppImage "dist/moraina-$VERSION-linux-x86_64.AppImage"
+          cp bin/moraina.deb "dist/moraina-$VERSION-linux-amd64.deb"
+          cp bin/moraina.rpm "dist/moraina-$VERSION-linux-x86_64.rpm"
+          cp bin/moraina.pkg.tar.zst "dist/moraina-$VERSION-linux-x86_64.pkg.tar.zst"
+          tar -C bin -czf "dist/moraina-$VERSION-linux-amd64.tar.gz" moraina moraina-cli
       # Signing: wails3 task linux:sign:packages (needs LINUX_PGP_KEY).
 
       - name: Package (Windows NSIS installer)
@@ -216,8 +220,8 @@ jobs:
         run: |
           wails3 package
           mkdir -p dist
-          cp bin/diskvis-amd64-installer.exe "dist/diskvis-$VERSION-windows-amd64-setup.exe"
-          cp bin/diskvis.exe "dist/diskvis-$VERSION-windows-amd64-portable.exe"
+          cp bin/moraina-amd64-installer.exe "dist/moraina-$VERSION-windows-amd64-setup.exe"
+          cp bin/moraina.exe "dist/moraina-$VERSION-windows-amd64-portable.exe"
       # Signing: import WINDOWS_CERTIFICATE, then wails3 task windows:sign and
       # windows:sign:installer before copying to dist/.
 
@@ -226,18 +230,19 @@ jobs:
         run: |
           wails3 task darwin:package:universal
           mkdir -p dist
-          ditto -c -k --keepParent bin/diskvis.app "dist/diskvis-$VERSION-macos-universal.zip"
+          ditto -c -k --keepParent bin/moraina.app "dist/moraina-$VERSION-macos-universal.zip"
       # Signing: import APPLE_CERTIFICATE into a temporary keychain, codesign
-      # with --options runtime --entitlements build/darwin/DiskVis.entitlements
+      # with --options runtime --entitlements build/darwin/Moraina.entitlements
       # (Move to Trash sends Apple Events to Finder; `wails3 task darwin:sign`
       # passes it), then notarize and staple the .app.
 
-      - name: Upload to the draft release
+      - name: Hand the files to the upload job
         if: needs.version.outputs.tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.version.outputs.tag }}
-        run: gh release upload "$TAG" dist/* --clobber -R "$GITHUB_REPOSITORY"
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist
+          key: release-files-${{ github.run_id }}-${{ github.run_attempt }}-${{ runner.os }}
+          enableCrossOsArchive: true
       - name: Keep the build (no release)
         if: needs.version.outputs.tag == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -253,7 +258,7 @@ jobs:
     if: ${{ !cancelled() && needs.version.result == 'success' && needs.draft.result != 'failure' }}
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -272,15 +277,16 @@ jobs:
             os=${target%/*}; arch=${target#*/}
             ext=""; [ "$os" = windows ] && ext=.exe
             GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$version" \
-              -o "dist/diskvis-cli-$version-$os-$arch$ext" ./cmd/diskvis-cli
+              -o "dist/moraina-cli-$version-$os-$arch$ext" ./cmd/moraina-cli
           done
           ls -l dist
-      - name: Upload to the draft release
+      - name: Hand the files to the upload job
         if: needs.version.outputs.tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.version.outputs.tag }}
-        run: gh release upload "$TAG" dist/* --clobber -R "$GITHUB_REPOSITORY"
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist
+          key: release-files-${{ github.run_id }}-${{ github.run_attempt }}-cli
+          enableCrossOsArchive: true
       - name: Keep the build (no release)
         if: needs.version.outputs.tag == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -290,11 +296,69 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  release:
-    name: Release
+  upload:
+    name: Upload to the draft
     needs: [version, draft, package, cli]
     if: needs.version.outputs.tag != ''
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the draft's assets
+      actions: write # deleting the handover caches
+    env:
+      KEY: release-files-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Files from Linux
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist
+          key: ${{ env.KEY }}-Linux
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Files from Windows
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist
+          key: ${{ env.KEY }}-Windows
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Files from macOS
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist
+          key: ${{ env.KEY }}-macOS
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: CLI binaries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist
+          key: ${{ env.KEY }}-cli
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Upload into the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          ls -l dist
+          gh release upload "$TAG" dist/* --clobber -R "$GITHUB_REPOSITORY"
+      - name: Delete the handover caches
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for os in Linux Windows macOS cli; do
+            gh cache delete "$KEY-$os" -R "$GITHUB_REPOSITORY" || true
+          done
+
+  release:
+    name: Release
+    needs: [version, upload]
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    # The signing key is an environment secret: only master may deploy to
+    # "release" (auto-release.yml calls this workflow from master).
+    environment: release
     permissions:
       contents: write
     steps:
@@ -305,11 +369,19 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # No restored build cache next to the signing key: the cache is
+          # shared with the jobs that run npm packages and build tools.
+          cache: false
       - name: Download the release's files
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
-        run: gh release download "$TAG" -D dist -R "$GITHUB_REPOSITORY"
+          VERSION: ${{ needs.version.outputs.version }}
+        # Only this version's files: anything else left in the draft is
+        # neither listed in SHA256SUMS nor signed.
+        run: |
+          gh release download "$TAG" -D dist -R "$GITHUB_REPOSITORY" \
+            -p "moraina-$VERSION-*" -p "moraina-cli-$VERSION-*"
       - name: Checksums and update signature
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
@@ -322,10 +394,10 @@ jobs:
             go run ./tools/updatekey sign dist/SHA256SUMS > dist/SHA256SUMS.sig
             go run ./tools/updatekey verify dist/SHA256SUMS dist/SHA256SUMS.sig
           elif [ "$PUBLISH" = true ]; then
-            echo "::error::UPDATE_SIGNING_KEY is not set: an automatic release would be published unsigned, and DiskVis could not install it."
+            echo "::error::UPDATE_SIGNING_KEY is not set: an automatic release would be published unsigned, and Moraina could not install it."
             exit 1
           else
-            echo "::warning::UPDATE_SIGNING_KEY is not set: the draft is not signed, and DiskVis only announces it instead of installing it."
+            echo "::warning::UPDATE_SIGNING_KEY is not set: the draft is not signed, and Moraina only announces it instead of installing it."
           fi
       - name: Upload the checksums and publish
         env:

@@ -9,20 +9,19 @@ import (
 	"syscall"
 	"time"
 
-	"diskvis/internal/elevate"
+	"moraina/internal/elevate"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
-// uninstallKey is where the NSIS installer registers DiskVis
+// uninstallKey is where the NSIS installer registers Moraina
 // (build/windows/nsis: "Uninstall\${INFO_COMPANYNAME}${INFO_PRODUCTNAME}").
-const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\KilianSenDiskVis`
+const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\KilianSenMoraina`
 
-// DetectInstall finds out how this copy of DiskVis was installed: by the
+// DetectInstall finds out how this copy of Moraina was installed: by the
 // installer if its uninstall entry (read only) points at this exe's
-// folder, or the folder holds its uninstall.exe; else it is the portable
-// exe.
+// folder, else it is the portable exe.
 func DetectInstall() Install {
 	exe, err := os.Executable()
 	if err != nil {
@@ -41,15 +40,17 @@ func DetectInstall() Install {
 }
 
 // installedBy reports whether dir is an installer's install folder: one
-// of the registered folders, or one holding the uninstaller.
+// of the folders Moraina's uninstall entries name. An uninstall.exe in the
+// folder is not enough: a portable Moraina may sit beside another
+// program's, and updating it would run the installer into that program's
+// folder.
 func installedBy(dir string, registered []string) bool {
 	for _, r := range registered {
 		if strings.EqualFold(filepath.Clean(r), filepath.Clean(dir)) {
 			return true
 		}
 	}
-	fi, err := os.Stat(filepath.Join(dir, "uninstall.exe"))
-	return err == nil && fi.Mode().IsRegular()
+	return false
 }
 
 // installDirOK reports whether the installer helper may install into
@@ -67,15 +68,27 @@ func registeredDirs() []string {
 		if err != nil {
 			continue
 		}
-		s, _, err := k.GetStringValue("UninstallString")
+		loc, _, _ := k.GetStringValue("InstallLocation")
+		uninst, _, _ := k.GetStringValue("UninstallString")
 		_ = k.Close()
-		if err == nil {
-			if p := strings.Trim(strings.TrimSpace(s), `"`); p != "" {
-				dirs = append(dirs, filepath.Dir(p))
-			}
+		if d := entryDir(loc, uninst); d != "" {
+			dirs = append(dirs, d)
 		}
 	}
 	return dirs
+}
+
+// entryDir returns the install folder an uninstall entry names: its
+// InstallLocation, or the folder of its UninstallString (installers before
+// InstallLocation wrote only that); "" if neither is an absolute path.
+func entryDir(installLocation, uninstallString string) string {
+	if d := strings.TrimSpace(installLocation); filepath.IsAbs(d) {
+		return filepath.Clean(d)
+	}
+	if p := strings.Trim(strings.TrimSpace(uninstallString), `"`); filepath.IsAbs(p) {
+		return filepath.Dir(p)
+	}
+	return ""
 }
 
 // WaitForExit waits up to timeout for the process pid to exit.

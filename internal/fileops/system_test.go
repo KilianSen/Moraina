@@ -41,3 +41,47 @@ func TestCanTrashSystem(t *testing.T) {
 		t.Errorf("CanTrash(home) = %v, want ErrSystemFolder", err)
 	}
 }
+
+// The elevated rules with made-up folders: cleanable contents, other
+// profiles under a profiles folder and elsewhere.
+func TestElevatedRulesCheck(t *testing.T) {
+	root := t.TempDir()
+	sys := filepath.Join(root, "sys")
+	users := filepath.Join(root, "users")
+	r := elevatedRules{
+		system:         []string{sys},
+		cleanable:      []string{filepath.Join(sys, "Temp")},
+		profileParents: []string{users},
+		own:            []string{filepath.Join(users, "me")},
+		others:         []string{filepath.Join(root, "elsewhere", "bob"), filepath.Join(users, "me")},
+	}
+	cases := []struct {
+		path string
+		want error
+	}{
+		{filepath.Join(sys, "x"), ErrInsideSystem},
+		{sys, ErrInsideSystem},
+		{filepath.Join(sys, "Temp"), ErrInsideSystem},
+		{filepath.Join(sys, "Temp") + string(filepath.Separator), ErrInsideSystem},
+		{filepath.Join(sys, "Temp", "a", "b"), nil},
+		{filepath.Join(sys, "Tempo", "a"), ErrInsideSystem},
+		{filepath.Join(users, "me", "Downloads", "x"), nil},
+		{filepath.Join(users, "me"), nil},
+		{filepath.Join(users, "meme", "x"), ErrOtherUser},
+		{filepath.Join(users, "bob"), ErrOtherUser},
+		{filepath.Join(users, "Public", "x"), ErrOtherUser},
+		{filepath.Join(root, "elsewhere", "bob", "x"), ErrOtherUser},
+		{filepath.Join(root, "elsewhere", "bobby"), nil},
+		{users, nil}, // the folder of profiles itself: CheckSystem's
+		{filepath.Join(root, "data", "x"), nil},
+	}
+	for _, c := range cases {
+		err := r.check(c.path)
+		if c.want == nil && err != nil || c.want != nil && !errors.Is(err, c.want) {
+			t.Errorf("check(%q) = %v, want %v", c.path, err, c.want)
+		}
+	}
+	if err := (elevatedRules{}).check(filepath.Join(sys, "x")); err != nil {
+		t.Errorf("zero rules refused: %v", err)
+	}
+}

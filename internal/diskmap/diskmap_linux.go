@@ -13,7 +13,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"diskvis/internal/volumes"
+	"moraina/internal/volumes"
 
 	"golang.org/x/sys/unix"
 )
@@ -60,10 +60,85 @@ func volumeGeometry(path string) (geometry, error) {
 	// map's extent when the filesystem is on one.
 	total := max(int64(st.Blocks)*frsize, deviceSize(path))
 	root, fsType := mountPoint(path)
-	return geometry{
+	geo := geometry{
 		root: root, fs: fsName(uint32(st.Type), fsType),
 		total: total, clusterSize: int64(st.Bsize), //nolint:unconvert // int32 on 386 and arm
-	}, nil
+	}
+	var ds unix.Stat_t
+	if unix.Stat(path, &ds) == nil {
+		geo.vol, geo.volOK = uint64(ds.Dev), true //nolint:unconvert // uint32 on some architectures
+	}
+	return geo, nil
+}
+
+// onVolume reports whether the file open as fd (at path) is on the
+// filesystem mapped. With "cross filesystems" or followed links the scan
+// holds files of other filesystems, whose FIEMAP positions are places on
+// their own device. A device other than the root's can still be the same
+// filesystem: a Btrfs subvolume has a device number of its own, whether
+// mounted (then from the same source) or not (then under the root's mount
+// point). True when it cannot tell.
+func onVolume(fd int, path string, geo geometry) bool {
+	if !geo.volOK {
+		return true
+	}
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil {
+		return true
+	}
+	dev := uint64(st.Dev) //nolint:unconvert // uint32 on some architectures
+	if dev == geo.vol {
+		return true
+	}
+	key := fsKey{geo.root, geo.vol, dev}
+	if v, ok := sameFS.Load(key); ok {
+		return v.(bool) //nolint:errcheck,forcetypeassert // the map only holds bools
+	}
+	same := sameFilesystem(path, geo)
+	sameFS.Store(key, same)
+	return same
+}
+
+// sameFS caches sameFilesystem's answers by fsKey: the mount table is read
+// once per other device, not once per file.
+var sameFS sync.Map
+
+type fsKey struct {
+	root         string
+	rootDev, dev uint64
+}
+
+// sameFilesystem tells whether path, on a device other than the mapped
+// root's, is still on the mapped filesystem (a Btrfs subvolume).
+func sameFilesystem(path string, geo geometry) bool {
+	point, _ := mountPoint(path)
+	if point == geo.root {
+		return true // no mount in between: a subvolume inside this one
+	}
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	var mine, theirs *volumes.MountInfo
+	mounts := volumes.ParseMountInfo(f)
+	for i := range mounts {
+		switch mounts[i].Point {
+		case geo.root:
+			mine = &mounts[i]
+		case point:
+			theirs = &mounts[i]
+		}
+	}
+	return sameSource(mine, theirs)
+}
+
+// sameSource reports whether two mounts are of one Btrfs filesystem (two
+// subvolumes mounted from the same device). Other filesystems on another
+// device are another volume.
+func sameSource(a, b *volumes.MountInfo) bool {
+	return a != nil && b != nil && a.FSType == "btrfs" && b.FSType == "btrfs" &&
+		a.Source != "" && a.Source == b.Source
 }
 
 // deviceSize returns the size of the block device the filesystem of path
@@ -153,6 +228,9 @@ func fileExtents(path string, geo geometry) ([]Extent, error) {
 		return nil, err
 	}
 	defer func() { _ = unix.Close(fd) }()
+	if !onVolume(fd, path, geo) {
+		return nil, errOtherVolume
+	}
 
 	bp := fiemapBuf.Get().(*[]byte) //nolint:errcheck // the pool only holds *[]byte
 	defer fiemapBuf.Put(bp)
@@ -220,4 +298,11 @@ func fsLabel(fs string) string {
 
 // openVolume: NTFS volumes on Linux (ntfs3, ntfs-3g) are mapped through
 // FIEMAP like any other; reading the MFT raw would need root.
-func openVolume(geometry) (io.ReaderAt, func(), error) { return nil, nil, errNoMFT }
+func openVolume(context.Context, geometry) (io.ReaderAt, func(), error) { return nil, nil, errNoMFT }
+
+// volID identifies the filesystem by the device of the mapped root; volOK
+// is false when it is not known, and then no file is told apart.
+type volID struct {
+	vol   uint64
+	volOK bool
+}

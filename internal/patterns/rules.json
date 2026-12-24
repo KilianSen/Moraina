@@ -476,8 +476,8 @@
     "name": "WSL disk image",
     "category": "vm-disk",
     "safety": "review",
-    "description": "The virtual disk of a WSL distribution, or of an app that runs on WSL (Docker Desktop, Rancher Desktop, Podman). It never shrinks by itself: free space inside it, then compact it. Remove a distribution you no longer need with wsl --unregister, never by deleting the file. The command compacts a distribution after wsl --shutdown; replace DISTRO_NAME with a name wsl --list --verbose shows.",
-    "command": "wsl --manage DISTRO_NAME --compact",
+    "description": "The virtual disk of a WSL distribution, or of an app that runs on WSL (Docker Desktop, Rancher Desktop, Podman). It never shrinks by itself: free space inside it, stop WSL with the command, then compact the file with Optimize-VHD -Mode Full (Hyper-V) or diskpart's compact vdisk from an administrator prompt (Insights lists the steps). Remove a distribution you no longer need with wsl --unregister, never by deleting the file.",
+    "command": "wsl --shutdown",
     "noTrash": true,
     "match": { "os": ["windows"], "files": ["ext4.vhdx"] }
   },

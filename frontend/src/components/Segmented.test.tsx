@@ -52,4 +52,33 @@ describe("Segmented", () => {
     render(<Range start={99} />);
     expect(radio("24 hours").tabIndex).toBe(0);
   });
+
+  it("skips an unavailable option with the arrow keys and cannot choose it", () => {
+    function Panes() {
+      const [pane, setPane] = useState("a");
+      return (
+        <Segmented
+          label="Details"
+          value={pane}
+          options={[
+            ["a", "A"],
+            ["b", "B", "Not yet", true],
+            ["c", "C"],
+          ]}
+          onChange={setPane}
+        />
+      );
+    }
+    render(<Panes />);
+    const b = radio("B") as HTMLButtonElement;
+    expect(b.disabled).toBe(true);
+    fireEvent.click(b);
+    expect(radio("A").getAttribute("aria-checked")).toBe("true");
+    radio("A").focus();
+    fireEvent.keyDown(radio("A"), { key: "ArrowRight" });
+    expect(radio("C").getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(radio("C"));
+    fireEvent.keyDown(radio("C"), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(radio("A"));
+  });
 });

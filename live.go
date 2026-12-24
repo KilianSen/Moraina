@@ -5,9 +5,9 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
-	"diskvis/internal/watch"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
+	"moraina/internal/watch"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )

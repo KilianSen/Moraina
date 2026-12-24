@@ -2,13 +2,13 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Progress, StartupInfo } from "../lib/api";
-import { Kind } from "../../bindings/diskvis/internal/elevate/models";
+import { Kind } from "../../bindings/moraina/internal/elevate/models";
 
 const Disk = vi.hoisted(() => ({ Denied: vi.fn(), RescanElevatedTabs: vi.fn(), OpenFullDiskAccess: vi.fn() }));
 const Clipboard = vi.hoisted(() => ({ SetText: vi.fn() }));
 vi.mock("../lib/api", async () => ({
   Disk,
-  Elevation: (await import("../../bindings/diskvis/internal/elevate/models")).Kind,
+  Elevation: (await import("../../bindings/moraina/internal/elevate/models")).Kind,
 }));
 vi.mock("@wailsio/runtime", () => ({ Clipboard }));
 
@@ -75,13 +75,13 @@ describe("ElevationBanner", () => {
   });
 
   it("copies the sudo command on Linux", async () => {
-    Disk.Denied.mockResolvedValue({ count: 1, paths: ["/root"], command: "sudo diskvis-cli scan /" });
+    Disk.Denied.mockResolvedValue({ count: 1, paths: ["/root"], command: "sudo moraina-cli scan /" });
     Clipboard.SetText.mockResolvedValue(undefined);
     render(banner(startup({ elevation: Kind.KindSudo }), progress({ denied: 1 })));
     await settle();
     fireEvent.click(screen.getByRole("button", { name: /Copy command/ }));
     await settle();
-    expect(Clipboard.SetText).toHaveBeenCalledWith("sudo diskvis-cli scan /");
+    expect(Clipboard.SetText).toHaveBeenCalledWith("sudo moraina-cli scan /");
     expect(screen.getByRole("status").textContent).toMatch(/Command copied/);
   });
 

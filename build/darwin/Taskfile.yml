@@ -177,12 +177,27 @@ tasks:
       - task: '{{if eq OS "darwin"}}codesign:adhoc{{else}}codesign:skip{{end}}'
 
   codesign:adhoc:
-    summary: Ad-hoc signs the app bundle (macOS only)
+    summary: Signs the app bundle, ad hoc unless MACOS_SIGN_IDENTITY is set (macOS only)
+    desc: |
+      macOS ties privacy permissions (Full Disk Access, Automation of
+      Finder for Move to Trash) to the app's signature. An ad-hoc signature
+      is the hash of the exact binary, so every update is a new app to
+      macOS and the user has to grant them again. Set MACOS_SIGN_IDENTITY
+      to the name or SHA-1 of a code-signing identity in the keychain (a
+      Developer ID Application certificate, or a self-signed code-signing
+      certificate kept for all releases) to sign with it and the hardened
+      runtime instead; the permissions then survive updates. Unset, the
+      bundle is signed ad hoc as before.
     internal: true
     cmds:
       - xattr -cr "{{.BIN_DIR}}/{{.APP_NAME}}.app"
-      - codesign --force --deep --sign - "{{.BIN_DIR}}/{{.APP_NAME}}.app"
+      - >-
+        codesign --force --deep --sign "{{.SIGN_IDENTITY}}"
+        {{if ne .SIGN_IDENTITY "-"}}--options runtime --entitlements build/darwin/Moraina.entitlements{{end}}
+        "{{.BIN_DIR}}/{{.APP_NAME}}.app"
       - codesign --verify --deep --strict "{{.BIN_DIR}}/{{.APP_NAME}}.app"
+    vars:
+      SIGN_IDENTITY: '{{.MACOS_SIGN_IDENTITY | default "-"}}'
 
   codesign:skip:
     summary: Skips codesigning when cross-compiling
@@ -218,8 +233,8 @@ tasks:
       - task: package
     cmds:
       # The entitlements let the hardened runtime send Apple Events to Finder
-      # (Move to Trash): see build/darwin/DiskVis.entitlements.
-      - wails3 tool sign --input "{{.BIN_DIR}}/{{.APP_NAME}}.app" --entitlements build/darwin/DiskVis.entitlements {{.CLI_ARGS}}
+      # (Move to Trash): see build/darwin/Moraina.entitlements.
+      - wails3 tool sign --input "{{.BIN_DIR}}/{{.APP_NAME}}.app" --entitlements build/darwin/Moraina.entitlements {{.CLI_ARGS}}
 
   sign:notarize:
     summary: Signs and notarizes the application bundle
@@ -232,4 +247,4 @@ tasks:
     deps:
       - task: package
     cmds:
-      - wails3 tool sign --input "{{.BIN_DIR}}/{{.APP_NAME}}.app" --entitlements build/darwin/DiskVis.entitlements --notarize {{.CLI_ARGS}}
+      - wails3 tool sign --input "{{.BIN_DIR}}/{{.APP_NAME}}.app" --entitlements build/darwin/Moraina.entitlements --notarize {{.CLI_ARGS}}

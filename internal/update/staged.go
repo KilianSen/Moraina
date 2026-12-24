@@ -22,7 +22,7 @@ import (
 
 // ErrNotStaged refuses a staged file that is not where and what the
 // updater stages.
-var ErrNotStaged = errors.New("the staged update is not one DiskVis downloaded")
+var ErrNotStaged = errors.New("the staged update is not one Moraina downloaded")
 
 // assetName returns the release file's name for version v and target t,
 // "" if there is none.
@@ -31,7 +31,7 @@ func assetName(v Version, t Target) string {
 	if suffix == "" {
 		return ""
 	}
-	return "diskvis-" + v.String() + "-" + suffix
+	return "moraina-" + v.String() + "-" + suffix
 }
 
 // stagedFile checks that path is <updates>/<version>/<the release file of
@@ -127,7 +127,7 @@ func openVerified(path string, want [32]byte) (*os.File, error) {
 // leftoverOf reports whether p is something an update of the install at
 // target leaves beside it: the replaced exe or AppImage
 // (".<name>.old-<n>", "<name>.old" from earlier versions), the replaced
-// bundle ("<name>.old-<n>") or an unpacking folder (".diskvis-update-*").
+// bundle ("<name>.old-<n>") or an unpacking folder (".moraina-update-*").
 // Only those are removed at the next start.
 func leftoverOf(target, p string) bool {
 	if target == "" || !filepath.IsAbs(p) {
@@ -139,7 +139,7 @@ func leftoverOf(target, p string) bool {
 	}
 	name, base := filepath.Base(p), filepath.Base(target)
 	return strings.HasPrefix(name, "."+base+".old-") || name == base+".old" ||
-		strings.HasPrefix(name, base+".old-") || strings.HasPrefix(name, ".diskvis-update-")
+		strings.HasPrefix(name, base+".old-") || strings.HasPrefix(name, ".moraina-update-")
 }
 
 // helperConfig is what the installer helper checks against.
@@ -151,12 +151,12 @@ type helperConfig struct {
 	updates string
 	target  Target
 	// installDir reports whether a folder is where the installer
-	// installed DiskVis.
+	// installed Moraina.
 	installDir func(string) bool
 }
 
 // errNotInstallDir refuses a --dir that is not an install folder.
-var errNotInstallDir = errors.New("not a folder DiskVis was installed into")
+var errNotInstallDir = errors.New("not a folder Moraina was installed into")
 
 // checkInstaller verifies the installer for the helper: a staged update
 // in cfg.updates, listed in the signed checksums beside it. It returns

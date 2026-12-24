@@ -1,4 +1,4 @@
-# DiskVis
+# Moraina
 
 A fast, cross-platform disk space analyzer: scan a
 drive or folder and see where the space went, as a sortable tree, a treemap,
@@ -6,6 +6,8 @@ a list of the largest files, a breakdown by file type, and cleanup insights.
 
 Built with [Wails v3](https://v3.wails.io) (Go backend, system webview) and
 React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
+
+Moraina was developed under the working name DiskVis.
 
 ## Features
 
@@ -31,7 +33,7 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   are, the drive's type (SSD or hard disk, bus, TRIM) and what the
   platform's own tools advise (`defrag`, `e4defrag`, `xfs_fsr`, TRIM
   settings). Run as administrator on NTFS, the map is read from the master
-  file table in seconds. DiskVis never moves data itself. Windows and
+  file table in seconds. Moraina never moves data itself. Windows and
   Linux; macOS has no way to ask where files are (APFS).
 - **Drive health**: what each physical drive says about itself (SMART for
   SATA, the NVMe health log): temperature, power-on hours, data written,
@@ -51,17 +53,28 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   Ctrl+O on items, Alt+Up, a shortcuts reference (`?`); colourblind-safe
   comparison colours, AA-contrast labels, reduced motion respected.
 - **Saved scans** (start screen and Scans menu): autosave, open instantly, compare with an earlier scan
-  ("what grew"), open scans made on other machines with `diskvis-cli`.
+  ("what grew"), open scans made on other machines with `moraina-cli`.
+  Saved scans are sealed with a key that never leaves this computer: only an
+  unchanged file Moraina wrote here may show, open or trash the files it
+  names; any other (from elsewhere, edited, or saved by a version before
+  sealing, apart from its autosaves) opens for viewing only until rescanned.
 - **Live refresh** after a scan from file-system notifications.
 - File actions: show in Explorer/Finder/Files, open, copy paths, move to the
-  Recycle Bin / Trash (always checked against the disk and confirmed).
+  Recycle Bin / Trash (always checked against the disk and confirmed). Run
+  as administrator (or root), nothing inside Windows, Program Files or
+  another user's profile is moved; the contents of `C:\Windows\Temp` are.
 - Export as HTML (with treemap), Excel, CSV or text.
 - "Rescan as administrator" when folders were denied (Full Disk Access hint
-  on macOS, `sudo` command on Linux).
+  on macOS, `sudo` command on Linux). The administrator instance uses your
+  config folder only if nothing in it is a link, and holds it open; run with
+  another account's credentials, it starts from default settings in a
+  private folder it deletes on exit and writes nothing into your profile.
+  While it runs as you, launching Moraina again (or "Scan with Moraina")
+  hands the folder to it instead of starting a second instance.
 - Settings: excludes, following links, crossing mounts, hidden files, units,
   theme, cleanup rules (including your own), protected paths, and more.
 - Optional tray icon, free-space history, low-space alerts, start with the
-  system and "Scan with DiskVis" in the file manager's context menu.
+  system and "Scan with Moraina" in the file manager's context menu.
 - Custom title bar with Mica on Windows 11; remembers its size and position.
 
 ## Development
@@ -76,7 +89,7 @@ Prerequisites:
 
 ```sh
 wails3 dev      # run with hot reload
-wails3 build    # build bin/diskvis(.exe)
+wails3 build    # build bin/moraina(.exe)
 wails3 package  # installer / app bundle for the current platform
 ```
 
@@ -96,10 +109,11 @@ are up to date.
 | `internal/drive` | Drive type (SSD/HDD), bus, model and TRIM per OS |
 | `internal/health` | Drive health per OS (NVMe log page, ATA SMART, smartctl JSON), its advice, history (`health.jsonl`) and alerts |
 | `internal/fileops` | Reveal, open and move to trash, per OS |
+| `internal/handover` | Hands a normal launch to a Moraina running as administrator (sealed requests over a named pipe) |
 | `internal/volumes` | Lists drives / mount points per OS, with timeouts |
 | `service.go` | The API the frontend calls, and the `scan:progress` event |
 | `frontend/src` | React UI |
-| `cmd/diskvis-cli` | Command-line scanner and benchmark |
+| `cmd/moraina-cli` | Command-line scanner and benchmark |
 
 ```sh
 mkdir -p frontend/dist && touch frontend/dist/.keep   # once, if the frontend was never built
@@ -131,24 +145,24 @@ golangci-lint fmt ./... && golangci-lint run ./...
 
 ## Command-line tool
 
-`diskvis-cli` scans from the terminal (the GUI is a Windows GUI program and
+`moraina-cli` scans from the terminal (the GUI is a Windows GUI program and
 cannot write to a console).
 
 ```sh
-go install ./cmd/diskvis-cli
-diskvis-cli scan --depth 2 --top 10 C:\Users            # aligned table
-diskvis-cli scan --json --files 20 /home > report.json  # nested JSON
-diskvis-cli scan --json --flat --depth -1 /data         # one entry per tree node
-diskvis-cli scan --csv --bom --depth -1 D:\ > disk.csv  # CSV for Excel
-diskvis-cli bench /usr                                  # time the scanner and GUI queries
-diskvis-cli version
+go install ./cmd/moraina-cli
+moraina-cli scan --depth 2 --top 10 C:\Users            # aligned table
+moraina-cli scan --json --files 20 /home > report.json  # nested JSON
+moraina-cli scan --json --flat --depth -1 /data         # one entry per tree node
+moraina-cli scan --csv --bom --depth -1 D:\ > disk.csv  # CSV for Excel
+moraina-cli bench /usr                                  # time the scanner and GUI queries
+moraina-cli version
 ```
 
 Flags: `--depth N` (-1 = everything), `--top N` per folder, `--min-size 100MB`,
 `--files N` largest files, `--mode size|alloc`, `--one-file-system=false`,
 `--exclude node_modules` (repeatable; names, `*.tmp` patterns or absolute
 paths), `--follow-links`, `--read-cloud`, `--quiet`. Run
-`diskvis-cli scan -h` for all.
+`moraina-cli scan -h` for all.
 
 - Output is streamed, so `--depth -1` works on very large trees.
 - In CSV, names and paths starting with `= + - @`, tab or CR get a leading
@@ -192,7 +206,7 @@ paths), `--follow-links`, `--read-cloud`, `--quiet`. Run
   per-machine install asks for administrator rights once. deb/rpm/Arch
   installs, unwritable locations and unsigned releases only get a notice with
   a link to the download page. Development builds, builds without
-  `UPDATE_REPO`, and DiskVis running as administrator never update. The
+  `UPDATE_REPO`, and Moraina running as administrator never update. The
   updater reads releases without signing in, so it only sees them while the
   repository is public.
 - **Signing key**: `go run ./tools/updatekey generate` prints a key pair. Put
@@ -202,6 +216,18 @@ paths), `--follow-links`, `--read-cloud`, `--quiet`. Run
 - Locally: `build/set-version.sh 2026.12.0`, then
   `VERSION=2026.12.0 UPDATE_REPO=owner/name wails3 package`. Nothing is
   code-signed yet; the `release.yml` header lists the secrets needed.
+- **macOS signing and permissions**: macOS ties Full Disk Access and the
+  Automation permission for Finder (Move to Trash with "Put Back") to the
+  app's code signature. The release .app is signed ad hoc, which identifies
+  only the exact binary, so after every update macOS treats Moraina as a new
+  app and the user has to grant both again (the old entry in System
+  Settings › Privacy & Security stays switched on but no longer matches).
+  Signing with a stable identity fixes that: a Developer ID Application
+  certificate (also needed for notarization, so Gatekeeper does not warn),
+  or at least the same self-signed code-signing certificate for every
+  release. `build/darwin/Taskfile.yml` signs with the keychain identity in
+  `MACOS_SIGN_IDENTITY` when it is set (with the hardened runtime and
+  `build/darwin/Moraina.entitlements`), and ad hoc otherwise.
 
 ## Known issues and plans
 

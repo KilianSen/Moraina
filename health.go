@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/diskmap"
-	"diskvis/internal/drive"
-	"diskvis/internal/elevate"
-	"diskvis/internal/health"
-	"diskvis/internal/settings"
-	"diskvis/internal/volumes"
+	"moraina/internal/diskmap"
+	"moraina/internal/drive"
+	"moraina/internal/elevate"
+	"moraina/internal/health"
+	"moraina/internal/settings"
+	"moraina/internal/volumes"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -218,7 +218,7 @@ func (s *HealthService) RefreshHealth() []HealthReport {
 	return s.reports(true)
 }
 
-// errNoDrive is returned for a path on no physical drive DiskVis can ask.
+// errNoDrive is returned for a path on no physical drive Moraina can ask.
 var errNoDrive = errors.New("this folder is not on a local drive whose health can be read")
 
 // DriveHealth returns the health of the drive the path is on. It reads

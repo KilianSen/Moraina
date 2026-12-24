@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -55,7 +56,8 @@ func volumeGeometry(path string) (geometry, error) {
 		return geometry{}, fmt.Errorf("%w: %s is an optical drive", ErrUnsupported, root)
 	}
 	fsName := make([]uint16, windows.MAX_PATH+1)
-	_ = windows.GetVolumeInformation(&buf[0], nil, 0, nil, nil, nil, &fsName[0], uint32(len(fsName)))
+	var serial uint32
+	volErr := windows.GetVolumeInformation(&buf[0], nil, 0, &serial, nil, nil, &fsName[0], uint32(len(fsName)))
 	var spc, bps, free, total uint32
 	r, _, e := procGetDiskFreeSpace.Call(uintptr(unsafe.Pointer(&buf[0])),
 		uintptr(unsafe.Pointer(&spc)), uintptr(unsafe.Pointer(&bps)),
@@ -68,7 +70,10 @@ func volumeGeometry(path string) (geometry, error) {
 	if size <= 0 {
 		size = int64(total) * cluster
 	}
-	return geometry{root: root, fs: windows.UTF16ToString(fsName), total: size, clusterSize: cluster}, nil
+	return geometry{
+		root: root, fs: windows.UTF16ToString(fsName), total: size, clusterSize: cluster,
+		vol: uint64(serial), volOK: volErr == nil,
+	}, nil
 }
 
 var procNtQueryVolumeInformationFile = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtQueryVolumeInformationFile")
@@ -164,7 +169,7 @@ func volumeDevice(root string) (*uint16, error) {
 
 // openVolume opens a local NTFS volume raw for reading its MFT (mft.go),
 // which takes administrator rights, like the MFT scan does.
-func openVolume(geo geometry) (io.ReaderAt, func(), error) {
+func openVolume(ctx context.Context, geo geometry) (io.ReaderAt, func(), error) {
 	p, err := windows.UTF16PtrFromString(geo.root)
 	if err != nil {
 		return nil, nil, err
@@ -178,7 +183,10 @@ func openVolume(geo geometry) (io.ReaderAt, func(), error) {
 	if err != nil {
 		return nil, nil, &os.PathError{Op: "open", Path: geo.root, Err: err}
 	}
-	flushVolume(geo.root)
+	if err := flushVolume(ctx, geo.root); err != nil {
+		_ = windows.CloseHandle(h)
+		return nil, nil, err
+	}
 	f := os.NewFile(uintptr(h), geo.root)
 	return f, func() { _ = f.Close() }, nil
 }
@@ -188,19 +196,48 @@ func openVolume(geo geometry) (io.ReaderAt, func(), error) {
 // only (files written seconds ago) would be out of date. Flushing takes a
 // handle with write access, which administrators get; nothing is written
 // through it. Best effort, as in the MFT scan.
-func flushVolume(root string) {
+//
+// With much unwritten data the flush can take long, and it cannot be
+// cancelled: it runs on its own, and flushVolume stops waiting for it when
+// ctx is done (returning ctx's error) or after flushWait (going on with
+// what is on disk).
+func flushVolume(ctx context.Context, root string) error {
 	dev, err := volumeDevice(root)
 	if err != nil {
-		return
+		return nil //nolint:nilerr // best effort
 	}
 	h, err := windows.CreateFile(dev, windows.GENERIC_READ|windows.GENERIC_WRITE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		nil, windows.OPEN_EXISTING, 0, 0)
 	if err != nil {
-		return
+		return nil //nolint:nilerr // best effort
 	}
-	_ = windows.FlushFileBuffers(h)
-	_ = windows.CloseHandle(h)
+	return waitFlush(ctx, flushWait, func() {
+		_ = windows.FlushFileBuffers(h)
+		_ = windows.CloseHandle(h)
+	})
+}
+
+// flushWait is how long the map waits for the volume's cache to be written.
+const flushWait = 15 * time.Second
+
+// waitFlush runs flush on its own goroutine and waits for it at most
+// limit, or until ctx is done, which it returns the error of.
+func waitFlush(ctx context.Context, limit time.Duration, flush func()) error {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		flush()
+	}()
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
 }
 
 // volumeBitmap reads which clusters are in use, counting them per fine
@@ -305,6 +342,10 @@ func fileExtents(path string, geo geometry) ([]Extent, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !onVolume(h, geo) {
+		_ = windows.CloseHandle(h)
+		return nil, errOtherVolume
+	}
 	ext, err := retrievalPointers(h, geo)
 	if (err == nil && len(ext) == 0) || errors.Is(err, errNoExtents) {
 		if isWOF(h) {
@@ -314,6 +355,20 @@ func fileExtents(path string, geo geometry) ([]Extent, error) {
 	}
 	_ = windows.CloseHandle(h)
 	return ext, err
+}
+
+// onVolume reports whether the open file is on the volume mapped: a
+// link or junction the scan followed can lead to another volume, whose
+// clusters would be drawn on this map. True when it cannot tell.
+func onVolume(h windows.Handle, geo geometry) bool {
+	if !geo.volOK {
+		return true
+	}
+	var d windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &d); err != nil {
+		return true
+	}
+	return uint64(d.VolumeSerialNumber) == geo.vol
 }
 
 // wofStream is the named stream WOF keeps a compressed file's data in.
@@ -330,7 +385,7 @@ func streamExtents(path string, geo geometry) ([]Extent, error) {
 }
 
 func openForExtents(path string) (windows.Handle, error) {
-	p, err := windows.UTF16PtrFromString(path)
+	p, err := windows.UTF16PtrFromString(longPath(path))
 	if err != nil {
 		return 0, err
 	}
@@ -416,3 +471,25 @@ func extraMeta(geo geometry) (File, bool) {
 }
 
 func samePath(a, b string) bool { return strings.EqualFold(a, b) }
+
+// longPath adds the \\?\ prefix so paths of MAX_PATH or more open, and
+// names ending in a dot or space are not trimmed by Win32 (the scanner
+// lists them through \\?\ too). Paths that already name a device are
+// left alone.
+func longPath(path string) string {
+	switch {
+	case strings.HasPrefix(path, `\\?\`), strings.HasPrefix(path, `\\.\`):
+		return path
+	case strings.HasPrefix(path, `\\`):
+		return `\\?\UNC\` + path[2:]
+	default:
+		return `\\?\` + path
+	}
+}
+
+// volID identifies the volume by its serial number; volOK is false when
+// it is not known, and then no file is told apart.
+type volID struct {
+	vol   uint64
+	volOK bool
+}

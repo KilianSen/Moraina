@@ -1,13 +1,13 @@
 // Package snapshot saves a scan to a file and reads it back, so that it can
 // be opened later without scanning again, compared with a later scan of the
-// same folder, or made on another computer (diskvis-cli scan --snapshot)
+// same folder, or made on another computer (moraina-cli scan --snapshot)
 // and opened in the GUI.
 //
 // # File format (version 1)
 //
-// A .diskvis file is a header followed by a gzip stream:
+// A .moraina file is a header followed by a gzip stream:
 //
-//	magic    8 bytes  "DiskVis\x1a"
+//	magic    8 bytes  "Moraina\x1a"
 //	major    uint16   little endian; readers refuse a major they do not know
 //	minor    uint16   little endian; additions that older readers can skip
 //	metaLen  uint32   little endian, at most 1 MiB
@@ -20,8 +20,8 @@
 //
 //	bits     uvarint: bits 0-7 the scan.Rec* flags up to RecExcluded
 //	         (unknown ones are ignored), bit 8 a tag follows, bit 9 a link
-//	         target follows, bit 10 scan.RecFollowed (since 1.1); higher
-//	         bits are ignored
+//	         target follows, bit 10 scan.RecFollowed (since 1.1), bit 11
+//	         scan.RecLinked (since 1.2); higher bits are ignored
 //	name     uvarint length + bytes (the root's is unused)
 //	mtime    zigzag: modification time (unix seconds) minus the previous
 //	         record's
@@ -45,7 +45,11 @@
 // Minor versions: 1.0 the first; 1.1 adds the hidden (bit 6), excluded
 // (bit 7) and followed (bit 10) flags and Meta.Rules. A 1.0 reader reads a
 // 1.1 file without them (an excluded folder then counts as an empty
-// folder); a 1.1 reader reads a 1.0 file as before.
+// folder); a 1.1 reader reads a 1.0 file as before. 1.2 adds the linked
+// flag (bit 11: a further hard link, whose data is counted on another
+// file); older readers ignore it, as they ignore every bit above 10, and
+// read such a file as a file allocating nothing (as before 1.2, when it
+// was not saved).
 //
 // Tags index the rules the scan used (Meta.Rules, by ID; a file without
 // them used patterns.Default's), which a reader may map to its own rules
@@ -59,23 +63,24 @@ import (
 	"runtime"
 	"strings"
 
-	"diskvis/internal/fileops"
-	"diskvis/internal/scan"
+	"moraina/internal/fileops"
+	"moraina/internal/scan"
 )
 
 // Ext is the extension of snapshot files.
-const Ext = ".diskvis"
+const Ext = ".moraina"
 
 const (
-	magic        = "DiskVis\x1a"
+	magic        = "Moraina\x1a"
 	major        = 1
-	minor        = 1
+	minor        = 2
 	maxMeta      = 1 << 20
 	maxName      = 1 << 14
 	maxTarget    = 1 << 15
 	bitTag       = 1 << 8
 	bitTarget    = 1 << 9
 	bitFollowed  = 1 << 10
+	bitLinked    = 1 << 11
 	recFlagsMask = 0xff
 	trailerMark  = "\x00END"
 )
@@ -84,7 +89,7 @@ const (
 var ErrCorrupt = scan.ErrCorrupt
 
 // ErrNotSnapshot is returned for files that are not snapshots at all.
-var ErrNotSnapshot = errors.New("not a DiskVis snapshot")
+var ErrNotSnapshot = errors.New("not a Moraina snapshot")
 
 // Meta describes the scan a snapshot holds. It is stored as JSON, so
 // fields can be added freely.
@@ -114,13 +119,22 @@ type Meta struct {
 	// in tag order (tag t is Rules[t-1]); empty in files before 1.1, whose
 	// tags are those of patterns.Default.
 	Rules []string `json:"rules,omitempty"`
-	// InstallID identifies the DiskVis installation (and user) that made
-	// the scan (see InstallID): a scan is only trusted to name files on
-	// this computer if it matches. Empty in files written before it.
+	// InstallID identified the Moraina installation (and user) that made
+	// the scan, in files of earlier versions (see LegacyInstallID). It is
+	// no longer written: it proved nothing, as every file carried it.
 	InstallID string `json:"installId,omitempty"`
 	// Volume identifies the volume the root was on when it was scanned
 	// (fileops.VolumeID), "" if unknown.
 	Volume string `json:"volume,omitempty"`
+	// Seal vouches that this installation wrote the file and nobody
+	// changed it since (see seal.go); "" if it was not sealed.
+	Seal string `json:"seal,omitempty"`
+	// Sealed is set by the reader once the whole file was read and its
+	// seal checked out. Never stored.
+	Sealed bool `json:"-"`
+	// trusted: MetaFor described a scan this installation trusts (a live
+	// scan, or a saved one trusted as made here), so WriteFile seals it.
+	trusted bool
 }
 
 // Progress returns the totals as a finished scan reports them.
@@ -178,7 +192,9 @@ func FoldCase(goos string) bool {
 }
 
 // MetaFor describes a finished scan for saving it. A scan read back from a
-// snapshot keeps its origin's host, system and time.
+// snapshot keeps its origin's host, system and time; only a live scan, or
+// a saved one trusted as made here, is sealed when written (WriteFile), so
+// that saving a scan from elsewhere never makes it trusted.
 func MetaFor(sc *scan.Scan, generator string) Meta {
 	p := sc.Progress()
 	m := Meta{
@@ -191,16 +207,10 @@ func MetaFor(sc *scan.Scan, generator string) Meta {
 	}
 	if o := sc.Origin(); o != nil {
 		m.Host, m.OS, m.TakenAt, m.Volume = o.Host, o.OS, o.TakenAt, o.Volume
-		// A scan from elsewhere keeps its origin's ID; one trusted as made
-		// here gets this installation's, so the copy stays trusted.
-		if o.Remote {
-			m.InstallID = o.InstallID
-		} else {
-			m.InstallID = InstallID()
-		}
+		m.trusted = !o.Remote
 		return m
 	}
-	m.InstallID = InstallID()
+	m.trusted = true
 	m.Volume, _ = fileops.VolumeID(sc.Tree.RootPath)
 	return m
 }

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
-	"diskvis/internal/snapshot"
+	"moraina/internal/configdir"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
+	"moraina/internal/snapshot"
 )
 
 func writeFile(t *testing.T, path string, size int) {
@@ -92,12 +92,29 @@ func TestAutosaveAndCompare(t *testing.T) {
 	if _, err := s.CompareRows(third.Generation, nil, "size", false); !errors.Is(err, errNoCompare) {
 		t.Fatalf("rows of another tab's comparison: %v", err)
 	}
+	// The first tab's file is kept while the tab is open.
+	firstFile := s.ownFile(first)
 	if _, err := s.autosave(t.Context(), third); err != nil {
 		t.Fatal(err)
 	}
+	if entries, _ := os.ReadDir(filepath.Join(cfg, "scans")); len(entries) != 3 {
+		t.Fatalf("%d autosaves kept, want 3 (one per open tab)", len(entries))
+	}
+	if _, err := os.Stat(firstFile); err != nil {
+		t.Fatalf("the open tab's autosave was deleted: %v", err)
+	}
+	s.CloseScan(first.Generation)
+	fourth := s.testScan(t, root)
+	if _, err := s.autosave(t.Context(), fourth); err != nil {
+		t.Fatal(err)
+	}
+	s.CloseScan(fourth.Generation)
 	entries, _ := os.ReadDir(filepath.Join(cfg, "scans"))
-	if len(entries) != 2 {
-		t.Fatalf("%d autosaves kept, want 2", len(entries))
+	if len(entries) != 3 {
+		t.Fatalf("%d autosaves kept, want 3 (two open tabs, then the newest)", len(entries))
+	}
+	if _, err := os.Stat(firstFile); err == nil {
+		t.Fatal("the closed tab's old autosave was kept")
 	}
 	if r := s.RecentScans(10); len(r) != 1 || !r[0].Autosave || r[0].Remote {
 		t.Fatalf("recent = %+v", r)
@@ -112,7 +129,7 @@ func TestOpenScan(t *testing.T) {
 	sc := s.testScan(t, root)
 
 	local := filepath.Join(t.TempDir(), "local"+snapshot.Ext)
-	if err := s.SaveScanTo(sc.Generation, local); err != nil {
+	if err := s.saveScanTo(sc.Generation, local); err != nil {
 		t.Fatal(err)
 	}
 	info, err := s.OpenScan(local, 0)
@@ -216,7 +233,7 @@ func TestSnapshotSettings(t *testing.T) {
 	}
 	// Opening a saved scan follows showHidden.
 	path := filepath.Join(t.TempDir(), "s"+snapshotExt)
-	if err := s.SaveScanTo(sc.Generation, path); err != nil {
+	if err := s.saveScanTo(sc.Generation, path); err != nil {
 		t.Fatal(err)
 	}
 	v.Display.ShowHidden = false
@@ -240,7 +257,7 @@ func TestSweepAutosaveTemps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, young, keep := filepath.Join(dir, ".diskvis-1.tmp"), filepath.Join(dir, ".diskvis-2.tmp"), filepath.Join(dir, "a-1"+snapshotExt)
+	old, young, keep := filepath.Join(dir, ".moraina-1.tmp"), filepath.Join(dir, ".moraina-2.tmp"), filepath.Join(dir, "a-1"+snapshotExt)
 	for _, p := range []string{old, young, keep} {
 		writeFile(t, p, 10)
 	}

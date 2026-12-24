@@ -14,7 +14,7 @@ import (
 
 // A minimal Excel workbook writer: a zip of a few XML parts, one sheet per
 // table, strings stored inline. That is all a report needs, and it keeps
-// DiskVis free of a spreadsheet library: excelize, the usual choice, brings
+// Moraina free of a spreadsheet library: excelize, the usual choice, brings
 // a formula engine, encryption and OLE parsing with their dependencies,
 // megabytes of binary for one export.
 //
@@ -132,7 +132,7 @@ func WriteXLSX(w io.Writer, sheets []Sheet) error {
 			`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
 			`<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>` +
 			`</Relationships>`},
-		{"docProps/app.xml", header + `<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>DiskVis</Application></Properties>`},
+		{"docProps/app.xml", header + `<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Moraina</Application></Properties>`},
 		{"xl/workbook.xml", header + `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
 			`<sheets>` + wbSheets.String() + `</sheets></workbook>`},
 		{"xl/_rels/workbook.xml.rels", header + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + rels.String() + `</Relationships>`},

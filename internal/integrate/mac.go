@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// mac integrates with macOS: a LaunchAgent starts DiskVis at login, and a
-// Quick Action (an Automator service) adds "Scan with DiskVis" to Finder's
+// mac integrates with macOS: a LaunchAgent starts Moraina at login, and a
+// Quick Action (an Automator service) adds "Scan with Moraina" to Finder's
 // context menu for folders (under Quick Actions, or Services on older
 // systems).
 type mac struct {
@@ -27,14 +27,14 @@ func (m *mac) workflow() string {
 	return filepath.Join(m.home, "Library", "Services", MenuLabel+".workflow")
 }
 
-// errTranslocated refuses to register a translocated copy of DiskVis.
-var errTranslocated = errors.New("macOS runs DiskVis from a temporary copy at a random path " +
+// errTranslocated refuses to register a translocated copy of Moraina.
+var errTranslocated = errors.New("macOS runs Moraina from a temporary copy at a random path " +
 	"(App Translocation, for apps opened where they were downloaded), which the entry could not find later: " +
-	"move DiskVis to the Applications folder in Finder, open it from there and try again")
+	"move Moraina to the Applications folder in Finder, open it from there and try again")
 
 // translocated reports whether exe runs from the read-only copy that
 // macOS makes of a quarantined app opened from where it was downloaded
-// (/private/var/folders/…/AppTranslocation/<UUID>/d/DiskVis.app). The
+// (/private/var/folders/…/AppTranslocation/<UUID>/d/Moraina.app). The
 // path changes on every launch, so nothing may point at it.
 func translocated(exe string) bool { return strings.Contains(exe, "/AppTranslocation/") }
 
@@ -114,7 +114,7 @@ const plistHeader = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 `
 
-// launchAgentPlist starts DiskVis minimised to the tray when the user logs in.
+// launchAgentPlist starts Moraina minimised to the tray when the user logs in.
 func launchAgentPlist(app App) string {
 	return plistHeader +
 		"<!-- " + marker + " (Settings > Integration > Start with the system). -->\n" +
@@ -172,7 +172,7 @@ func workflowInfoPlist() string {
 }
 
 // workflowScript is the shell script the Quick Action runs with the
-// selected folders as arguments: DiskVis scans the first. A running DiskVis
+// selected folders as arguments: Moraina scans the first. A running Moraina
 // takes the folder over (single instance); the script does not wait.
 func workflowScript(app App) string {
 	return "# " + marker + " (Settings > Integration > Context menu).\n" +

@@ -9,7 +9,7 @@ import (
 )
 
 // Name is the log file in the config folder; Name+".1" is the one before.
-const Name = "diskvis.log"
+const Name = "moraina.log"
 
 // maxSize is the size from which the log starts afresh (the old one is
 // kept as Name+".1").

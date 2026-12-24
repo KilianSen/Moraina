@@ -43,6 +43,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"math"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -60,6 +61,11 @@ var ErrUnsupported = errors.New("the disk map is not available")
 // errNoBitmap marks a volume whose allocation bitmap cannot be read: the
 // map then shows only the scanned files.
 var errNoBitmap = errors.New("no volume bitmap")
+
+// errOtherVolume marks a file of the scan that is on another volume than
+// the one mapped (reached through a followed link, junction or crossed
+// mount): its extents are places on its own volume, not on this one.
+var errOtherVolume = errors.New("on another volume")
 
 // errNoExtents marks a file with no data outside its metadata record
 // (small files resident in the NTFS MFT, inline data on ext4).
@@ -179,6 +185,9 @@ type Summary struct {
 	// could not be opened (in use, denied) or read.
 	Resident   int `json:"resident"`
 	Unreadable int `json:"unreadable"`
+	// OtherVolume counts files of the scan on another volume (followed
+	// links, junctions, crossed mounts): not on this map.
+	OtherVolume int `json:"otherVolume"`
 	// Method is how the extents were read: "mft" from the NTFS master
 	// file table (files not found in it asked one by one), "files" one
 	// file at a time.
@@ -249,6 +258,9 @@ type geometry struct {
 	fs          string
 	total       int64
 	clusterSize int64
+	// volID identifies the volume, for telling files on other volumes
+	// apart (Windows, Linux).
+	volID
 }
 
 // bitmap is the volume's allocation: used clusters counted per fine
@@ -385,6 +397,9 @@ func summarize(files []File, results []readResult) ([]fileRec, []Extent, []idRef
 			continue
 		case errors.Is(r.err, errNoExtents) || (r.err == nil && len(r.ext) == 0):
 			sum.Resident++
+			continue
+		case errors.Is(r.err, errOtherVolume):
+			sum.OtherVolume++
 			continue
 		case r.err != nil:
 			sum.Unreadable++
@@ -550,7 +565,7 @@ func noData(f File, geo geometry) bool {
 func merge(ext []Extent) []Extent {
 	out := ext[:0]
 	for _, e := range ext {
-		if e.Length <= 0 {
+		if !validExtent(e) {
 			continue
 		}
 		if k := len(out) - 1; k >= 0 && out[k].Offset+out[k].Length == e.Offset && out[k].Shared == e.Shared {
@@ -631,8 +646,19 @@ func build(geo geometry, bm *bitmap, recs []fileRec, extents []Extent, aliases [
 	return m
 }
 
+// validExtent reports whether e is a range of a volume: a damaged runlist
+// or a filesystem answering FIEMAP with a physical position of 2^63 or
+// more would give a negative offset, which would index the buckets
+// below 0.
+func validExtent(e Extent) bool {
+	return e.Offset >= 0 && e.Length > 0 && e.Offset <= math.MaxInt64-e.Length
+}
+
 // spread adds the bytes of [off, off+n) to the fine buckets they fall in.
 func (m *Map) spread(dst []int64, off, n int64) {
+	if !validExtent(Extent{Offset: off, Length: n}) {
+		return
+	}
 	end := off + n
 	for off < end {
 		b := off / m.bucket
@@ -816,9 +842,10 @@ func (m *Map) Highlight(ids []uint32, n int) []byte {
 
 // markCells sets the cells (of len(out)) that [lo, hi) touches.
 func (m *Map) markCells(out []byte, lo, hi int64) {
-	if lo >= int64(m.n)*m.bucket || hi <= lo {
-		return // past the end of the map
+	if lo >= int64(m.n)*m.bucket || hi <= lo || hi <= 0 {
+		return // past the end of the map, or before its start
 	}
+	lo = max(lo, 0)
 	n := len(out)
 	bLo := int(min(lo/m.bucket, int64(m.n-1)))
 	bHi := int(min((hi-1)/m.bucket, int64(m.n-1)))

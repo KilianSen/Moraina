@@ -1,6 +1,7 @@
 package dupes
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,7 +34,11 @@ func openFile(path string) (*os.File, error) {
 	}
 	var look windows.ByHandleFileInformation
 	var tag fileAttributeTagInfo
+	var lookID identity
 	err = windows.GetFileInformationByHandle(h, &look)
+	if err == nil {
+		lookID = fileID(h, &look)
+	}
 	if err == nil && look.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		err = windows.GetFileInformationByHandleEx(h, windows.FileAttributeTagInfo, (*byte)(unsafe.Pointer(&tag)), uint32(unsafe.Sizeof(tag)))
 	}
@@ -58,11 +63,41 @@ func openFile(path string) (*os.File, error) {
 		_ = f.Close()
 		return nil, &os.PathError{Op: "stat", Path: path, Err: err}
 	}
-	if got.VolumeSerialNumber != look.VolumeSerialNumber || got.FileIndexHigh != look.FileIndexHigh || got.FileIndexLow != look.FileIndexLow {
+	if fileID(h, &got) != lookID {
 		_ = f.Close()
 		return nil, errChanged
 	}
 	return f, nil
+}
+
+// fileIDInfo is FILE_ID_INFO: the volume's 64-bit serial number and the
+// file's 128-bit ID.
+type fileIDInfo struct {
+	VolumeSerialNumber uint64
+	FileID             [16]byte
+}
+
+// fileIDInfoClass is FILE_INFO_BY_HANDLE_CLASS FileIdInfo.
+const fileIDInfoClass = 0x12
+
+// fileID names the open file on its volume. On ReFS the 64-bit file index
+// of BY_HANDLE_FILE_INFORMATION is not unique (Microsoft documents it
+// so): two different files could be folded as hard links of each other.
+// The 128-bit FileIdInfo is, and NTFS answers it too (its upper half 0);
+// d's 64-bit index is the fallback where FileIdInfo is not answered (FAT,
+// some network file systems).
+func fileID(h windows.Handle, d *windows.ByHandleFileInformation) identity {
+	var info fileIDInfo
+	if err := windows.GetFileInformationByHandleEx(h, fileIDInfoClass, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err == nil {
+		lo := binary.LittleEndian.Uint64(info.FileID[0:])
+		hi := binary.LittleEndian.Uint64(info.FileID[8:])
+		if lo != 0 || hi != 0 {
+			return identity{vol: info.VolumeSerialNumber, ino: [2]uint64{lo, hi}, ok: true}
+		}
+	}
+	ino := uint64(d.FileIndexHigh)<<32 | uint64(d.FileIndexLow)
+	// Some network file systems report no file index.
+	return identity{vol: uint64(d.VolumeSerialNumber), ino: [2]uint64{ino}, ok: ino != 0}
 }
 
 // fileAttributeTagInfo is FILE_ATTRIBUTE_TAG_INFO.
@@ -94,11 +129,9 @@ func statFile(f *os.File) (fileInfo, error) {
 	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &d); err != nil {
 		return fileInfo{}, &os.PathError{Op: "stat", Path: f.Name(), Err: err}
 	}
-	ino := uint64(d.FileIndexHigh)<<32 | uint64(d.FileIndexLow)
 	ft := int64(d.LastWriteTime.HighDateTime)<<32 | int64(d.LastWriteTime.LowDateTime)
 	return fileInfo{
-		// Some network file systems report no file index.
-		id:      identity{vol: uint64(d.VolumeSerialNumber), ino: ino, ok: ino != 0},
+		id:      fileID(windows.Handle(f.Fd()), &d),
 		size:    int64(d.FileSizeHigh)<<32 | int64(d.FileSizeLow),
 		mtimeNs: (ft - filetimeUnixEpoch) * 100,
 		offline: d.FileAttributes&offlineAttrs != 0,

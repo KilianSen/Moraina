@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,12 +13,12 @@ import (
 	"strings"
 	"sync"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/elevate"
-	"diskvis/internal/fileops"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
-	"diskvis/internal/snapshot"
+	"moraina/internal/configdir"
+	"moraina/internal/elevate"
+	"moraina/internal/fileops"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
+	"moraina/internal/snapshot"
 )
 
 // Which saved scans are trusted to name files on this computer, so that
@@ -26,47 +27,71 @@ import (
 // here.
 
 // madeHere reports whether the snapshot with meta, read from file, was
-// made by this installation on this computer. A snapshot records the
-// installation's random ID (snapshot.InstallID); only one with this
-// installation's ID is. Files from before that ID existed are trusted only
-// if they name this computer's host and system, their root is not a
-// network path, and they are autosaves or were listed among the recent
-// scans before this version first ran (legacyTrusted); a file opened since
-// is not, as anyone can write a host name into one.
+// made by this installation on this computer and not changed since: its
+// seal checked out when it was read (snapshot.Meta.Sealed; see
+// internal/snapshot/seal.go). A file shared with someone and sent back
+// edited does not. Unsealed files written by earlier versions (which
+// recorded an installation ID that every file carried, so it proved
+// nothing) are trusted only if they are autosaves that were there when
+// this version first looked (legacyTrusted); saved or opened files from
+// before are not, and must be rescanned to act on their files.
 func madeHere(meta *snapshot.Meta, file string) bool {
 	if meta.OS != runtime.GOOS {
 		return false
 	}
-	if meta.InstallID != "" {
-		id := snapshot.InstallID()
-		return id != "" && meta.InstallID == id
-	}
-	if !snapshot.IsLocal(meta.Host) || snapshot.IsUNC(meta.RootPath) || file == "" {
-		return false
-	}
-	if dir, err := autosaveDir(); err == nil && sameRoot(filepath.Dir(file), dir) {
+	if meta.Sealed {
 		return true
 	}
-	return legacyTrusted(file)
+	return meta.Seal == "" && legacyTrusted(meta, file)
 }
 
-// legacyFile lists the saved scans that were among the recent scans when
-// this version first ran: written by DiskVis before snapshots recorded an
-// installation ID.
-const legacyFile = "legacy-scans.json"
+// looksMadeHere is madeHere for a file whose metadata alone was read (the
+// lists of saved scans): a seal cannot be checked without reading all of
+// the file, so one that is there counts. It only decides an icon; opening
+// the file checks the seal.
+func looksMadeHere(meta *snapshot.Meta, file string) bool {
+	if meta.Seal != "" {
+		m := *meta
+		m.Sealed = true
+		return madeHere(&m, file)
+	}
+	return madeHere(meta, file)
+}
+
+// legacyFile lists the autosaves of earlier versions, unsealed, that were
+// in the autosave folder the first time this version looked: written by
+// Moraina itself (a received file does not land there), and trusted as
+// long as they are unchanged (same size and time).
+const legacyFile = "legacy-autosaves.json"
+
+// legacyEntry is an autosave in the legacy list.
+type legacyEntry struct {
+	Path  string `json:"path"`
+	Size  int64  `json:"size"`
+	MTime int64  `json:"mtime"` // unix nanoseconds
+}
 
 // legacyMu guards the legacy list.
 var legacyMu sync.Mutex
 
-// legacyTrusted reports whether file is in the legacy list, which is made
-// from the recent scans the first time it is needed.
-func legacyTrusted(file string) bool {
-	return slices.ContainsFunc(legacyList(), func(p string) bool { return sameRoot(p, file) })
+// legacyTrusted reports whether file, unsealed, with meta, is in the
+// legacy list and unchanged since.
+func legacyTrusted(meta *snapshot.Meta, file string) bool {
+	if file == "" || snapshot.IsUNC(meta.RootPath) {
+		return false
+	}
+	fi, err := os.Stat(file)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(legacyList(), func(e legacyEntry) bool {
+		return sameRoot(e.Path, file) && e.Size == fi.Size() && e.MTime == fi.ModTime().UnixNano()
+	})
 }
 
-// legacyList returns the legacy list, creating it from the recent scans if
-// there is none yet.
-func legacyList() []string {
+// legacyList returns the legacy list, making it from the autosave folder
+// if there is none yet.
+func legacyList() []legacyEntry {
 	legacyMu.Lock()
 	defer legacyMu.Unlock()
 	path, err := configdir.File(legacyFile)
@@ -75,21 +100,46 @@ func legacyList() []string {
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // our own file in the config dir
 	if err == nil {
-		var list []string
+		var list []legacyEntry
 		_ = json.Unmarshal(data, &list)
 		return list
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	recentMu.Lock()
-	list := readRecent()
-	recentMu.Unlock()
-	if list == nil {
-		list = []string{}
-	}
+	list := oldAutosaves()
 	data, _ = json.Marshal(list)
 	_ = settings.WriteAtomic(path, data)
+	return list
+}
+
+// oldAutosaves lists the unsealed autosaves that earlier versions trusted:
+// with this installation's old ID, or from before IDs with this computer's
+// name and a local root.
+func oldAutosaves() []legacyEntry {
+	list := []legacyEntry{}
+	dir, err := autosaveDir()
+	if err != nil {
+		return list
+	}
+	entries, _ := os.ReadDir(dir)
+	id := snapshot.LegacyInstallID()
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), snapshot.Ext) {
+			continue
+		}
+		file := filepath.Join(dir, e.Name())
+		m, err := snapshot.ReadMeta(file)
+		if err != nil || m.Seal != "" || m.OS != runtime.GOOS || snapshot.IsUNC(m.RootPath) {
+			continue
+		}
+		if (m.InstallID != "" && m.InstallID != id) || (m.InstallID == "" && !snapshot.IsLocal(m.Host)) {
+			continue
+		}
+		if fi, err := e.Info(); err == nil {
+			list = append(list, legacyEntry{Path: file, Size: fi.Size(), MTime: fi.ModTime().UnixNano()})
+		}
+	}
 	return list
 }
 
@@ -146,25 +196,74 @@ func checkSavedFolder(sc *scan.Scan, id uint32, path string) error {
 }
 
 // The elevated instance learns from its command line which user launched
-// it, and uses that user's config folder (settings, protected paths, saved
-// scans). Only an elevated instance honours them: a normal one always is
-// the launching user.
+// it (--for-user), to tell whether it runs as that user. Only an elevated
+// instance honours it: a normal one always is the launching user.
+//
+// Its config folder is in the user's profile, which programs that do not
+// run as administrator may change: they could replace it with a link so
+// that the administrator's process writes and deletes elsewhere, or (when
+// it runs as another account) feed it settings and saved scans. So it
+// never takes the folder from its command line (an older --config-dir is
+// ignored), and uses:
+//   - its own user's folder (the same as the launching instance's when it
+//     runs as that user), if no folder on the way is a link; it is then
+//     kept open, so that none can be swapped while it runs
+//     (configdir.Guard);
+//   - otherwise, and always when it runs as another account (an
+//     administrator's credentials typed for a standard user), a new
+//     private folder that is deleted when it quits: settings start from
+//     the defaults, nothing is written into anyone's profile, and the
+//     user's saved scans, opened from there, are not trusted (they are
+//     not sealed with this folder's key).
 func init() {
 	if !elevate.IsElevated() {
 		return
 	}
-	user, dir := elevate.ParseHandoff(os.Args[1:])
+	user, _ := elevate.ParseHandoff(os.Args[1:])
 	elevate.SetLaunchingUser(user)
-	if dir != "" && filepath.IsAbs(dir) && os.Getenv(configdir.EnvOverride) == "" {
-		if fi, err := os.Stat(dir); err == nil && fi.IsDir() { //nolint:gosec // G703: the launching instance's own config folder, honoured only when elevated
-			_ = os.Setenv(configdir.EnvOverride, dir)
+	if os.Getenv(configdir.EnvOverride) != "" {
+		return // set for this process itself (a test run)
+	}
+	useElevatedConfig(elevate.ForeignUser())
+}
+
+// privateConfig is the private config folder of an elevated instance, ""
+// if it uses its user's own.
+var privateConfig string
+
+// useElevatedConfig chooses the config folder of an elevated instance (see
+// init); foreign: it runs as another account than the launching user.
+func useElevatedConfig(foreign bool) {
+	if !foreign {
+		dir, err := configdir.Dir()
+		if err == nil {
+			err = configdir.Guard(dir, autosaveSubdir)
 		}
+		if err == nil {
+			return
+		}
+		log.Printf("config folder not used as administrator: %v", err)
+	}
+	dir, err := os.MkdirTemp("", "Moraina-admin-")
+	if err != nil {
+		// Nowhere safe to keep anything: trust no saved scan at least.
+		snapshot.DisableSeal()
+		return
+	}
+	privateConfig = dir
+	_ = os.Setenv(configdir.EnvOverride, dir)
+}
+
+// removePrivateConfig deletes the private config folder when Moraina quits.
+func removePrivateConfig() {
+	if privateConfig != "" {
+		_ = os.RemoveAll(privateConfig)
 	}
 }
 
 // elevationHandoff are the arguments RescanElevated passes to the elevated
-// instance about this user.
+// instance about this user: who it is. The config folder is not passed
+// (see init).
 func elevationHandoff() []string {
-	dir, _ := configdir.Dir()
-	return elevate.HandoffArgs(dir)
+	return elevate.HandoffArgs("")
 }

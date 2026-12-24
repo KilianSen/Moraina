@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/drive"
-	"diskvis/internal/health"
-	"diskvis/internal/settings"
+	"moraina/internal/drive"
+	"moraina/internal/health"
+	"moraina/internal/settings"
 )
 
 func testHealthService(t *testing.T, in settings.Integration) (*HealthService, *atomic.Int32) {

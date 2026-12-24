@@ -18,7 +18,7 @@ const maxGitignore = 256 << 10
 // readGitignore returns the folded names of the plain entries of the
 // .gitignore file ("build", "/build", "build/", "**/build", "build/*"
 // all list "build"). Other patterns with wildcards or inner slashes are
-// left out, which only makes DiskVis less sure.
+// left out, which only makes Moraina less sure.
 //
 // Negations work the other way, so they are not left out: an entry that a
 // negation names ("!build/") is not ignored, nor one whose contents a

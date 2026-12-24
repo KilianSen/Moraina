@@ -263,7 +263,7 @@ func TestGetReturnsCopy(t *testing.T) {
 
 func TestConfigDirOverride(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("DISKVIS_CONFIG_DIR", dir)
+	t.Setenv("MORAINA_CONFIG_DIR", dir)
 	p, err := DefaultPath()
 	if err != nil || p != filepath.Join(dir, FileName) {
 		t.Fatalf("DefaultPath = %q, %v", p, err)
@@ -403,5 +403,62 @@ func TestWriteAtomicFunc(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Errorf("left behind: %v", entries)
+	}
+}
+
+// Two Moraina processes on one settings file (a normal one and one running
+// as administrator): neither undoes what the other saved since it read
+// the file, whether it changes one setting or saves the whole dialog.
+func TestTwoStoresOnOneFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	a, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// B changes the theme through the settings dialog.
+	bv := b.Get()
+	bv.Display.Theme = ThemeDark
+	if _, err := b.Set(bv); err != nil {
+		t.Fatal(err)
+	}
+	// A, which read the file before, starts a scan.
+	last := abs(t, "scanned")
+	got, err := a.Update(func(v *Settings) { v.Scan.LastPath = last })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Display.Theme != ThemeDark {
+		t.Errorf("A's settings after its update: theme %q", got.Display.Theme)
+	}
+	// A saves its dialog, with its own (stale) theme and new units.
+	av := a.Get()
+	av.Display.Theme = ThemeSystem // what A's dialog showed before
+	av.Display.Units = UnitsDecimal
+	stale := a.Get()
+	stale.Display.Theme = ThemeSystem
+	a.mu.Lock()
+	a.cur = stale // as if A had never seen B's change
+	a.mu.Unlock()
+	if _, err := a.Set(av); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := c.Get()
+	if v.Display.Theme != ThemeDark || v.Scan.LastPath != last || v.Display.Units != UnitsDecimal {
+		t.Errorf("file holds theme %q, last path %q, units %q", v.Display.Theme, v.Scan.LastPath, v.Display.Units)
+	}
+	// B, still showing its old units, changes the theme again: A's units
+	// stay, as B did not change them.
+	bv = b.Get()
+	bv.Display.Theme = ThemeLight
+	if got, _ := b.Set(bv); got.Display.Theme != ThemeLight || got.Display.Units != UnitsDecimal || got.Scan.LastPath != last {
+		t.Errorf("B's settings: %+v, last path %q", got.Display, got.Scan.LastPath)
 	}
 }

@@ -47,7 +47,7 @@ func statFile(f *os.File) (fileInfo, error) {
 	}
 	out := fileInfo{size: fi.Size(), mtimeNs: fi.ModTime().UnixNano()}
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		out.id = identity{vol: devOf(st), ino: st.Ino, ok: true}
+		out.id = identity{vol: devOf(st), ino: [2]uint64{st.Ino}, ok: true}
 		out.offline = dataless(st)
 	}
 	return out, nil

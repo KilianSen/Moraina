@@ -11,7 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"diskvis/internal/configdir"
+	"moraina/internal/configdir"
 )
 
 // Rect is a rectangle on the virtual desktop.
@@ -47,7 +47,7 @@ type Screen struct {
 	Primary  bool
 }
 
-// Path returns where the state is stored: <config dir>/DiskVis/window.json.
+// Path returns where the state is stored: <config dir>/Moraina/window.json.
 func Path() (string, error) {
 	return configdir.File("window.json")
 }

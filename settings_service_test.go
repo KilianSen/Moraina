@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
 )
 
 // testService returns a service whose settings live in a temporary config
@@ -15,7 +15,7 @@ import (
 func testService(t *testing.T) (*DiskService, string) {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("DISKVIS_CONFIG_DIR", dir)
+	t.Setenv("MORAINA_CONFIG_DIR", dir)
 	store, err := settings.Open(filepath.Join(dir, settings.FileName))
 	if err != nil {
 		t.Fatal(err)

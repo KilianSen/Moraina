@@ -502,7 +502,7 @@ func TestCommands(t *testing.T) {
 	}
 }
 
-// TestAdvice checks rule data that decides what DiskVis offers to do.
+// TestAdvice checks rule data that decides what Moraina offers to do.
 func TestAdvice(t *testing.T) {
 	win := compile(t, "windows")
 	// Virtual disks, Docker's data, Windows.old and the Recycle Bin are
@@ -546,7 +546,9 @@ func TestAdvice(t *testing.T) {
 			}
 		}
 	}
-	if c := rule(t, win, "wsl-disk").Command; c != "wsl --manage DISTRO_NAME --compact" {
+	// wsl --manage --compact is not in Microsoft's documentation; the
+	// rule stops WSL and its description gives the documented steps.
+	if c := rule(t, win, "wsl-disk").Command; c != "wsl --shutdown" {
 		t.Errorf("wsl-disk command = %q", c)
 	}
 	// Yarn 2+ loads packages from its global cache: rebuildable, not safe.
@@ -573,7 +575,7 @@ func TestInSoftware(t *testing.T) {
 		p("windows", "AppData", "Local", "Python", "pythoncore-3.15-64", "Doc"):            true,
 		p("windows", ".lmstudio", "extensions", "backends", "llama.cpp-win-x86_64-2.39.0"): true,
 		p("windows", "AppData", "Local", "Temp", "unpacked"):                               false,
-		p("windows", "projects", "DiskVis", "frontend"):                                    false,
+		p("windows", "projects", "Moraina", "frontend"):                                    false,
 		p("windows", "Documents", "Backup"):                                                false,
 	} {
 		if got := m.InSoftware(dir); got != want {

@@ -18,8 +18,8 @@ func TestShellQuote(t *testing.T) {
 }
 
 func TestSudoCommand(t *testing.T) {
-	if got, want := sudoCommand("/var/lib", "/usr/local/bin/diskvis-cli"),
-		"sudo /usr/local/bin/diskvis-cli scan --depth 2 /var/lib"; got != want {
+	if got, want := sudoCommand("/var/lib", "/usr/local/bin/moraina-cli"),
+		"sudo /usr/local/bin/moraina-cli scan --depth 2 /var/lib"; got != want {
 		t.Errorf("with cli: %s, want %s", got, want)
 	}
 	if got, want := sudoCommand("/my dir", ""),

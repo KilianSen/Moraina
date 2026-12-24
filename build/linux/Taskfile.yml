@@ -99,10 +99,27 @@ tasks:
       DOCKER_MOUNTS:
         sh: 'wails3 tool docker-mounts'
 
+  build:cli:
+    summary: Builds moraina-cli, which the deb, rpm and Arch packages install
+    desc: |
+      Moraina suggests `sudo moraina-cli scan` for folders it cannot read
+      (internal/elevate) when moraina-cli is next to it or on PATH, else a
+      du command. The AppImage does not carry it: root cannot read the
+      AppImage's FUSE mount, so the suggested command would fail. bin/ also
+      gets it for the release tarball.
+    run: once
+    cmds:
+      - go build -trimpath -buildvcs=false -ldflags="-w -s -X main.version={{.VERSION}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}-cli" ./cmd/moraina-cli
+    env:
+      GOOS: linux
+      CGO_ENABLED: '0'
+      GOARCH: '{{.ARCH | default ARCH}}'
+
   package:
     summary: Packages the application for Linux
     deps:
       - task: build
+      - task: build:cli
     cmds:
       - task: create:appimage
       - task: create:deb
@@ -130,6 +147,7 @@ tasks:
     summary: Creates a deb package
     deps:
       - task: build
+      - task: build:cli
     cmds:
       - task: generate:dotdesktop
       - task: generate:deb
@@ -138,6 +156,7 @@ tasks:
     summary: Creates a rpm package
     deps:
       - task: build
+      - task: build:cli
     cmds:
       - task: generate:dotdesktop
       - task: generate:rpm
@@ -146,6 +165,7 @@ tasks:
     summary: Creates a arch linux packager package
     deps:
       - task: build
+      - task: build:cli
     cmds:
       - task: generate:dotdesktop
       - task: generate:aur
@@ -171,11 +191,14 @@ tasks:
     cmds:
       - mkdir -p {{.ROOT_DIR}}/build/linux/appimage
       - wails3 generate .desktop -name "{{.DISPLAY_NAME}}" -exec "{{.EXEC}}" -icon "{{.ICON}}" -outputfile "{{.ROOT_DIR}}/build/linux/{{.APP_NAME}}.desktop" -categories "{{.CATEGORIES}}" -comment "{{.COMMENT}}" -keywords "{{.KEYWORDS}}"
+      # Window and launcher are one dock icon: the window's class (X11) and
+      # app_id (Wayland) come from Linux.ProgramName in main.go.
+      - echo "StartupWMClass={{.APP_NAME}}" >> "{{.ROOT_DIR}}/build/linux/{{.APP_NAME}}.desktop"
     vars:
       APP_NAME: '{{.APP_NAME}}'
-      DISPLAY_NAME: 'DiskVis'
-      # %F: a folder opened with DiskVis (or dropped on its launcher) is
-      # scanned; DiskVis takes paths, not URLs.
+      DISPLAY_NAME: 'Moraina'
+      # %F: a folder opened with Moraina (or dropped on its launcher) is
+      # scanned; Moraina takes paths, not URLs.
       EXEC: '{{.APP_NAME}} %F'
       ICON: '{{.APP_NAME}}'
       CATEGORIES: 'Utility;'

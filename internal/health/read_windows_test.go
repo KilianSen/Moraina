@@ -3,7 +3,7 @@ package health
 import (
 	"testing"
 
-	"diskvis/internal/volumes"
+	"moraina/internal/volumes"
 
 	"golang.org/x/sys/windows"
 )
@@ -38,5 +38,40 @@ func TestLiveDevicePowerState(t *testing.T) {
 		on, ok := devicePowerOn(hd)
 		t.Logf("%s (%s, %s): on=%v answered=%v", d.Path, d.Info.Bus, d.Info.Kind, on, ok)
 		_ = windows.CloseHandle(hd)
+	}
+}
+
+// TestATAEchoedRegisters: a driver that completes the pass-through
+// without writing the drive's registers back leaves the input in the
+// buffer; that must read as unknown, not as "passed" or "standby".
+func TestATAEchoedRegisters(t *testing.T) {
+	// SMART RETURN STATUS as sent: features DAh, count 1, LBA 1, 4Fh, C2h,
+	// device A0h, command B0h.
+	echo := [8]byte{0xDA, 1, 1, 0x4F, 0xC2, 0xA0, ataCmdSMART}
+	if _, err := smartStatusOf(echo); err == nil {
+		t.Error("echoed SMART RETURN STATUS read as an answer")
+	}
+	if _, err := smartStatusOf([8]byte{0xDA, 1, 1, 0x4F, 0xC2, 0xA0, 0}); err == nil {
+		t.Error("status 0 read as an answer")
+	}
+	if ok, err := smartStatusOf([8]byte{0, 0, 0, 0x4F, 0xC2, 0xA0, 0x50}); err != nil || !ok {
+		t.Errorf("passed answer = %v, %v", ok, err)
+	}
+	if ok, err := smartStatusOf([8]byte{0, 0, 0, 0xF4, 0x2C, 0xA0, 0x50}); err != nil || ok {
+		t.Errorf("failed answer = %v, %v", ok, err)
+	}
+	// CHECK POWER MODE: the count register is sent with a seed that is no
+	// valid answer.
+	if _, err := powerModeOf([8]byte{0, powerModeSeed, 0, 0, 0, 0xA0, 0x50}); err == nil {
+		t.Error("unchanged count register read as a power mode")
+	}
+	if m, err := powerModeOf([8]byte{0, 0xFF, 0, 0, 0, 0xA0, 0x50}); err != nil || m != 0xFF {
+		t.Errorf("active answer = %#x, %v", m, err)
+	}
+	if ataStandby(powerModeSeed) {
+		t.Error("the seed must not be a standby state")
+	}
+	if registersReturned([8]byte{0, 0, 0, 0, 0, 0xA0, ataCmdCheckPowerMode}, ataCmdCheckPowerMode) {
+		t.Error("echoed CHECK POWER MODE command byte accepted as status")
 	}
 }

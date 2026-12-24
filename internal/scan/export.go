@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 // Record flags: what a node is, as saved in a snapshot. The values are part
@@ -32,6 +32,11 @@ const (
 	// past the 8 bits that internal/snapshot stores directly, so that
 	// package keeps it in a bit of its own.
 	RecFollowed
+	// RecLinked marks a file that is a further hard link of data counted
+	// on another node (flagLinked): it allocates nothing, and removing it
+	// alone frees nothing. Stored by internal/snapshot in a bit of its own
+	// too (since format 1.2); ignored on a directory.
+	RecLinked
 )
 
 // recFlags maps node flags to record flags.
@@ -45,6 +50,7 @@ var recFlags = [...][2]uint32{
 	{flagHidden, RecHidden},
 	{flagExcluded, RecExcluded},
 	{flagFollowed, RecFollowed},
+	{flagLinked, RecLinked},
 }
 
 // Record is one node as Export writes it and Build reads it back. Records
@@ -212,6 +218,9 @@ func fromRecord(slab *nodeSlab, rec *Record, parent *Node) *Node {
 		if rec.Flags&m[1] != 0 {
 			f |= m[0]
 		}
+	}
+	if f&flagDir != 0 {
+		f &^= flagLinked // only a file is a further hard link
 	}
 	n.flags.Store(f | uint32(rec.Tag)<<tagShift)
 	if rec.Flags&RecDir == 0 {

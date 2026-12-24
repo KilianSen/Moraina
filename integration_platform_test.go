@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"diskvis/internal/configdir"
+	"moraina/internal/configdir"
 )
 
 // TestSingleInstanceIDIsADBusName checks the rule Wails applies on Linux
 // (single_instance_linux.go, singleInstanceNames): every dot-separated
 // element is non-empty, does not start with a digit and holds only
 // [A-Za-z0-9_-]. A hash starting with a digit made the lock fail, and
-// DiskVis exit, for most config folders.
+// Moraina exit, for most config folders.
 func TestSingleInstanceIDIsADBusName(t *testing.T) {
 	for i := range 64 {
 		t.Setenv(configdir.EnvOverride, filepath.Join(t.TempDir(), strconv.Itoa(i)))
@@ -32,12 +32,12 @@ func TestSingleInstanceIDIsADBusName(t *testing.T) {
 
 func TestAppImagePath(t *testing.T) {
 	dir := t.TempDir()
-	img := filepath.Join(dir, "DiskVis.AppImage")
+	img := filepath.Join(dir, "Moraina.AppImage")
 	if err := os.WriteFile(img, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	mount := filepath.Join(dir, ".mount_abc")
-	exe := filepath.Join(mount, "usr", "bin", "diskvis")
+	exe := filepath.Join(mount, "usr", "bin", "moraina")
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 	cases := []struct {
 		name string
@@ -48,16 +48,16 @@ func TestAppImagePath(t *testing.T) {
 		{"in the AppImage", exe, map[string]string{"APPIMAGE": img, "APPDIR": mount}, img},
 		{"no AppImage", exe, map[string]string{}, ""},
 		{
-			"inherited from another AppImage", filepath.Join(dir, "usr", "bin", "diskvis"),
+			"inherited from another AppImage", filepath.Join(dir, "usr", "bin", "moraina"),
 			map[string]string{"APPIMAGE": img, "APPDIR": mount},
 			"",
 		},
 		{
-			"sibling folder with the same prefix", filepath.Join(dir, ".mount_abcd", "diskvis"),
+			"sibling folder with the same prefix", filepath.Join(dir, ".mount_abcd", "moraina"),
 			map[string]string{"APPIMAGE": img, "APPDIR": mount},
 			"",
 		},
-		{"relative APPIMAGE", exe, map[string]string{"APPIMAGE": "DiskVis.AppImage", "APPDIR": mount}, ""},
+		{"relative APPIMAGE", exe, map[string]string{"APPIMAGE": "Moraina.AppImage", "APPDIR": mount}, ""},
 		{"AppImage gone", exe, map[string]string{"APPIMAGE": filepath.Join(dir, "gone.AppImage"), "APPDIR": mount}, ""},
 		{"AppImage is a folder", exe, map[string]string{"APPIMAGE": dir, "APPDIR": mount}, ""},
 	}

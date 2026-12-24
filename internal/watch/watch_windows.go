@@ -23,8 +23,12 @@ const (
 	// with ERROR_INVALID_PARAMETER for more on a network folder.
 	remoteBufSize = 64 << 10
 
+	// FILE_NOTIFY_CHANGE_ATTRIBUTES reports what changes a file's
+	// allocation without its size or time (a cloud file freed or
+	// downloaded, NTFS compression, sparse) and its hidden flag.
 	notifyFilter = windows.FILE_NOTIFY_CHANGE_FILE_NAME | windows.FILE_NOTIFY_CHANGE_DIR_NAME |
-		windows.FILE_NOTIFY_CHANGE_SIZE | windows.FILE_NOTIFY_CHANGE_LAST_WRITE
+		windows.FILE_NOTIFY_CHANGE_SIZE | windows.FILE_NOTIFY_CHANGE_LAST_WRITE |
+		windows.FILE_NOTIFY_CHANGE_ATTRIBUTES
 )
 
 // winWatch is a recursive ReadDirectoryChangesW on the root, with

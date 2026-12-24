@@ -1,5 +1,5 @@
-// Package integrate registers DiskVis with the desktop: starting it when
-// the user logs in (minimised to the tray) and a "Scan with DiskVis" entry
+// Package integrate registers Moraina with the desktop: starting it when
+// the user logs in (minimised to the tray) and a "Scan with Moraina" entry
 // in the file manager's context menu.
 //
 //   - Windows: per-user registry entries, a value under
@@ -27,13 +27,13 @@ import (
 type App struct {
 	// Exe is the absolute path of the executable.
 	Exe string
-	// Name is the product name, "DiskVis".
+	// Name is the product name, "Moraina".
 	Name string
-	// ID is the reverse-DNS identifier, "com.kiliansen.diskvis".
+	// ID is the reverse-DNS identifier, "com.kiliansen.moraina".
 	ID string
 }
 
-// TrayArg is the argument the autostart entry passes, so that DiskVis
+// TrayArg is the argument the autostart entry passes, so that Moraina
 // starts minimised to the tray.
 const TrayArg = "--tray"
 
@@ -41,7 +41,7 @@ const TrayArg = "--tray"
 const ScanArg = "--scan"
 
 // MenuLabel is the context menu entry's text.
-const MenuLabel = "Scan with DiskVis"
+const MenuLabel = "Scan with Moraina"
 
 // Status describes one integration.
 type Status struct {
@@ -50,7 +50,7 @@ type Status struct {
 	// Installed: the entry exists.
 	Installed bool `json:"installed"`
 	// Current: the entry starts this executable (it may point at another
-	// copy of DiskVis, which installing again corrects).
+	// copy of Moraina, which installing again corrects).
 	Current bool `json:"current"`
 	// Where lists the entries, registry keys or files, for the user.
 	Where []string `json:"where"`
@@ -61,7 +61,7 @@ type Status struct {
 // ErrUnsupported is returned where a platform offers no such integration.
 var ErrUnsupported = errors.ErrUnsupported
 
-// backend is one platform's way of registering DiskVis.
+// backend is one platform's way of registering Moraina.
 type backend interface {
 	autostart() (Status, error)
 	setAutostart(on bool) error
@@ -136,13 +136,13 @@ func xdgDir(env, home, def string) string {
 	return filepath.Join(home, def)
 }
 
-// Autostart reports whether DiskVis starts when the user logs in.
+// Autostart reports whether Moraina starts when the user logs in.
 func (i *Integrator) Autostart() (Status, error) { return i.b.autostart() }
 
 // SetAutostart adds or removes the autostart entry.
 func (i *Integrator) SetAutostart(on bool) error { return i.b.setAutostart(on) }
 
-// ContextMenu reports whether the file manager offers "Scan with DiskVis".
+// ContextMenu reports whether the file manager offers "Scan with Moraina".
 func (i *Integrator) ContextMenu() (Status, error) { return i.b.contextMenu() }
 
 // SetContextMenu adds or removes the context menu entries.

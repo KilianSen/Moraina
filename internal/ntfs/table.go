@@ -128,16 +128,48 @@ func (t *Table) eachName(rec uint32, fn func(i int32)) {
 	if int(rec) >= len(t.Files) {
 		return
 	}
+	var long map[uint32]bool // parents with a long name, for records with many names
+	checked := false
 	for i := t.Files[rec].first; i >= 0; i = t.names[i].next {
 		n := &t.names[i]
 		if !t.liveParent(n) {
 			continue
 		}
-		if n.space == NamespaceDOS && t.hasLongName(rec, n.parent) {
-			continue
+		if n.space == NamespaceDOS {
+			if !checked {
+				long, checked = t.longParents(rec), true
+			}
+			if long == nil && t.hasLongName(rec, n.parent) || long[n.parent] {
+				continue
+			}
 		}
 		fn(i)
 	}
+}
+
+// manyNames is how many names a record may have before eachName looks
+// its DOS names up in a map rather than going through its names for
+// each: only a damaged MFT feeds one record so many names that this
+// would take quadratic time.
+const manyNames = 32
+
+// longParents returns the folders where record rec has a long name, or
+// nil if it has no more than manyNames names.
+func (t *Table) longParents(rec uint32) map[uint32]bool {
+	n := 0
+	for i := t.Files[rec].first; i >= 0 && n <= manyNames; i = t.names[i].next {
+		n++
+	}
+	if n <= manyNames {
+		return nil
+	}
+	long := map[uint32]bool{}
+	for i := t.Files[rec].first; i >= 0; i = t.names[i].next {
+		if n := &t.names[i]; n.space != NamespaceDOS {
+			long[n.parent] = true
+		}
+	}
+	return long
 }
 
 func (t *Table) liveParent(n *nameRec) bool {
@@ -283,12 +315,12 @@ func (t *Table) add(r *Record) error {
 	if err := t.addSegments(uint32(target), r.Segments); err != nil {
 		return err
 	}
-	f.Streams += r.Streams
+	f.Streams = addSat(f.Streams, r.Streams)
 	if r.Wof > 0 {
 		if t.wof == nil {
 			t.wof = map[uint32]int64{}
 		}
-		t.wof[uint32(target)] += r.Wof
+		t.wof[uint32(target)] = addSat(t.wof[uint32(target)], r.Wof)
 	}
 	if r.HasReparse {
 		f.Tag = r.Tag

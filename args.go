@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"diskvis/internal/update"
+	"moraina/internal/update"
 )
 
 // LaunchTab is a tab to open at startup: a folder to scan or a saved scan to
@@ -17,12 +17,12 @@ type LaunchTab struct {
 	Path string `json:"path"`
 }
 
-// launchArgs is what DiskVis understands on its command line.
+// launchArgs is what Moraina understands on its command line.
 type launchArgs struct {
 	// scanPath is the folder to scan at startup, "" for the welcome screen
 	// (the first one, if several were given).
 	scanPath string
-	// openPath is a saved scan (.diskvis) to open at startup (the first
+	// openPath is a saved scan (.moraina) to open at startup (the first
 	// one, if several were given).
 	openPath string
 	// tabs lists every --scan and --open in the order given: an elevated
@@ -30,26 +30,26 @@ type launchArgs struct {
 	tabs []LaunchTab
 	// active is the index in tabs of the tab to show first, -1 if not given.
 	active int
-	// tray starts DiskVis minimised to the tray (as the autostart entry
+	// tray starts Moraina minimised to the tray (as the autostart entry
 	// does).
 	tray bool
-	// embedding: Windows started DiskVis to deliver a click on one of its
+	// embedding: Windows started Moraina to deliver a click on one of its
 	// notifications (COM passes -Embedding to a toast activator that is
 	// not running); the notifications service must start to receive it.
 	embedding bool
-	// waitPID is the process to wait for before starting: the DiskVis
+	// waitPID is the process to wait for before starting: the Moraina
 	// that restarted to update (update.WaitFlag); 0 for none.
 	waitPID int
 }
 
 // parseArgs reads the command line (without the program name):
 //
-//	diskvis --scan <path>     scan path at startup (also --scan=<path>, -scan)
-//	diskvis <path>            the same, as "Open with" and context menus pass it
-//	diskvis --open <file>     open a saved scan (also --open=<file>, -open)
-//	diskvis <file>.diskvis    the same, as a file association passes it
-//	diskvis --tray            start minimised to the tray (autostart)
-//	diskvis -Embedding        a notification was clicked (Windows, COM)
+//	moraina --scan <path>     scan path at startup (also --scan=<path>, -scan)
+//	moraina <path>            the same, as "Open with" and context menus pass it
+//	moraina --open <file>     open a saved scan (also --open=<file>, -open)
+//	moraina <file>.moraina    the same, as a file association passes it
+//	moraina --tray            start minimised to the tray (autostart)
+//	moraina -Embedding        a notification was clicked (Windows, COM)
 //
 // --scan and --open may be given several times, each for a tab of its own,
 // with --active <n> naming the tab to show (counted from 0).
@@ -93,7 +93,7 @@ func parseArgsIn(args []string, dir string) launchArgs {
 		}
 	}
 	// The toast activator's command line, as Wails registers it, is
-	// "diskvis.exe" %1: COM does not fill in the %1.
+	// "moraina.exe" %1: COM does not fill in the %1.
 	if out.embedding && bare == "%1" {
 		bare = ""
 	}

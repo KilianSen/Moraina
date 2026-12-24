@@ -1,13 +1,14 @@
 package scan
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 // ifake is a node of an in-memory tree for the insight tests, with the
@@ -19,6 +20,7 @@ type ifake struct {
 	dir         bool
 	rule        string // a rule ID to tag the node with
 	hidden      bool
+	linked      bool // a further hard link (flagLinked)
 	kids        []ifake
 }
 
@@ -30,6 +32,9 @@ func idir(name string, kids ...ifake) ifake {
 func (f ifake) at(mtime time.Time) ifake { f.mtime = mtime.Unix(); return f }
 func (f ifake) tagged(rule string) ifake { f.rule = rule; return f }
 func (f ifake) onDisk(alloc int64) ifake { f.alloc = alloc; return f }
+
+// link makes f a further hard link of a file counted elsewhere.
+func (f ifake) link() ifake { f.alloc, f.linked = 0, true; return f }
 
 var insightNow = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
@@ -67,6 +72,9 @@ func buildInsightTreeWith(t testing.TB, rules *patterns.Matcher, kids ...ifake) 
 			}
 			if k.hidden {
 				n.setFlag(flagHidden)
+			}
+			if k.linked {
+				n.setFlag(flagLinked)
 			}
 			if k.rule != "" {
 				tag, ok := tags[k.rule]
@@ -710,8 +718,78 @@ func TestInsightVMDiskAppManaged(t *testing.T) {
 		if docker != strings.Contains(text, "docker system prune") {
 			t.Errorf("%s: docker step:\n%s", f.Title, text)
 		}
-		if !docker && !strings.Contains(text, "wsl --manage DISTRO_NAME --compact") {
-			t.Errorf("%s: no wsl --manage step:\n%s", f.Title, text)
+		// wsl --manage --compact is not in Microsoft's documentation:
+		// only the documented Optimize-VHD and diskpart steps are given.
+		if strings.Contains(text, "--compact") || !strings.Contains(text, "Optimize-VHD") || !strings.Contains(text, "compact vdisk") {
+			t.Errorf("%s: compaction steps:\n%s", f.Title, text)
 		}
+	}
+}
+
+// Two snapshot folders, the second all hard links of the first (rsnapshot,
+// cp -al): not reported as compressed, and deleting a copy frees nothing,
+// whichever copy comes first.
+func TestInsightHardLinkedTrees(t *testing.T) {
+	const mb = 1 << 20
+	for _, linkedFirst := range []bool{false, true} {
+		a, b := make([]ifake, 0, 300), make([]ifake, 0, 300)
+		for i := range 300 {
+			n := fmt.Sprintf("f%03d.txt", i)
+			a = append(a, ifile(n, 2*mb))
+			b = append(b, ifile(n, 2*mb).link())
+		}
+		snaps := []ifake{idir("snap1", a...), idir("snap2", b...)}
+		if linkedFirst {
+			snaps = []ifake{idir("snap1", b...), idir("snap2", a...)}
+		}
+		gs := insights(t, buildInsightTree(t, snaps...), InsightOptions{})
+		for _, in := range gs[InsightCompression].Findings {
+			t.Errorf("linked first %v: compression finding for %s: %s", linkedFirst, in.Title, in.Note)
+		}
+		dups := gs[InsightDuplicates].Findings
+		if len(dups) != 1 {
+			t.Fatalf("linked first %v: %d duplicate findings, want 1", linkedFirst, len(dups))
+		}
+		if d := dups[0]; d.Alloc != 0 || !strings.Contains(d.Note, "hard links") {
+			t.Errorf("linked first %v: duplicate finding alloc %d, note %q; want 0 and a word on hard links", linkedFirst, d.Alloc, d.Note)
+		}
+	}
+}
+
+// The same trees rebuilt from their records, as a snapshot loads them:
+// the further hard links keep their flag (RecLinked), so the insights
+// match the live scan's.
+func TestInsightHardLinkedTreesFromRecords(t *testing.T) {
+	const mb = 1 << 20
+	a, b := make([]ifake, 0, 300), make([]ifake, 0, 300)
+	for i := range 300 {
+		n := fmt.Sprintf("f%03d.txt", i)
+		a = append(a, ifile(n, 2*mb))
+		b = append(b, ifile(n, 2*mb).link())
+	}
+	live := buildInsightTree(t, idir("snap1", a...), idir("snap2", b...))
+	var recs []Record
+	if err := live.Export(context.Background(), func(rec *Record) error {
+		recs = append(recs, *rec)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	i := 0
+	tr, err := Build(live.RootPath, func(rec *Record) error {
+		*rec = recs[i]
+		i++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs := insights(t, tr, InsightOptions{})
+	for _, in := range gs[InsightCompression].Findings {
+		t.Errorf("compression finding for %s: %s", in.Title, in.Note)
+	}
+	dups := gs[InsightDuplicates].Findings
+	if len(dups) != 1 || dups[0].Alloc != 0 || !strings.Contains(dups[0].Note, "hard links") {
+		t.Errorf("duplicate findings %+v, want one of 0 bytes on hard links", dups)
 	}
 }

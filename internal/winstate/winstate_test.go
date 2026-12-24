@@ -103,7 +103,7 @@ func TestPlace(t *testing.T) {
 }
 
 func TestSaveLoad(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "DiskVis", "window.json")
+	path := filepath.Join(t.TempDir(), "Moraina", "window.json")
 	if _, ok := Load(path); ok {
 		t.Fatal("Load of a missing file reported ok")
 	}

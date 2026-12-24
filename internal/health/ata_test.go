@@ -221,6 +221,16 @@ func TestATANativeIncompleteWithoutDeviceStats(t *testing.T) {
 	if *native.DataWritten != 1000<<30 || native.DataRead == nil || *native.DataRead != 5 {
 		t.Errorf("smartctl's data written did not replace 241's: %v %v", *native.DataWritten, native.DataRead)
 	}
+	// smartctl giving only one of the two replaces only that one.
+	partial := Health{Protocol: ProtocolATA, Model: "Samsung SSD 870 EVO 1TB", Source: SourceNative}
+	data, thresh = smartSectors([]attrRow{{id: 241, value: 99, worst: 99, raw: 1000}, {id: 242, value: 99, worst: 99, raw: 2000}})
+	attrs, _ = ParseATASMART(data, thresh)
+	applyATA(&partial, attrs, true, true)
+	nativeRead := *partial.DataRead
+	merge(&partial, Health{Source: SourceSmartctl, DataWritten: new(int64(7))})
+	if partial.DataWritten == nil || *partial.DataWritten != 7 || partial.DataRead == nil || *partial.DataRead != nativeRead {
+		t.Errorf("partial smartctl data: written %v read %v (native read %d)", partial.DataWritten, partial.DataRead, nativeRead)
+	}
 	// Values from the device statistics are kept.
 	stats := Health{Protocol: ProtocolATA, DataWritten: new(int64(42)), Source: SourceNative}
 	merge(&stats, Health{Source: SourceSmartctl, DataWritten: new(int64(1))})

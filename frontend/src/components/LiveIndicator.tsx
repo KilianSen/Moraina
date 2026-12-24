@@ -212,7 +212,9 @@ export function LiveIndicator({
                 role="menuitem"
                 className="flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]"
                 onClick={() => {
-                  setOpen(null);
+                  // Back on the button first: the item goes with the menu, and
+                  // a dialog the action opens returns the focus there.
+                  closeMenu();
                   a.run();
                 }}
               >

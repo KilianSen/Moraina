@@ -14,7 +14,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { Disk, type Mode } from "../lib/api";
-import type { DupGroup, DupPage, DupProgress } from "../../bindings/diskvis/models";
+import type { DupGroup, DupPage, DupProgress } from "../../bindings/moraina/models";
 import { DupesProgress } from "../../bindings/events";
 import {
   MIN_SIZE_PRESETS,
@@ -31,6 +31,7 @@ import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
 import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
+import { ProgressAnnouncer } from "./ProgressAnnouncer";
 import { displayName } from "../lib/display";
 import { isWindows, trashName } from "../lib/platform";
 import { errorText } from "../lib/errors";
@@ -367,6 +368,16 @@ export function Duplicates(props: Props) {
           </p>
         )}
         {running && <ProgressLine progress={progress} />}
+        <ProgressAnnouncer
+          running={running}
+          label={progress ? "Comparing files" : "Collecting files of equal size"}
+          frac={progressFraction(progress)}
+          done={
+            page && summary
+              ? `${summary.cancelled ? "Stopped early" : "Done"}: ${formatCount(page.total)} ${page.total === 1 ? "group" : "groups"} of duplicates.`
+              : "Search for duplicates ended."
+          }
+        />
       </div>
 
       {!loaded ? null : !page && !running ? (
@@ -548,10 +559,16 @@ function HelperButton({ children, onClick }: { children: React.ReactNode; onClic
   );
 }
 
+/** How far the comparison is (0–1), or null while files are still being collected. */
+function progressFraction(p: DupProgress | null): number | null {
+  return p && p.filesQueued > 0 ? p.filesHashed / p.filesQueued : null;
+}
+
+/** The visible progress. Not a live region: ProgressAnnouncer reads milestones. */
 function ProgressLine({ progress: p }: { progress: DupProgress | null }) {
-  const frac = p && p.filesQueued > 0 ? p.filesHashed / p.filesQueued : 0;
+  const frac = progressFraction(p) ?? 0;
   return (
-    <div aria-live="polite">
+    <div>
       <div
         className="h-1 overflow-hidden rounded-full bg-track"
         role="progressbar"
@@ -760,6 +777,14 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
                       <Link2 className="size-3" /> +{f.links}
                     </span>
                   ) : null}
+                  {f.clone || f.mayShare ? (
+                    <span
+                      className="shrink-0 rounded-full border border-line-strong px-1.5 text-[11px] leading-4 text-fg-muted"
+                      title={f.clone ? CLONE_HINT : MAY_SHARE_HINT}
+                    >
+                      {f.clone ? (f.clone > 1 ? `clone ${f.clone}` : "clone") : "may be a clone"}
+                    </span>
+                  ) : null}
                   {mark.newest === f.id && <Chip>newest</Chip>}
                   {mark.oldest === f.id && <Chip>oldest</Chip>}
                   {chosen > 0 && !selected && <Chip keep>keep</Chip>}
@@ -800,5 +825,10 @@ function Chip({ children, keep }: { children: React.ReactNode; keep?: boolean })
     </span>
   );
 }
+
+const CLONE_HINT =
+  "Shares its data with the other copies marked the same (an APFS clone, reflink or ReFS block clone): moving it to the trash frees no space while one of them stays, so it is not counted as wasted";
+const MAY_SHARE_HINT =
+  "Shares data blocks with another file (a clone, perhaps edited since, or a snapshot): moving it to the trash may free no space, so it is not counted as wasted";
 
 const KEEP_HINT = "Selects, in every group with a copy in this folder, the copies elsewhere";

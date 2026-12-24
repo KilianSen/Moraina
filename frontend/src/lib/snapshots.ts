@@ -5,10 +5,10 @@ import { formatBytes } from "./format";
 import { oklch } from "./contrast";
 
 /** The extension of saved scans. */
-export const SNAPSHOT_EXT = ".diskvis";
+export const SNAPSHOT_EXT = ".moraina";
 
-/** Whether a path names a saved scan (or a diskvis-cli JSON report). */
-export const isSnapshotPath = (p: string) => /\.(diskvis|json)$/i.test(p);
+/** Whether a path names a saved scan (or a moraina-cli JSON report). */
+export const isSnapshotPath = (p: string) => /\.(moraina|json)$/i.test(p);
 
 /** A size change: "+1.20 GB", "−300 MB", "±0". */
 export function formatDelta(n: number): string {

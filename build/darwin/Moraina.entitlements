@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements for signing Moraina with the hardened runtime (Developer ID,
+  notarization): `wails3 task darwin:sign` and `darwin:sign:notarize` pass
+  this file. Without automation.apple-events a hardened app cannot send
+  Apple Events, and Moraina asks Finder to move items to the Trash (so that
+  "Put Back" works); Info.plist's NSAppleEventsUsageDescription is the
+  text of the permission prompt.
+
+  The file does not end in .plist on purpose: `wails3 task
+  common:update:build-assets` (run by build/set-version.sh) renames every
+  .plist under build/ before regenerating its templates and deletes those
+  it has no template for.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+</dict>
+</plist>

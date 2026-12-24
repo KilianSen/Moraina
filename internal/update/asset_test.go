@@ -4,12 +4,12 @@ import "testing"
 
 func TestSelectAsset(t *testing.T) {
 	names := []string{
-		"diskvis-2026.12.3-windows-amd64-setup.exe",
-		"diskvis-2026.12.3-windows-amd64-portable.exe",
-		"diskvis-2026.12.3-macos-universal.zip",
-		"diskvis-2026.12.3-linux-x86_64.AppImage",
-		"diskvis-2026.12.3-linux-amd64.deb",
-		"diskvis-cli-2026.12.3-windows-amd64.exe",
+		"moraina-2026.12.3-windows-amd64-setup.exe",
+		"moraina-2026.12.3-windows-amd64-portable.exe",
+		"moraina-2026.12.3-macos-universal.zip",
+		"moraina-2026.12.3-linux-x86_64.AppImage",
+		"moraina-2026.12.3-linux-amd64.deb",
+		"moraina-cli-2026.12.3-windows-amd64.exe",
 		"SHA256SUMS", "SHA256SUMS.sig",
 	}
 	rel := &Release{TagName: "v2026.12.3"}

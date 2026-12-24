@@ -80,7 +80,7 @@ footer { margin-top: 32px; color: var(--subtle); font-size: 12px; }
 <header>
   <h1>Disk usage report</h1>
   <div class="path"><bdi>{{name .R.Root}}</bdi></div>
-  <div class="sub">Made {{.Generated.Format "2006-01-02 15:04"}}{{if .X.Generator}} by {{.X.Generator}}{{end}} · sizes by {{.ModeLabel}}</div>
+  <div class="sub">Scanned {{.R.ScannedAt.Local.Format "2006-01-02 15:04"}} · report made {{.Generated.Format "2006-01-02 15:04"}}{{if .X.Generator}} by {{.X.Generator}}{{end}} · sizes by {{.ModeLabel}}</div>
 </header>
 
 <section class="cards" aria-label="Summary">
@@ -150,7 +150,7 @@ footer { margin-top: 32px; color: var(--subtle); font-size: 12px; }
 </div>
 {{end}}
 
-<footer>Made with DiskVis. Paths and names are as they were when the folder was scanned. Nothing in this report was deleted or changed.</footer>
+<footer>Made with Moraina. Paths and names are as they were when the folder was scanned. Nothing in this report was deleted or changed.</footer>
 </main>
 </body>
 </html>

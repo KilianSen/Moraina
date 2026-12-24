@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>DiskVis</title>
+    <title>Moraina</title>
     <script>
       // How the window is framed, from window.go: data-titlebar="custom" when
       // the app draws the window buttons, data-backdrop="mica" when the window
@@ -17,7 +17,7 @@
         // here), so the first paint is already right.
         let theme = "system";
         try {
-          theme = localStorage.getItem("diskvis.theme") ?? "system";
+          theme = localStorage.getItem("moraina.theme") ?? "system";
         } catch {
           // Storage unavailable: follow the system.
         }

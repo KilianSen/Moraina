@@ -10,7 +10,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 export MSYS_NO_PATHCONV=1 # Git Bash: keep /dev/fuse and container paths as they are
 
-docker build -q -t diskvis-ntfs3g - >/dev/null <<'DOCKER'
+docker build -q -t moraina-ntfs3g - >/dev/null <<'DOCKER'
 FROM ubuntu:24.04
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ntfs-3g attr && rm -rf /var/lib/apt/lists/*
 DOCKER
@@ -25,5 +25,5 @@ for c in "${configs[@]}"; do
   read -r name size sector cluster <<<"$c"
   echo "== $name"
   docker run --rm --memory 1g --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined \
-    -v "$here:/out" diskvis-ntfs3g bash /out/populate.sh "$name" "$size" "$sector" "$cluster"
+    -v "$here:/out" moraina-ntfs3g bash /out/populate.sh "$name" "$size" "$sector" "$cluster"
 done

@@ -2,16 +2,20 @@ package snapshot
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
 
-	"diskvis/internal/scan"
+	"moraina/internal/fsutil"
+	"moraina/internal/scan"
 )
 
 // Level is the gzip compression level snapshots are written with. Level 1
@@ -21,13 +25,22 @@ var Level = gzip.BestSpeed
 
 // Write saves the tree with meta to w, streaming: memory use does not grow
 // with the size of the tree. The tree is read-locked while it is written.
+// The file is not sealed (only WriteFile seals).
 func Write(ctx context.Context, w io.Writer, t *scan.Tree, meta Meta) error {
+	meta.Seal = ""
+	_, err := encode(ctx, w, t, meta, nil)
+	return err
+}
+
+// encode saves the tree with meta to w and returns the header's metadata.
+// If body is not nil, the compressed records are also written to it.
+func encode(ctx context.Context, w io.Writer, t *scan.Tree, meta Meta, body io.Writer) ([]byte, error) {
 	head, err := json.Marshal(meta)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(head) > maxMeta {
-		return errors.New("snapshot metadata too large")
+		return nil, errors.New("snapshot metadata too large")
 	}
 	var fixed [16]byte
 	copy(fixed[:], magic)
@@ -35,27 +48,31 @@ func Write(ctx context.Context, w io.Writer, t *scan.Tree, meta Meta) error {
 	binary.LittleEndian.PutUint16(fixed[10:], minor)
 	binary.LittleEndian.PutUint32(fixed[12:], uint32(len(head)))
 	if _, err := w.Write(fixed[:]); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := w.Write(head); err != nil {
-		return err
+		return nil, err
 	}
 
-	zw, err := gzip.NewWriterLevel(w, Level)
+	out := w
+	if body != nil {
+		out = io.MultiWriter(w, body)
+	}
+	zw, err := gzip.NewWriterLevel(out, Level)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	bw := bufio.NewWriterSize(zw, 64<<10)
 	e := encoder{w: bw}
 	if err := t.Export(ctx, e.record); err != nil {
-		return err
+		return nil, err
 	}
 	e.uvarint(e.count)
 	e.bytes(trailerMark)
 	if err := bw.Flush(); err != nil {
-		return err
+		return nil, err
 	}
-	return zw.Close()
+	return head, zw.Close()
 }
 
 // encoder writes records to a buffered writer, which keeps the first error.
@@ -82,6 +99,9 @@ func (e *encoder) record(rec *scan.Record) error {
 	bits := uint64(rec.Flags & recFlagsMask)
 	if rec.Flags&scan.RecFollowed != 0 {
 		bits |= bitFollowed
+	}
+	if rec.Flags&scan.RecLinked != 0 {
+		bits |= bitLinked
 	}
 	if rec.Tag != 0 {
 		bits |= bitTag
@@ -118,9 +138,23 @@ func (e *encoder) record(rec *scan.Record) error {
 }
 
 // WriteFile saves the tree to path, through a temporary file in the same
-// folder that replaces path only once it is complete.
-func WriteFile(ctx context.Context, path string, t *scan.Tree, meta Meta) (err error) {
-	f, err := os.CreateTemp(filepath.Dir(path), ".diskvis-*.tmp")
+// folder that replaces path only once it is complete and flushed to disk.
+// A scan MetaFor trusts is sealed (see seal.go). The file is private to
+// the user: for files in the config folder.
+func WriteFile(ctx context.Context, path string, t *scan.Tree, meta Meta) error {
+	return writeFile(ctx, path, t, meta, 0o600)
+}
+
+// SaveFile is WriteFile for a file saved where the user chose: it gets the
+// permissions of the file it replaces, or those the umask gives new files,
+// and saving over a link writes the file the link points to.
+func SaveFile(ctx context.Context, path string, t *scan.Tree, meta Meta) error {
+	path = fsutil.SaveTarget(path)
+	return writeFile(ctx, path, t, meta, fsutil.SaveMode(path))
+}
+
+func writeFile(ctx context.Context, path string, t *scan.Tree, meta Meta, mode os.FileMode) (err error) {
+	f, err := os.CreateTemp(filepath.Dir(path), ".moraina-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -131,10 +165,34 @@ func WriteFile(ctx context.Context, path string, t *scan.Tree, meta Meta) (err e
 			_ = os.Remove(tmp)
 		}
 	}()
+	var key []byte
+	if meta.trusted {
+		key = sealKey()
+	}
+	meta.Seal = ""
+	var body hash.Hash
+	if key != nil {
+		meta.Seal = sealPlaceholder
+		body = sha256.New()
+	}
 	bw := bufio.NewWriterSize(f, 256<<10)
-	err = Write(ctx, bw, t, meta)
+	var head []byte
+	if body != nil {
+		head, err = encode(ctx, bw, t, meta, body)
+	} else {
+		head, err = encode(ctx, bw, t, meta, nil)
+	}
 	if err == nil {
 		err = bw.Flush()
+	}
+	if err == nil && body != nil {
+		err = writeSeal(f, head, sealOf(key, minor, meta, body.Sum(nil)))
+	}
+	if err == nil && mode != 0o600 {
+		err = f.Chmod(mode)
+	}
+	if err == nil {
+		err = f.Sync()
 	}
 	if err == nil {
 		err = f.Close()
@@ -142,5 +200,16 @@ func WriteFile(ctx context.Context, path string, t *scan.Tree, meta Meta) (err e
 	if err == nil {
 		err = os.Rename(tmp, path)
 	}
+	return err
+}
+
+// writeSeal writes seal over the placeholder in the header of f, whose
+// metadata is head.
+func writeSeal(f *os.File, head []byte, seal string) error {
+	i := bytes.LastIndex(head, []byte(`"seal":"`+sealPlaceholder+`"`))
+	if i < 0 || len(seal) != sealLen {
+		return errors.New("snapshot: cannot seal the file")
+	}
+	_, err := f.WriteAt([]byte(seal), int64(16+i+len(`"seal":"`)))
 	return err
 }

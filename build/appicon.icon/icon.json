@@ -1,18 +1,31 @@
 {
   "fill": {
-    "automatic-gradient": "extended-gray:1.00000,1.00000"
+    "linear-gradient": [
+      "srgb:0.35294,0.40392,0.48235,1.00000",
+      "srgb:0.10588,0.12941,0.16863,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 0
+      },
+      "stop": {
+        "x": 0.5,
+        "y": 1
+      }
+    }
   },
   "groups": [
     {
       "layers": [
         {
-          "image-name": "diskvis.svg",
-          "name": "diskvis",
+          "image-name": "moraina-block.svg",
+          "name": "moraina-block",
           "position": {
-            "scale": 0.75,
+            "scale": 1,
             "translation-in-points": [
-              0.0,
-              0.0
+              0,
+              0
             ]
           }
         }
@@ -21,11 +34,27 @@
         "kind": "neutral",
         "opacity": 0.5
       },
-      "specular": true,
-      "translucency": {
-        "enabled": true,
-        "value": 0.5
-      }
+      "specular": true
+    },
+    {
+      "layers": [
+        {
+          "image-name": "moraina-slab.svg",
+          "name": "moraina-slab",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true
     }
   ],
   "supported-platforms": {

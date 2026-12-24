@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"diskvis/internal/report"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
+	"moraina/internal/report"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -79,17 +79,18 @@ func (s *DiskService) ExportReport(generation int, id uint32, opts ExportOptions
 	if filepath.Ext(path) == "" {
 		path += ext
 	}
-	return path, s.ExportReportTo(generation, id, opts, path)
+	return path, s.exportReportTo(generation, id, opts, path)
 }
 
-// ExportReportTo writes the report of the node id to path.
-func (s *DiskService) ExportReportTo(generation int, id uint32, opts ExportOptions, path string) error {
+// exportReportTo writes the report of the node id to path. Not bound: the
+// frontend exports through ExportReport, whose path the user picked.
+func (s *DiskService) exportReportTo(generation int, id uint32, opts ExportOptions, path string) error {
 	sc, err := s.exportScan(generation, id)
 	if err != nil {
 		return err
 	}
 	var reportErr error
-	err = settings.WriteAtomicFunc(path, func(w io.Writer) error {
+	err = settings.SaveAtomicFunc(path, func(w io.Writer) error {
 		reportErr = s.writeReport(w, sc, id, opts)
 		return reportErr
 	})
@@ -164,7 +165,7 @@ func (s *DiskService) writeReport(w io.Writer, sc *scan.Scan, id uint32, opts Ex
 	if opts.Format == FormatText {
 		ro.Files = 0
 	}
-	r := report.BuildAt(sc, id, "DiskVis "+version, ro)
+	r := report.BuildAt(sc, id, "Moraina "+version, ro)
 	switch opts.Format {
 	case FormatCSV:
 		return report.WriteCSV(w, r, true)
@@ -173,7 +174,7 @@ func (s *DiskService) writeReport(w io.Writer, sc *scan.Scan, id uint32, opts Ex
 	}
 	x := report.Extras{
 		Units:      units,
-		Generator:  "DiskVis " + version,
+		Generator:  "Moraina " + version,
 		Extensions: sc.Tree.Extensions(id, m),
 		Cleanup:    sc.Tree.CleanupWith(id, m, time.Now(), s.cleanupOptions(sc)),
 	}

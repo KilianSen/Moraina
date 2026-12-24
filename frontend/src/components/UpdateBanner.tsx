@@ -5,7 +5,7 @@ import { percent, UpdateState, type UpdateInfo, updateNotice } from "../lib/upda
 import { errorText } from "../lib/errors";
 
 /**
- * A quiet notice under the title bar when a new DiskVis is out: "ready —
+ * A quiet notice under the title bar when a new Moraina is out: "ready —
  * Restart to update" once it is downloaded and verified, or "available" with
  * an Update button (notify mode) or a link to the download page (when this
  * copy cannot update itself). "Later" hides it until the next start, "Skip
@@ -56,7 +56,7 @@ export function UpdateBanner({
   if (s.state === UpdateState.StateReady) {
     text = (
       <>
-        <span className="font-medium">DiskVis {s.latest} is ready.</span>{" "}
+        <span className="font-medium">Moraina {s.latest} is ready.</span>{" "}
         <span className="opacity-80">Restarting installs it and reopens your tabs.</span>
       </>
     );
@@ -82,11 +82,11 @@ export function UpdateBanner({
   } else if (s.state === UpdateState.StateDownloading) {
     text = (
       <span className="font-medium">
-        Downloading DiskVis {s.latest}… <span className="tabular">{percent(s)}</span>
+        Downloading Moraina {s.latest}… <span className="tabular">{percent(s)}</span>
       </span>
     );
   } else if (s.canInstall) {
-    text = <span className="font-medium">DiskVis {s.latest} is available.</span>;
+    text = <span className="font-medium">Moraina {s.latest} is available.</span>;
     action = (
       <BannerButton
         onClick={() => {
@@ -101,7 +101,7 @@ export function UpdateBanner({
   } else {
     text = (
       <>
-        <span className="font-medium">DiskVis {s.latest} is available.</span>{" "}
+        <span className="font-medium">Moraina {s.latest} is available.</span>{" "}
         {s.note && <span className="opacity-80">{s.note}</span>}
       </>
     );
@@ -180,7 +180,7 @@ function BannerButton({
 }
 
 /**
- * A dot on the Settings button while a newer DiskVis is available (accent)
+ * A dot on the Settings button while a newer Moraina is available (accent)
  * or downloaded and ready to install (filled, with a ring). Put it inside the
  * button, which needs `relative`; name the button with updateNotice's text
  * too, since the dot itself is hidden from screen readers.

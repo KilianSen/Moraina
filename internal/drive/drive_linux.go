@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"diskvis/internal/volumes"
+	"moraina/internal/volumes"
 
 	"golang.org/x/sys/unix"
 )
@@ -48,8 +48,7 @@ func deviceOf(path string) (uint32, uint32, error) {
 	return unix.Major(uint64(st.Rdev)), unix.Minor(uint64(st.Rdev)), nil //nolint:unconvert // uint32 on mips
 }
 
-// mountSource returns the source of the mount path is in (the longest
-// mount point that contains it).
+// mountSource returns the source of the mount path is in.
 func mountSource(path string) string {
 	f, err := os.Open("/proc/self/mountinfo")
 	if err != nil {
@@ -60,9 +59,16 @@ func mountSource(path string) string {
 	if err != nil {
 		return ""
 	}
+	return sourceOf(abs, volumes.ParseMountInfo(f))
+}
+
+// sourceOf returns the source of the mount the absolute path abs is in:
+// the one with the longest mount point that contains it and, of mounts
+// stacked on that point, the last, which hides the ones below it.
+func sourceOf(abs string, mounts []volumes.MountInfo) string {
 	best, src := -1, ""
-	for _, m := range volumes.ParseMountInfo(f) {
-		if (abs == m.Point || strings.HasPrefix(abs, strings.TrimSuffix(m.Point, "/")+"/")) && len(m.Point) > best {
+	for _, m := range mounts {
+		if (abs == m.Point || strings.HasPrefix(abs, strings.TrimSuffix(m.Point, "/")+"/")) && len(m.Point) >= best {
 			best, src = len(m.Point), m.Source
 		}
 	}

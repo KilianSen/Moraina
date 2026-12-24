@@ -2,7 +2,7 @@ import { memo, useEffect, useId, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRight, Ellipsis, File, Folder, FolderOpen, HardDrive, Link2, TriangleAlert } from "lucide-react";
 import { type Item, type Mode, type Rule, sizeOf } from "../lib/api";
-import { formatBytes, formatCount, formatDate, formatPercent } from "../lib/format";
+import { type Units, formatBytes, formatCount, formatDate, formatPercent } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 import { ChangeCell, NewChip, RemovedChip } from "./CompareCells";
@@ -39,6 +39,8 @@ interface Props {
   onContextMenu: (e: React.MouseEvent, item: Item) => void;
   /** Delete (Cmd+Backspace on macOS) on the selected row. */
   onTrash: (item: Item) => void;
+  /** The units sizes are shown in: a change renders the (memoized) tree again. */
+  units: Units;
   /** Comparing with a baseline: rows carry a change, shown in a Change column. */
   comparing?: boolean;
   /** Whether rows are sorted by growth (Change column) instead of size. */
@@ -411,6 +413,7 @@ function Row({
           }`}
           onMouseDown={(e) => {
             e.stopPropagation();
+            e.preventDefault(); // never focused: it is hidden from assistive tech
           }}
           onClick={() => {
             onToggle(row);
@@ -452,8 +455,12 @@ function Row({
           </span>
         )}
         {row.error && (
-          <span title="Some contents could not be read (access denied)">
-            <TriangleAlert className="size-3.5 shrink-0 text-warn" />
+          <span
+            role="img"
+            aria-label="Some contents could not be read"
+            title="Some contents could not be read (access denied)"
+          >
+            <TriangleAlert className="size-3.5 shrink-0 text-warn" aria-hidden />
           </span>
         )}
         <button
@@ -478,20 +485,37 @@ function Row({
           removed ? "text-fg-subtle" : row.isDir || fraction >= 0.01 ? "font-medium text-fg" : "text-fg-muted"
         }`}
       >
-        {sizeless ? "" : formatBytes(size)}
+        {sizeless ? (
+          ""
+        ) : (
+          <>
+            {/* The row is read as one line: say what each number is. */}
+            <span className="sr-only">{mode === "alloc" ? ", on disk " : ", "}</span>
+            {formatBytes(size)}
+          </>
+        )}
       </div>
       {comparing && <ChangeCell change={row.change} mode={mode} />}
       {sizeless ? <div /> : <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} />}
       <div
         className={`tabular text-right text-fg-subtle ${comparing ? "hidden @[540px]:block" : "hidden @[450px]:block"}`}
       >
-        {row.isDir ? formatCount(row.files) : ""}
+        {row.isDir ? (
+          <>
+            <span className="sr-only">, </span>
+            {formatCount(row.files)}
+            <span className="sr-only"> {row.files === 1 ? "file" : "files"}</span>
+          </>
+        ) : (
+          ""
+        )}
       </div>
       <div
         className={`tabular pr-1 text-right text-fg-subtle ${
           comparing ? "hidden @[610px]:block" : "hidden @[520px]:block"
         }`}
       >
+        {row.mtime > 0 && <span className="sr-only">, modified </span>}
         {formatDate(row.mtime)}
       </div>
     </div>
@@ -512,7 +536,9 @@ function ShareBar({ fraction, label, muted }: { fraction: number; label: string;
         )}
       </div>
       <span className={`tabular w-9 shrink-0 text-right text-[12px] ${showBar ? "text-fg-muted" : "text-fg-subtle"}`}>
+        <span className="sr-only">, </span>
         {label}
+        <span className="sr-only"> of the folder</span>
       </span>
     </div>
   );

@@ -1,4 +1,4 @@
-// Command updatekey manages the key that signs DiskVis releases for the
+// Command updatekey manages the key that signs Moraina releases for the
 // updater (see internal/update/pubkey.go).
 //
 //	go run ./tools/updatekey generate
@@ -22,7 +22,7 @@ import (
 	"os"
 	"strings"
 
-	"diskvis/internal/update"
+	"moraina/internal/update"
 )
 
 func main() {
@@ -94,14 +94,14 @@ func run(args []string) error {
 }
 
 // matchesBuiltin refuses a key whose public key is not the one built into
-// DiskVis (internal/update/pubkey.go): released builds would refuse its
+// Moraina (internal/update/pubkey.go): released builds would refuse its
 // signatures, so a release signed with it could never be installed by the
 // updater.
 func matchesBuiltin(key ed25519.PrivateKey) error {
 	pub, _ := key.Public().(ed25519.PublicKey)
 	if got := base64.StdEncoding.EncodeToString(pub); got != update.PublicKey {
 		return fmt.Errorf("UPDATE_SIGNING_KEY does not match the public key in internal/update/pubkey.go "+
-			"(its public key is %s): DiskVis would refuse the signature", got)
+			"(its public key is %s): Moraina would refuse the signature", got)
 	}
 	return nil
 }

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 // findNode returns the node at the slash-separated path below the root.
@@ -271,7 +271,7 @@ func syntheticTree(n int) *Tree {
 }
 
 func benchNodes() int {
-	if n, err := strconv.Atoi(os.Getenv("DISKVIS_BENCH_NODES")); err == nil && n > 0 {
+	if n, err := strconv.Atoi(os.Getenv("MORAINA_BENCH_NODES")); err == nil && n > 0 {
 		return n
 	}
 	return 1 << 20

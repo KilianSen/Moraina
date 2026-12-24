@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/history"
+	"moraina/internal/configdir"
+	"moraina/internal/history"
 )
 
 // AlertsFileName is the file that remembers what each drive's health was

@@ -1,6 +1,6 @@
 // Package history keeps how full each drive was over time: a sample of
 // every volume's total and free space, taken every few minutes while
-// DiskVis runs. Samples are appended to a JSON Lines file in the config
+// Moraina runs. Samples are appended to a JSON Lines file in the config
 // folder (history.jsonl), one line per round of samples, and the file is
 // compacted now and then: recent samples are kept as taken, older ones are
 // thinned out to one an hour, then one a day, and samples older than a
@@ -22,7 +22,8 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/configdir"
+	"moraina/internal/configdir"
+	"moraina/internal/fsutil"
 )
 
 // FileName is the name of the history file in the config folder.
@@ -173,6 +174,11 @@ func (s *Store) Append(now time.Time, rs []Reading) error {
 	if s.path == "" {
 		return nil
 	}
+	// Another Moraina may write the file too (one running as
+	// administrator): appending and compacting take a lock, so that a line
+	// is not appended to a file being replaced.
+	release := fsutil.Lock(s.path)
+	defer release()
 	if now.Sub(s.compacted) >= compactEvery {
 		return s.compactLocked(now)
 	}
@@ -195,10 +201,22 @@ func (s *Store) Append(now time.Time, rs []Reading) error {
 func (s *Store) Compact(now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.path != "" {
+		release := fsutil.Lock(s.path)
+		defer release()
+	}
 	return s.compactLocked(now)
 }
 
+// compactLocked compacts the history. The file is read again first and
+// its samples merged in, so that those another Moraina appended since this
+// one read it are kept. Caller holds s.mu and the file lock.
 func (s *Store) compactLocked(now time.Time) error {
+	if s.path != "" {
+		if data, err := os.ReadFile(s.path); err == nil {
+			s.mergeLocked(parse(data))
+		}
+	}
 	for p, list := range s.series {
 		list = Downsample(list, now)
 		if len(list) == 0 {
@@ -234,6 +252,17 @@ func (s *Store) compactLocked(now time.Time) error {
 		buf.Write(data)
 	}
 	return WriteAtomic(s.path, buf.Bytes())
+}
+
+// mergeLocked adds the samples of other that the history lacks.
+func (s *Store) mergeLocked(other map[string][]Sample) {
+	for p, list := range other {
+		merged := append(slices.Clone(s.series[p]), list...)
+		slices.SortFunc(merged, func(a, b Sample) int {
+			return cmp.Or(cmp.Compare(a.T, b.T), cmp.Compare(a.Total, b.Total), cmp.Compare(a.Free, b.Free))
+		})
+		s.series[p] = slices.Compact(merged)
+	}
 }
 
 // Retention says how long samples are kept at which resolution.
@@ -380,8 +409,11 @@ func WriteAtomic(path string, data []byte) error {
 		return err
 	}
 	_, werr := tmp.Write(data)
+	// Flushed before the rename: after a power cut the file is the old one
+	// or the new one, never an empty one.
+	serr := tmp.Sync()
 	cerr := tmp.Close()
-	if err := errors.Join(werr, cerr); err != nil {
+	if err := errors.Join(werr, serr, cerr); err != nil {
 		_ = os.Remove(tmp.Name())
 		return err
 	}

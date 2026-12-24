@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // waitLive waits until the live status of the scan of gen satisfies ok.

@@ -8,12 +8,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"diskvis/internal/elevate"
-	"diskvis/internal/fileops"
-	"diskvis/internal/patterns"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
-	"diskvis/internal/volumes"
+	"moraina/internal/elevate"
+	"moraina/internal/fileops"
+	"moraina/internal/patterns"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
+	"moraina/internal/volumes"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -46,6 +46,9 @@ type DiskService struct {
 	activeTab int
 	// snap holds the autosaves (snapshots.go).
 	snap snapshots
+	// sessionMine are the files this process last wrote to the session
+	// file, or restored from it (session.go). Guarded by sessionMu.
+	sessionMine []string
 
 	// The settings (settings_service.go).
 	prefs     *settings.Store
@@ -54,7 +57,7 @@ type DiskService struct {
 	// settingsMu serializes applying changed settings.
 	settingsMu sync.Mutex
 
-	// trashing counts the Trash calls running: DiskVis does not restart
+	// trashing counts the Trash calls running: Moraina does not restart
 	// to update meanwhile (busyReason).
 	trashing atomic.Int32
 

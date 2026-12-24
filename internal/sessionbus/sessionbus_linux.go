@@ -55,7 +55,7 @@ func Available() (bool, error) {
 
 // TrayHost reports whether a StatusNotifierItem host is running now, so
 // that a tray icon would be shown. It is asked each time: the user may
-// start one (enable the GNOME AppIndicator extension) while DiskVis runs.
+// start one (enable the GNOME AppIndicator extension) while Moraina runs.
 func TrayHost() bool {
 	conn, err := connect()
 	if err != nil {

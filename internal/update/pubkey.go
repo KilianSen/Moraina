@@ -8,11 +8,11 @@ import (
 // PublicKey is the ed25519 public key (base64) that signs the SHA256SUMS
 // file of every release (SHA256SUMS.sig). It is committed here rather than
 // injected at build time, so that someone who gets hold of the CI secrets
-// alone cannot make DiskVis trust another key.
+// alone cannot make Moraina trust another key.
 //
 // To set it up, run `go run ./tools/updatekey generate`, store the private
 // key it prints as the repository secret UPDATE_SIGNING_KEY and paste the
-// public key here. Until then it is the placeholder below, and DiskVis only
+// public key here. Until then it is the placeholder below, and Moraina only
 // tells the user about new releases (with a link to the download page)
 // instead of installing them.
 const PublicKey = "UIFQ035xIhz7nMhhhGT8U5EWBKXy3J9MDK7EfHh0Q8I="

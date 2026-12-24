@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LiveState, type LiveStatus } from "../../bindings/diskvis/models";
+import { LiveState, type LiveStatus } from "../../bindings/moraina/models";
 
-vi.mock("../lib/api", async () => ({ LiveState: (await import("../../bindings/diskvis/models")).LiveState }));
+vi.mock("../lib/api", async () => ({ LiveState: (await import("../../bindings/moraina/models")).LiveState }));
 
 import { LiveIndicator } from "./LiveIndicator";
 
@@ -42,6 +42,23 @@ describe("LiveIndicator", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(pill);
     expect(onStopWatching).not.toHaveBeenCalled();
+  });
+
+  it("puts the focus back on its button once an item ran", () => {
+    const onStopWatching = vi.fn();
+    const view = render(
+      <LiveIndicator live={status(LiveState.LiveOn)} onStopWatching={onStopWatching} onRescan={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Live:/ }));
+    const item = screen.getByRole("menuitem", { name: /Stop watching/ });
+    item.focus();
+    fireEvent.click(item);
+    expect(onStopWatching).toHaveBeenCalledTimes(1);
+    // Watching stopped: the pill now offers to rescan.
+    view.rerender(
+      <LiveIndicator live={status(LiveState.LiveStopped)} onStopWatching={onStopWatching} onRescan={vi.fn()} />,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Watching was stopped/ }));
   });
 
   it("is a plain status when there is nothing to do", () => {

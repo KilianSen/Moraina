@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/drive"
+	"moraina/internal/drive"
 )
 
 func TestIsVirtual(t *testing.T) {

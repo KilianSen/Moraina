@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -501,5 +502,250 @@ func TestRefreshFollowedRetarget(t *testing.T) {
 	defer s.Tree.mu.RUnlock()
 	if _, ok := s.Tree.linkTargets[id]; ok {
 		t.Error("the replaced link's target is still recorded")
+	}
+}
+
+// A file whose allocation changes while its size and time stay (a cloud
+// file freed or downloaded, a file compressed) gets the new allocation.
+func TestRefreshAllocOnlyChange(t *testing.T) {
+	root := t.TempDir()
+	var mu sync.Mutex
+	ents := []entry{
+		{name: "local.bin", size: 1 << 20, alloc: 1 << 20, mtime: 1000},
+		{name: "online.bin", size: 1 << 20, alloc: 0, mtime: 1000, cloud: true},
+		{name: "plain.bin", size: 1 << 20, alloc: 1 << 20, mtime: 1000},
+		{name: "link.bin", size: 1 << 20, alloc: 0, mtime: 1000, nlink: 2, linked: true},
+	}
+	list := func(string, *volInfo) ([]entry, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(ents), nil
+	}
+	s, err := Start(root, 1, Options{Workers: 1, list: list})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-s.Idle()
+	if got := s.Tree.Root.Alloc(); got != 2<<20 {
+		t.Fatalf("alloc after scan %d", got)
+	}
+	mu.Lock()
+	ents[0].alloc, ents[0].cloud = 0, true      // freed: now online-only
+	ents[1].alloc, ents[1].cloud = 1<<20, false // downloaded
+	ents[2].alloc = 4096                        // compressed
+	ents[3].alloc = 1 << 20                     // a further link: still counted elsewhere
+	mu.Unlock()
+	if _, err := s.Refresh([]Dirty{{Path: root}}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int64{"local.bin": 0, "online.bin": 1 << 20, "plain.bin": 4096, "link.bin": 0}
+	for _, c := range s.Tree.Root.children {
+		if c.Alloc() != want[c.Name] {
+			t.Errorf("%s: alloc %d, want %d", c.Name, c.Alloc(), want[c.Name])
+		}
+	}
+	if got, want := s.Tree.Root.Alloc(), int64(1<<20+4096); got != want {
+		t.Errorf("root alloc %d after refresh, want %d", got, want)
+	}
+	if got := s.Progress().Alloc; got != 1<<20+4096 {
+		t.Errorf("progress alloc %d", got)
+	}
+}
+
+// Hard links and live refresh: new links of data counted already add no
+// allocation; when the link carrying the allocation goes while another
+// stays, the other takes it over (Remove too); totals match a rescan.
+func TestRefreshHardLinks(t *testing.T) {
+	root := t.TempDir()
+	j := func(p ...string) string { return filepath.Join(append([]string{root}, p...)...) }
+	const mib = 1 << 20
+	write(t, j("a.bin"), mib)
+	if err := os.Link(j("a.bin"), j("b.bin")); err != nil {
+		t.Skip(err)
+	}
+	write(t, j("single.bin"), mib)
+	s := scanDone(t, root, Options{})
+	alloc := func() int64 { return scanDone(t, root, Options{}).Tree.Root.Alloc() }
+	check := func(step string) {
+		t.Helper()
+		if got, want := s.Tree.Root.Alloc(), alloc(); got != want {
+			t.Errorf("%s: alloc %d after refresh, %d by rescan", step, got, want)
+		}
+		if got := s.Progress().Alloc; got != s.Tree.Root.Alloc() {
+			t.Errorf("%s: progress alloc %d, root %d", step, got, s.Tree.Root.Alloc())
+		}
+		checkTotals(t, s.Tree.Root)
+	}
+	refresh := func(dirs ...string) {
+		t.Helper()
+		d := make([]Dirty, 0, len(dirs))
+		for _, p := range dirs {
+			d = append(d, Dirty{Path: p})
+		}
+		if _, err := s.Refresh(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A new folder of links to data counted already (pnpm, WinSxS), and a
+	// new link to a file that had one name at the scan.
+	mkdir(t, j("store"))
+	for _, n := range []string{"l1.bin", "l2.bin", "l3.bin"} {
+		if err := os.Link(j("a.bin"), j("store", n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(j("single.bin"), j("single-link.bin")); err != nil {
+		t.Fatal(err)
+	}
+	refresh(root)
+	check("new links")
+
+	// The link carrying the allocation is deleted; the data stays.
+	carrier := func() string {
+		t.Helper()
+		var name string
+		s.Tree.mu.RLock()
+		defer s.Tree.mu.RUnlock()
+		var walk func(n *Node, rel string)
+		walk = func(n *Node, rel string) {
+			for _, c := range n.children {
+				switch {
+				case c.IsDir():
+					walk(c, filepath.Join(rel, c.Name))
+				case c.Alloc() > 0 && strings.HasPrefix(c.Name, "l") || c.Name == "a.bin" || c.Name == "b.bin":
+					if c.Alloc() > 0 {
+						name = filepath.Join(rel, c.Name)
+					}
+				}
+			}
+		}
+		walk(s.Tree.Root, "")
+		return name
+	}
+	first := carrier()
+	if first == "" {
+		t.Fatal("no node carries the linked data")
+	}
+	if err := os.Remove(j(first)); err != nil {
+		t.Fatal(err)
+	}
+	refresh(filepath.Dir(j(first)))
+	check("carrier deleted")
+
+	// Trashed through the app: Remove, then the refresh that sees it gone.
+	second := carrier()
+	if second == "" {
+		t.Fatal("the data was not handed to another link")
+	}
+	id := idOf(t, s.Tree, filepath.ToSlash(second))
+	if err := os.Remove(j(second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(id); err != nil {
+		t.Fatal(err)
+	}
+	refresh(filepath.Dir(j(second)))
+	check("carrier removed")
+
+	// Every link gone, then a new file in its place: counted in full.
+	for _, p := range []string{"a.bin", "b.bin", "store/l1.bin", "store/l2.bin", "store/l3.bin"} {
+		_ = os.Remove(j(filepath.FromSlash(p)))
+	}
+	refresh(root, j("store"))
+	check("all links deleted")
+	write(t, j("store", "l1.bin"), mib)
+	if err := os.Link(j("store", "l1.bin"), j("store", "l2.bin")); err != nil {
+		t.Fatal(err)
+	}
+	refresh(j("store"))
+	check("new linked file")
+}
+
+// A refresh of a whole subtree (a watcher overflow) lists folders several
+// at a time, as the scan does, and ends up where a rescan does.
+func TestRefreshSubtreeParallel(t *testing.T) {
+	root := t.TempDir()
+	for i := range 4 {
+		for k := range 6 {
+			write(t, filepath.Join(root, fmt.Sprintf("d%d", i), fmt.Sprintf("s%d", k), "f.bin"), 100)
+		}
+	}
+	var busy, most atomic.Int32
+	var slow atomic.Bool
+	list := func(path string, v *volInfo) ([]entry, error) {
+		if slow.Load() {
+			n := busy.Add(1)
+			defer busy.Add(-1)
+			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return listDir(path, v)
+	}
+	opts := Options{Workers: 4, list: list}
+	s := scanDone(t, root, opts)
+	for i := range 4 {
+		write(t, filepath.Join(root, fmt.Sprintf("d%d", i), "s0", "f.bin"), 5000)
+		write(t, filepath.Join(root, fmt.Sprintf("d%d", i), "s5", "new.bin"), 7)
+	}
+	slow.Store(true)
+	res, err := s.Refresh([]Dirty{{Path: root, Subtree: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow.Store(false)
+	if res.Listed != 1+4+24 {
+		t.Errorf("listed %d folders, want 29", res.Listed)
+	}
+	if most.Load() < 2 {
+		t.Errorf("at most %d folder listed at a time", most.Load())
+	}
+	sameAsRescan(t, s, Options{Workers: 4})
+}
+
+// The counts of folders that could not be read (Progress.Errors, Denied,
+// DeniedPaths) follow a live refresh: a folder readable again or gone is
+// taken off, a folder newly unreadable is added.
+func TestRefreshErrorCounts(t *testing.T) {
+	root := t.TempDir()
+	j := func(p ...string) string { return filepath.Join(append([]string{root}, p...)...) }
+	write(t, j("locked", "f.bin"), 10)
+	write(t, j("gone", "inner", "f.bin"), 10)
+	write(t, j("later", "f.bin"), 10)
+	var mu sync.Mutex
+	failing := map[string]error{j("locked"): fs.ErrPermission, j("gone", "inner"): fs.ErrPermission}
+	list := func(path string, v *volInfo) ([]entry, error) {
+		mu.Lock()
+		err := failing[path]
+		mu.Unlock()
+		if err != nil {
+			return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+		}
+		return listDir(path, v)
+	}
+	s := scanDone(t, root, Options{Workers: 2, list: list})
+	counts := func() (int64, int64, int) {
+		p := s.Progress()
+		return p.Errors, p.Denied, len(s.DeniedPaths(100))
+	}
+	if e, d, n := counts(); e != 2 || d != 2 || n != 2 {
+		t.Fatalf("after the scan: %d errors, %d denied, %d paths; want 2, 2, 2", e, d, n)
+	}
+	mu.Lock()
+	delete(failing, j("locked"))
+	failing[j("later")] = fs.ErrPermission
+	mu.Unlock()
+	if err := os.RemoveAll(j("gone")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Refresh([]Dirty{{Path: root, Subtree: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if e, d, n := counts(); e != 1 || d != 1 || n != 1 {
+		t.Errorf("after the refresh: %d errors, %d denied, %d paths; want 1, 1, 1", e, d, n)
+	}
+	if got := s.DeniedPaths(10); len(got) != 1 || got[0] != j("later") {
+		t.Errorf("denied paths %v, want %s", got, j("later"))
 	}
 }

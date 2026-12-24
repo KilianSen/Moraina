@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ExtStat } from "../../bindings/diskvis/internal/scan/models";
+import type { ExtStat } from "../../bindings/moraina/internal/scan/models";
 
 vi.mock("../lib/api", () => ({
   sizeOf: (x: { size: number; alloc: number }, mode: string) => (mode === "alloc" ? x.alloc : x.size),

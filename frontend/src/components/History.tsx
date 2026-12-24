@@ -74,7 +74,7 @@ export function Sparkline({ samples }: { samples: Sample[] | undefined }) {
 
 /**
  * An SVG path through the free space of samples, scaled to w×h (minus pad)
- * between their own minimum and maximum. Gaps (DiskVis was not running)
+ * between their own minimum and maximum. Gaps (Moraina was not running)
  * break the line.
  */
 function linePath(samples: Sample[], w: number, h: number, pad: number) {
@@ -357,7 +357,7 @@ export function HistorySheet({
                   {!recording && (
                     <>
                       <span className="max-w-md text-[12px]">
-                        DiskVis records the free space of every drive while it runs, if you turn it on. With the tray
+                        Moraina records the free space of every drive while it runs, if you turn it on. With the tray
                         icon it keeps recording while the window is closed.
                       </span>
                       <button

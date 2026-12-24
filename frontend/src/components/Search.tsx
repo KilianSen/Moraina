@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { CircleHelp, File, Folder, LoaderCircle, Search as SearchIcon, SearchX, TriangleAlert, X } from "lucide-react";
 import { Disk, type Mode, type Rule, isMac, sizeOf } from "../lib/api";
-import type { SearchItem, SearchResult } from "../../bindings/diskvis/internal/scan/models";
+import type { SearchItem, SearchResult } from "../../bindings/moraina/internal/scan/models";
 import { formatBytes, formatCount, formatDate, middleEllipsis } from "../lib/format";
 import { useLive } from "../lib/hooks";
 import { type Filter, filterValue, removeRange, setFilter } from "../lib/searchQuery";

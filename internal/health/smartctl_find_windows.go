@@ -4,14 +4,14 @@ import (
 	"os"
 	"path/filepath"
 
-	"diskvis/internal/elevate"
+	"moraina/internal/elevate"
 
 	"golang.org/x/sys/windows"
 )
 
 // smartctlCandidates are smartmontools' install folders below Program
 // Files (64-bit and 32-bit). The folders come from the known-folder API;
-// only an unelevated DiskVis falls back to the environment if that fails.
+// only an unelevated Moraina falls back to the environment if that fails.
 func smartctlCandidates() []string {
 	var out []string
 	for _, f := range []struct {

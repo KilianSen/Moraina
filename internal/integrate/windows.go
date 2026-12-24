@@ -32,9 +32,9 @@ func (w *winReg) runKey() string { return w.base + `\Microsoft\Windows\CurrentVe
 func (w *winReg) verbKeys() []string {
 	classes := w.base + `\Classes\`
 	return []string{
-		classes + `Directory\shell\DiskVis`,
-		classes + `Drive\shell\DiskVis`,
-		classes + `Directory\Background\shell\DiskVis`,
+		classes + `Directory\shell\Moraina`,
+		classes + `Drive\shell\Moraina`,
+		classes + `Directory\Background\shell\Moraina`,
 	}
 }
 
@@ -47,7 +47,7 @@ func (w *winReg) autostartCommand() string { return `"` + w.app.Exe + `" ` + Tra
 // verbCommand is the context menu command. %V is the folder (or drive, or
 // the open folder for the background verb). A drive comes as "C:\", whose
 // backslash escapes the closing quote under the usual command-line rules;
-// DiskVis's argument parser turns the stray quote back into a backslash.
+// Moraina's argument parser turns the stray quote back into a backslash.
 func (w *winReg) verbCommand() string { return `"` + w.app.Exe + `" ` + ScanArg + ` "%V"` }
 
 func (w *winReg) autostart() (Status, error) {

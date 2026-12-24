@@ -18,7 +18,7 @@ func reason() string {
 }
 
 func volumeGeometry(string) (geometry, error) {
-	return geometry{}, fmt.Errorf("%w: %s", ErrUnsupported, reason())
+	return geometry{volID: volID{}}, fmt.Errorf("%w: %s", ErrUnsupported, reason())
 }
 
 func volumeBitmap(context.Context, geometry) (*bitmap, error) { return nil, errNoBitmap }
@@ -31,4 +31,7 @@ func extraMeta(geometry) (File, bool) { return File{}, false }
 
 func samePath(a, b string) bool { return a == b }
 
-func openVolume(geometry) (io.ReaderAt, func(), error) { return nil, nil, errNoMFT }
+func openVolume(context.Context, geometry) (io.ReaderAt, func(), error) { return nil, nil, errNoMFT }
+
+// volID: without fileExtents, no file is told apart by volume.
+type volID struct{}

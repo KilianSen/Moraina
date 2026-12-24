@@ -17,8 +17,9 @@ mocked UI so far:
 - [ ] **Drive health through smartctl**: parsed from synthetic JSON fixtures only (`internal/health/testdata`); run it with smartmontools installed on Windows (`/dev/pdN`, elevated), Linux (root) and macOS (`/dev/diskN`, the only source there), and behind USB bridges (SAT, JMicron, Realtek NVMe enclosures may need `-d` options not passed yet).
 - [ ] **Drive health on Linux hardware**: hwmon temperature (NVMe, drivetemp), the `/dev/disk/by-id` serial fallback and `vpd_pg80`; WSL 2 has virtual disks only.
 - [ ] **MFT fast scan on a real volume**: run elevated in the repo:
-  `go run ./cmd/diskvis-cli bench --compare-mft C:\Users` (tested on ntfs-3g images only).
-- [ ] **Rescan as administrator**: the UAC prompt and the elevated relaunch.
+  `go run ./cmd/moraina-cli bench --compare-mft C:\Users` (tested on ntfs-3g images only).
+- [ ] **Rescan as administrator**: the UAC prompt and the elevated relaunch. Also the elevated trash rules on a real system: an item in `C:\Windows\Temp` goes to the Recycle Bin, the folder itself and `C:\Windows\SoftwareDistribution` are refused, items in `C:\Users\Public`, `Default` and a second account's profile are refused (elevated with another administrator's credentials, the launching user's profile counts as "own"; trash is off there anyway); tested with the elevation override and junctions in temp folders only. Linux/macOS started with sudo or pkexec: items in other users' homes refused, the own home (SUDO_UID, PKEXEC_UID; on macOS without cgo the home folders the user owns) not — never run as root. Also the config folder guard (`configdir.Guard`: the elevated instance keeps `%APPDATA%\Moraina` and `scans` open and falls back to a private temp folder if either, or a folder above, is a junction) and the other-account case (private folder, default settings, the user's tabs reopened view-only); tested with junctions in temp folders only, never elevated.
+- [ ] **Single instance**: the encrypted hand-over (macOS distributed notification, Windows WM_COPYDATA, Linux D-Bus) between two real launches, and on Windows that a squatted lock mutex makes Moraina start without the lock (tested with a mutex made in the test) while a real first instance still gets the second launch's folder. Also the hand-over from a normal launch to an elevated instance (Windows, `handover_windows.go`): tested only within one unelevated process (framing, keys, size caps, timeouts, access list, squatting). Check with a real elevated Moraina: "Scan with Moraina" and a double-clicked `.moraina` file while it runs show in its window (and it comes to the front: AllowSetForegroundWindow), no second tray icon appears; that the medium-integrity launch can open the pipe (owner Administrators, medium label, the user's SID allowed read/write) and query the elevated process's image path (PROCESS_QUERY_LIMITED_INFORMATION) — if not, it falls back to a second instance; and that with a normal instance also running, it gets the launch.
 - [ ] **macOS**: the app bundle, scanning `/` (data volume and firmlinks), Reveal/Open, the Trash (osascript), FSEvents live refresh (purego, never run), tray, notifications, the Finder Quick Action, LaunchAgent, Full Disk Access banner.
 - [ ] **Linux desktop**: AppImage/deb/rpm, freedesktop trash on a second disk, tray, notify-send, file manager actions, inotify limits on big trees.
 - [ ] **Network shares**: UNC paths and mapped drives, NFS/CIFS, a share that stops responding, duplicate hashing over the network.
@@ -29,15 +30,17 @@ mocked UI so far:
 
 ## Known issues
 
+- [ ] An elevated Moraina run with another account's credentials (a standard user typing an administrator's password) takes no hand-overs: its private config folder gives it another key, so a normal launch meanwhile is a second instance with its own tray icon (settings, session, history and alerts files are merged under a lock). Run as the same user, it takes them through a named pipe (`internal/handover`).
+
 - [ ] "Rescan as administrator" relaunches with only the current tab's path; the other tabs close.
 - [ ] Each cancelled scan of a stuck share can leave up to `Workers` threads blocked in the OS; repeated rescans pile them up (cap them, or `CancelSynchronousIo`).
-- [ ] Live refresh: removed nodes stay in memory for the session; a renamed folder gets new IDs (collapses); a new hard link after the scan is counted twice; renaming a parent of a watched folder fails on Windows ("Stop watching" in the Live menu).
+- [ ] Live refresh: a renamed folder gets new IDs (collapses); renaming a parent of a watched folder fails on Windows ("Stop watching" in the Live menu); every removed node keeps its 8-byte ID slot. Hard links: on Unix a new hard link to a file that had one name at the scan is counted in full until the folder of that name is listed again (Windows asks the file for its other names); when the link carrying a file's allocation is deleted and no other link of it is known yet, the allocation comes back only when another link's folder is listed again.
+- [ ] Snapshots saved before format 1.2 do not know which files are further hard links (flagLinked, saved since 1.2): insights of such an old saved scan of hard-linked trees (rsnapshot, `cp -al`) still report them as compressed and their copies as reclaimable; rescan to fix.
 - [ ] Hard links are only deduplicated on local NTFS and Unix filesystems.
 - [ ] Cleanup: a monorepo package without its own lockfile or `.git` gets "review"; subst and mapped drives are not recognized as aliases of rule paths.
 - [ ] The confirm dialog calls folders skipped to avoid a cloud download "not scanned (the scan was stopped)"; it should name the real reason.
-- [ ] The status bar total is always the logical size, even in "On disk" mode.
 - [ ] The duplicates hash cache is not kept between sessions; reader count doesn't adapt to HDD vs SSD.
-- [ ] Windows 11: "Scan with DiskVis" only appears under "Show more options" (the modern menu needs an IExplorerCommand in a sparse package).
+- [ ] Windows 11: "Scan with Moraina" only appears under "Show more options" (the modern menu needs an IExplorerCommand in a sparse package).
 - [ ] Drive health, unelevated on Windows: a hard disk that went to standby by its own timer (APM/EPC, not Windows' power plan) still looks powered on to `GetDevicePowerState`, so the Device Statistics and temperature queries can wake it; only an elevated read (CHECK POWER MODE) or smartctl's `-n standby` sees it.
 - [ ] Drive health as root on macOS: smartctl from Homebrew (`/opt/homebrew`, owned by the user) is not used, by design (only root-owned folders); MacPorts' `/opt/local/sbin` is.
 - [ ] Drive health: a stuck reading (a drive or smartctl that does not return) is abandoned after its deadline, but its goroutine (and smartctl process) stays until the OS lets go; finding the drives (`drive.Of`) is not guarded per device.
@@ -53,6 +56,10 @@ mocked UI so far:
 ## Engineering
 
 - [ ] Code signing (Windows certificate, Apple Developer ID + notarization).
+  macOS needs it most: with the ad-hoc signature every update loses the Full
+  Disk Access and Finder Automation grants (TCC matches the signature). The
+  release job only has to import a certificate into a keychain and set
+  `MACOS_SIGN_IDENTITY` for `darwin:package:universal` (see README, Releases).
 - [ ] Updates while the repository is private: the updater reads releases without signing in, so it only reports "unavailable".
 - [ ] Lower memory use (~140 B per node today): share repeated names, compact the node layout.
 - [ ] Frontend component tests beyond the pure helpers.

@@ -39,14 +39,14 @@ func TestLatest(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c := &Client{Base: srv.URL, Repo: "o/r", UserAgent: "DiskVis/2026.12.0", HTTP: srv.Client()}
+	c := &Client{Base: srv.URL, Repo: "o/r", UserAgent: "Moraina/2026.12.0", HTTP: srv.Client()}
 	ctx := context.Background()
 
 	rel, etag, err := c.Latest(ctx, "")
 	if err != nil || etag != `"v1"` || rel.TagName != "v2026.12.3" || len(rel.Assets) != 1 {
 		t.Fatalf("Latest = %+v, %q, %v", rel, etag, err)
 	}
-	if gotUA != "DiskVis/2026.12.0" || gotINM != "" {
+	if gotUA != "Moraina/2026.12.0" || gotINM != "" {
 		t.Errorf("headers: UA %q, If-None-Match %q", gotUA, gotINM)
 	}
 	if v, _ := rel.Version(); v != (Version{2026, 12, 3}) || rel.PublishedAt.Year() != 2026 {

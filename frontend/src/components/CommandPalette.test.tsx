@@ -28,7 +28,7 @@ import { Theme } from "../lib/settings";
 afterEach(cleanup);
 
 /** The app around the palette: a search box a command focuses, as ScanView's does. */
-function Host({ onCommand }: { onCommand: (cmd: string) => void }) {
+function Host({ onCommand, canRescan = true }: { onCommand: (cmd: string) => void; canRescan?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -49,7 +49,7 @@ function Host({ onCommand }: { onCommand: (cmd: string) => void }) {
             volumes={[]}
             recentScans={[]}
             hasScan
-            canRescan
+            canRescan={canRescan}
             mode="size"
             theme={Theme.ThemeSystem}
             onScan={vi.fn()}
@@ -100,5 +100,57 @@ describe("CommandPalette", () => {
     fireEvent.click(screen.getByRole("button", { name: "open palette" }));
     // Not macOS here: Alt+1 (⌥1 on macOS, from lib/platform).
     expect(screen.getByRole("option", { name: /View: Treemap/ }).textContent).toContain("Alt+1");
+  });
+
+  it("keeps the focus in the search field and runs the highlighted command, which it names", () => {
+    const onCommand = vi.fn();
+    render(<Host onCommand={onCommand} />);
+    fireEvent.click(screen.getByRole("button", { name: "open palette" }));
+    const input = screen.getByRole("combobox", { name: "Command palette search" });
+    expect(document.activeElement).toBe(input);
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    const list = screen.getByRole("listbox", { name: "Commands" });
+    expect(input.getAttribute("aria-controls")).toBe(list.id);
+    // The options are no Tab stops: Tab cannot move the focus off the field
+    // onto an option that Enter would then not run.
+    for (const option of screen.getAllByRole("option")) {
+      expect(option.tabIndex).toBe(-1);
+      expect(option.id).not.toBe("");
+    }
+    const highlighted = () => document.getElementById(input.getAttribute("aria-activedescendant") ?? "");
+    expect(highlighted()?.textContent).toContain("Rescan current folder");
+    expect(highlighted()?.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(highlighted()?.textContent).toContain("Search this scan");
+    // The group headings name groups of options, outside the options themselves.
+    expect(screen.getByRole("group", { name: "Active scan" }).contains(highlighted())).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onCommand).not.toHaveBeenCalled(); // runs once the palette is gone
+  });
+
+  it("keeps the highlighted command when the list changes under it", async () => {
+    const onCommand = vi.fn();
+    const view = render(<Host onCommand={onCommand} canRescan={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "open palette" }));
+    const input = screen.getByRole("combobox", { name: "Command palette search" });
+    // Search this scan, Up one level, View: Treemap.
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    // The scan finishes: "Rescan current folder" comes first.
+    view.rerender(<Host onCommand={onCommand} canRescan />);
+    expect(screen.getByRole("option", { selected: true }).textContent).toContain("View: Treemap");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(onCommand).toHaveBeenCalledWith("view:map");
+    });
+  });
+
+  it("closes on Ctrl+K, the key that opened it", async () => {
+    render(<Host onCommand={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "open palette" }));
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "k", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    });
   });
 });

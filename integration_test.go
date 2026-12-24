@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/elevate"
-	"diskvis/internal/settings"
-	"diskvis/internal/volumes"
+	"moraina/internal/configdir"
+	"moraina/internal/elevate"
+	"moraina/internal/settings"
+	"moraina/internal/volumes"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -22,11 +22,11 @@ func TestSecondLaunch(t *testing.T) {
 		want LaunchRequest
 		show bool
 	}{
-		{[]string{"diskvis"}, LaunchRequest{}, true},
-		{[]string{"diskvis", "--tray"}, LaunchRequest{}, false},
-		{[]string{"diskvis", "--scan", "sub"}, LaunchRequest{ScanPath: filepath.Join(dir, "sub")}, true},
-		{[]string{"diskvis", "--tray", "--scan", dir}, LaunchRequest{ScanPath: dir}, true},
-		{[]string{"diskvis", "old.diskvis"}, LaunchRequest{OpenPath: filepath.Join(dir, "old.diskvis")}, true},
+		{[]string{"moraina"}, LaunchRequest{}, true},
+		{[]string{"moraina", "--tray"}, LaunchRequest{}, false},
+		{[]string{"moraina", "--scan", "sub"}, LaunchRequest{ScanPath: filepath.Join(dir, "sub")}, true},
+		{[]string{"moraina", "--tray", "--scan", dir}, LaunchRequest{ScanPath: dir}, true},
+		{[]string{"moraina", "old.moraina"}, LaunchRequest{OpenPath: filepath.Join(dir, "old.moraina")}, true},
 	}
 	for _, c := range cases {
 		got, show := secondLaunch(application.SecondInstanceData{Args: c.args, WorkingDir: dir})
@@ -98,7 +98,7 @@ func TestTrayLabels(t *testing.T) {
 	if got := formatSize(1536, settings.UnitsBinary); got != "1.5 KiB" {
 		t.Errorf("formatSize: %q", got)
 	}
-	if got := trayTooltip([]volumes.Volume{v}, settings.UnitsDecimal); got != "DiskVis\n/data 5.0 GB free" {
+	if got := trayTooltip([]volumes.Volume{v}, settings.UnitsDecimal); got != "Moraina\n/data 5.0 GB free" {
 		t.Errorf("tooltip %q", got)
 	}
 }

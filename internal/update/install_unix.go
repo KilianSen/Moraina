@@ -8,10 +8,10 @@ import (
 	"strings"
 )
 
-// DetectInstall finds out how this copy of DiskVis was installed: from an
+// DetectInstall finds out how this copy of Moraina was installed: from an
 // AppImage (which the AppImage runtime names in $APPIMAGE, with its mount
 // in $APPDIR holding this exe), or else from a package or an archive,
-// which DiskVis does not replace itself.
+// which Moraina does not replace itself.
 func DetectInstall() Install {
 	exe, err := os.Executable()
 	if err != nil {

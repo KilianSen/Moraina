@@ -10,7 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/drive"
+	"moraina/internal/patterns"
 )
 
 // Insights are cleanup hints that fixed rules cannot express: an archive
@@ -196,6 +197,7 @@ func (t *Tree) Insights(id uint32, m Mode, now time.Time, opts InsightOptions) *
 		w.r.unlock()
 		return nil
 	}
+	w.compress = opts.Windows && canCompress(t.path(root))
 	if root.IsDir() && !root.has(flagLink|flagMount|flagExcluded|flagCloud) && root.tag() == 0 {
 		w.walk(root)
 	}
@@ -224,6 +226,8 @@ type insightWalk struct {
 
 	rebuild map[patterns.Tag]bool   // rebuildable project rules (node_modules, target, ...)
 	vmDisk  map[patterns.Tag]string // WSL and Docker disk rules
+	// compress: NTFS compression works where the scan is (compact advice).
+	compress bool
 
 	dups       map[uint64][]*Node // folder signature -> folders above duplicateMinSize
 	dupSig     map[*Node]uint64
@@ -388,9 +392,13 @@ func (w *insightWalk) leaf(f *frame, c *Node) {
 	if size >= compressFileMin {
 		ext := strings.ToLower(filepath.Ext(c.Name))
 		f.noCompress = f.noCompress || noCompress[ext]
-		if alloc < size-size/10 {
+		switch {
+		case c.has(flagLinked):
+			// A further hard link: its data is counted elsewhere, not
+			// compressed.
+		case alloc < size-size/10:
 			f.saved += size - alloc
-		} else if compressible[ext] {
+		case compressible[ext]:
 			f.packable += size
 		}
 	}
@@ -511,7 +519,7 @@ func (w *insightWalk) finish(f *frame) uint64 {
 		w.compressionInsight(d, f.saved, false)
 		f.repSaved = f.saved
 	}
-	if w.opts.Windows && !f.noCompress && f.packable-f.repPack >= compressibleMin && (f.packable-f.repPack)*2 >= d.Size()-f.repPack {
+	if w.compress && !f.noCompress && f.packable-f.repPack >= compressibleMin && (f.packable-f.repPack)*2 >= d.Size()-f.repPack {
 		w.compressionInsight(d, f.packable, true)
 		f.repPack = f.packable
 	}
@@ -923,11 +931,26 @@ func (w *insightWalk) compressionInsight(d *Node, n int64, packable bool) {
 		}}
 	} else {
 		in.Note = "Files here take less space on disk than their size: they are compressed (NTFS compression) or sparse. Copying them elsewhere needs their full size."
+		if !w.opts.Windows {
+			in.Note = "Files here take less space on disk than their size: the filesystem compresses them, or they are sparse. Copying them elsewhere needs their full size."
+		}
 		in.Total = n
 		in.Size = n
 		in.Alloc = n
 	}
 	w.add(InsightCompression, in)
+}
+
+// ntfsCompression tells whether NTFS compression works where a path is;
+// tests replace it.
+var ntfsCompression = drive.NTFSCompression
+
+// canCompress reports whether compact /c can work where path is: on NTFS
+// with clusters of at most 4 KiB, not on ReFS (Dev Drives), exFAT or
+// FAT32. When that cannot be asked, the advice is given.
+func canCompress(path string) bool {
+	ok, known := ntfsCompression(path)
+	return ok || !known
 }
 
 // compactCommand is the compact.exe command line that compresses the
@@ -968,12 +991,6 @@ func (w *insightWalk) vmDiskInsight(c *Node, kind string) {
 		Command{Label: "Compact it from an administrator PowerShell (needs the Hyper-V module)", Command: "Optimize-VHD -Path " + psPath + " -Mode Full"},
 		Command{Label: "…or, without Hyper-V, with diskpart from an administrator prompt: run diskpart, then these lines", Command: `select vdisk file="` + path + `"` + "\nattach vdisk readonly\ncompact vdisk\ndetach vdisk\nexit"},
 	)
-	if kind == "wsl" && app == "" {
-		steps = append(steps, Command{
-			Label:   "…or, with a recent WSL, let it compact the disk itself: replace DISTRO_NAME with the distribution's name from wsl --list --verbose",
-			Command: "wsl --manage DISTRO_NAME --compact",
-		})
-	}
 	name := "WSL disk"
 	switch {
 	case kind == "docker":
@@ -983,7 +1000,7 @@ func (w *insightWalk) vmDiskInsight(c *Node, kind string) {
 	}
 	w.add(InsightVMDisks, Insight{
 		Title:    name + ": " + c.Name,
-		Note:     "A virtual disk only grows: space freed inside it stays allocated here until the disk is compacted. DiskVis never runs these steps; run them yourself when nothing uses the disk.",
+		Note:     "A virtual disk only grows: space freed inside it stays allocated here until the disk is compacted. Moraina never runs these steps; run them yourself when nothing uses the disk.",
 		Total:    w.sizeOf(c),
 		Count:    1,
 		Newest:   c.MTime(),
@@ -1074,15 +1091,29 @@ func (w *insightWalk) duplicateInsight(copies []*Node, ref *Node) {
 		all++
 	}
 	extra := int64(all - 1) // the copies beyond one
-	size, alloc := copies[0].Size(), copies[0].Alloc()
+	size := copies[0].Size()
+	// What deleting all copies but one frees on disk: everything but the
+	// largest. Copies that are hard links of one another allocate (next
+	// to) nothing, as their data is counted once, so they free nothing.
+	var allocs, largest int64
+	for _, n := range append(slices.Clip(copies), ref) {
+		if n != nil {
+			allocs += n.Alloc()
+			largest = max(largest, n.Alloc())
+		}
+	}
+	alloc := allocs - largest
 	note := fmt.Sprintf("%d folders with the same names and sizes inside. Keep one; the files were not compared byte by byte.", all)
 	if ref != nil {
 		note = fmt.Sprintf("%d folders with the same names and sizes inside; one of them lies in a larger duplicated folder listed separately. The files were not compared byte by byte.", all)
 	}
+	if alloc < largest*extra/2 {
+		note += " Most of their data is stored once on disk (hard links of one another, or compressed in all but one), so deleting copies frees little space."
+	}
 	in := Insight{
 		Title: copies[0].Name,
 		Note:  note,
-		Size:  size * extra, Alloc: alloc * extra,
+		Size:  size * extra, Alloc: alloc,
 		Total: w.sizeOf(copies[0]) * int64(all),
 		Count: all,
 	}
@@ -1130,7 +1161,7 @@ var insightInfo = []struct {
 	{InsightSequences, "Numbered sequences", "Runs of numbered files (frame_0001.png …, IMG_1234.JPG …, rotated logs app.log.1 …) shown as one item each, to see where many similar files add up. Old render frames and log rotations are often not needed; photos usually are.", patterns.Review, true},
 	{InsightLogs, "Large log files", "Large .log, .out and .err files, and text files in log folders. Those written to recently are still in use.", patterns.Review, false},
 	{InsightTinyFiles, "Millions of tiny files", "Folders of very many small files, where the space lost to cluster rounding (on disk minus size) is large. Deleting or archiving what is not needed frees at least that much.", patterns.Review, false},
-	{InsightVMDisks, "Virtual disks to compact", "WSL and Docker disks keep the space once used inside them. These steps shrink them; DiskVis never runs them for you.", patterns.Review, true},
+	{InsightVMDisks, "Virtual disks to compact", "WSL and Docker disks keep the space once used inside them. These steps shrink them; Moraina never runs them for you.", patterns.Review, true},
 	{InsightCompression, "Compression", "Folders where NTFS compression (or sparse files) already saves space, and folders of text or uncompressed media that would compress well.", "", true},
 }
 

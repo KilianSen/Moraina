@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DupGroup, DupPage } from "../../bindings/diskvis/models";
+import type { DupGroup, DupPage } from "../../bindings/moraina/models";
 import type { Selection } from "../lib/selection";
 
 const Disk = vi.hoisted(() => ({
@@ -198,8 +198,51 @@ describe("Duplicates", () => {
     // "In sub": the result shown no longer matches; updating searches the folder.
     rerender(view(1, 5, true));
     const update = screen.getByRole("button", { name: "Update results" });
-    expect(screen.getByRole("status").textContent).toMatch(/for the whole scan/);
+    expect(screen.getAllByRole("status").some((el) => el.textContent.includes("for the whole scan"))).toBe(true);
     fireEvent.click(update);
     expect(Disk.FindDuplicates).toHaveBeenCalledWith(1, 5, { minSize: 1 });
+  });
+
+  it("marks clones and files that may share their data", async () => {
+    const g = {
+      key: 1,
+      size: 10,
+      count: 4,
+      wasted: 10,
+      files: [
+        { id: 10, path: "C:\\root\\a\\pure", mtime: 1, links: 0, clone: 1 },
+        { id: 11, path: "C:\\root\\b\\pure", mtime: 2, links: 0, clone: 1 },
+        { id: 12, path: "C:\\root\\c\\second", mtime: 3, links: 0, clone: 2 },
+        { id: 13, path: "C:\\root\\d\\edited", mtime: 4, links: 0, mayShare: true },
+        { id: 14, path: "C:\\root\\e\\plain", mtime: 5, links: 0 },
+      ],
+    } as DupGroup;
+    Disk.DuplicateGroups.mockResolvedValue({ groups: [g], total: 1, files: 5, wasted: 10, summary: null });
+    render(view());
+    await settle();
+    await settle();
+
+    const badge = (path: string) => {
+      const row = screen.getAllByTitle(path)[0]?.parentElement;
+      if (!row) {
+        throw new Error(`no row for ${path}`);
+      }
+      return [...row.querySelectorAll("span")]
+        .filter((el) => el.textContent.includes("clone"))
+        .map((el) => ({ text: el.textContent, title: el.getAttribute("title") ?? "" }));
+    };
+    // Copies of the same clone set: "clone", with what it means on hover.
+    const [pure] = badge("C:\\root\\a\\pure");
+    expect(pure?.text).toBe("clone");
+    expect(pure?.title).toMatch(/frees no space/);
+    expect(badge("C:\\root\\b\\pure")[0]?.text).toBe("clone");
+    // A second set in the same group is told apart by its number.
+    expect(badge("C:\\root\\c\\second")[0]?.text).toBe("clone 2");
+    // Sharing only some blocks: maybe a clone, edited since.
+    const [edited] = badge("C:\\root\\d\\edited");
+    expect(edited?.text).toBe("may be a clone");
+    expect(edited?.title).toMatch(/may free no space/);
+    // A plain copy has none (only its newest chip).
+    expect(badge("C:\\root\\e\\plain")).toEqual([]);
   });
 });

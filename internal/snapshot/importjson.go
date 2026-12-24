@@ -11,10 +11,10 @@ import (
 	"slices"
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
-// jsonEntry is an entry of the tree diskvis-cli scan --json prints.
+// jsonEntry is an entry of the tree moraina-cli scan --json prints.
 type jsonEntry struct {
 	Name     string       `json:"name"`
 	Type     string       `json:"type"` // dir, file, link, mount or more
@@ -26,7 +26,7 @@ type jsonEntry struct {
 	Children []*jsonEntry `json:"children"`
 }
 
-// jsonReport is the document diskvis-cli scan --json prints.
+// jsonReport is the document moraina-cli scan --json prints.
 type jsonReport struct {
 	Version   string     `json:"version"`
 	Root      string     `json:"root"`
@@ -39,14 +39,14 @@ type jsonReport struct {
 }
 
 // Limits on a JSON report, which is decoded whole before the tree is
-// built: about ten times its size in memory. diskvis-cli prints a few
+// built: about ten times its size in memory. moraina-cli prints a few
 // hundred bytes per entry.
 const (
 	maxJSONBytes   = 256 << 20
 	maxJSONRecords = 1 << 22
 )
 
-// ImportJSON reads the nested JSON report of diskvis-cli scan --json as a
+// ImportJSON reads the nested JSON report of moraina-cli scan --json as a
 // tree. A report only holds what its --depth, --top and --min-size let
 // through: what they left out becomes one item per folder ("12 more items",
 // or "Not in the report" for a folder below --depth), so the sizes add up.
@@ -58,13 +58,13 @@ func ImportJSON(r io.Reader) (*scan.Tree, Meta, error) {
 		if in.n > maxJSONBytes {
 			return nil, Meta{}, fmt.Errorf("the JSON report is larger than %d MiB; import a snapshot (.dvs) instead", maxJSONBytes>>20)
 		}
-		return nil, Meta{}, fmt.Errorf("not a diskvis-cli JSON report: %w", err)
+		return nil, Meta{}, fmt.Errorf("not a moraina-cli JSON report: %w", err)
 	}
 	if rep.Root == "" || rep.Tree == nil {
-		return nil, Meta{}, errors.New("not a diskvis-cli JSON report (no tree; was it made with -flat?)")
+		return nil, Meta{}, errors.New("not a moraina-cli JSON report (no tree; was it made with -flat?)")
 	}
 	if !IsAbsAnywhere(rep.Root) {
-		return nil, Meta{}, fmt.Errorf("not a diskvis-cli JSON report: the root %q is not an absolute path", rep.Root)
+		return nil, Meta{}, fmt.Errorf("not a moraina-cli JSON report: the root %q is not an absolute path", rep.Root)
 	}
 	var recs []scan.Record
 	var tooMany, tooLong bool
@@ -117,7 +117,7 @@ func ImportJSON(r io.Reader) (*scan.Tree, Meta, error) {
 	case tooMany:
 		return nil, Meta{}, fmt.Errorf("the JSON report has more than %d entries; import a snapshot (.dvs) instead", maxJSONRecords)
 	case tooLong:
-		return nil, Meta{}, fmt.Errorf("not a diskvis-cli JSON report: a name is longer than %d bytes", maxName)
+		return nil, Meta{}, fmt.Errorf("not a moraina-cli JSON report: a name is longer than %d bytes", maxName)
 	}
 	i := 0
 	t, err := scan.BuildWith(rep.Root, scan.BuildOptions{WindowsNames: windowsNames(&Meta{RootPath: rep.Root})}, func(rec *scan.Record) error {
@@ -135,12 +135,12 @@ func ImportJSON(r io.Reader) (*scan.Tree, Meta, error) {
 	meta := Meta{
 		RootPath: rep.Root, TakenAt: rep.ScannedAt.UnixMilli(), ElapsedMs: rep.ElapsedMs,
 		Files: rep.Files, Dirs: rep.Dirs, Bytes: root.Size, Alloc: root.Alloc, Errors: rep.Errors,
-		Generator: "diskvis-cli " + rep.Version + " (JSON report)",
+		Generator: "moraina-cli " + rep.Version + " (JSON report)",
 	}
 	return t, meta, nil
 }
 
-// ImportJSONFile reads a diskvis-cli JSON report from path.
+// ImportJSONFile reads a moraina-cli JSON report from path.
 func ImportJSONFile(path string) (*scan.Tree, Meta, error) {
 	f, err := os.Open(path) //nolint:gosec // G304: the file the user chose
 	if err != nil {

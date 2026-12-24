@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // Open scans: the window shows each scan in a tab of its own. A scan is

@@ -8,13 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"diskvis/internal/ntfs"
-	"diskvis/internal/patterns"
+	"moraina/internal/ntfs"
+	"moraina/internal/patterns"
 )
 
 var (
@@ -604,5 +605,161 @@ func TestCloudFolder(t *testing.T) {
 		if got := cloudFolder(f); got != c.want {
 			t.Errorf("attrs %#x tag %#x: %v, want %v", c.attrs, c.tag, got, c.want)
 		}
+	}
+}
+
+// A table without a root folder (fewer than 6 records, from a damaged
+// MFT) is an error, so that the scan lists folders instead, not a panic.
+func TestMFTTinyTable(t *testing.T) {
+	for _, n := range []int{0, 3, ntfs.RootRecord + 1} {
+		tab := &ntfs.Table{Files: make([]ntfs.File, n)}
+		idx := indexFolders(tab)
+		for _, rel := range [][]string{nil, {"x"}} {
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Errorf("%d records, %q: panic: %v", n, rel, r)
+					}
+				}()
+				if _, err := findRecord(tab, idx, rel); err == nil {
+					t.Errorf("%d records, %q: no error", n, rel)
+				}
+			}()
+		}
+	}
+}
+
+// A live refresh of the root of an MFT scan keeps the NTFS metafiles,
+// which a folder listing never shows, and lists nothing below them.
+func TestRefreshKeepsMFTMetafiles(t *testing.T) {
+	s := scanImage(t, "c4k")
+	tr := s.Tree
+	root := tr.RootPath
+	tr.mu.RLock()
+	kids := slices.Clone(tr.Root.children)
+	tr.mu.RUnlock()
+	// Mirror every other root entry on disk, as a real volume root has them.
+	meta := map[string]int64{}
+	for _, c := range kids {
+		if c.has(flagMeta) {
+			meta[c.Name] = c.Size()
+			continue
+		}
+		p := filepath.Join(root, c.Name)
+		if c.IsDir() && !c.has(flagLink) {
+			mkdir(t, p)
+		} else if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"$MFT", "$LogFile", "$Bitmap", "$Extend"} {
+		if _, ok := meta[name]; !ok {
+			t.Fatalf("%s is not marked as a metafile", name)
+		}
+	}
+	write(t, filepath.Join(root, "new.txt"), 1)
+	if _, err := s.Refresh([]Dirty{{Path: root, Subtree: true}, {Path: filepath.Join(root, "$Extend", "$UsnJrnl")}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, size := range meta {
+		c := childNamed(tr.Root, name)
+		switch {
+		case c == nil:
+			t.Errorf("%s dropped by the refresh", name)
+		case c.Size() != size:
+			t.Errorf("%s: size %d after the refresh, %d before", name, c.Size(), size)
+		}
+	}
+	if childNamed(tr.Root, "new.txt") == nil {
+		t.Error("new.txt not added")
+	}
+	checkTotals(t, tr.Root)
+}
+
+// Hard links in an MFT scan are known by file: removing the link that
+// carries the allocation hands it to another link, so the folder keeps
+// its allocation while the data is on disk.
+func TestMFTHardLinkCarrier(t *testing.T) {
+	s := scanImage(t, "c4k")
+	tr := s.Tree
+	links := nodeAt(t, tr, "links")
+	before := links.Alloc()
+	var carriers []*Node
+	linked := 0
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		for _, c := range n.children {
+			switch {
+			case c.IsDir():
+				walk(c)
+			case c.has(flagLinked):
+				linked++
+				if c.Alloc() != 0 {
+					t.Errorf("%s: further link allocates %d", c.Name, c.Alloc())
+				}
+			case c.Alloc() > 0:
+				carriers = append(carriers, c)
+			}
+		}
+	}
+	walk(links)
+	if len(carriers) != 2 || linked != 122 {
+		t.Fatalf("%d carriers, %d further links; want 2 and 122", len(carriers), linked)
+	}
+	for _, c := range carriers {
+		if err := s.Remove(c.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := links.Alloc(); got != before {
+		t.Errorf("links alloc %d after removing the carriers, want %d", got, before)
+	}
+	if got := s.Progress().Alloc; got != tr.Root.Alloc() {
+		t.Errorf("progress alloc %d, root %d", got, tr.Root.Alloc())
+	}
+	checkTotals(t, tr.Root)
+}
+
+// Writing out the volume's cache before the MFT is read can take long: it
+// runs on the scan's goroutine, so Start returns at once and Cancel works
+// meanwhile.
+func TestMFTFlushInBackground(t *testing.T) {
+	release := make(chan struct{})
+	flushing := make(chan struct{})
+	old, oldRoot := openMFTHook, autoMFTRoot
+	openMFTHook = func(string) (*mftSource, error) {
+		return &mftSource{
+			r: bytes.NewReader(mftImage(t, "c4k")), close: func() {}, device: "image",
+			flush: func() { close(flushing); <-release },
+		}, nil
+	}
+	autoMFTRoot = func(string) bool { return true }
+	t.Cleanup(func() { openMFTHook, autoMFTRoot = old, oldRoot })
+	started := make(chan *Scan)
+	go func() {
+		s, err := Start(t.TempDir(), 1, Options{})
+		if err != nil {
+			t.Error(err)
+		}
+		started <- s
+	}()
+	var s *Scan
+	select {
+	case s = <-started:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("Start waits for the flush")
+	}
+	<-flushing
+	s.Cancel()
+	select {
+	case <-s.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("Cancel waits for the flush")
+	}
+	close(release)
+	<-s.Idle()
+	if p := s.Progress(); !p.Cancelled {
+		t.Errorf("after cancel: %+v", p)
 	}
 }

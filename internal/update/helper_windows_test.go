@@ -11,7 +11,7 @@ import (
 )
 
 // TestHelperRunsInstaller runs the installer helper with stand-ins for the
-// installer and the installed DiskVis, built from testdata: neither asks
+// installer and the installed Moraina, built from testdata: neither asks
 // for elevation, nothing outside the test's folders is touched.
 func TestHelperRunsInstaller(t *testing.T) {
 	if testing.Short() {
@@ -26,7 +26,7 @@ func TestHelperRunsInstaller(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	installer := filepath.Join(dl, "diskvis-2026.12.3-windows-amd64-setup.exe")
+	installer := filepath.Join(dl, "moraina-2026.12.3-windows-amd64-setup.exe")
 	build := func(pkg, out string) {
 		cmd := exec.CommandContext(t.Context(), "go", "build", "-o", out, "./testdata/"+pkg)
 		if b, err := cmd.CombinedOutput(); err != nil {
@@ -34,7 +34,7 @@ func TestHelperRunsInstaller(t *testing.T) {
 		}
 	}
 	build("fakeinstaller", installer)
-	build("fakeapp", filepath.Join(install, "diskvis.exe"))
+	build("fakeapp", filepath.Join(install, "moraina.exe"))
 	sum, err := FileSHA256(installer)
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestHelperRunsInstaller(t *testing.T) {
 
 	code := runHelper([]string{
 		"--wait-pid=0", "--installer=" + installer,
-		"--dir=" + install, "--exe=diskvis.exe", "--", "--scan", `C:\a b`,
+		"--dir=" + install, "--exe=moraina.exe", "--", "--scan", `C:\a b`,
 	}, cfg)
 	if code != 0 {
 		t.Fatalf("helper exit code %d", code)
@@ -74,12 +74,12 @@ func TestHelperRunsInstaller(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the installed DiskVis was not started again")
+			t.Fatal("the installed Moraina was not started again")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 
-	// A tampered installer is not run, and the old DiskVis starts again.
+	// A tampered installer is not run, and the old Moraina starts again.
 	_ = os.Remove(launched)
 	_ = os.Remove(filepath.Join(install, "installed.txt"))
 	sign([32]byte{})
@@ -97,7 +97,7 @@ func TestHelperRunsInstaller(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("DiskVis was not started again after a failed update")
+			t.Fatal("Moraina was not started again after a failed update")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

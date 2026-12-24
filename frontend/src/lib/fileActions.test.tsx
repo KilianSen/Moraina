@@ -2,8 +2,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Item } from "../../bindings/diskvis/internal/scan/models";
-import type { TrashCandidate } from "../../bindings/diskvis/models";
+import type { Item } from "../../bindings/moraina/internal/scan/models";
+import type { TrashCandidate } from "../../bindings/moraina/models";
 
 const Disk = vi.hoisted(() => ({
   Selection: vi.fn(),
@@ -130,6 +130,36 @@ describe("useFileActions: move to trash", () => {
     expect(Disk.Trash).toHaveBeenCalledTimes(1);
     expect(onTrashed).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("shows the note of a second move as long as the first, also with the same text", async () => {
+    Disk.PrepareTrash.mockResolvedValue([candidate(2)]);
+    Disk.Trash.mockResolvedValue([{ id: 2, ok: true }]);
+    render(<Harness confirmSingleFile={false} />);
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        actions.trash([2]);
+      });
+      await settle();
+      await settle();
+      expect(screen.getByRole("group", { name: "Note" }).textContent).toContain("item2");
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      act(() => {
+        actions.trash([2]); // the same name and size: the same note
+      });
+      await settle();
+      await settle();
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      // 6 s after the first note, 3 s after the second: still shown.
+      expect(screen.queryByRole("group", { name: "Note" })).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not replace the confirmation a first Delete opens", async () => {
@@ -383,11 +413,11 @@ describe("after the move", () => {
       await settle();
       fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
       await settle();
-      expect(screen.getByRole("status").textContent).toBe("Moved 2 items (200 B) to the Trash");
+      expect(screen.getByRole("group", { name: "Note" }).textContent).toBe("Moved 2 items (200 B) to the Trash");
       act(() => {
         vi.advanceTimersByTime(5000);
       });
-      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.queryByRole("group", { name: "Note" })).toBeNull();
     } finally {
       vi.useRealTimers();
     }
