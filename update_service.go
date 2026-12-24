@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -68,12 +69,10 @@ type UpdateService struct {
 var updatesElevated = elevate.IsElevated
 
 // updateConfig sets up updates for a build of version from repo ("" for
-// none): kept in the config folder, verified with the built-in key.
+// none): kept in the updates folder (updatesDir), verified with the
+// built-in key.
 func updateConfig(repo, version string) update.Config {
-	dir, err := configdir.Dir()
-	if err == nil {
-		dir = filepath.Join(dir, "updates")
-	}
+	dir, err := updatesDir()
 	cfg := update.Config{
 		Repo: repo, Current: version, Dir: dir, API: update.APIBase(),
 		OS: runtime.GOOS, Arch: runtime.GOARCH, Key: update.BuiltinKey(),
@@ -81,8 +80,58 @@ func updateConfig(repo, version string) update.Config {
 	}
 	if cfg.Disabled == "" {
 		cfg.Install = update.DetectInstall()
+		if old := oldUpdatesDir(); old != "" {
+			go removeOldUpdates(old)
+		}
 	}
 	return cfg
+}
+
+// updatesDir returns the folder downloaded updates are kept in: DiskVis's
+// in the user's cache folder (%LOCALAPPDATA%\DiskVis\updates on Windows,
+// ~/Library/Caches/DiskVis/updates on macOS, ~/.cache/DiskVis/updates on
+// Linux), which does not roam with the profile (an installer can be large,
+// and a roaming folder may be on a network share). With the config folder
+// set ($DISKVIS_CONFIG_DIR: tests, test runs) it is in that folder.
+func updatesDir() (string, error) {
+	if os.Getenv(configdir.EnvOverride) != "" {
+		dir, err := configdir.Dir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(dir, "updates"), nil
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cache, "DiskVis", "updates"), nil
+}
+
+// oldUpdatesDir returns the folder versions before the cache folder kept
+// updates in (the config folder's "updates", in the roaming profile on
+// Windows), "" if updates are still kept there.
+func oldUpdatesDir() string {
+	if os.Getenv(configdir.EnvOverride) != "" {
+		return ""
+	}
+	dir, err := configdir.Dir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "updates")
+}
+
+// removeOldUpdates removes the updates folder of earlier versions, if it is
+// a real folder (not a link). Nothing in it is used any more.
+func removeOldUpdates(dir string) {
+	fi, err := os.Lstat(dir)
+	if err != nil || !fi.IsDir() || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		log.Printf("update: removing the old updates folder: %v", err)
+	}
 }
 
 // newUpdateService creates the service.
