@@ -146,6 +146,13 @@ func verify(path string, want Expect) error {
 	if err != nil {
 		return unwrapPathError(err)
 	}
+	if got.Kind == KindFile && want.Kind == KindFile && (got.Size != want.Size || got.MTime != want.MTime) {
+		// What a folder listing says can lag behind the file (see
+		// identifyFile); ask the file before calling it changed.
+		if f, err := identifyFile(path); err == nil && f.Kind == KindFile {
+			got = f
+		}
+	}
 	switch {
 	case got.Kind != want.Kind:
 		return fmt.Errorf("%w (it was a %s and is now a %s)", ErrChanged, want.Kind, got.Kind)

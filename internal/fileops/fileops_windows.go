@@ -159,6 +159,14 @@ func canTrash(path string, want Expect) error {
 	return nil
 }
 
+// tagNameSurrogate marks the reparse tags of links (symbolic links,
+// junctions), which are acted on as themselves.
+const tagNameSurrogate = 0x20000000
+
+// filetimeUnixEpoch is the Unix epoch in FILETIME units: 100 ns
+// intervals from 1601 to 1970.
+const filetimeUnixEpoch = 116444736000000000
+
 // identify describes what is at path the way the scanner's lister does:
 // a reparse point with a name-surrogate tag (symlink, junction) is a link,
 // other reparse points (OneDrive placeholders, deduplicated files) are
@@ -174,18 +182,60 @@ func identify(path string) (Expect, error) {
 		return Expect{}, &fs.PathError{Op: "stat", Path: path, Err: err}
 	}
 	_ = windows.FindClose(h)
-	const tagNameSurrogate = 0x20000000
 	switch {
 	case fd.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && fd.Reserved0&tagNameSurrogate != 0:
 		return Expect{Kind: KindLink}, nil
 	case fd.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0:
 		return Expect{Kind: KindDir}, nil
 	}
-	const filetimeUnixEpoch = 116444736000000000 // 100 ns intervals from 1601 to 1970
 	mtime := int64(fd.LastWriteTime.HighDateTime)<<32 | int64(fd.LastWriteTime.LowDateTime)
 	return Expect{
 		Kind:  KindFile,
 		Size:  int64(fd.FileSizeHigh)<<32 | int64(fd.FileSizeLow),
+		MTime: (mtime - filetimeUnixEpoch) / 10_000_000,
+	}, nil
+}
+
+// identifyFile describes the file at path as its own record has it, not
+// its folder's entry, which identify reads: NTFS updates the copy of the
+// size and times in a folder entry only for the name a file was written
+// through, and only when that handle closes. A file with several hard
+// links, or one being written, differs there from what an MFT scan read.
+// The file is opened for its attributes only, the link itself and not
+// what it points to, which recalls no cloud placeholder.
+func identifyFile(path string) (Expect, error) {
+	p, err := windows.UTF16PtrFromString(longPath(path))
+	if err != nil {
+		return Expect{}, err
+	}
+	h, err := windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return Expect{}, &fs.PathError{Op: "stat", Path: path, Err: err}
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return Expect{}, &fs.PathError{Op: "stat", Path: path, Err: err}
+	}
+	switch {
+	case info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0:
+		return Expect{Kind: KindDir}, nil
+	case info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0:
+		var tag struct{ attributes, tag uint32 } // FILE_ATTRIBUTE_TAG_INFO
+		if err := windows.GetFileInformationByHandleEx(h, windows.FileAttributeTagInfo,
+			(*byte)(unsafe.Pointer(&tag)), uint32(unsafe.Sizeof(tag))); err != nil {
+			return Expect{}, &fs.PathError{Op: "stat", Path: path, Err: err}
+		}
+		if tag.tag&tagNameSurrogate != 0 {
+			return Expect{Kind: KindLink}, nil
+		}
+	}
+	mtime := int64(info.LastWriteTime.HighDateTime)<<32 | int64(info.LastWriteTime.LowDateTime)
+	return Expect{
+		Kind:  KindFile,
+		Size:  int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow),
 		MTime: (mtime - filetimeUnixEpoch) / 10_000_000,
 	}, nil
 }
