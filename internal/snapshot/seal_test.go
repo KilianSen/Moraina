@@ -163,3 +163,22 @@ func TestDisableSeal(t *testing.T) {
 		t.Error("sealed with sealing off")
 	}
 }
+
+// Keys derived for a purpose are stable per installation, differ by
+// purpose and installation, and are not the sealing secret.
+func TestDeriveKey(t *testing.T) {
+	t.Setenv(configdir.EnvOverride, t.TempDir())
+	a, ok := DeriveKey("single-instance")
+	b, _ := DeriveKey("single-instance")
+	c, _ := DeriveKey("other")
+	if !ok || a != b || a == c || a == [32]byte{} {
+		t.Fatalf("keys %x %x %x", a, b, c)
+	}
+	if bytes.Equal(a[:], sealKey()) {
+		t.Error("the derived key is the secret")
+	}
+	t.Setenv(configdir.EnvOverride, t.TempDir())
+	if d, _ := DeriveKey("single-instance"); d == a {
+		t.Error("another installation derives the same key")
+	}
+}

@@ -58,6 +58,21 @@ func sealKey() []byte {
 	return key
 }
 
+// DeriveKey returns a key for purpose (a fixed label) derived from the
+// secret snapshots are sealed with, so that only processes of this user
+// that can read the config folder know it; ok is false if there is no
+// secret (see sealKey).
+func DeriveKey(purpose string) (key [32]byte, ok bool) {
+	secret := sealKey()
+	if secret == nil {
+		return key, false
+	}
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("DiskVis key\x00" + purpose))
+	copy(key[:], mac.Sum(nil))
+	return key, true
+}
+
 // sealOf computes the seal of a snapshot of format version minorVersion
 // with meta (its Seal ignored) and records whose compressed bytes have the
 // SHA-256 body.

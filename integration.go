@@ -19,6 +19,7 @@ import (
 	"diskvis/internal/integrate"
 	"diskvis/internal/scan"
 	"diskvis/internal/settings"
+	"diskvis/internal/snapshot"
 	"diskvis/internal/volumes"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -133,15 +134,31 @@ func singleInstanceID() string {
 }
 
 // singleInstance makes a second launch hand its arguments to this
-// instance and exit. nil (no lock) where the lock cannot work.
+// instance and exit. nil (no lock) where the lock cannot work, or another
+// program holds it (Windows: lockSquatted), so that DiskVis does not exit
+// at start.
+//
+// What a second launch hands over is encrypted with a key derived from
+// this user's secret in the config folder: on macOS the hand-over is a
+// distributed notification any process of the session (sandboxed ones
+// included) could post, to make DiskVis scan or open what it likes.
 func (s *IntegrationService) singleInstance() *application.SingleInstanceOptions {
 	if !singleInstanceUsable() {
 		return nil
 	}
-	return &application.SingleInstanceOptions{
-		UniqueID:               singleInstanceID(),
+	id := singleInstanceID()
+	if lockSquatted(id) {
+		log.Printf("the single instance lock is held by another program: running without it")
+		return nil
+	}
+	opts := &application.SingleInstanceOptions{
+		UniqueID:               id,
 		OnSecondInstanceLaunch: s.secondInstance,
 	}
+	if key, ok := snapshot.DeriveKey("single-instance"); ok {
+		opts.EncryptionKey = key
+	}
+	return opts
 }
 
 // secondInstance handles DiskVis started again: a folder or saved scan on
