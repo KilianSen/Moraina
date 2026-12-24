@@ -24,3 +24,6 @@ build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
 # Compiled from build/appicon.icon on macOS 26 (build/Taskfile.yml generate:icons).
 build/darwin/Assets.car
 build/.icon-build/
+
+# The screenshot tool (tools/screenshots) and its browsers.
+tools/screenshots/node_modules

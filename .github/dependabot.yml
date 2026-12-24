@@ -29,3 +29,13 @@ updates:
     groups:
       npm-minor:
         update-types: [minor, patch]
+
+  # The screenshot tool (Playwright, sharp): .github/workflows/screenshots.yml.
+  - package-ecosystem: npm
+    directory: /tools/screenshots
+    target-branch: staging
+    schedule:
+      interval: weekly
+    groups:
+      screenshots:
+        patterns: ["*"]

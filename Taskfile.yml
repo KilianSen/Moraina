@@ -74,3 +74,21 @@ tasks:
     summary: Builds and runs the Docker image
     cmds:
       - task: common:run:docker
+
+  screenshots:
+    summary: Takes the README screenshots (docs/screenshots) from a server build
+    desc: |
+      Builds the frontend and a server build (-tags server), generates the demo
+      home folder (tools/demofs) in DEMO if it is empty, and has Playwright take
+      every screenshot in light and dark (tools/screenshots/run.mjs). On Linux
+      (or WSL); DEMO is best a path that reads like a home folder.
+
+      Usage: task screenshots [DEMO=/home/demo]
+    vars:
+      DEMO: '{{.DEMO | default "/home/demo"}}'
+    cmds:
+      - npm --prefix frontend ci
+      - npm --prefix frontend run build
+      - npm --prefix tools/screenshots ci
+      - cd tools/screenshots && npx playwright install chromium
+      - node tools/screenshots/run.mjs --demo "{{.DEMO}}"
