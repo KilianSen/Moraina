@@ -288,8 +288,11 @@ func ParseSmartctl(out []byte, exitCode int) (Health, error) {
 		applySmartctlDevStats(&h, j.ATADeviceStats.Pages, int64(sector))
 	}
 	if j.ATAAttributes != nil {
-		ssd := j.RotationRate == nil || *j.RotationRate == 0
-		applyATA(&h, smartctlAttributes(j.ATAAttributes), ssd, false)
+		attrs := smartctlAttributes(j.ATAAttributes)
+		// Rotation rate 0 is "solid state"; older disks and some USB
+		// bridges report none, so then the attributes decide, as natively.
+		ssd := j.RotationRate != nil && *j.RotationRate == 0 || j.RotationRate == nil && isSSDATA(attrs)
+		applyATA(&h, attrs, ssd, false)
 	}
 	if j.SCSIGrownDefects != nil && h.Reallocated == nil {
 		h.Reallocated = numPtr(*j.SCSIGrownDefects)

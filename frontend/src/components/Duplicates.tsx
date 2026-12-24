@@ -777,6 +777,14 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
                       <Link2 className="size-3" /> +{f.links}
                     </span>
                   ) : null}
+                  {f.clone || f.mayShare ? (
+                    <span
+                      className="shrink-0 rounded-full border border-line-strong px-1.5 text-[11px] leading-4 text-fg-muted"
+                      title={f.clone ? CLONE_HINT : MAY_SHARE_HINT}
+                    >
+                      {f.clone ? (f.clone > 1 ? `clone ${f.clone}` : "clone") : "may be a clone"}
+                    </span>
+                  ) : null}
                   {mark.newest === f.id && <Chip>newest</Chip>}
                   {mark.oldest === f.id && <Chip>oldest</Chip>}
                   {chosen > 0 && !selected && <Chip keep>keep</Chip>}
@@ -817,5 +825,10 @@ function Chip({ children, keep }: { children: React.ReactNode; keep?: boolean })
     </span>
   );
 }
+
+const CLONE_HINT =
+  "Shares its data with the other copies marked the same (an APFS clone, reflink or ReFS block clone): moving it to the trash frees no space while one of them stays, so it is not counted as wasted";
+const MAY_SHARE_HINT =
+  "Shares data blocks with another file (a clone, perhaps edited since, or a snapshot): moving it to the trash may free no space, so it is not counted as wasted";
 
 const KEEP_HINT = "Selects, in every group with a copy in this folder, the copies elsewhere";

@@ -710,8 +710,10 @@ func TestInsightVMDiskAppManaged(t *testing.T) {
 		if docker != strings.Contains(text, "docker system prune") {
 			t.Errorf("%s: docker step:\n%s", f.Title, text)
 		}
-		if !docker && !strings.Contains(text, "wsl --manage DISTRO_NAME --compact") {
-			t.Errorf("%s: no wsl --manage step:\n%s", f.Title, text)
+		// wsl --manage --compact is not in Microsoft's documentation:
+		// only the documented Optimize-VHD and diskpart steps are given.
+		if strings.Contains(text, "--compact") || !strings.Contains(text, "Optimize-VHD") || !strings.Contains(text, "compact vdisk") {
+			t.Errorf("%s: compaction steps:\n%s", f.Title, text)
 		}
 	}
 }

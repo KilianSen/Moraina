@@ -271,3 +271,42 @@ func TestWaitAbandonable(t *testing.T) {
 		t.Errorf("finished wait: %v %v", ok, err)
 	}
 }
+
+// A drive that reports no rotation rate is not taken for an SSD on that
+// alone: a hard disk with attribute 231 (a temperature on some) must not
+// get an endurance figure from it.
+func TestSmartctlNoRotationRateHDD(t *testing.T) {
+	out := `{"smartctl":{"exit_status":0},"device":{"protocol":"ATA"},"model_name":"Old Disk",
+		"ata_smart_attributes":{"table":[
+			{"id":4,"name":"Start_Stop_Count","value":100,"worst":100,"thresh":20,"raw":{"value":12}},
+			{"id":231,"name":"Temperature_Celsius","value":60,"worst":50,"thresh":0,"raw":{"value":40}}]}}`
+	h, err := ParseSmartctl([]byte(out), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.PercentUsed != nil {
+		t.Errorf("hard disk without rotation rate got wear %d%% from %s", *h.PercentUsed, h.WearSource)
+	}
+	// An SSD with SSD_Life_Left still gets it.
+	ssd := `{"smartctl":{"exit_status":0},"device":{"protocol":"ATA"},"model_name":"Some SSD",
+		"ata_smart_attributes":{"table":[
+			{"id":231,"name":"SSD_Life_Left","value":90,"worst":90,"thresh":0,"raw":{"value":90}}]}}`
+	h, err = ParseSmartctl([]byte(ssd), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.PercentUsed == nil || *h.PercentUsed != 10 {
+		t.Errorf("SSD wear = %v", h.PercentUsed)
+	}
+	// 231 not named as a life value is not taken even on an SSD.
+	odd := `{"smartctl":{"exit_status":0},"device":{"protocol":"ATA"},"model_name":"Some SSD","rotation_rate":0,
+		"ata_smart_attributes":{"table":[
+			{"id":231,"name":"Temperature_Celsius","value":60,"worst":50,"thresh":0,"raw":{"value":40}}]}}`
+	h, err = ParseSmartctl([]byte(odd), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.PercentUsed != nil {
+		t.Errorf("231 named Temperature_Celsius read as wear: %d", *h.PercentUsed)
+	}
+}

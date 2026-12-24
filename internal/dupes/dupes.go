@@ -73,6 +73,15 @@ type Progress struct {
 type Member struct {
 	File  scan.DupFile
 	Links []scan.DupFile
+	// Clone numbers the set of members of the group that share all their
+	// data blocks (APFS clones, Btrfs/XFS reflinks, ReFS block clones):
+	// removing one frees nothing while another of the set stays. 0 for a
+	// member in no set.
+	Clone int
+	// MayShare marks a member that shares blocks with some file outside
+	// its set (a clone of a file elsewhere, a partial clone, a snapshot):
+	// removing it may free nothing.
+	MayShare bool
 }
 
 // Group is a set of files with the same contents, at least two.
@@ -96,10 +105,13 @@ type Result struct {
 }
 
 // identity names a file on its volume regardless of its path; ok is false
-// when the file system gives no stable ID (some network shares).
+// when the file system gives no stable ID (some network shares). ino is
+// the file ID, its second half the upper half of a 128-bit one (ReFS), 0
+// elsewhere.
 type identity struct {
-	vol, ino uint64
-	ok       bool
+	vol uint64
+	ino [2]uint64
+	ok  bool
 }
 
 // state is one candidate file as Find works through it.
@@ -111,6 +123,7 @@ type state struct {
 	full    [sha256.Size]byte
 	hasFull bool
 	skip    bool
+	clone   cloneInfo
 }
 
 // sizeGroup is the candidates of one size. Its reads go to the volume
@@ -222,7 +235,18 @@ func Find(ctx context.Context, files []scan.DupFile, opts Options) (Result, erro
 	return res, ctx.Err()
 }
 
-func wastedOf(g Group) int64 { return g.Size * int64(len(g.Files)-1) }
+// wastedOf is the logical size removing all copies but one would free:
+// clones of each other count once, and copies that may share their blocks
+// with other files count as freeing nothing.
+func wastedOf(g Group) int64 {
+	sets := make([]int, len(g.Files))
+	may := make([]bool, len(g.Files))
+	space := make([]int64, len(g.Files))
+	for i, m := range g.Files {
+		sets[i], may[i], space[i] = m.Clone, m.MayShare, g.Size
+	}
+	return Reclaimable(sets, may, space)
+}
 
 // queueFor returns the queue of the volume path is on. Called before the
 // workers start.
@@ -393,6 +417,7 @@ func (f *finder) hashPartial(st *state, buf []byte) error {
 	}
 	defer func() { _ = o.file.Close() }()
 	st.id, st.mtimeNs = o.id, o.mtimeNs
+	st.clone = cloneOf(o.file)
 	key := f.opts.Cache.key(st)
 	if e, ok := f.opts.Cache.get(key); ok {
 		st.partial, st.full, st.hasFull = e.partial, e.full, e.hasFull
@@ -592,8 +617,13 @@ func bucket(files []*state, key func(*state) [sha256.Size]byte) [][]*state {
 // confirm records a group of duplicates. Caller holds g.mu.
 func (f *finder) confirm(g *sizeGroup, files []*state) {
 	grp := Group{Size: g.size, Files: make([]Member, len(files))}
+	infos := make([]cloneInfo, len(files))
 	for i, st := range files {
-		m := Member{File: st.f}
+		infos[i] = st.clone
+	}
+	sets, may := cloneSets(infos)
+	for i, st := range files {
+		m := Member{File: st.f, Clone: sets[i], MayShare: may[i]}
 		for _, l := range g.links[st] {
 			m.Links = append(m.Links, l.f)
 		}

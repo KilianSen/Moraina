@@ -82,6 +82,13 @@ type DupFile struct {
 	Alloc int64  `json:"alloc"`
 	// Links counts other names of this same file (hard links) in the scan.
 	Links int `json:"links,omitempty"`
+	// Clone numbers the copies of the group that share all their data
+	// blocks (APFS clones, Btrfs/XFS reflinks, ReFS block clones): removing
+	// one frees nothing while another of the set stays. 0 for none.
+	Clone int `json:"clone,omitempty"`
+	// MayShare marks a copy that shares blocks with a file outside the
+	// group or only partly: removing it may free nothing.
+	MayShare bool `json:"mayShare,omitempty"`
 }
 
 // DupGroup is a set of files with the same contents.
@@ -91,7 +98,8 @@ type DupGroup struct {
 	Size  int64 `json:"size"`
 	Count int   `json:"count"`
 	// Wasted is what removing all copies but one would free, in the
-	// requested mode.
+	// requested mode. Clones of each other count once, copies that may
+	// share their blocks not at all.
 	Wasted int64     `json:"wasted"`
 	Files  []DupFile `json:"files"`
 }
@@ -265,7 +273,6 @@ func liveGroups(t *scan.Tree, groups []dupes.Group, m scan.Mode) []DupGroup {
 	out := make([]DupGroup, 0, len(groups))
 	for key, g := range groups {
 		dg := DupGroup{Key: key, Size: g.Size}
-		var allocs, largest int64
 		for _, mem := range g.Files {
 			// The copy is shown under its first name still there: one of
 			// its hard links if the name found first was removed.
@@ -275,7 +282,7 @@ func liveGroups(t *scan.Tree, groups []dupes.Group, m scan.Mode) []DupGroup {
 				switch {
 				case !unchanged(t, n):
 				case !found:
-					f = DupFile{ID: n.ID, Path: n.Path, MTime: n.MTime, Alloc: n.Alloc}
+					f = DupFile{ID: n.ID, Path: n.Path, MTime: n.MTime, Alloc: n.Alloc, Clone: mem.Clone, MayShare: mem.MayShare}
 					found = true
 				default:
 					f.Links++
@@ -286,18 +293,15 @@ func liveGroups(t *scan.Tree, groups []dupes.Group, m scan.Mode) []DupGroup {
 			if !found {
 				continue
 			}
-			allocs += f.Alloc
-			largest = max(largest, f.Alloc)
 			dg.Files = append(dg.Files, f)
 		}
 		dg.Count = len(dg.Files)
 		if dg.Count < 2 {
 			continue
 		}
-		dg.Wasted = g.Size * int64(dg.Count-1)
-		if m == scan.ModeAlloc {
-			dg.Wasted = allocs - largest
-		}
+		// All clones of each other: nothing to free, but still listed
+		// (shown as clones).
+		dg.Wasted = reclaimable(dg, m)
 		slices.SortFunc(dg.Files, func(a, b DupFile) int { return strings.Compare(a.Path, b.Path) })
 		out = append(out, dg)
 	}
@@ -308,6 +312,22 @@ func liveGroups(t *scan.Tree, groups []dupes.Group, m scan.Mode) []DupGroup {
 		return cmp.Compare(b.Size, a.Size)
 	})
 	return out
+}
+
+// reclaimable is what removing all copies of dg but one would free in
+// mode m: its size or the space allocated, clone sets counted once and
+// copies that may share their blocks not at all.
+func reclaimable(dg DupGroup, m scan.Mode) int64 {
+	sets := make([]int, len(dg.Files))
+	may := make([]bool, len(dg.Files))
+	space := make([]int64, len(dg.Files))
+	for i, f := range dg.Files {
+		sets[i], may[i], space[i] = f.Clone, f.MayShare, dg.Size
+		if m == scan.ModeAlloc {
+			space[i] = f.Alloc
+		}
+	}
+	return dupes.Reclaimable(sets, may, space)
 }
 
 // allCopiesRefusal is why an item is not moved to the trash when the items

@@ -102,6 +102,12 @@ export interface Summary {
     "unreadable": number;
 
     /**
+     * OtherVolume counts files of the scan on another volume (followed
+     * links, junctions, crossed mounts): not on this map.
+     */
+    "otherVolume": number;
+
+    /**
      * Method is how the extents were read: "mft" from the NTFS master
      * file table (files not found in it asked one by one), "files" one
      * file at a time.

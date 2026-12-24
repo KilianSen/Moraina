@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"diskvis/internal/volumes"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -252,5 +254,51 @@ func TestFSName(t *testing.T) {
 		if got := fsName(tc.magic, tc.mountType); got != tc.want {
 			t.Errorf("%#x %q: %q, want %q", tc.magic, tc.mountType, got, tc.want)
 		}
+	}
+}
+
+// TestOtherFilesystem: a file of the scan on another filesystem (a crossed
+// mount, a followed link) is not mapped: its FIEMAP positions are places
+// on its own device.
+func TestOtherFilesystem(t *testing.T) {
+	dir := t.TempDir()
+	geo, err := volumeGeometry(dir)
+	if err != nil {
+		t.Skip(err)
+	}
+	other, err := os.MkdirTemp("/dev/shm", "diskvis-test-")
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(other) })
+	var a, b unix.Stat_t
+	if unix.Stat(dir, &a) != nil || unix.Stat(other, &b) != nil || a.Dev == b.Dev {
+		t.Skip("/dev/shm is on the same device as the temp folder")
+	}
+	p := filepath.Join(other, "f")
+	writeFile(t, p, 64<<10, 64<<10)
+	if _, err := fileExtents(p, geo); !errors.Is(err, errOtherVolume) {
+		t.Errorf("file on %s mapped on %s's volume: %v", other, dir, err)
+	}
+	own := filepath.Join(dir, "f")
+	writeFile(t, own, 64<<10, 64<<10)
+	if _, err := fileExtents(own, geo); errors.Is(err, errOtherVolume) {
+		t.Errorf("file on the volume itself refused: %v", err)
+	}
+}
+
+func TestSameSource(t *testing.T) {
+	btrfs := func(src string) *volumes.MountInfo { return &volumes.MountInfo{FSType: "btrfs", Source: src} }
+	if !sameSource(btrfs("/dev/sda2"), btrfs("/dev/sda2")) {
+		t.Error("two subvolumes of one btrfs")
+	}
+	if sameSource(btrfs("/dev/sda2"), btrfs("/dev/sdb1")) {
+		t.Error("two btrfs filesystems")
+	}
+	if sameSource(&volumes.MountInfo{FSType: "ext4", Source: "/dev/sda2"}, &volumes.MountInfo{FSType: "ext4", Source: "/dev/sda2"}) {
+		t.Error("ext4 on another device number is another filesystem")
+	}
+	if sameSource(nil, btrfs("x")) {
+		t.Error("unknown mount")
 	}
 }

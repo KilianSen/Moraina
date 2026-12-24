@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -175,5 +176,102 @@ func TestVolumeSize(t *testing.T) {
 	}
 	if uint64(actual) < total {
 		t.Errorf("actual size %d below the user's total %d", actual, total)
+	}
+}
+
+func TestLongPath(t *testing.T) {
+	for in, want := range map[string]string{
+		`C:\x`:            `\\?\C:\x`,
+		`\\srv\share\x`:   `\\?\UNC\srv\share\x`,
+		`\\?\C:\x`:        `\\?\C:\x`,
+		`\\.\C:\x`:        `\\.\C:\x`,
+		`\\?\UNC\srv\s\x`: `\\?\UNC\srv\s\x`,
+	} {
+		if got := longPath(in); got != want {
+			t.Errorf("longPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestExtentsLongPath asks where a file is whose path is longer than
+// MAX_PATH: without the \\?\ prefix it would be "unreadable".
+func TestExtentsLongPath(t *testing.T) {
+	dir := t.TempDir()
+	deep := dir
+	for len(deep) < 300 {
+		deep = filepath.Join(deep, strings.Repeat("d", 40))
+	}
+	if err := os.MkdirAll(deep, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(deep, "file")
+	if err := os.WriteFile(p, make([]byte, 64<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	geo, err := volumeGeometry(dir)
+	if err != nil {
+		t.Skip(err)
+	}
+	ext, err := fileExtents(p, geo)
+	if errors.Is(err, ErrUnsupported) {
+		t.Skip(err)
+	}
+	if err != nil || len(ext) == 0 {
+		t.Fatalf("%d-character path: %v, %d extents", len(p), err, len(ext))
+	}
+	// A name ending in a dot, which Win32 trims without the prefix
+	// (opening "file." would open "file"); this fails without \?\ even
+	// where LongPathsEnabled is set.
+	dot := filepath.Join(dir, "dotted.")
+	if err := os.WriteFile(`\\?\`+dot, make([]byte, 64<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ext, err := fileExtents(dot, geo); err != nil || len(ext) == 0 {
+		t.Errorf("name ending in a dot: %v, %d extents", err, len(ext))
+	}
+	_ = os.Remove(`\\?\` + dot)
+}
+
+// TestWaitFlush: a flush that does not end does not hold up the map past
+// the limit, nor a cancelled one at all.
+func TestWaitFlush(t *testing.T) {
+	block := make(chan struct{})
+	defer close(block)
+	if err := waitFlush(context.Background(), 10*time.Millisecond, func() { <-block }); err != nil {
+		t.Errorf("timed out flush: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := waitFlush(ctx, time.Hour, func() { <-block }); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled flush: %v", err)
+	}
+	ran := false
+	if err := waitFlush(context.Background(), time.Hour, func() { ran = true }); err != nil || !ran {
+		t.Errorf("flush: %v, ran %v", err, ran)
+	}
+}
+
+// TestOtherVolume: a file whose volume serial number is not the mapped
+// volume's (reached through a junction or followed link) is not mapped.
+func TestOtherVolume(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "f")
+	if err := os.WriteFile(p, make([]byte, 64<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	geo, err := volumeGeometry(dir)
+	if err != nil || !geo.volOK {
+		t.Skip("no volume serial", err)
+	}
+	if _, err := fileExtents(p, geo); err != nil {
+		t.Fatalf("own volume: %v", err)
+	}
+	geo.vol++
+	if _, err := fileExtents(p, geo); !errors.Is(err, errOtherVolume) {
+		t.Errorf("file of another volume: %v", err)
+	}
+	recs, _, _, sum := summarize([]File{{ID: 1, Path: p}}, []readResult{{err: errOtherVolume, read: true}})
+	if len(recs) != 0 || sum.OtherVolume != 1 || sum.Unreadable != 0 {
+		t.Errorf("summary %+v", sum)
 	}
 }

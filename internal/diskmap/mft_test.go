@@ -162,7 +162,7 @@ func (s *fakeScan) input(t *testing.T) Input {
 	t.Helper()
 	old := openVolumeHook
 	t.Cleanup(func() { openVolumeHook = old })
-	openVolumeHook = func(geometry) (io.ReaderAt, func(), error) {
+	openVolumeHook = func(context.Context, geometry) (io.ReaderAt, func(), error) {
 		return bytes.NewReader(s.img), func() {}, nil
 	}
 	root := s.geo.root
@@ -423,11 +423,11 @@ func TestMFTUnusable(t *testing.T) {
 	if _, _, err := readMFT(ctx, in.Files, otherCluster, in, none); err == nil {
 		t.Error("cluster size mismatch: no error")
 	}
-	openVolumeHook = func(geometry) (io.ReaderAt, func(), error) { return nil, nil, os.ErrPermission }
+	openVolumeHook = func(context.Context, geometry) (io.ReaderAt, func(), error) { return nil, nil, os.ErrPermission }
 	if _, _, err := readMFT(ctx, in.Files, s.geo, in, none); !errors.Is(err, errNoMFT) {
 		t.Errorf("not administrator: %v", err)
 	}
-	openVolumeHook = func(geometry) (io.ReaderAt, func(), error) {
+	openVolumeHook = func(context.Context, geometry) (io.ReaderAt, func(), error) {
 		return bytes.NewReader(make([]byte, 1<<20)), func() {}, nil
 	}
 	if _, _, err := readMFT(ctx, in.Files, s.geo, in, none); err == nil {
