@@ -81,6 +81,14 @@ type comObject struct {
 	vtbl *[comMethodCount]uintptr
 }
 
+// call invokes vtable slot with args. Callers pass out-parameters and
+// structures as uintptr(unsafe.Pointer(&x)) written in the argument list;
+// the uintptrescapes directive below moves those variables to the heap and
+// keeps them alive for the call, as it does for syscall.SyscallN. Without it they would stay
+// on the goroutine stack, which may move between the conversion and the
+// COM call, and Explorer would write the result to the old address.
+//
+//go:uintptrescapes
 func (o *comObject) call(slot int, args ...uintptr) error {
 	hr, _, _ := syscall.SyscallN(o.vtbl[slot], append([]uintptr{uintptr(unsafe.Pointer(o))}, args...)...)
 	if int32(hr) < 0 {
