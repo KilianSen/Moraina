@@ -3,7 +3,10 @@ package drive
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"diskvis/internal/volumes"
 )
 
 func TestOfRoot(t *testing.T) {
@@ -202,5 +205,25 @@ func TestFromSysfsDiscardsBlocked(t *testing.T) {
 	// The partition itself: no layer.
 	if info, _ := fromSysfs(259, 2); info.TrimLayer != "" {
 		t.Errorf("partition: layer %q", info.TrimLayer)
+	}
+}
+
+// Of mounts stacked on one point the last is the one visible.
+func TestSourceOfStackedMounts(t *testing.T) {
+	mounts := volumes.ParseMountInfo(strings.NewReader(
+		"22 1 8:2 / / rw - ext4 /dev/sda2 rw\n" +
+			"30 22 8:17 / /mnt/data rw - btrfs /dev/sdb1 rw\n" +
+			"31 30 8:33 / /mnt/data rw - btrfs /dev/sdc1 rw\n" +
+			"32 22 8:49 / /mnt/database rw - ext4 /dev/sdd1 rw\n"))
+	for path, want := range map[string]string{
+		"/mnt/data":       "/dev/sdc1",
+		"/mnt/data/x/y":   "/dev/sdc1",
+		"/mnt/database/x": "/dev/sdd1",
+		"/home/u":         "/dev/sda2",
+		"/":               "/dev/sda2",
+	} {
+		if got := sourceOf(path, mounts); got != want {
+			t.Errorf("sourceOf(%q) = %q, want %q", path, got, want)
+		}
 	}
 }
