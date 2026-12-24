@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"diskvis/internal/appenv"
+
 	"diskvis/internal/elevate"
 )
 
@@ -129,6 +131,7 @@ func RunSmartctl(ctx context.Context, smartctl, dev string) (Health, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, smartctl, "-j", "-a", "-n", "standby", dev) //nolint:gosec // G204: smartctl found by FindSmartctl; the device is one argument, never parsed by a shell
 	hideWindow(cmd)
+	cmd.Env = appenv.ForChild() // not an AppImage's library paths
 	// Once killed, Wait gives up on output still held open (by a child of
 	// smartctl's) after this long.
 	cmd.WaitDelay = smartctlWaitDelay
