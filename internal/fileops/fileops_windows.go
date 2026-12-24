@@ -27,11 +27,20 @@ func reveal(path string) error {
 		return err
 	}
 	exe := filepath.Join(winDir, "explorer.exe")
-	cmd := exec.CommandContext(context.Background(), exe) //nolint:gosec // G204: a fixed system program, the path is passed below
 	// explorer parses its command line itself and does not understand Go's
 	// argument quoting ("/select,C:\a b" in quotes). Paths cannot contain
 	// quotes on Windows, so quoting just the path is safe.
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + exe + `" /select,"` + path + `"`}
+	args := `/select,"` + path + `"`
+	if windows.GetCurrentProcessToken().IsElevated() {
+		// Through the desktop's Explorer, as open does: an explorer.exe
+		// started with the administrator's token usually hands the window
+		// to the user's shell anyway, but that is Explorer's choice.
+		if err := shellExecuteAsUser(exe, args, windows.SW_SHOWNORMAL); err == nil {
+			return nil
+		}
+	}
+	cmd := exec.CommandContext(context.Background(), exe) //nolint:gosec // G204: a fixed system program, the path is passed below
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + exe + `" ` + args}
 	if err := cmd.Start(); err != nil {
 		return &fs.PathError{Op: "reveal", Path: path, Err: err}
 	}
