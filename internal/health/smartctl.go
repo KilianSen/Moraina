@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"diskvis/internal/appenv"
+	"moraina/internal/appenv"
 
-	"diskvis/internal/elevate"
+	"moraina/internal/elevate"
 )
 
 // SmartctlTimeout bounds one smartctl run.
@@ -42,7 +42,7 @@ func SmartctlFatal(code int) bool { return code&(ExitCommandLine|ExitOpenFailed)
 
 // FindSmartctl returns the smartctl to use, "" if none is installed.
 //
-// DiskVis may run as administrator (root), and then runs this smartctl
+// Moraina may run as administrator (root), and then runs this smartctl
 // with those rights: it must not come from a folder a user can write to.
 // On Windows only smartmontools' own folders below Program Files are
 // looked in (found through the known-folder API, not the environment,

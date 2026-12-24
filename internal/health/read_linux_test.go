@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"diskvis/internal/drive"
+	"moraina/internal/drive"
 )
 
 func writeFile(t *testing.T, path, data string) {

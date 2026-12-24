@@ -8,27 +8,27 @@ import (
 )
 
 // ErrSystemFolder is returned for a system or profile folder itself (or a
-// folder holding one): DiskVis never moves those to the trash, whatever
+// folder holding one): Moraina never moves those to the trash, whatever
 // the settings say. What is inside them can be, unless it is protected too.
-var ErrSystemFolder = errors.New("is a system or profile folder; DiskVis never moves it to the trash")
+var ErrSystemFolder = errors.New("is a system or profile folder; Moraina never moves it to the trash")
 
-// ErrInsideSystem is returned, in a DiskVis running as administrator, for
+// ErrInsideSystem is returned, in a Moraina running as administrator, for
 // anything inside a folder of the operating system (Windows, Program
 // Files…). Without administrator rights the folders' permissions refuse
 // it; as administrator one confirmation would recycle, say, the Windows
 // Installer cache, and Windows could no longer repair, patch or uninstall
 // programs.
-var ErrInsideSystem = errors.New("is a part of Windows or of an installed program; while DiskVis runs as administrator " +
+var ErrInsideSystem = errors.New("is a part of Windows or of an installed program; while Moraina runs as administrator " +
 	"it never moves anything there to the trash. Use Disk Cleanup or the program's uninstaller instead")
 
-// ErrOtherUser is returned, in a DiskVis running as administrator (or
+// ErrOtherUser is returned, in a Moraina running as administrator (or
 // root), for anything inside another user account's profile (home
 // folder), Default, Public or All Users: without administrator rights the
 // folders' permissions refuse it, and the files are not the user's to
 // throw away (on Windows they would land in this user's Recycle Bin).
-var ErrOtherUser = errors.New("belongs to another user account; DiskVis never moves another user's files to the trash")
+var ErrOtherUser = errors.New("belongs to another user account; Moraina never moves another user's files to the trash")
 
-// elevatedRules are the extra rules of a DiskVis running as administrator
+// elevatedRules are the extra rules of a Moraina running as administrator
 // or root, where folder permissions no longer refuse. The zero value (a
 // normal process) refuses nothing.
 type elevatedRules struct {
@@ -41,7 +41,7 @@ type elevatedRules struct {
 	// profileParents are folders of user profiles (C:\Users, /home): in
 	// each, every profile but own is another user's (ErrOtherUser).
 	profileParents []string
-	// own are the profile folders of the user DiskVis acts for (the one
+	// own are the profile folders of the user Moraina acts for (the one
 	// who launched the elevated instance, if known).
 	own []string
 	// others are other accounts' profile folders, wherever they are (from

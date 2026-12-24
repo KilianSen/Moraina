@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 // Item describes one node for the UI. Rows of the tree view also carry

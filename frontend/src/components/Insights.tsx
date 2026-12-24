@@ -536,7 +536,7 @@ function ItemRow({
   );
 }
 
-/** A command to copy, possibly several lines (diskpart). Never run by DiskVis. */
+/** A command to copy, possibly several lines (diskpart). Never run by Moraina. */
 export function CommandBlock({ command, onError }: { command: string; onError: (message: string) => void }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {

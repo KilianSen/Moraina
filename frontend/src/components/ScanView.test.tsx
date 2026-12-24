@@ -102,7 +102,7 @@ beforeEach(() => {
   calls.length = 0;
   listeners.clear();
   localStorage.clear();
-  localStorage.setItem("diskvis.tab", JSON.stringify("files"));
+  localStorage.setItem("moraina.tab", JSON.stringify("files"));
 });
 afterEach(cleanup);
 

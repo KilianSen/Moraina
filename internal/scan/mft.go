@@ -77,8 +77,8 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"diskvis/internal/ntfs"
-	"diskvis/internal/patterns"
+	"moraina/internal/ntfs"
+	"moraina/internal/patterns"
 )
 
 // Method selects how a scan reads the tree.

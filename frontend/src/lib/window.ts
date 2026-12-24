@@ -18,7 +18,7 @@ export const titleBarInset = isMac ? "pl-20" : "pl-3";
 /** Keeps the window title (taskbar, Alt+Tab) in step with what is shown. */
 export function useWindowTitle(path: string | null) {
   useEffect(() => {
-    Window.SetTitle(path ? `${displayName(path)} - DiskVis` : "DiskVis").catch(() => {
+    Window.SetTitle(path ? `${displayName(path)} - Moraina` : "Moraina").catch(() => {
       // Not in a Wails window.
     });
   }, [path]);

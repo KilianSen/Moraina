@@ -405,7 +405,7 @@ export default function App() {
           }
           if (problems.length > 0) {
             setDropError(
-              `${problems.join("; ")}. Drop a folder to scan it, or a saved scan (.diskvis) to open it.`.replace(
+              `${problems.join("; ")}. Drop a folder to scan it, or a saved scan (.moraina) to open it.`.replace(
                 /^./,
                 (c) => c.toUpperCase(),
               ),
@@ -480,7 +480,7 @@ export default function App() {
       if (e.key === "F5" || (e.key.toLowerCase() === "r" && ctrl && !e.altKey && !e.shiftKey)) {
         e.preventDefault();
         if (!modalOpen && !document.querySelector('[aria-modal="true"]')) {
-          window.dispatchEvent(new CustomEvent("diskvis:cmd", { detail: "rescan" }));
+          window.dispatchEvent(new CustomEvent("moraina:cmd", { detail: "rescan" }));
         }
         return;
       }
@@ -621,12 +621,12 @@ export default function App() {
       activeGeneration > 0
         ? {
             label: "Rescan as administrator",
-            hint: `${hint} DiskVis then reopens as administrator with your tabs and scans the shown folder again.`,
+            hint: `${hint} Moraina then reopens as administrator with your tabs and scans the shown folder again.`,
             run: () => Disk.RescanElevatedTabs(activeGeneration),
           }
         : {
             label: `Scan ${volume.replace(/\\$/, "")} as administrator`,
-            hint: `${hint} DiskVis then reopens as administrator and scans this drive.`,
+            hint: `${hint} Moraina then reopens as administrator and scans this drive.`,
             run: () => Disk.RescanElevated(volume),
           };
   }, [canElevate, activeGeneration]);
@@ -731,7 +731,7 @@ export default function App() {
               newTab(null);
             }}
             onScanCommand={(cmd) => {
-              window.dispatchEvent(new CustomEvent("diskvis:cmd", { detail: cmd }));
+              window.dispatchEvent(new CustomEvent("moraina:cmd", { detail: cmd }));
             }}
             onMode={setMode}
             onTheme={(theme) => {
@@ -815,7 +815,7 @@ export default function App() {
             <FolderDown className="size-8 text-accent-text" strokeWidth={1.5} />
             <div className="text-[15px] font-semibold">Drop to open</div>
             <div className="text-[12px] text-fg-muted">
-              A folder is scanned, a saved scan (.diskvis) opens; each in a tab of its own.
+              A folder is scanned, a saved scan (.moraina) opens; each in a tab of its own.
             </div>
           </div>
         </div>

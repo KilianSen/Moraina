@@ -102,10 +102,10 @@ jobs:
       - name: CLI smoke test
         shell: bash
         run: |
-          go run ./cmd/diskvis-cli scan --depth 2 --top 5 --files 3 .
-          go run ./cmd/diskvis-cli scan --json --depth 1 . > scan.json
-          go run ./cmd/diskvis-cli scan --csv --depth 1 . > scan.csv
-          go run ./cmd/diskvis-cli bench .
+          go run ./cmd/moraina-cli scan --depth 2 --top 5 --files 3 .
+          go run ./cmd/moraina-cli scan --json --depth 1 . > scan.json
+          go run ./cmd/moraina-cli scan --csv --depth 1 . > scan.csv
+          go run ./cmd/moraina-cli bench .
 
   build:
     name: Build (${{ matrix.os }})
@@ -161,20 +161,20 @@ jobs:
             echo "::error::frontend/bindings or go.mod/go.sum is out of date: run 'wails3 build' (or 'wails3 generate bindings -clean=true -ts -i' and 'go mod tidy') and commit the result"
             exit 1
           fi
-      - name: Build diskvis-cli
-        run: go build -trimpath -ldflags "-s -w -X main.version=ci-${GITHUB_SHA::7}" -o "bin/diskvis-cli$(go env GOEXE)" ./cmd/diskvis-cli
-      - name: Run diskvis-cli
-        run: bin/diskvis-cli --version && bin/diskvis-cli scan --top 3 .
+      - name: Build moraina-cli
+        run: go build -trimpath -ldflags "-s -w -X main.version=ci-${GITHUB_SHA::7}" -o "bin/moraina-cli$(go env GOEXE)" ./cmd/moraina-cli
+      - name: Run moraina-cli
+        run: bin/moraina-cli --version && bin/moraina-cli scan --top 3 .
       # Only on request: artifact storage is shared by all private
       # repositories of the account. Releases carry the real builds.
       - if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: diskvis-${{ matrix.name }}
+          name: moraina-${{ matrix.name }}
           path: |
-            bin/diskvis
-            bin/diskvis.exe
-            bin/diskvis-cli
-            bin/diskvis-cli.exe
+            bin/moraina
+            bin/moraina.exe
+            bin/moraina-cli
+            bin/moraina-cli.exe
           if-no-files-found: error
           retention-days: 3

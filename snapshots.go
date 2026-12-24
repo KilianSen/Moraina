@@ -18,11 +18,11 @@ import (
 	"time"
 	"unicode"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/fsutil"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
-	"diskvis/internal/snapshot"
+	"moraina/internal/configdir"
+	"moraina/internal/fsutil"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
+	"moraina/internal/snapshot"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -171,7 +171,7 @@ func (s *DiskService) autosave(ctx context.Context, sc *scan.Scan) (string, erro
 	}
 	key := rootKey(sc.Tree.RootPath)
 	path := filepath.Join(dir, key+"-"+sc.StartedAt().Format("20060102-150405.000")+snapshot.Ext)
-	if err := snapshot.WriteFile(ctx, path, sc.Tree, snapshot.MetaFor(sc, "DiskVis "+version)); err != nil {
+	if err := snapshot.WriteFile(ctx, path, sc.Tree, snapshot.MetaFor(sc, "Moraina "+version)); err != nil {
 		return "", err
 	}
 	s.snap.mu.Lock()
@@ -186,7 +186,7 @@ func (s *DiskService) autosave(ctx context.Context, sc *scan.Scan) (string, erro
 
 // filesInUse are the saved scans pruning must not delete: those open tabs
 // were opened from or autosaved to, and those the session file lists
-// (maybe another DiskVis's tabs), all to be reopened.
+// (maybe another Moraina's tabs), all to be reopened.
 func (s *DiskService) filesInUse() []string {
 	files := s.sessionFiles()
 	if path, err := sessionFile(); err == nil {
@@ -199,7 +199,7 @@ func (s *DiskService) filesInUse() []string {
 
 // staleTempAge is how old a temporary file of an unfinished save in the
 // autosave folder must be to be deleted: one that young may belong to a
-// save in progress in another DiskVis (the one starting as administrator).
+// save in progress in another Moraina (the one starting as administrator).
 const staleTempAge = time.Hour
 
 // ServiceStartup tidies the autosave folder when the app starts.
@@ -211,13 +211,13 @@ func (s *DiskService) ServiceStartup(context.Context, application.ServiceOptions
 }
 
 // sweepAutosaveTemps deletes the temporary files saves left in the
-// autosave folder when DiskVis was killed or crashed while saving.
+// autosave folder when Moraina was killed or crashed while saving.
 func sweepAutosaveTemps() {
 	dir, err := autosaveDir()
 	if err != nil {
 		return
 	}
-	matches, _ := filepath.Glob(filepath.Join(dir, ".diskvis-*.tmp"))
+	matches, _ := filepath.Glob(filepath.Join(dir, ".moraina-*.tmp"))
 	for _, m := range matches {
 		if fi, err := os.Lstat(m); err == nil && fi.Mode().IsRegular() && time.Since(fi.ModTime()) > staleTempAge {
 			_ = os.Remove(m)
@@ -290,7 +290,7 @@ func addRecent(file string) {
 	if err != nil {
 		return
 	}
-	// Another DiskVis may add to the list at the same time.
+	// Another Moraina may add to the list at the same time.
 	release := fsutil.Lock(path)
 	defer release()
 	list := slices.DeleteFunc(readRecent(), func(p string) bool { return sameRoot(p, file) })
@@ -422,7 +422,7 @@ func (s *DiskService) SaveScan(generation int) (string, error) {
 	path, err := application.Get().Dialog.SaveFile().
 		SetMessage("Save the scan").
 		SetFilename(suggestedName(sc)).
-		AddFilter("DiskVis scan", "*"+snapshot.Ext).
+		AddFilter("Moraina scan", "*"+snapshot.Ext).
 		CanCreateDirectories(true).
 		PromptForSingleSelection()
 	if err != nil || path == "" {
@@ -443,7 +443,7 @@ func (s *DiskService) saveScanTo(generation int, path string) error {
 		return err
 	}
 	sc := t.sc
-	if err := snapshot.SaveFile(context.Background(), path, sc.Tree, snapshot.MetaFor(sc, "DiskVis "+version)); err != nil {
+	if err := snapshot.SaveFile(context.Background(), path, sc.Tree, snapshot.MetaFor(sc, "Moraina "+version)); err != nil {
 		return err
 	}
 	addRecent(path)
@@ -456,15 +456,15 @@ func (s *DiskService) PickSnapshot() (string, error) {
 		SetTitle("Open a saved scan").
 		CanChooseFiles(true).
 		CanChooseDirectories(false).
-		AddFilter("DiskVis scan", "*"+snapshot.Ext).
-		AddFilter("diskvis-cli JSON report", "*.json").
+		AddFilter("Moraina scan", "*"+snapshot.Ext).
+		AddFilter("moraina-cli JSON report", "*.json").
 		PromptForSingleSelection()
 }
 
 // errNoSnapshot is returned for a file that is not a saved scan.
-var errNoSnapshot = errors.New("not a DiskVis scan file")
+var errNoSnapshot = errors.New("not a Moraina scan file")
 
-// loadSnapshot reads a saved scan (or a diskvis-cli JSON report).
+// loadSnapshot reads a saved scan (or a moraina-cli JSON report).
 func loadSnapshot(path string) (*scan.Tree, snapshot.Meta, error) {
 	tr, meta, err := snapshot.LoadFile(path)
 	if errors.Is(err, snapshot.ErrNotSnapshot) && strings.EqualFold(filepath.Ext(path), ".json") {

@@ -17,7 +17,7 @@ export interface Status {
 
     /**
      * Current: the entry starts this executable (it may point at another
-     * copy of DiskVis, which installing again corrects).
+     * copy of Moraina, which installing again corrects).
      */
     "current": boolean;
 

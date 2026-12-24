@@ -65,7 +65,7 @@ interface Saved {
   files: number;
   top: number;
 }
-const KEY = "diskvis.export";
+const KEY = "moraina.export";
 
 function load(initial?: ExportFormat): Saved {
   const fallback: Saved = { format: "html", depth: 3, files: 100, top: 100 };

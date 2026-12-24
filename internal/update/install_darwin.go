@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// DetectInstall finds the .app bundle this DiskVis runs from
-// (DiskVis.app/Contents/MacOS/diskvis). The bundle can be replaced if its
+// DetectInstall finds the .app bundle this Moraina runs from
+// (Moraina.app/Contents/MacOS/moraina). The bundle can be replaced if its
 // folder is writable: /Applications usually is for an administrator, not
 // for a standard user.
 func DetectInstall() Install {

@@ -1,4 +1,4 @@
-// Command diskvis is a cross-platform disk space analyzer.
+// Command moraina is a cross-platform disk space analyzer.
 package main
 
 import (
@@ -7,12 +7,12 @@ import (
 	"os"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/elevate"
-	"diskvis/internal/logfile"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
-	"diskvis/internal/update"
+	"moraina/internal/configdir"
+	"moraina/internal/elevate"
+	"moraina/internal/logfile"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
+	"moraina/internal/update"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -30,7 +30,7 @@ func init() {
 	application.RegisterEvent[settings.Settings](EventSettings)
 }
 
-// updateWait bounds how long a DiskVis restarted to update waits for the
+// updateWait bounds how long a Moraina restarted to update waits for the
 // old one to quit.
 const updateWait = time.Minute
 
@@ -39,7 +39,7 @@ func main() {
 	if dir, err := configdir.Dir(); err == nil {
 		logfile.Start(dir)
 	}
-	// Installing an update on Windows: DiskVis runs as the installer
+	// Installing an update on Windows: Moraina runs as the installer
 	// helper, from a copy outside the install folder (internal/update).
 	if len(os.Args) > 1 && os.Args[1] == update.HelperFlag {
 		os.Exit(update.RunHelper(os.Args[2:]))
@@ -50,7 +50,7 @@ func main() {
 		// single instance lock until it has quit.
 		update.WaitForExit(launch.waitPID, updateWait)
 	}
-	// DiskVis runs as administrator for this user: it shows what this
+	// Moraina runs as administrator for this user: it shows what this
 	// launch asked for (handover_windows.go).
 	if handOverToElevated() {
 		return
@@ -67,7 +67,7 @@ func main() {
 	// Updates from GitHub releases: update_service.go.
 	updates := newUpdateService(prefs, disk, integration, updateConfig(updateRepo, version))
 	app := application.New(application.Options{
-		Name:        "DiskVis",
+		Name:        "Moraina",
 		Description: "See what takes up space on your disks (version " + version + ")",
 		Services: []application.Service{
 			application.NewService(disk),
@@ -85,10 +85,10 @@ func main() {
 		},
 		// An elevated instance gets a WebView2 data folder of its own.
 		Windows: application.WindowsOptions{WebviewUserDataPath: elevate.WebviewDataPath()},
-		// The window class and Wayland app_id: they match diskvis.desktop
+		// The window class and Wayland app_id: they match moraina.desktop
 		// (and its StartupWMClass) even when the binary is renamed, e.g. an
 		// AppImage file, so the window shares the launcher's dock icon.
-		Linux: application.LinuxOptions{ProgramName: "diskvis"},
+		Linux: application.LinuxOptions{ProgramName: "moraina"},
 	})
 
 	// The window options and the remembered size and position: window.go.

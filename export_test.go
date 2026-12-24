@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
+	"moraina/internal/configdir"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
 )
 
 func TestExportReportTo(t *testing.T) {

@@ -4,7 +4,7 @@ import { customWindowButtons } from "../lib/window";
 import { MODAL_KEEP } from "../lib/modal";
 
 /**
- * The DiskVis mark: a squarified treemap of four tiles (build/appicon.svg),
+ * The Moraina mark: a squarified treemap of four tiles (build/appicon.svg),
  * redrawn on a 20 px grid so it stays crisp at toolbar size.
  */
 export function AppMark({ className = "size-5" }: { className?: string }) {

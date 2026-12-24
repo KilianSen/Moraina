@@ -3,8 +3,8 @@ package main
 import (
 	"io"
 
-	rpt "diskvis/internal/report"
-	"diskvis/internal/scan"
+	rpt "moraina/internal/report"
+	"moraina/internal/scan"
 )
 
 // The report's shape and its tree walk live in internal/report, which the

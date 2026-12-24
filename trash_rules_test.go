@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // Matches of a noTrash rule, and anything inside them, are refused by the

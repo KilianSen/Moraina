@@ -58,7 +58,7 @@ func TestNoWatchOnReusedFD(t *testing.T) {
 // watched too, so that a file created inside that is seen.
 func TestNewFolderOnOtherFS(t *testing.T) {
 	root := t.TempDir()
-	other, err := os.MkdirTemp("/dev/shm", "diskvis-watch-")
+	other, err := os.MkdirTemp("/dev/shm", "moraina-watch-")
 	if err != nil {
 		t.Skipf("no /dev/shm: %v", err)
 	}

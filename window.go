@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/settings"
-	"diskvis/internal/winstate"
+	"moraina/internal/settings"
+	"moraina/internal/winstate"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -92,7 +92,7 @@ func openMainWindow(app *application.App, theme settings.Theme, start windowStar
 // window manager's own buttons and gestures, which users there expect.
 func windowOptions(bounds winstate.Rect) application.WebviewWindowOptions {
 	opts := application.WebviewWindowOptions{
-		Title:           "DiskVis",
+		Title:           "Moraina",
 		X:               bounds.X,
 		Y:               bounds.Y,
 		Width:           bounds.Width,

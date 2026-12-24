@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Entitlements for signing DiskVis with the hardened runtime (Developer ID,
+  Entitlements for signing Moraina with the hardened runtime (Developer ID,
   notarization): `wails3 task darwin:sign` and `darwin:sign:notarize` pass
   this file. Without automation.apple-events a hardened app cannot send
-  Apple Events, and DiskVis asks Finder to move items to the Trash (so that
+  Apple Events, and Moraina asks Finder to move items to the Trash (so that
   "Put Back" works); Info.plist's NSAppleEventsUsageDescription is the
   text of the permission prompt.
 

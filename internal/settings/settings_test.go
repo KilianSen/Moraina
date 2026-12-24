@@ -263,7 +263,7 @@ func TestGetReturnsCopy(t *testing.T) {
 
 func TestConfigDirOverride(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("DISKVIS_CONFIG_DIR", dir)
+	t.Setenv("MORAINA_CONFIG_DIR", dir)
 	p, err := DefaultPath()
 	if err != nil || p != filepath.Join(dir, FileName) {
 		t.Fatalf("DefaultPath = %q, %v", p, err)
@@ -406,7 +406,7 @@ func TestWriteAtomicFunc(t *testing.T) {
 	}
 }
 
-// Two DiskVis processes on one settings file (a normal one and one running
+// Two Moraina processes on one settings file (a normal one and one running
 // as administrator): neither undoes what the other saved since it read
 // the file, whether it changes one setting or saves the whole dialog.
 func TestTwoStoresOnOneFile(t *testing.T) {

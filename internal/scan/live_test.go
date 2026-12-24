@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/watch"
+	"moraina/internal/watch"
 )
 
 // waitChange waits for the next refresh that changed something.
@@ -80,7 +80,7 @@ func TestLive(t *testing.T) {
 	// A burst: many files in a new folder (a build output, an unpacked
 	// archive) is applied in few refreshes.
 	n := 2000
-	if v, err := strconv.Atoi(os.Getenv("DISKVIS_BURST")); err == nil && v > 0 {
+	if v, err := strconv.Atoi(os.Getenv("MORAINA_BURST")); err == nil && v > 0 {
 		n = v
 	}
 	burst := filepath.Join(root, "burst")

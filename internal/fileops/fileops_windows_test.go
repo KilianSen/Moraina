@@ -8,15 +8,15 @@ import (
 )
 
 // TestTrash moves a file and a folder it created to the Recycle Bin. It
-// only runs with DISKVIS_TEST_TRASH=1, so the git hooks do not fill the
+// only runs with MORAINA_TEST_TRASH=1, so the git hooks do not fill the
 // developer's Recycle Bin with test files.
 func TestTrash(t *testing.T) {
-	if os.Getenv("DISKVIS_TEST_TRASH") != "1" {
-		t.Skip("set DISKVIS_TEST_TRASH=1 to test moving files to the Recycle Bin")
+	if os.Getenv("MORAINA_TEST_TRASH") != "1" {
+		t.Skip("set MORAINA_TEST_TRASH=1 to test moving files to the Recycle Bin")
 	}
 	dir := t.TempDir()
-	file := filepath.Join(dir, "diskvis trash test, file.txt")
-	folder := filepath.Join(dir, "diskvis trash test folder")
+	file := filepath.Join(dir, "moraina trash test, file.txt")
+	folder := filepath.Join(dir, "moraina trash test folder")
 	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -4,10 +4,10 @@ import (
 	"runtime"
 	"strconv"
 
-	"diskvis/internal/elevate"
+	"moraina/internal/elevate"
 )
 
-// RescanElevatedTabs starts DiskVis again as administrator to scan the
+// RescanElevatedTabs starts Moraina again as administrator to scan the
 // folder of the scan of generation again, and quits this instance once the
 // new one has started, like RescanElevated. The other tabs go along, in
 // their order: each one that has a saved scan (opened from one, or

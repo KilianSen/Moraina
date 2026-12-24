@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"diskvis/internal/drive"
+	"moraina/internal/drive"
 )
 
 // Disk is a physical device and the volumes on it.

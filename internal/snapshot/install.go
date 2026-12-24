@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"diskvis/internal/configdir"
+	"moraina/internal/configdir"
 )
 
 // installIDFile is the file in the config folder that held the

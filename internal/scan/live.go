@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/watch"
+	"moraina/internal/watch"
 )
 
 // LiveOptions tune Live.

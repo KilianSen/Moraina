@@ -1,13 +1,13 @@
 // Package snapshot saves a scan to a file and reads it back, so that it can
 // be opened later without scanning again, compared with a later scan of the
-// same folder, or made on another computer (diskvis-cli scan --snapshot)
+// same folder, or made on another computer (moraina-cli scan --snapshot)
 // and opened in the GUI.
 //
 // # File format (version 1)
 //
-// A .diskvis file is a header followed by a gzip stream:
+// A .moraina file is a header followed by a gzip stream:
 //
-//	magic    8 bytes  "DiskVis\x1a"
+//	magic    8 bytes  "Moraina\x1a"
 //	major    uint16   little endian; readers refuse a major they do not know
 //	minor    uint16   little endian; additions that older readers can skip
 //	metaLen  uint32   little endian, at most 1 MiB
@@ -63,15 +63,15 @@ import (
 	"runtime"
 	"strings"
 
-	"diskvis/internal/fileops"
-	"diskvis/internal/scan"
+	"moraina/internal/fileops"
+	"moraina/internal/scan"
 )
 
 // Ext is the extension of snapshot files.
-const Ext = ".diskvis"
+const Ext = ".moraina"
 
 const (
-	magic        = "DiskVis\x1a"
+	magic        = "Moraina\x1a"
 	major        = 1
 	minor        = 2
 	maxMeta      = 1 << 20
@@ -89,7 +89,7 @@ const (
 var ErrCorrupt = scan.ErrCorrupt
 
 // ErrNotSnapshot is returned for files that are not snapshots at all.
-var ErrNotSnapshot = errors.New("not a DiskVis snapshot")
+var ErrNotSnapshot = errors.New("not a Moraina snapshot")
 
 // Meta describes the scan a snapshot holds. It is stored as JSON, so
 // fields can be added freely.
@@ -119,7 +119,7 @@ type Meta struct {
 	// in tag order (tag t is Rules[t-1]); empty in files before 1.1, whose
 	// tags are those of patterns.Default.
 	Rules []string `json:"rules,omitempty"`
-	// InstallID identified the DiskVis installation (and user) that made
+	// InstallID identified the Moraina installation (and user) that made
 	// the scan, in files of earlier versions (see LegacyInstallID). It is
 	// no longer written: it proved nothing, as every file carried it.
 	InstallID string `json:"installId,omitempty"`

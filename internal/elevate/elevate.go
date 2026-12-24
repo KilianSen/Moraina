@@ -1,5 +1,5 @@
 // Package elevate helps read folders a scan was denied: on Windows by
-// relaunching DiskVis as administrator, on macOS by pointing at the Full
+// relaunching Moraina as administrator, on macOS by pointing at the Full
 // Disk Access setting, on Linux with a command to run as root.
 //
 // Nothing here elevates on its own: every function acts only when the user
@@ -42,7 +42,7 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// sudoCommand returns a command that scans path as root: with diskvis-cli
+// sudoCommand returns a command that scans path as root: with moraina-cli
 // if cli is its path ("" if it is not installed), else with du.
 func sudoCommand(path, cli string) string {
 	if cli != "" {

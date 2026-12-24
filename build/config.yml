@@ -8,10 +8,10 @@ version: '3'
 # This information is used to generate the build assets.
 info:
   companyName: "KilianSen" # The name of the company
-  productName: "DiskVis" # The name of the application
-  productIdentifier: "com.kiliansen.diskvis" # The unique product identifier
+  productName: "Moraina" # The name of the application
+  productIdentifier: "com.kiliansen.moraina" # The unique product identifier
   # Windows shows this as the process name in Task Manager (FileDescription).
-  description: "DiskVis" # The application description
+  description: "Moraina" # The application description
   copyright: "Copyright (c) 2026 KilianSen. MIT License." # Copyright text
   comments: "See what takes up space on your disks" # Comments
   # The application version. The release workflow stamps the tag (without

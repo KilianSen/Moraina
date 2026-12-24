@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/fsutil"
+	"moraina/internal/configdir"
+	"moraina/internal/fsutil"
 )
 
 // AlertsFileName is the name of the file that remembers which low-space
@@ -59,7 +59,7 @@ type alerted struct {
 }
 
 // Alerts decides which volumes to alert about and remembers the alerts
-// shown, in a small JSON file, so that restarting DiskVis does not repeat
+// shown, in a small JSON file, so that restarting Moraina does not repeat
 // them. It is safe for concurrent use.
 type Alerts struct {
 	mu    sync.Mutex
@@ -96,7 +96,7 @@ func (a *Alerts) loadLocked() {
 // the limit since. An alert it reports is remembered as shown; once the
 // free space is back above the limit, the next drop below it alerts again.
 //
-// Another DiskVis may check the same volumes (one running as
+// Another Moraina may check the same volumes (one running as
 // administrator): the file is read again under a lock first, so that an
 // alert the other just showed is not shown twice.
 func (a *Alerts) Check(path string, total, free int64, t Threshold, now time.Time) bool {

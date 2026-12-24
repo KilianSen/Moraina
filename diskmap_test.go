@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/drive"
-	"diskvis/internal/volumes"
+	"moraina/internal/configdir"
+	"moraina/internal/drive"
+	"moraina/internal/volumes"
 )
 
 // analyzedTab scans root, installs the scan and maps it; it skips where

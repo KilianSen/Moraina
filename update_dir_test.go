@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"diskvis/internal/configdir"
+	"moraina/internal/configdir"
 )
 
 // Updates are kept in the user's cache folder (%LOCALAPPDATA% on Windows),
@@ -25,7 +25,7 @@ func TestUpdatesDir(t *testing.T) {
 	}
 	t.Setenv(configdir.EnvOverride, "")
 	got, err := updatesDir()
-	if err != nil || got != filepath.Join(cache, "DiskVis", "updates") {
+	if err != nil || got != filepath.Join(cache, "Moraina", "updates") {
 		t.Errorf("updatesDir() = %q, %v; want it in %s", got, err, cache)
 	}
 	if oldUpdatesDir() == "" {

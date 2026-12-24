@@ -1,4 +1,4 @@
-// Package sessionbus tells whether the Linux desktop offers what DiskVis
+// Package sessionbus tells whether the Linux desktop offers what Moraina
 // relies on over the D-Bus session bus: the bus itself (Wails' single
 // instance lock needs it) and a StatusNotifierItem host (Wails' tray icon
 // needs one, or it never shows). Minimal window managers, sudo or pkexec

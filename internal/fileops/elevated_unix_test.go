@@ -16,7 +16,7 @@ func TestElevatedRulesRoot(t *testing.T) {
 	oldRoot, oldUser := isRoot, actingUser
 	t.Cleanup(func() { isRoot, actingUser = oldRoot, oldUser })
 	parent := profileParents()[0]
-	other := filepath.Join(parent, "someone-else-diskvis-test", "x")
+	other := filepath.Join(parent, "someone-else-moraina-test", "x")
 
 	isRoot = func() bool { return false }
 	if err := currentElevatedRules().check(other); err != nil {

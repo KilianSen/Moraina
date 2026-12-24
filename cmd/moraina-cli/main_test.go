@@ -16,7 +16,7 @@ import (
 
 	"github.com/mattn/go-runewidth"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // makeTree creates a small directory tree with known sizes:
@@ -202,7 +202,7 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"scan", "--nope", root}, exitUsage, "flag provided but not defined"},
 		{[]string{"scan", "--min-size", "lots", root}, exitUsage, "invalid size"},
 		{[]string{"scan", root, root}, exitUsage, "expected one path"},
-		{[]string{"scan", filepath.Join(root, "missing")}, exitError, "diskvis-cli:"},
+		{[]string{"scan", filepath.Join(root, "missing")}, exitError, "moraina-cli:"},
 		{[]string{"scan", filepath.Join(root, "top.log")}, exitError, "is not a directory"},
 		{[]string{"bench", "--compare-mft", "--diffs", "-1", root}, exitUsage, "cannot be negative"},
 	}
@@ -212,7 +212,7 @@ func TestExitCodes(t *testing.T) {
 			t.Errorf("%v: exit %d, stderr %q; want exit %d with %q", c.args, code, errOut, c.code, c.err)
 		}
 	}
-	// Help asked for goes to stdout, as "diskvis-cli -h" does.
+	// Help asked for goes to stdout, as "moraina-cli -h" does.
 	for _, args := range [][]string{{"scan", "-h"}, {"bench", "-h"}, {"-h"}} {
 		out, errOut, code := runCLI(t, args...)
 		if code != exitOK || !strings.Contains(out, "Usage:") || errOut != "" {
@@ -247,7 +247,7 @@ func TestExcludeFlag(t *testing.T) {
 }
 
 func TestVersion(t *testing.T) {
-	if out := mustRun(t, "--version"); out != "diskvis-cli "+currentVersion()+"\n" {
+	if out := mustRun(t, "--version"); out != "moraina-cli "+currentVersion()+"\n" {
 		t.Fatalf("version = %q", out)
 	}
 }
@@ -322,7 +322,7 @@ func TestUsageErrorIsOneLine(t *testing.T) {
 	} {
 		_, errOut, code := runCLI(t, args...)
 		lines := strings.Split(strings.TrimSpace(errOut), "\n")
-		want := `Run "diskvis-cli ` + args[0] + ` -h" for help.`
+		want := `Run "moraina-cli ` + args[0] + ` -h" for help.`
 		if code != exitUsage || len(lines) != 2 || lines[1] != want || strings.Contains(errOut, "-one-file-system") {
 			t.Errorf("%v: exit %d, stderr:\n%s\nwant exit 2, one error line and %q", args, code, errOut, want)
 		}

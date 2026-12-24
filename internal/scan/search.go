@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 // SearchRequest is a search of the tree (see ParseQuery for the syntax).

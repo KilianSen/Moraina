@@ -36,7 +36,7 @@ export function HistoryAll(days: number, maxPoints: number): $CancellablePromise
 }
 
 /**
- * SetAutostart adds or removes the entry that starts DiskVis, minimised to
+ * SetAutostart adds or removes the entry that starts Moraina, minimised to
  * the tray, when the user logs in. It returns the new status.
  */
 export function SetAutostart(on: boolean): $CancellablePromise<$models.IntegrationStatus> {
@@ -44,7 +44,7 @@ export function SetAutostart(on: boolean): $CancellablePromise<$models.Integrati
 }
 
 /**
- * SetContextMenu adds or removes "Scan with DiskVis" in the file manager's
+ * SetContextMenu adds or removes "Scan with Moraina" in the file manager's
  * context menu. It returns the new status.
  */
 export function SetContextMenu(on: boolean): $CancellablePromise<$models.IntegrationStatus> {

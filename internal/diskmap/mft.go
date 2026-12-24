@@ -66,7 +66,7 @@ import (
 	"strings"
 	"time"
 
-	"diskvis/internal/ntfs"
+	"moraina/internal/ntfs"
 )
 
 // errNoMFT marks a volume whose MFT cannot be read at all (not NTFS, not

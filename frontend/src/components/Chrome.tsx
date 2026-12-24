@@ -303,9 +303,9 @@ export function Toolbar({ tabs, ...p }: ToolbarProps) {
       {/* The bar's bottom line; the tab shown covers it, joining its content. */}
       <div aria-hidden className="absolute inset-x-0 bottom-0 h-px bg-line" />
       <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-clip">
-        <div className="flex shrink-0 items-center pr-1.5" title="DiskVis">
+        <div className="flex shrink-0 items-center pr-1.5" title="Moraina">
           <AppMark />
-          <span className="sr-only">DiskVis</span>
+          <span className="sr-only">Moraina</span>
         </div>
         {tabs}
         <div
@@ -484,7 +484,7 @@ export function StatusBar({
         {badge && (
           <span
             className="shrink-0 rounded-md bg-rebuild-bg px-1.5 py-px text-[11px] font-semibold text-rebuild"
-            title="DiskVis runs with elevated rights"
+            title="Moraina runs with elevated rights"
           >
             {badge}
           </span>
@@ -620,7 +620,7 @@ export function Welcome({
           <div>
             <h1 className="text-[18px] leading-tight font-semibold tracking-[-0.015em]">Select a drive or folder</h1>
             <p className="mt-1 text-[12px] text-fg-subtle">
-              Drop a folder or saved scan (.diskvis) onto the window, or press{" "}
+              Drop a folder or saved scan (.moraina) onto the window, or press{" "}
               <kbd className="rounded border border-line bg-sunken px-1 py-px font-sans text-[11px] text-fg-muted">
                 {isMac ? "⌘K" : "Ctrl+K"}
               </kbd>{" "}

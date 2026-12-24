@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 const (

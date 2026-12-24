@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"diskvis/internal/volumes"
+	"moraina/internal/volumes"
 )
 
 // TestLiveRead reads the drives of this machine and logs what it gets,

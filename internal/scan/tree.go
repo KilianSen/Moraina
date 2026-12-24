@@ -8,7 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 const (

@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"strings"
 
-	"diskvis/internal/settings"
-	"diskvis/internal/volumes"
+	"moraina/internal/settings"
+	"moraina/internal/volumes"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -21,7 +21,7 @@ var trayPNG []byte
 
 // trayIcon is the icon in the notification area (menu bar on macOS). Its
 // menu lists the drives with their free space, each a click away from a
-// scan, and opens or quits DiskVis.
+// scan, and opens or quits Moraina.
 type trayIcon struct {
 	t   *application.SystemTray
 	svc *IntegrationService
@@ -35,7 +35,7 @@ func newTrayIcon(app *application.App, svc *IntegrationService) *trayIcon {
 	if runtime.GOOS != "windows" {
 		t.SetIcon(trayPNG)
 	}
-	t.SetTooltip("DiskVis")
+	t.SetTooltip("Moraina")
 	// macOS opens the menu on a click, as menu bar items do; elsewhere a
 	// click opens the window and a right-click the menu.
 	if runtime.GOOS != "darwin" {
@@ -57,7 +57,7 @@ func (ti *trayIcon) update(vols []volumes.Volume, units settings.Units, in setti
 // menu builds the tray menu.
 func (ti *trayIcon) menu(vols []volumes.Volume, units settings.Units, in settings.Integration) *application.Menu {
 	m := application.NewMenu()
-	m.Add("Open DiskVis").OnClick(func(*application.Context) { ti.svc.showWindow() })
+	m.Add("Open Moraina").OnClick(func(*application.Context) { ti.svc.showWindow() })
 	m.AddSeparator()
 	if vols == nil {
 		m.Add("Reading drives…").SetEnabled(false)
@@ -76,7 +76,7 @@ func (ti *trayIcon) menu(vols []volumes.Volume, units settings.Units, in setting
 		})
 	}
 	m.AddSeparator()
-	m.Add("Quit DiskVis").OnClick(func(*application.Context) { ti.svc.quit() })
+	m.Add("Quit Moraina").OnClick(func(*application.Context) { ti.svc.quit() })
 	return m
 }
 
@@ -104,7 +104,7 @@ func trayItemLabel(v volumes.Volume, units settings.Units, in settings.Integrati
 // tooltips at 127 characters).
 func trayTooltip(vols []volumes.Volume, units settings.Units) string {
 	var b strings.Builder
-	b.WriteString("DiskVis")
+	b.WriteString("Moraina")
 	for _, v := range vols {
 		if !v.Available {
 			continue

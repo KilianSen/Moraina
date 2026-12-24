@@ -23,17 +23,17 @@ var (
 )
 
 // ErrNoServer is returned by Send when no instance listens on the pipe.
-var ErrNoServer = errors.New("no DiskVis listens for hand-overs")
+var ErrNoServer = errors.New("no Moraina listens for hand-overs")
 
 // ErrUntrusted is returned by Send when the process listening on the pipe
-// is not DiskVis.
-var ErrUntrusted = errors.New("the hand-over pipe is not DiskVis's")
+// is not Moraina.
+var ErrUntrusted = errors.New("the hand-over pipe is not Moraina's")
 
 // ErrRefused is returned by Send when the instance refused the request
-// (another key: another user's or configuration's DiskVis).
-var ErrRefused = errors.New("the elevated DiskVis refused the hand-over")
+// (another key: another user's or configuration's Moraina).
+var ErrRefused = errors.New("the elevated Moraina refused the hand-over")
 
-// PipeName is the hand-over pipe of the DiskVis instances with the single
+// PipeName is the hand-over pipe of the Moraina instances with the single
 // instance ID base, for the user sid in the Windows session session: pipe
 // names are global, so both are part of it.
 func PipeName(base string, session uint32, sid string) string {
@@ -116,7 +116,7 @@ func Listen(name string, key [32]byte, sddl string, handle func(Request)) (*Serv
 }
 
 // Close stops listening. It waits for a client being served at most
-// closeWait (DiskVis is quitting: a client that dawdles must not hold
+// closeWait (Moraina is quitting: a client that dawdles must not hold
 // it up); the pipe goes once that client is done.
 func (s *Server) Close() {
 	s.closing.Do(func() {

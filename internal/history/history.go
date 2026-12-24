@@ -1,6 +1,6 @@
 // Package history keeps how full each drive was over time: a sample of
 // every volume's total and free space, taken every few minutes while
-// DiskVis runs. Samples are appended to a JSON Lines file in the config
+// Moraina runs. Samples are appended to a JSON Lines file in the config
 // folder (history.jsonl), one line per round of samples, and the file is
 // compacted now and then: recent samples are kept as taken, older ones are
 // thinned out to one an hour, then one a day, and samples older than a
@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/fsutil"
+	"moraina/internal/configdir"
+	"moraina/internal/fsutil"
 )
 
 // FileName is the name of the history file in the config folder.
@@ -174,7 +174,7 @@ func (s *Store) Append(now time.Time, rs []Reading) error {
 	if s.path == "" {
 		return nil
 	}
-	// Another DiskVis may write the file too (one running as
+	// Another Moraina may write the file too (one running as
 	// administrator): appending and compacting take a lock, so that a line
 	// is not appended to a file being replaced.
 	release := fsutil.Lock(s.path)
@@ -209,7 +209,7 @@ func (s *Store) Compact(now time.Time) error {
 }
 
 // compactLocked compacts the history. The file is read again first and
-// its samples merged in, so that those another DiskVis appended since this
+// its samples merged in, so that those another Moraina appended since this
 // one read it are kept. Caller holds s.mu and the file lock.
 func (s *Store) compactLocked(now time.Time) error {
 	if s.path != "" {

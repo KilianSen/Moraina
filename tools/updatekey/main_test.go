@@ -11,7 +11,7 @@ import (
 )
 
 // A key that does not match the built-in public key fails, instead of
-// signing a release no DiskVis would install.
+// signing a release no Moraina would install.
 func TestSignRefusesOtherKey(t *testing.T) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

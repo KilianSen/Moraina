@@ -6,7 +6,7 @@ import (
 	"io"
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // runCompare scans root by listing folders and from the master file

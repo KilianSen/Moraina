@@ -28,9 +28,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Disk, Integration, type IntegrationStatus, type Rule, Updates, type Volume } from "../lib/api";
-import type { RulesInfo } from "../../bindings/diskvis/models";
+import type { RulesInfo } from "../../bindings/moraina/models";
 import { SAFETY } from "../lib/safety";
-import type { DriveAlert } from "../../bindings/diskvis/internal/settings/models";
+import type { DriveAlert } from "../../bindings/moraina/internal/settings/models";
 import {
   Density,
   ElevationOffer,
@@ -44,7 +44,7 @@ import {
 } from "../lib/settings";
 import { formatBytes } from "../lib/format";
 import { MIN_SIZE_PRESETS } from "../lib/duplicates";
-import { UpdateMode } from "../../bindings/diskvis/internal/settings/models";
+import { UpdateMode } from "../../bindings/moraina/internal/settings/models";
 import { kindLabel, percent, UpdateState, useUpdateStatus, whenText } from "../lib/updates";
 import { fileManagerName, isWindows, modKey, trashName } from "../lib/platform";
 import { errorText } from "../lib/errors";
@@ -368,7 +368,7 @@ function ScanSection({ s, update, onRescan }: SectionProps & { onRescan?: () => 
       <Group title="Live refresh">
         <SwitchRow
           label="Keep the scan up to date"
-          description="After a scan, DiskVis watches the folder and shows new, deleted and growing files within seconds, without scanning again. Applies at once. Saved scans, stopped scans and most network folders are not watched."
+          description="After a scan, Moraina watches the folder and shows new, deleted and growing files within seconds, without scanning again. Applies at once. Saved scans, stopped scans and most network folders are not watched."
           checked={scan.live}
           onChange={(live) => set({ live })}
         />
@@ -378,8 +378,8 @@ function ScanSection({ s, update, onRescan }: SectionProps & { onRescan?: () => 
           label="Reopen the last scanned folder"
           description={
             scan.lastPath
-              ? `Scans ${scan.lastPath} when DiskVis starts. A folder given on the command line comes first.`
-              : "Scans the folder scanned last when DiskVis starts. A folder given on the command line comes first."
+              ? `Scans ${scan.lastPath} when Moraina starts. A folder given on the command line comes first.`
+              : "Scans the folder scanned last when Moraina starts. A folder given on the command line comes first."
           }
           checked={scan.reopenLast}
           onChange={(reopenLast) => set({ reopenLast })}
@@ -400,7 +400,7 @@ function SnapshotsSection({ s, update }: SectionProps) {
     <Group title="Autosave">
       <SwitchRow
         label="Save every finished scan"
-        description="Finished scans are kept in DiskVis’s settings folder, so they show under Recent scans and the next scan of the same folder can be compared with them. Stopped scans and opened files are not saved."
+        description="Finished scans are kept in Moraina’s settings folder, so they show under Recent scans and the next scan of the same folder can be compared with them. Stopped scans and opened files are not saved."
         checked={v.autosave}
         onChange={(autosave) => set({ autosave })}
       />
@@ -419,7 +419,7 @@ function SnapshotsSection({ s, update }: SectionProps) {
       </Row>
       <SwitchRow
         label="Reopen the last session’s tabs"
-        description="When DiskVis starts, the tabs open when it was closed come back from their saved scans, without scanning again (rescan a tab to bring it up to date). Tabs still scanning or stopped have no saved scan and are left out; so are all tabs while autosave is off, except saved scans you opened."
+        description="When Moraina starts, the tabs open when it was closed come back from their saved scans, without scanning again (rescan a tab to bring it up to date). Tabs still scanning or stopped have no saved scan and are left out; so are all tabs while autosave is off, except saved scans you opened."
         checked={v.restoreTabs}
         onChange={(restoreTabs) => set({ restoreTabs })}
       />
@@ -751,7 +751,7 @@ function ElevationSection({ s, update, platform }: SectionProps & { platform: st
     <Group title="Folders that could not be read">
       <Row
         label="When a scan is denied access"
-        description={`A banner then ${help}. DiskVis never elevates on its own.`}
+        description={`A banner then ${help}. Moraina never elevates on its own.`}
       >
         <Segmented
           label="When a scan is denied access"
@@ -807,24 +807,24 @@ function UpdatesSection({ s, update, activeGeneration }: SectionProps & { active
     case UpdateState.StateDownloading:
       line = (
         <>
-          <LoaderCircle className="size-3.5 animate-spin" /> Downloading DiskVis {st.latest}… {percent(st)}
+          <LoaderCircle className="size-3.5 animate-spin" /> Downloading Moraina {st.latest}… {percent(st)}
         </>
       );
       break;
     case UpdateState.StateReady:
       line = (
-        <span className="font-medium text-fg">DiskVis {st.latest} is downloaded and verified: restart to update.</span>
+        <span className="font-medium text-fg">Moraina {st.latest} is downloaded and verified: restart to update.</span>
       );
       break;
     case UpdateState.StateAvailable:
       line = (
         <span className="font-medium text-fg">
-          DiskVis {st.latest} is available{st.skipped ? " (skipped)" : ""}.
+          Moraina {st.latest} is available{st.skipped ? " (skipped)" : ""}.
         </span>
       );
       break;
     case UpdateState.StateUpToDate:
-      line = "DiskVis is up to date.";
+      line = "Moraina is up to date.";
       break;
     case UpdateState.StateError:
       line = <span className="text-danger-text">Could not update: {st.error}</span>;
@@ -846,7 +846,7 @@ function UpdatesSection({ s, update, activeGeneration }: SectionProps & { active
         <div className="flex items-start gap-4 border-b border-line py-3">
           <CircleArrowUp className="mt-0.5 size-8 shrink-0 text-accent-text" strokeWidth={1.5} aria-hidden />
           <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-semibold">DiskVis {st.current}</div>
+            <div className="text-[15px] font-semibold">Moraina {st.current}</div>
             <div className="mt-0.5 text-[12px] text-fg-muted">
               {[kindLabel(st.kind), disabled ? "" : `Last checked ${whenText(st.lastCheck)}`]
                 .filter(Boolean)
@@ -917,7 +917,7 @@ function UpdatesSection({ s, update, activeGeneration }: SectionProps & { active
         </div>
         {st.skipped && (
           <div className="flex items-center gap-2 py-2 text-[12px] text-fg-muted">
-            <span className="min-w-0 flex-1">You skipped DiskVis {st.latest}: it is not announced.</span>
+            <span className="min-w-0 flex-1">You skipped Moraina {st.latest}: it is not announced.</span>
             <SmallButton
               onClick={() => {
                 void Updates.SkipVersion("");
@@ -934,10 +934,10 @@ function UpdatesSection({ s, update, activeGeneration }: SectionProps & { active
             label="New versions"
             description={
               s.updates.mode === UpdateMode.UpdatesAuto
-                ? "Downloaded in the background and checked against the release's signed checksums, then installed when DiskVis restarts. DiskVis looks once a day."
+                ? "Downloaded in the background and checked against the release's signed checksums, then installed when Moraina restarts. Moraina looks once a day."
                 : s.updates.mode === UpdateMode.UpdatesNotify
-                  ? "DiskVis looks once a day and tells you when a new version is out; nothing is downloaded until you choose to."
-                  : "DiskVis never looks on its own; Check now still does."
+                  ? "Moraina looks once a day and tells you when a new version is out; nothing is downloaded until you choose to."
+                  : "Moraina never looks on its own; Check now still does."
             }
           >
             <Segmented
@@ -1008,7 +1008,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
       {readOnly && (
         <Note>
           <TriangleAlert className="size-3.5 shrink-0" />
-          DiskVis runs as administrator: start it normally to change starting with the system or the context menu, so
+          Moraina runs as administrator: start it normally to change starting with the system or the context menu, so
           that they are set up for your account.
         </Note>
       )}
@@ -1020,7 +1020,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
       )}
       <Group title={platform === "darwin" ? "Menu bar" : "Tray icon"}>
         <SwitchRow
-          label={`Show DiskVis in the ${trayName}`}
+          label={`Show Moraina in the ${trayName}`}
           description="Its menu lists your drives with their free space; pick one to scan it."
           checked={v.tray}
           onChange={(on) => set({ tray: on, closeToTray: on && v.closeToTray })}
@@ -1035,13 +1035,13 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
       </Group>
       <Group title="Start with the system">
         <SwitchRow
-          label="Start DiskVis when I log in"
+          label="Start Moraina when I log in"
           description={
             <>
               {v.tray ? `It starts in the ${tray}, without a window.` : "It starts minimised."} {autostart?.note}
               {autostart?.installed &&
                 !autostart.current &&
-                " It is set up for another copy of DiskVis: turn it off and on to use this one."}
+                " It is set up for another copy of Moraina: turn it off and on to use this one."}
             </>
           }
           checked={!!autostart?.installed}
@@ -1050,7 +1050,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
             act(
               "autostart",
               () => Integration.SetAutostart(on),
-              on ? "DiskVis will start when you log in." : "Removed.",
+              on ? "Moraina will start when you log in." : "Removed.",
             );
             if (on && !v.tray) {
               void set({ tray: true });
@@ -1061,10 +1061,10 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
       </Group>
       <Group title="Context menu">
         <Row
-          label={`“Scan with DiskVis” in ${fileManagerName}`}
+          label={`“Scan with Moraina” in ${fileManagerName}`}
           description={
             menu?.supported
-              ? `${menu.installed ? (menu.current ? "Installed." : "Installed for another copy of DiskVis: install again to use this one.") : "Not installed."} ${menu.note ?? ""}`
+              ? `${menu.installed ? (menu.current ? "Installed." : "Installed for another copy of Moraina: install again to use this one.") : "Not installed."} ${menu.note ?? ""}`
               : "Not available on this system."
           }
         >
@@ -1135,7 +1135,7 @@ function HistorySection({ s, update, platform }: SectionProps & { platform: stri
       <Group title="Disk history">
         <Row
           label="Record the free space of every drive"
-          description={`While DiskVis runs${v.tray ? ` (also in the ${tray})` : ""}, for the “Free space over time” chart on the start screen. Drive health (wear, data written, temperature) is recorded with it every 6 hours and kept for five years. Free space is kept for a year, thinned out to hourly after a week and daily after 90 days${status?.historyPath ? `, in ${status.historyPath}` : ""}.`}
+          description={`While Moraina runs${v.tray ? ` (also in the ${tray})` : ""}, for the “Free space over time” chart on the start screen. Drive health (wear, data written, temperature) is recorded with it every 6 hours and kept for five years. Free space is kept for a year, thinned out to hourly after a week and daily after 90 days${status?.historyPath ? `, in ${status.historyPath}` : ""}.`}
         >
           <Segmented
             label="Record the free space"
@@ -1152,7 +1152,7 @@ function HistorySection({ s, update, platform }: SectionProps & { platform: stri
       <Group title="Alerts">
         <SwitchRow
           label="Notify me when a drive runs low on space"
-          description={`Checked every 15 minutes while DiskVis runs. Once a day per drive, and again if it drops further. Clicking the notification scans the drive.`}
+          description={`Checked every 15 minutes while Moraina runs. Once a day per drive, and again if it drops further. Clicking the notification scans the drive.`}
           checked={v.alerts}
           onChange={(alerts) => set({ alerts })}
         />
@@ -1184,7 +1184,7 @@ function HistorySection({ s, update, platform }: SectionProps & { platform: stri
         {v.alerts && drives.length > 0 && <DriveThresholds drives={drives} s={s} set={set} />}
         <SwitchRow
           label="Notify when a drive’s health gets worse"
-          description="Checked every 6 hours while DiskVis runs: when a drive reports that it is failing, runs out of spare blocks, finds more bad sectors, or passes 80, 90 or 100% of its rated endurance. Each change is told once. Clicking “Drive health” on the start screen shows the details."
+          description="Checked every 6 hours while Moraina runs: when a drive reports that it is failing, runs out of spare blocks, finds more bad sectors, or passes 80, 90 or 100% of its rated endurance. Each change is told once. Clicking “Drive health” on the start screen shows the details."
           checked={v.healthAlerts}
           onChange={(healthAlerts) => set({ healthAlerts })}
         />

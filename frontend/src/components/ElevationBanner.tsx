@@ -76,8 +76,8 @@ export function ElevationBanner({
     text = `${folders(d.count)} could not be read: access denied.`;
     hint = `${
       startup.adminUser
-        ? "Windows will ask you to confirm. DiskVis then reopens as administrator and scans this folder again."
-        : "Windows will ask for an administrator's user name and password. DiskVis then reopens as administrator and scans this folder again."
+        ? "Windows will ask you to confirm. Moraina then reopens as administrator and scans this folder again."
+        : "Windows will ask for an administrator's user name and password. Moraina then reopens as administrator and scans this folder again."
     }${otherTabs > 0 ? ` Your other ${otherTabs === 1 ? "tab reopens" : `${formatCount(otherTabs)} tabs reopen`} there too.` : ""}`;
     action = (
       <BannerButton
@@ -103,7 +103,7 @@ export function ElevationBanner({
     hint = "Windows keeps some system folders locked for everyone; their size is missing from the totals.";
   } else if (kind === Elevation.KindFullDiskAccess && d.protected) {
     text = `${folders(d.count)} could not be read: macOS privacy protection.`;
-    hint = "Turn on DiskVis under Full Disk Access, then rescan. macOS may ask you to quit and reopen DiskVis first.";
+    hint = "Turn on Moraina under Full Disk Access, then rescan. macOS may ask you to quit and reopen Moraina first.";
     action = (
       <>
         <BannerButton

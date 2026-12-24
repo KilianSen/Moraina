@@ -3,17 +3,17 @@
 <plist version="1.0">
 	<dict>
 		<key>CFBundleExecutable</key>
-		<string>diskvis</string>
+		<string>moraina</string>
 		<key>CFBundleGetInfoString</key>
-		<string>DiskVis</string>
+		<string>Moraina</string>
 		<key>CFBundleIconFile</key>
 		<string>icons</string>
 		<key>CFBundleIconName</key>
 		<string>appicon</string>
 		<key>CFBundleIdentifier</key>
-		<string>com.kiliansen.diskvis</string>
+		<string>com.kiliansen.moraina</string>
 		<key>CFBundleName</key>
-		<string>DiskVis</string>
+		<string>Moraina</string>
 		<key>CFBundlePackageType</key>
 		<string>APPL</string>
 		<key>CFBundleShortVersionString</key>
@@ -23,7 +23,7 @@
 		<key>LSMinimumSystemVersion</key>
 		<string>12.0.0</string>
 		<key>NSAppleEventsUsageDescription</key>
-		<string>DiskVis asks Finder to move the items you choose to the Trash, so that Finder can put them back.</string>
+		<string>Moraina asks Finder to move the items you choose to the Trash, so that Finder can put them back.</string>
 		<key>NSHighResolutionCapable</key>
 		<string>true</string>
 		<key>NSHumanReadableCopyright</key>

@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/dupes"
-	"diskvis/internal/elevate"
-	"diskvis/internal/fileops"
-	"diskvis/internal/scan"
-	"diskvis/internal/snapshot"
+	"moraina/internal/configdir"
+	"moraina/internal/dupes"
+	"moraina/internal/elevate"
+	"moraina/internal/fileops"
+	"moraina/internal/scan"
+	"moraina/internal/snapshot"
 )
 
 // rewrite saves the snapshot at path again with its metadata changed by fn,
@@ -38,7 +38,7 @@ func rewrite(t *testing.T, path string, fn func(m *snapshot.Meta)) string {
 	return out
 }
 
-// resave saves the snapshot at path again, as DiskVis re-saves a scan it
+// resave saves the snapshot at path again, as Moraina re-saves a scan it
 // trusts, with the origin changed by fn: sealed.
 func resave(t *testing.T, path string, fn func(o *scan.Origin)) string {
 	t.Helper()
@@ -379,7 +379,7 @@ func TestElevatedConfig(t *testing.T) {
 		got, _ := configdir.Dir()
 		return got
 	}
-	own := filepath.Join(t.TempDir(), "DiskVis")
+	own := filepath.Join(t.TempDir(), "Moraina")
 	if got := use(own, false); got != own || privateConfig != "" {
 		t.Errorf("own folder: config in %q", got)
 	}
@@ -398,7 +398,7 @@ func TestElevatedConfig(t *testing.T) {
 	}
 	// The user's folder a link: a private folder too.
 	base := t.TempDir()
-	linked := filepath.Join(base, "DiskVis")
+	linked := filepath.Join(base, "Moraina")
 	if out, err := linkDir(t, t.TempDir(), linked); err != nil {
 		t.Skipf("cannot make a link: %v: %s", err, out)
 	}

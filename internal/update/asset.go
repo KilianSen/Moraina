@@ -2,14 +2,14 @@ package update
 
 import "strings"
 
-// Kind is how this copy of DiskVis was installed, which decides how it is
+// Kind is how this copy of Moraina was installed, which decides how it is
 // updated.
 type Kind string
 
 // The install kinds.
 const (
 	// KindInstaller: installed on Windows with the NSIS installer; the new
-	// installer runs silently once DiskVis has quit.
+	// installer runs silently once Moraina has quit.
 	KindInstaller Kind = "installer"
 	// KindPortable: the portable Windows exe; the new exe replaces it.
 	KindPortable Kind = "portable"
@@ -17,7 +17,7 @@ const (
 	KindMacApp Kind = "macApp"
 	// KindAppImage: a Linux AppImage; the new AppImage replaces it.
 	KindAppImage Kind = "appImage"
-	// KindPackage: a deb, rpm or Arch package, or anything else DiskVis
+	// KindPackage: a deb, rpm or Arch package, or anything else Moraina
 	// does not replace itself: the user is only told about new releases.
 	KindPackage Kind = "package"
 )
@@ -28,7 +28,7 @@ type Target struct {
 	Kind     Kind
 }
 
-// Installs reports whether DiskVis can install updates of this kind
+// Installs reports whether Moraina can install updates of this kind
 // itself (the others only notify).
 func (k Kind) Installs() bool {
 	switch k {
@@ -42,7 +42,7 @@ func (k Kind) Installs() bool {
 }
 
 // assetSuffix returns the end of the release file's name for t (after
-// "diskvis-<version>-"), as the release workflow names them, "" for none.
+// "moraina-<version>-"), as the release workflow names them, "" for none.
 func assetSuffix(t Target) string {
 	switch {
 	case t.OS == "windows" && t.Arch == "amd64" && t.Kind == KindInstaller:
@@ -68,7 +68,7 @@ func SelectAsset(r *Release, t Target) (Asset, bool) {
 	if err != nil {
 		return Asset{}, false
 	}
-	name := "diskvis-" + v.String() + "-" + suffix
+	name := "moraina-" + v.String() + "-" + suffix
 	for _, a := range r.Assets {
 		if strings.EqualFold(a.Name, name) {
 			return a, true

@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 // Options tune a scan.

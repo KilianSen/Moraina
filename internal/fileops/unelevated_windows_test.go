@@ -24,7 +24,7 @@ func TestOpenMarker(t *testing.T) {
 }
 
 // TestShellExecuteAsUser has the desktop's Explorer start this test
-// binary, hidden, the way an elevated DiskVis opens files: it must run
+// binary, hidden, the way an elevated Moraina opens files: it must run
 // (as the signed-in user; here the tests already run as that user).
 func TestShellExecuteAsUser(t *testing.T) {
 	if testing.Short() {

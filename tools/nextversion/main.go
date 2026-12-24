@@ -13,7 +13,7 @@ import (
 	"os"
 	"time"
 
-	"diskvis/internal/update"
+	"moraina/internal/update"
 )
 
 func main() {

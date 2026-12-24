@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
+	"moraina/internal/configdir"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
 )
 
 // startTestScan starts a scan of root without installing it.
@@ -263,7 +263,7 @@ func TestSessionRestore(t *testing.T) {
 	}
 }
 
-// Two DiskVis processes on one config folder (a normal one and one running
+// Two Moraina processes on one config folder (a normal one and one running
 // as administrator) keep each other's tabs in the session.
 func TestSessionTwoInstances(t *testing.T) {
 	t.Setenv(configdir.EnvOverride, t.TempDir())

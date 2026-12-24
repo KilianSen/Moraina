@@ -9,7 +9,7 @@ vi.mock("@wailsio/runtime", () => ({
   Events: { On: () => () => undefined },
 }));
 
-import type { AgeReport } from "../../bindings/diskvis/internal/scan/models";
+import type { AgeReport } from "../../bindings/moraina/internal/scan/models";
 import { Age } from "./Age";
 import { useSelection } from "../lib/selection";
 

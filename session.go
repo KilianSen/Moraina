@@ -7,9 +7,9 @@ import (
 	"slices"
 	"sync"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/fsutil"
-	"diskvis/internal/settings"
+	"moraina/internal/configdir"
+	"moraina/internal/fsutil"
+	"moraina/internal/settings"
 )
 
 // The session: the open tabs, remembered by the saved scan each one can be
@@ -55,7 +55,7 @@ func (s *DiskService) sessionFiles() []string {
 // the settings say to restore them. Errors are ignored: the session is a
 // convenience.
 //
-// Another DiskVis may run on the same config folder (one as
+// Another Moraina may run on the same config folder (one as
 // administrator): each keeps the other's tabs in the file. The file is
 // read again under a lock, the tabs this process wrote before (or
 // restored) are replaced by its tabs now, and the rest are kept.
@@ -129,7 +129,7 @@ func readSession(path string) []string {
 }
 
 // lastSession returns the saved scans of the tabs that were open when
-// DiskVis last quit, those that can still be read.
+// Moraina last quit, those that can still be read.
 func lastSession() []string {
 	path, err := sessionFile()
 	if err != nil {

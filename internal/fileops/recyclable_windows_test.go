@@ -95,7 +95,7 @@ func TestSystemFoldersWindows(t *testing.T) {
 			t.Errorf("CheckSystem(%q) = %v, want nil", p, err)
 		}
 	}
-	if !strings.Contains(CheckSystem(profile).Error(), "DiskVis never moves it to the trash") {
+	if !strings.Contains(CheckSystem(profile).Error(), "Moraina never moves it to the trash") {
 		t.Errorf("message: %v", CheckSystem(profile))
 	}
 }

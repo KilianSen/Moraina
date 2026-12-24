@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import { Clipboard, FolderSearch, LoaderCircle, Trash2, X } from "lucide-react";
 import { type Mode } from "../lib/api";
-import type { SelectionInfo } from "../../bindings/diskvis/internal/scan/models";
+import type { SelectionInfo } from "../../bindings/moraina/internal/scan/models";
 import { formatBytes, formatCount } from "../lib/format";
 import { trashName, revealLabel } from "../lib/platform";
 import { REMOTE } from "../lib/fileActions";

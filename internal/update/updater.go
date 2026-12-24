@@ -32,10 +32,10 @@ const (
 	StateAvailable   State = "available"
 	StateDownloading State = "downloading"
 	// StateReady: the update is downloaded and verified; it is installed
-	// when DiskVis restarts.
+	// when Moraina restarts.
 	StateReady State = "ready"
 	StateError State = "error"
-	// StateUnavailable: GitHub shows no release to DiskVis, which does not
+	// StateUnavailable: GitHub shows no release to Moraina, which does not
 	// sign in: the repository is private, or has no release yet. Checks go
 	// on at the usual pace, so that updates arrive once releases can be
 	// seen.
@@ -59,7 +59,7 @@ type Status struct {
 	LastCheck int64 `json:"lastCheck"`
 	// Error says why the last check or download failed.
 	Error string `json:"error,omitempty"`
-	// CanInstall: DiskVis can install this update itself. Otherwise Note
+	// CanInstall: Moraina can install this update itself. Otherwise Note
 	// says why, and the user downloads it from ReleaseURL.
 	CanInstall bool   `json:"canInstall"`
 	Note       string `json:"note,omitempty"`
@@ -72,7 +72,7 @@ type Status struct {
 	Total      int64 `json:"total"`
 }
 
-// Install describes this copy of DiskVis.
+// Install describes this copy of Moraina.
 type Install struct {
 	Kind Kind
 	// Path is what an update replaces: the exe (portable), the install
@@ -103,7 +103,7 @@ type Config struct {
 	// Disabled, if not "", turns updates off and says why.
 	Disabled string
 	HTTP     *http.Client
-	// Start starts a program (the updated DiskVis, the installer helper)
+	// Start starts a program (the updated Moraina, the installer helper)
 	// without waiting for it; tests replace it.
 	Start func(path string, args []string) error
 	Now   func() time.Time
@@ -252,7 +252,7 @@ func (u *Updater) newerLocked(v string) bool {
 }
 
 // Check asks GitHub for the latest release. If it is newer and download
-// is set, it is downloaded and staged when DiskVis can install it. A
+// is set, it is downloaded and staged when Moraina can install it. A
 // scheduled check (manual false) does nothing while GitHub's rate limit
 // holds.
 func (u *Updater) Check(ctx context.Context, manual, download bool) Status {
@@ -312,8 +312,8 @@ func (u *Updater) Check(ctx context.Context, manual, download bool) Status {
 }
 
 // noReleaseNote explains StateUnavailable.
-const noReleaseNote = "Updates are unavailable: GitHub shows no published release of DiskVis " +
-	"(the repository is private, or nothing was released yet). DiskVis keeps checking once a day."
+const noReleaseNote = "Updates are unavailable: GitHub shows no published release of Moraina " +
+	"(the repository is private, or nothing was released yet). Moraina keeps checking once a day."
 
 // describe sets the status from rel and returns it.
 func (u *Updater) describe(rel *Release) Status {
@@ -361,30 +361,30 @@ func (u *Updater) describeLocked(rel *Release) {
 	s.State = StateAvailable
 }
 
-// canInstall reports whether DiskVis can install rel itself, and if not,
+// canInstall reports whether Moraina can install rel itself, and if not,
 // why.
 func (u *Updater) canInstall(rel *Release) (bool, string) {
 	in := u.cfg.Install
 	switch {
 	case in.Kind == KindPackage && u.cfg.OS == "linux":
-		return false, "DiskVis was installed with a package manager: update it there, or download the new version."
+		return false, "Moraina was installed with a package manager: update it there, or download the new version."
 	case !in.Kind.Installs():
-		return false, "DiskVis cannot update this copy itself: download the new version."
+		return false, "Moraina cannot update this copy itself: download the new version."
 	}
 	if _, ok := SelectAsset(rel, u.target()); !ok {
-		return false, "This release has no download for this computer that DiskVis can install itself."
+		return false, "This release has no download for this computer that Moraina can install itself."
 	}
 	if u.cfg.Key == nil {
 		return false, "This build cannot verify updates yet, so it does not install them: download the new version."
 	}
 	if _, ok := rel.Asset(SigName); !ok {
-		return false, "This release is not signed, so DiskVis does not install it: download it instead."
+		return false, "This release is not signed, so Moraina does not install it: download it instead."
 	}
 	if _, ok := rel.Asset(SumsName); !ok {
-		return false, "This release has no checksums, so DiskVis does not install it: download it instead."
+		return false, "This release has no checksums, so Moraina does not install it: download it instead."
 	}
 	if in.Unwritable != nil {
-		return false, "DiskVis cannot replace itself where it is installed (" + in.Unwritable.Error() + "): download the new version."
+		return false, "Moraina cannot replace itself where it is installed (" + in.Unwritable.Error() + "): download the new version."
 	}
 	return true, ""
 }
@@ -394,7 +394,7 @@ func (u *Updater) target() Target {
 }
 
 func (u *Updater) userAgent() string {
-	return "DiskVis/" + u.cfg.Current
+	return "Moraina/" + u.cfg.Current
 }
 
 // Download downloads and stages the latest release, after a check found
@@ -536,7 +536,7 @@ func (u *Updater) Skip(v string) Status {
 // ErrNotReady is returned by Apply when no update is staged.
 var ErrNotReady = errors.New("no update is ready to install")
 
-// Apply installs the staged update and starts the new DiskVis with args
+// Apply installs the staged update and starts the new Moraina with args
 // (it waits for this process to exit, see WaitForExit): the caller then
 // quits. The staged file is verified once more first.
 func (u *Updater) Apply(args []string) error {
@@ -567,7 +567,7 @@ func (u *Updater) Apply(args []string) error {
 	return nil
 }
 
-// apply installs staged as its kind says and starts the new DiskVis; it
+// apply installs staged as its kind says and starts the new Moraina; it
 // returns what is to be removed at the next start.
 func (u *Updater) apply(staged *Staged, want [32]byte, args []string) ([]string, error) {
 	in := u.cfg.Install
@@ -619,7 +619,7 @@ func (u *Updater) copyHelper() (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	dest := filepath.Join(dir, "diskvis-helper"+filepath.Ext(u.cfg.Install.Exe))
+	dest := filepath.Join(dir, "moraina-helper"+filepath.Ext(u.cfg.Install.Exe))
 	if err := copyFile(u.cfg.Install.Exe, dest, 0o700); err != nil {
 		return "", err
 	}

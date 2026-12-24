@@ -129,7 +129,7 @@ func (n *notifier) run(ready chan struct{}) {
 		n.err = err
 		close(ready)
 	}
-	name, _ := windows.UTF16PtrFromString("DiskVisDeviceWatch")
+	name, _ := windows.UTF16PtrFromString("MorainaDeviceWatch")
 	var inst windows.Handle
 	if err := windows.GetModuleHandleEx(0, nil, &inst); err != nil {
 		fail(err)

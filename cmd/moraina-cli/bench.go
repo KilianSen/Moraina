@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // runBench scans a directory and prints timings, totals, memory use and

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/ntfs"
-	"diskvis/internal/patterns"
+	"moraina/internal/ntfs"
+	"moraina/internal/patterns"
 )
 
 var (

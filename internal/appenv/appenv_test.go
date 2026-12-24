@@ -15,9 +15,9 @@ func TestCleanOutsideAppImage(t *testing.T) {
 func TestCleanAppImage(t *testing.T) {
 	const d = "/tmp/.mount_DiskViAbC"
 	env := []string{
-		"APPIMAGE=/home/u/DiskVis.AppImage",
+		"APPIMAGE=/home/u/Moraina.AppImage",
 		"APPDIR=" + d,
-		"ARGV0=./DiskVis.AppImage",
+		"ARGV0=./Moraina.AppImage",
 		"OWD=/home/u",
 		"HOME=/home/u",
 		"PATH=" + d + "/usr/bin:/usr/local/bin:/usr/bin",

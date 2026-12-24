@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// A folder is an installer's only if DiskVis's uninstall entry names it:
-// another program's uninstall.exe beside a portable DiskVis is not enough
+// A folder is an installer's only if Moraina's uninstall entry names it:
+// another program's uninstall.exe beside a portable Moraina is not enough
 // (the updater would run the installer into that program's folder).
 func TestInstalledByNeedsTheUninstallEntry(t *testing.T) {
 	dir := t.TempDir()
@@ -16,7 +16,7 @@ func TestInstalledByNeedsTheUninstallEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if installedBy(dir, nil) {
-		t.Error("a folder with some uninstall.exe counts as DiskVis's install folder")
+		t.Error("a folder with some uninstall.exe counts as Moraina's install folder")
 	}
 	if installedBy(dir, []string{filepath.Join(dir, "elsewhere")}) {
 		t.Error("a folder the entry does not name counts as the install folder")
@@ -31,9 +31,9 @@ func TestInstalledByNeedsTheUninstallEntry(t *testing.T) {
 
 func TestEntryDir(t *testing.T) {
 	for _, c := range []struct{ loc, uninst, want string }{
-		{`C:\Program Files\KilianSen\DiskVis`, `"C:\Other\uninstall.exe"`, `C:\Program Files\KilianSen\DiskVis`},
-		{"", `"C:\Program Files\KilianSen\DiskVis\uninstall.exe"`, `C:\Program Files\KilianSen\DiskVis`},
-		{"", `C:\Tools\DiskVis\uninstall.exe`, `C:\Tools\DiskVis`},
+		{`C:\Program Files\KilianSen\Moraina`, `"C:\Other\uninstall.exe"`, `C:\Program Files\KilianSen\Moraina`},
+		{"", `"C:\Program Files\KilianSen\Moraina\uninstall.exe"`, `C:\Program Files\KilianSen\Moraina`},
+		{"", `C:\Tools\Moraina\uninstall.exe`, `C:\Tools\Moraina`},
 		{"  ", `  `, ""},
 		{"", "", ""},
 		{"relative", "", ""},

@@ -9,17 +9,17 @@ import (
 	"syscall"
 	"time"
 
-	"diskvis/internal/elevate"
+	"moraina/internal/elevate"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
-// uninstallKey is where the NSIS installer registers DiskVis
+// uninstallKey is where the NSIS installer registers Moraina
 // (build/windows/nsis: "Uninstall\${INFO_COMPANYNAME}${INFO_PRODUCTNAME}").
-const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\KilianSenDiskVis`
+const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\KilianSenMoraina`
 
-// DetectInstall finds out how this copy of DiskVis was installed: by the
+// DetectInstall finds out how this copy of Moraina was installed: by the
 // installer if its uninstall entry (read only) points at this exe's
 // folder, else it is the portable exe.
 func DetectInstall() Install {
@@ -40,8 +40,8 @@ func DetectInstall() Install {
 }
 
 // installedBy reports whether dir is an installer's install folder: one
-// of the folders DiskVis's uninstall entries name. An uninstall.exe in the
-// folder is not enough: a portable DiskVis may sit beside another
+// of the folders Moraina's uninstall entries name. An uninstall.exe in the
+// folder is not enough: a portable Moraina may sit beside another
 // program's, and updating it would run the installer into that program's
 // folder.
 func installedBy(dir string, registered []string) bool {

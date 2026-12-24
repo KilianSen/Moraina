@@ -117,7 +117,7 @@ func TestAnalyzeWOF(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "wof.bin")
 	// Compressible, and far too big to be resident.
-	data := []byte(strings.Repeat("DiskVis maps where files lie on the disk. ", 1<<14))
+	data := []byte(strings.Repeat("Moraina maps where files lie on the disk. ", 1<<14))
 	if err := os.WriteFile(p, data, 0o600); err != nil {
 		t.Fatal(err)
 	}

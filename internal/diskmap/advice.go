@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"strings"
 
-	"diskvis/internal/drive"
+	"moraina/internal/drive"
 )
 
-// DiskVis does not defragment: Advise says what the platform's own tools
+// Moraina does not defragment: Advise says what the platform's own tools
 // would do about a volume, and whether to bother. The rules follow what
 // the OS vendors and filesystem authors advise:
 //   - SSDs are never defragmented (no seek penalty, and it wears the

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import { Updates, UpdateStatus } from "./api";
-import { Kind, State, type Status } from "../../bindings/diskvis/internal/update/models";
+import { Kind, State, type Status } from "../../bindings/moraina/internal/update/models";
 
 export { Kind as InstallKind, State as UpdateState, type Status as UpdateInfo };
 
@@ -82,10 +82,10 @@ export function updateNotice(s: Status | null): { text: string; ready: boolean }
     return null;
   }
   if (s.state === State.StateReady) {
-    return { text: `DiskVis ${s.latest} is ready: restart to update`, ready: true };
+    return { text: `Moraina ${s.latest} is ready: restart to update`, ready: true };
   }
   if (s.state === State.StateAvailable) {
-    return { text: `DiskVis ${s.latest} is available`, ready: false };
+    return { text: `Moraina ${s.latest} is available`, ready: false };
   }
   return null;
 }

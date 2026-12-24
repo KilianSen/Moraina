@@ -32,7 +32,7 @@ end run`
 // canTrash refuses what Finder would not move to a Trash: on a network
 // volume (or any volume that is not local) or a read-only one, Finder
 // offers to delete the item immediately instead, in a dialog that may sit
-// behind DiskVis. Symbolic links are refused because Finder may resolve
+// behind Moraina. Symbolic links are refused because Finder may resolve
 // them and trash the target instead.
 func canTrash(path string, _ Expect) error {
 	var st unix.Statfs_t
@@ -47,7 +47,7 @@ func canTrash(path string, _ Expect) error {
 		return &fs.PathError{Op: opTrash, Path: path, Err: errors.New("the volume is read-only")}
 	}
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		return &fs.PathError{Op: opTrash, Path: path, Err: errors.New("symbolic links cannot be moved to the Trash from DiskVis")}
+		return &fs.PathError{Op: opTrash, Path: path, Err: errors.New("symbolic links cannot be moved to the Trash from Moraina")}
 	}
 	return nil
 }
@@ -55,7 +55,7 @@ func canTrash(path string, _ Expect) error {
 // trash asks Finder to move the item, which keeps "Put Back" working
 // (NSFileManager's trashItemAtURL does not record where an item came from).
 //
-// Finder is driven with Apple Events, which macOS lets DiskVis send only
+// Finder is driven with Apple Events, which macOS lets Moraina send only
 // after the user allowed it (Privacy & Security › Automation; the prompt
 // shows the Info.plist's NSAppleEventsUsageDescription). If the user
 // declined, or macOS cannot ask, the item goes to the Trash through
@@ -66,9 +66,9 @@ func trash(path string, _ uintptr) error {
 	if err != nil && finderRefused(err) {
 		if ferr := fileManagerTrash(path); ferr != nil {
 			return &fs.PathError{Op: "move to Trash", Path: path, Err: fmt.Errorf(
-				"macOS did not let DiskVis control Finder, and moving it to the Trash directly failed too (%w). "+
-					"To let Finder do it, allow DiskVis to control Finder in System Settings › Privacy & Security › Automation; "+
-					"if DiskVis is not listed there, run “tccutil reset AppleEvents com.kiliansen.diskvis” in Terminal "+
+				"macOS did not let Moraina control Finder, and moving it to the Trash directly failed too (%w). "+
+					"To let Finder do it, allow Moraina to control Finder in System Settings › Privacy & Security › Automation; "+
+					"if Moraina is not listed there, run “tccutil reset AppleEvents com.kiliansen.moraina” in Terminal "+
 					"so that macOS asks again", ferr)}
 		}
 		err = nil
@@ -82,7 +82,7 @@ func trash(path string, _ uintptr) error {
 }
 
 // finderRefused reports whether osascript failed because macOS did not
-// allow DiskVis to send Apple Events to Finder: errAEEventNotPermitted
+// allow Moraina to send Apple Events to Finder: errAEEventNotPermitted
 // (-1743, the user declined or the app may not ask) or
 // errAEEventWouldRequireUserConsent (-1744, consent is needed but cannot
 // be asked for now).

@@ -12,7 +12,7 @@ import (
 var testKey = [32]byte{1, 2, 3}
 
 func testRequest(now time.Time) Request {
-	return Request{Args: []string{`C:\DiskVis\DiskVis.exe`, "--scan", `D:\data`}, WorkingDir: `C:\Users\u`, Time: now.UnixMilli()}
+	return Request{Args: []string{`C:\Moraina\Moraina.exe`, "--scan", `D:\data`}, WorkingDir: `C:\Users\u`, Time: now.UnixMilli()}
 }
 
 func TestRoundTrip(t *testing.T) {

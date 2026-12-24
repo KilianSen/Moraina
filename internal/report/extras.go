@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // Extras are what the app's reports add to the tree: the file types, the

@@ -9,7 +9,7 @@ import (
 	"github.com/ebitengine/purego/objc"
 )
 
-// NSFileManager is called through purego, like the rest of DiskVis's
+// NSFileManager is called through purego, like the rest of Moraina's
 // macOS code, so that this builds without cgo.
 
 var foundation struct {

@@ -1,4 +1,4 @@
-module diskvis
+module moraina
 
 go 1.27.4
 

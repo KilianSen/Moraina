@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DupGroup, DupPage } from "../../bindings/diskvis/models";
+import type { DupGroup, DupPage } from "../../bindings/moraina/models";
 import type { Selection } from "../lib/selection";
 
 const Disk = vi.hoisted(() => ({

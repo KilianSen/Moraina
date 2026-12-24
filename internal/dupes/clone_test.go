@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 func TestCloneSets(t *testing.T) {

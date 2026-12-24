@@ -3,8 +3,8 @@ package main
 import (
 	"fmt"
 
-	"diskvis/internal/patterns"
-	"diskvis/internal/scan"
+	"moraina/internal/patterns"
+	"moraina/internal/scan"
 )
 
 // checkNoTrash refuses items that a cleanup rule marks noTrash (virtual
@@ -22,7 +22,7 @@ func checkNoTrash(sc *scan.Scan, id uint32, it scan.Item) error {
 		return r, r.NoTrash
 	}
 	if r, ok := noTrash(it.Tag); ok {
-		return fmt.Errorf("%s is %s: DiskVis does not move it to the trash; clean it up as the Cleanup tab describes", it.Name, r.Name)
+		return fmt.Errorf("%s is %s: Moraina does not move it to the trash; clean it up as the Cleanup tab describes", it.Name, r.Name)
 	}
 	for _, a := range sc.Tree.Ancestors(id) {
 		if a == id {
@@ -33,7 +33,7 @@ func checkNoTrash(sc *scan.Scan, id uint32, it scan.Item) error {
 			continue
 		}
 		if r, ok := noTrash(n.Tag); ok {
-			return fmt.Errorf("%s is inside %s (%s): DiskVis does not move it to the trash; clean it up as the Cleanup tab describes", it.Name, n.Name, r.Name)
+			return fmt.Errorf("%s is inside %s (%s): Moraina does not move it to the trash; clean it up as the Cleanup tab describes", it.Name, n.Name, r.Name)
 		}
 	}
 	return nil

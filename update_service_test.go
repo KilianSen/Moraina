@@ -17,9 +17,9 @@ import (
 	"sync"
 	"testing"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/settings"
-	"diskvis/internal/update"
+	"moraina/internal/configdir"
+	"moraina/internal/settings"
+	"moraina/internal/update"
 )
 
 func TestParseArgsWaitPID(t *testing.T) {
@@ -45,7 +45,7 @@ func TestParseArgsWaitPID(t *testing.T) {
 	}
 }
 
-// setElevated makes DiskVis see itself run as administrator or not for
+// setElevated makes Moraina see itself run as administrator or not for
 // the rest of the test, whatever the test runs as (CI runners run
 // elevated).
 func setElevated(t *testing.T, elevated bool) {
@@ -114,7 +114,7 @@ func TestUpdateTabArgs(t *testing.T) {
 }
 
 // TestUpdateServiceEndToEnd runs a release build's updater against a fake
-// release server on loopback, found through DISKVIS_UPDATE_URL: it checks,
+// release server on loopback, found through MORAINA_UPDATE_URL: it checks,
 // downloads, verifies and stages a portable exe (a temporary copy), then
 // installs it as "Restart to update" does.
 func TestUpdateServiceEndToEnd(t *testing.T) {
@@ -124,7 +124,7 @@ func TestUpdateServiceEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const name = "diskvis-2026.12.3-windows-amd64-portable.exe"
+	const name = "moraina-2026.12.3-windows-amd64-portable.exe"
 	exeData := []byte("new portable exe")
 	sum := sha256.Sum256(exeData)
 	sums := []byte(hex.EncodeToString(sum[:]) + "  " + name + "\n")
@@ -159,7 +159,7 @@ func TestUpdateServiceEndToEnd(t *testing.T) {
 		t.Fatalf("config: %+v", cfg)
 	}
 	// The test binary stands in for nothing: install into a copy.
-	exe := filepath.Join(t.TempDir(), "diskvis.exe")
+	exe := filepath.Join(t.TempDir(), "moraina.exe")
 	if err := os.WriteFile(exe, []byte("old portable exe"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestUpdateServiceEndToEnd(t *testing.T) {
 		t.Fatalf("CheckNow: %+v", st)
 	}
 	for _, a := range agents {
-		if a != "DiskVis/2026.11.0" {
+		if a != "Moraina/2026.11.0" {
 			t.Errorf("User-Agent %q", a)
 		}
 	}

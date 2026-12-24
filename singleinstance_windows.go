@@ -21,10 +21,10 @@ const (
 var procFindWindowExW = windows.NewLazySystemDLL("user32.dll").NewProc("FindWindowExW")
 
 // lockSquatted reports whether the single instance lock id is held, but
-// not by a DiskVis: Wails' lock is a mutex any program in the session may
+// not by a Moraina: Wails' lock is a mutex any program in the session may
 // create, and a second instance hands its arguments to the first one's
 // window and exits. If the mutex exists but no window of this program
-// answers, DiskVis runs without the lock instead of exiting at once.
+// answers, Moraina runs without the lock instead of exiting at once.
 func lockSquatted(id string) bool {
 	prefix := "wails-app-" + id
 	name, err := windows.UTF16PtrFromString(prefix + "-sim")

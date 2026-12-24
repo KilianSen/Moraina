@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Settings } from "../../bindings/diskvis/internal/settings/models";
+import type { Settings } from "../../bindings/moraina/internal/settings/models";
 import type { SettingsState } from "../lib/settings";
 
 const Disk = vi.hoisted(() => ({
@@ -17,7 +17,7 @@ vi.mock("../lib/api", async () => ({
   Integration,
   Updates,
   UpdateStatus: "update",
-  Safety: (await import("../../bindings/diskvis/internal/patterns/models")).Safety,
+  Safety: (await import("../../bindings/moraina/internal/patterns/models")).Safety,
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => undefined } }));
 vi.mock("../../bindings/events", () => ({ SettingsChanged: "settings" }));

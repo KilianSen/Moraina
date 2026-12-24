@@ -14,7 +14,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 // The search box's query syntax. A query is a list of terms separated by

@@ -9,17 +9,17 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/diskmap"
-	"diskvis/internal/drive"
-	"diskvis/internal/elevate"
-	"diskvis/internal/volumes"
+	"moraina/internal/diskmap"
+	"moraina/internal/drive"
+	"moraina/internal/elevate"
+	"moraina/internal/volumes"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // The disk map: where the files of a scan lie on their volume, how
 // fragmented they are, and what the platform's own tools advise
-// (internal/diskmap). DiskVis only reads here; it never moves data.
+// (internal/diskmap). Moraina only reads here; it never moves data.
 //
 // AnalyzeDiskMap reads the extents of every file of the scan (from the NTFS
 // master file table when run as administrator, else file by file) and

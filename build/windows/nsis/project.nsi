@@ -19,7 +19,7 @@ Unicode true
 ####
 ## The following information is taken from the wails_tools.nsh file, but they can be overwritten here.
 ####
-## !define INFO_PROJECTNAME    "my-project" # Default "diskvis"
+## !define INFO_PROJECTNAME    "my-project" # Default "moraina"
 ## !define INFO_COMPANYNAME    "My Company" # Default "My Company"
 ## !define INFO_PRODUCTNAME    "My Product Name" # Default "My Product"
 ## !define INFO_PRODUCTVERSION "1.0.0"     # Default "0.1.0"
@@ -84,12 +84,12 @@ ShowInstDetails show # This will always show the installation details.
 
 # The uninstall entry's root for the install scope (wails_tools.nsh writes it).
 !if "${WAILS_INSTALL_SCOPE}" == "user"
-    !define DISKVIS_UNINST_ROOT HKCU
+    !define MORAINA_UNINST_ROOT HKCU
 !else
-    !define DISKVIS_UNINST_ROOT HKLM
+    !define MORAINA_UNINST_ROOT HKLM
 !endif
 
-# 1 if no DiskVis was installed before (no uninstall entry): only a first
+# 1 if no Moraina was installed before (no uninstall entry): only a first
 # install puts a shortcut on the desktop when run silently, so that an
 # automatic update (the updater runs the installer with /S) does not bring
 # back a shortcut the user deleted.
@@ -100,9 +100,9 @@ Var firstInstall
 # before InstallLocation wrote), "" if there is none.
 Function registeredDir
     SetRegView 64
-    ReadRegStr $1 ${DISKVIS_UNINST_ROOT} "${UNINST_KEY}" "InstallLocation"
+    ReadRegStr $1 ${MORAINA_UNINST_ROOT} "${UNINST_KEY}" "InstallLocation"
     ${If} $1 == ""
-        ReadRegStr $1 ${DISKVIS_UNINST_ROOT} "${UNINST_KEY}" "UninstallString"
+        ReadRegStr $1 ${MORAINA_UNINST_ROOT} "${UNINST_KEY}" "UninstallString"
         ${If} $1 != ""
             StrCpy $2 $1 1
             ${If} $2 == '"'
@@ -114,11 +114,11 @@ Function registeredDir
     ${EndIf}
 FunctionEnd
 
-# instDirOK sets $0 to 1 if DiskVis may install into $INSTDIR: a folder
-# that does not exist yet or is empty, or one DiskVis is installed in (its
-# uninstall entry names it, or it holds DiskVis and its uninstaller). The
+# instDirOK sets $0 to 1 if Moraina may install into $INSTDIR: a folder
+# that does not exist yet or is empty, or one Moraina is installed in (its
+# uninstall entry names it, or it holds Moraina and its uninstaller). The
 # uninstaller only removes the files the installer put there, but a folder
-# holding other files would still be left with DiskVis's mixed into it.
+# holding other files would still be left with Moraina's mixed into it.
 Function instDirOK
     Push $1
     Push $2
@@ -197,16 +197,16 @@ Section
     
     !insertmacro wails.writeUninstaller
 
-    # DiskVis's updater takes a folder for an installed DiskVis only if the
+    # Moraina's updater takes a folder for an installed Moraina only if the
     # uninstall entry names it (internal/update/install_windows.go).
     SetRegView 64
-    WriteRegStr ${DISKVIS_UNINST_ROOT} "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
+    WriteRegStr ${MORAINA_UNINST_ROOT} "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
 SectionEnd
 
-# un.ourCommand sets $R1 to 1 if the command line $R0 starts DiskVis from
-# this install folder: what DiskVis itself writes for autostart and the
+# un.ourCommand sets $R1 to 1 if the command line $R0 starts Moraina from
+# this install folder: what Moraina itself writes for autostart and the
 # context menu (internal/integrate/windows.go). Another copy's entries
-# (a portable DiskVis) are left alone.
+# (a portable Moraina) are left alone.
 Function un.ourCommand
     Push $R4
     Push $R5
@@ -222,7 +222,7 @@ Function un.ourCommand
     Pop $R4
 FunctionEnd
 
-!macro diskvis.removeVerb ROOT KEY
+!macro moraina.removeVerb ROOT KEY
     ReadRegStr $R0 ${ROOT} "${KEY}\command" ""
     Call un.ourCommand
     ${If} $R1 == 1
@@ -231,16 +231,16 @@ FunctionEnd
 !macroend
 
 # Removes the autostart entry and the Explorer context menu verbs that
-# DiskVis writes below <ROOT>\<PREFIX>Software when the user turns them on.
-!macro diskvis.removeIntegration ROOT PREFIX
+# Moraina writes below <ROOT>\<PREFIX>Software when the user turns them on.
+!macro moraina.removeIntegration ROOT PREFIX
     ReadRegStr $R0 ${ROOT} "${PREFIX}Software\Microsoft\Windows\CurrentVersion\Run" "${INFO_PRODUCTNAME}"
     Call un.ourCommand
     ${If} $R1 == 1
         DeleteRegValue ${ROOT} "${PREFIX}Software\Microsoft\Windows\CurrentVersion\Run" "${INFO_PRODUCTNAME}"
     ${EndIf}
-    !insertmacro diskvis.removeVerb ${ROOT} "${PREFIX}Software\Classes\Directory\shell\DiskVis"
-    !insertmacro diskvis.removeVerb ${ROOT} "${PREFIX}Software\Classes\Drive\shell\DiskVis"
-    !insertmacro diskvis.removeVerb ${ROOT} "${PREFIX}Software\Classes\Directory\Background\shell\DiskVis"
+    !insertmacro moraina.removeVerb ${ROOT} "${PREFIX}Software\Classes\Directory\shell\Moraina"
+    !insertmacro moraina.removeVerb ${ROOT} "${PREFIX}Software\Classes\Drive\shell\Moraina"
+    !insertmacro moraina.removeVerb ${ROOT} "${PREFIX}Software\Classes\Directory\Background\shell\Moraina"
 !macroend
 
 # un.isLink sets $R1 to 1 if the path $R0 is a link (a reparse point:
@@ -261,7 +261,7 @@ FunctionEnd
 # unless PARENT or the folder is a link: an uninstall for all users runs
 # elevated, and must not delete where a link the user's programs could
 # have made points to.
-!macro diskvis.removeUserDir PARENT NAME
+!macro moraina.removeUserDir PARENT NAME
     StrCpy $R0 "${PARENT}"
     Call un.isLink
     ${If} $R1 == 0
@@ -286,12 +286,12 @@ Section "uninstall"
     !insertmacro wails.unassociateFiles
     !insertmacro wails.unassociateCustomProtocols
 
-    # DiskVis's own integration lives in the registry of the user who
+    # Moraina's own integration lives in the registry of the user who
     # turned it on. The user running the uninstaller, and for an install
     # for all users (elevated) every user whose registry is loaded, which
     # includes the one who started an elevated uninstall as someone else.
     SetRegView 64
-    !insertmacro diskvis.removeIntegration HKCU ""
+    !insertmacro moraina.removeIntegration HKCU ""
     !if "${WAILS_INSTALL_SCOPE}" != "user"
         StrCpy $R2 0
         ${Do}
@@ -302,21 +302,21 @@ Section "uninstall"
                 ${Break}
             ${EndIf}
             IntOp $R2 $R2 + 1
-            !insertmacro diskvis.removeIntegration HKU "$R3\"
+            !insertmacro moraina.removeIntegration HKU "$R3\"
         ${Loop}
     !endif
 
     # Per-user data is in the profile of the user running the uninstaller,
     # also for an install for all users: the WebView2 data folder
-    # (%APPDATA%\diskvis.exe, and the elevated instance's in
-    # %LOCALAPPDATA%\DiskVis) and downloaded updates (%LOCALAPPDATA%;
+    # (%APPDATA%\moraina.exe, and the elevated instance's in
+    # %LOCALAPPDATA%\Moraina) and downloaded updates (%LOCALAPPDATA%;
     # earlier versions kept them in %APPDATA%). The settings stay.
     SetShellVarContext current
-    !insertmacro diskvis.removeUserDir "$APPDATA" "${PRODUCT_EXECUTABLE}"
-    !insertmacro diskvis.removeUserDir "$LOCALAPPDATA\${INFO_PRODUCTNAME}" "WebView2-Elevated"
-    !insertmacro diskvis.removeUserDir "$LOCALAPPDATA\${INFO_PRODUCTNAME}" "updates"
+    !insertmacro moraina.removeUserDir "$APPDATA" "${PRODUCT_EXECUTABLE}"
+    !insertmacro moraina.removeUserDir "$LOCALAPPDATA\${INFO_PRODUCTNAME}" "WebView2-Elevated"
+    !insertmacro moraina.removeUserDir "$LOCALAPPDATA\${INFO_PRODUCTNAME}" "updates"
     RMDir "$LOCALAPPDATA\${INFO_PRODUCTNAME}"
-    !insertmacro diskvis.removeUserDir "$APPDATA\${INFO_PRODUCTNAME}" "updates"
+    !insertmacro moraina.removeUserDir "$APPDATA\${INFO_PRODUCTNAME}" "updates"
     !insertmacro wails.setShellContext
 
     !insertmacro wails.deleteUninstaller

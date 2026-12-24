@@ -113,9 +113,9 @@ func TestWatchBurst(t *testing.T) {
 	}
 	w := startWatch(t, root)
 	// Creating files is slow where a virus scanner looks at each (10,000
-	// take half a minute on Windows with Defender); DISKVIS_BURST sets more.
+	// take half a minute on Windows with Defender); MORAINA_BURST sets more.
 	n := 2000
-	if v, err := strconv.Atoi(os.Getenv("DISKVIS_BURST")); err == nil && v > 0 {
+	if v, err := strconv.Atoi(os.Getenv("MORAINA_BURST")); err == nil && v > 0 {
 		n = v
 	}
 	start := time.Now()

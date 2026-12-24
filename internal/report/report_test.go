@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // rec is a node for treeOf: a file with a size, or a folder with children.
@@ -94,7 +94,7 @@ func TestHTMLEscapesNames(t *testing.T) {
 	r := BuildAt(s, s.Tree.Root.ID, "test", Options{Depth: -1, Files: 10})
 	x := Extras{
 		Units:      Binary,
-		Generator:  `DiskVis "test" <b>`,
+		Generator:  `Moraina "test" <b>`,
 		Extensions: s.Tree.Extensions(s.Tree.Root.ID, scan.ModeSize),
 		Treemap:    s.Tree.Treemap(s.Tree.Root.ID, scan.ModeSize),
 	}
@@ -113,7 +113,7 @@ func TestHTMLEscapesNames(t *testing.T) {
 		"a&#34;b&#39;c&amp;d&lt;e&gt;.txt",
 		`invoice\u202efdp.exe`,
 		"=HYPERLINK(&#34;x&#34;,&#34;y&#34;).csv",
-		"DiskVis &#34;test&#34; &lt;b&gt;",
+		"Moraina &#34;test&#34; &lt;b&gt;",
 		"<svg class=\"tm\"",
 		"prefers-color-scheme: dark",
 	} {

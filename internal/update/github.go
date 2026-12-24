@@ -20,10 +20,10 @@ const DefaultAPI = "https://api.github.com"
 
 // EnvURL names an environment variable that replaces DefaultAPI, for tests
 // against a local fake release server. Only loopback addresses are
-// honoured (see APIBase): it can never send DiskVis to another server.
-const EnvURL = "DISKVIS_UPDATE_URL"
+// honoured (see APIBase): it can never send Moraina to another server.
+const EnvURL = "MORAINA_UPDATE_URL"
 
-// APIBase returns the API to ask: $DISKVIS_UPDATE_URL if it is an http(s)
+// APIBase returns the API to ask: $MORAINA_UPDATE_URL if it is an http(s)
 // URL on a loopback address, else DefaultAPI.
 func APIBase() string {
 	if s := os.Getenv(EnvURL); s != "" && isLoopbackURL(s) {
@@ -47,7 +47,7 @@ func isLoopbackURL(s string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Release is what DiskVis reads of a GitHub release.
+// Release is what Moraina reads of a GitHub release.
 type Release struct {
 	TagName     string    `json:"tag_name"`
 	Name        string    `json:"name"`
@@ -102,7 +102,7 @@ func (e *RateLimitError) Error() string {
 type Client struct {
 	// Base is the API (DefaultAPI); Repo is "owner/name".
 	Base, Repo string
-	// UserAgent is sent with every request ("DiskVis/2026.12.0"): GitHub
+	// UserAgent is sent with every request ("Moraina/2026.12.0"): GitHub
 	// requires one. Nothing else about the user is sent.
 	UserAgent string
 	HTTP      *http.Client

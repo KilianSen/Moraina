@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"testing"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/dupes"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
+	"moraina/internal/configdir"
+	"moraina/internal/dupes"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
 )
 
 func writeBytes(t *testing.T, path string, b []byte) {

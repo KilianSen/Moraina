@@ -1,7 +1,7 @@
 package logfile
 
 import (
-	"diskvis/internal/elevate"
+	"moraina/internal/elevate"
 
 	"golang.org/x/sys/windows"
 )

@@ -25,7 +25,7 @@ export function RecentScansSection({
 }: {
   scans: RecentScan[];
   onOpen: (path: string) => void;
-  /** Picks a saved scan (.diskvis) to open. */
+  /** Picks a saved scan (.moraina) to open. */
   onOpenFile: () => void;
 }) {
   return (

@@ -10,14 +10,14 @@ import {
   Theme,
   TreemapColoring,
   Units,
-} from "../../bindings/diskvis/internal/settings/models";
+} from "../../bindings/moraina/internal/settings/models";
 import { type Units as ByteUnits, setUnits } from "./format";
 import { errorText } from "./errors";
 
 export { Density, ElevationOffer, type Settings, SizeMode, Theme, TreemapColoring, Units };
 
 /** Where the chosen theme is kept for the first paint (read in index.html). */
-const THEME_KEY = "diskvis.theme";
+const THEME_KEY = "moraina.theme";
 
 export const modeOf = (s: Settings | null): Mode => (s?.display.sizeMode === SizeMode.SizeOnDisk ? "alloc" : "size");
 

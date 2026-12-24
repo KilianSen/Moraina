@@ -13,7 +13,7 @@ import (
 	"github.com/mattn/go-runewidth"
 	"golang.org/x/term"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 var errInterrupted = errors.New("interrupted")
@@ -46,7 +46,7 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	fs.BoolVar(&f.csv, "csv", false, "print CSV, one row per entry (names starting with = + - @ get a leading ')")
 	fs.BoolVar(&f.bom, "bom", false, "with -csv, start with a UTF-8 byte order mark so Excel reads the file as UTF-8")
 	fs.BoolVar(&f.quiet, "quiet", false, "no progress on stderr")
-	fs.StringVar(&f.snapshot, "snapshot", "", "save the scan to `FILE` (.diskvis) for the DiskVis app to open; - writes it to stdout instead of the report")
+	fs.StringVar(&f.snapshot, "snapshot", "", "save the scan to `FILE` (.moraina) for the Moraina app to open; - writes it to stdout instead of the report")
 	addScanOptionFlags(fs, &f.scan)
 	root, err := cmd.parse(args)
 	if err != nil {
@@ -60,7 +60,7 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	}
 	if f.snapshot == "-" && stdoutIsTerminal(stdout) {
 		return &usageError{cmd: "scan", msg: "-snapshot - writes binary data to stdout, which is a terminal; " +
-			"redirect it to a file (> scan.diskvis) or give a file name"}
+			"redirect it to a file (> scan.moraina) or give a file name"}
 	}
 
 	s, err := runScanner(ctx, root, f.scan, !f.quiet && isTerminal(stderr), stderr)

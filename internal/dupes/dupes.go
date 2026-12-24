@@ -24,7 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // pieceSize is the size of each of the three pieces of the partial hash.
