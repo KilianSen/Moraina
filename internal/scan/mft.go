@@ -278,7 +278,12 @@ func indexFolders(tab *ntfs.Table) *folders {
 	return f
 }
 
-func (f *folders) of(rec uint32) []kid { return f.kids[f.start[rec]:f.start[rec+1]] }
+func (f *folders) of(rec uint32) []kid {
+	if int(rec)+1 >= len(f.start) {
+		return nil
+	}
+	return f.kids[f.start[rec]:f.start[rec+1]]
+}
 
 // findRecord returns the record of the folder rel (path components below
 // the volume root), matching names case-insensitively like Windows. A
@@ -286,6 +291,10 @@ func (f *folders) of(rec uint32) []kid { return f.kids[f.start[rec]:f.start[rec+
 // that the lister handles such paths.
 func findRecord(tab *ntfs.Table, idx *folders, rel []string) (uint32, error) {
 	rec := uint32(ntfs.RootRecord)
+	if int(rec) >= len(tab.Files) || !tab.Files[rec].InUse() || !tab.Files[rec].IsDir() {
+		// A damaged MFT: buildMFT and of would index past the table.
+		return 0, fmt.Errorf("the MFT has no root folder (%d records)", len(tab.Files))
+	}
 	if len(rel) == 0 {
 		return rec, nil
 	}
