@@ -51,6 +51,7 @@
   --color-pressed: var(--dv-pressed);
   --color-accent: var(--dv-accent);
   --color-accent-hover: var(--dv-accent-hover);
+  /* Text and icons on an accent fill (primary buttons): at least 4.5:1, also on hover. */
   --color-on-accent: var(--dv-on-accent);
   --color-accent-text: var(--dv-accent-text);
   --color-select: var(--dv-select);
@@ -59,7 +60,10 @@
   --color-bar: var(--dv-bar);
   --color-danger: var(--dv-danger);
   --color-danger-hover: var(--dv-danger-hover);
+  /* Text and icons on a danger fill (destructive buttons): at least 4.5:1, also on hover. */
+  --color-on-danger: var(--dv-on-danger);
   --color-danger-text: var(--dv-danger-text);
+  /* Warning icons and fills (not text: that is warn-text): at least 3:1 on canvas and surface. */
   --color-warn: var(--dv-warn);
   --color-warn-text: var(--dv-warn-text);
   --color-folder: var(--dv-folder);
@@ -100,8 +104,9 @@
   --dv-bar: #4a78c2;
   --dv-danger: #d93830;
   --dv-danger-hover: #c02d26;
+  --dv-on-danger: #ffffff;
   --dv-danger-text: #b8251e;
-  --dv-warn: #d98218;
+  --dv-warn: #bd7010;
   --dv-warn-text: #8a4f00;
   --dv-folder: #5b82b8;
   --dv-grow: #b34409;
@@ -125,19 +130,24 @@
   --dv-line-strong: #36363d;
   --dv-fg: #ededf0;
   --dv-fg-muted: #a1a1aa;
-  --dv-fg-subtle: #8f8f99;
+  --dv-fg-subtle: #9696a0;
   --dv-hover: rgb(255 255 255 / 0.048);
   --dv-pressed: rgb(255 255 255 / 0.08);
-  --dv-accent: #3b82f6;
-  --dv-accent-hover: #4f90f8;
+  /*
+   * Fills that carry white text: dark enough for 4.5:1 and darker on hover (as
+   * in light), yet light enough to stay a 3:1 graphic on a selected row.
+   */
+  --dv-accent: #3472d8;
+  --dv-accent-hover: #2563eb;
   --dv-on-accent: #ffffff;
   --dv-accent-text: #7cb0ff;
   --dv-select: rgb(59 130 246 / 0.14);
   --dv-select-focus: rgb(59 130 246 / 0.21);
   --dv-track: rgb(255 255 255 / 0.075);
   --dv-bar: #5479b5;
-  --dv-danger: #d9534f;
-  --dv-danger-hover: #e26460;
+  --dv-danger: #c84c49;
+  --dv-danger-hover: #b53e3a;
+  --dv-on-danger: #ffffff;
   --dv-danger-text: #f08a86;
   --dv-warn: #e0962c;
   --dv-warn-text: #edb35c;
