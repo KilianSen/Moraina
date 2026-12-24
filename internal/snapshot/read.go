@@ -219,6 +219,9 @@ func (r *Reader) next(rec *scan.Record) error {
 	if bits&bitFollowed != 0 {
 		rec.Flags |= scan.RecFollowed
 	}
+	if bits&bitLinked != 0 {
+		rec.Flags |= scan.RecLinked
+	}
 	if rec.Name, err = r.str(maxName); err != nil {
 		return err
 	}

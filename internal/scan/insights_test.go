@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -752,5 +753,43 @@ func TestInsightHardLinkedTrees(t *testing.T) {
 		if d := dups[0]; d.Alloc != 0 || !strings.Contains(d.Note, "hard links") {
 			t.Errorf("linked first %v: duplicate finding alloc %d, note %q; want 0 and a word on hard links", linkedFirst, d.Alloc, d.Note)
 		}
+	}
+}
+
+// The same trees rebuilt from their records, as a snapshot loads them:
+// the further hard links keep their flag (RecLinked), so the insights
+// match the live scan's.
+func TestInsightHardLinkedTreesFromRecords(t *testing.T) {
+	const mb = 1 << 20
+	a, b := make([]ifake, 0, 300), make([]ifake, 0, 300)
+	for i := range 300 {
+		n := fmt.Sprintf("f%03d.txt", i)
+		a = append(a, ifile(n, 2*mb))
+		b = append(b, ifile(n, 2*mb).link())
+	}
+	live := buildInsightTree(t, idir("snap1", a...), idir("snap2", b...))
+	var recs []Record
+	if err := live.Export(context.Background(), func(rec *Record) error {
+		recs = append(recs, *rec)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	i := 0
+	tr, err := Build(live.RootPath, func(rec *Record) error {
+		*rec = recs[i]
+		i++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs := insights(t, tr, InsightOptions{})
+	for _, in := range gs[InsightCompression].Findings {
+		t.Errorf("compression finding for %s: %s", in.Title, in.Note)
+	}
+	dups := gs[InsightDuplicates].Findings
+	if len(dups) != 1 || dups[0].Alloc != 0 || !strings.Contains(dups[0].Note, "hard links") {
+		t.Errorf("duplicate findings %+v, want one of 0 bytes on hard links", dups)
 	}
 }

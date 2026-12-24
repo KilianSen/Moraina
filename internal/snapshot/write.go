@@ -100,6 +100,9 @@ func (e *encoder) record(rec *scan.Record) error {
 	if rec.Flags&scan.RecFollowed != 0 {
 		bits |= bitFollowed
 	}
+	if rec.Flags&scan.RecLinked != 0 {
+		bits |= bitLinked
+	}
 	if rec.Tag != 0 {
 		bits |= bitTag
 	}

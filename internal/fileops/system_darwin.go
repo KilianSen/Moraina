@@ -35,7 +35,3 @@ func VolumeID(path string) (string, error) {
 	}
 	return strconv.FormatInt(int64(st.Dev), 10), nil
 }
-
-// systemContents: the GUI never runs as root here (elevate offers no
-// relaunch), so the folders' permissions protect what is inside them.
-func systemContents() []string { return nil }
