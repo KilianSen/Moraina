@@ -198,7 +198,7 @@ describe("Duplicates", () => {
     // "In sub": the result shown no longer matches; updating searches the folder.
     rerender(view(1, 5, true));
     const update = screen.getByRole("button", { name: "Update results" });
-    expect(screen.getByRole("status").textContent).toMatch(/for the whole scan/);
+    expect(screen.getAllByRole("status").some((el) => el.textContent.includes("for the whole scan"))).toBe(true);
     fireEvent.click(update);
     expect(Disk.FindDuplicates).toHaveBeenCalledWith(1, 5, { minSize: 1 });
   });

@@ -53,6 +53,7 @@ import { AdviceList, Chip } from "./Advice";
 import { DriveHealthBadge } from "./DriveHealth";
 import { EmptyState } from "./EmptyState";
 import { Name } from "./Name";
+import { ProgressAnnouncer } from "./ProgressAnnouncer";
 
 const isWindows = navigator.userAgent.includes("Windows");
 
@@ -279,6 +280,12 @@ export function DiskMap(props: Props) {
           )}
         </div>
         {running && <ProgressLine progress={progress} />}
+        <ProgressAnnouncer
+          running={running}
+          label={progressLabel(progress)}
+          frac={progressFraction(progress)}
+          done={summary?.cancelled ? "Disk map stopped early." : "Disk map finished."}
+        />
         {!running && showMap && status?.stale && (
           <div
             role="status"
@@ -451,13 +458,33 @@ function DriveBadges({ drive, error }: { drive: DriveInfo; error: string }) {
   );
 }
 
+/** How far the analysis is (0–1), or null while there is no count to go by. */
+function progressFraction(p: DiskMapProgress["progress"] | null): number | null {
+  const counted = p?.phase === "files" || p?.phase === "done" || p?.phase === "mft";
+  return p && counted && p.filesTotal > 0 ? p.filesDone / p.filesTotal : null;
+}
+
+/** What the progress milestones announce for each phase. */
+function progressLabel(p: DiskMapProgress["progress"] | null): string {
+  const phase = p?.phase;
+  if (phase === "files" || phase === "done") {
+    return "Mapping files";
+  }
+  if (phase === "mft") {
+    return "Reading the master file table";
+  }
+  return phase === "bitmap" ? "Reading the volume bitmap" : "Mapping the disk";
+}
+
+/** The visible progress. Not a live region: ProgressAnnouncer reads milestones. */
 function ProgressLine({ progress: p }: { progress: DiskMapProgress["progress"] | null }) {
   const files = p?.phase === "files" || p?.phase === "done";
   const mft = p?.phase === "mft";
-  const counted = files || (mft && p.filesTotal > 0);
-  const frac = p && counted && p.filesTotal > 0 ? p.filesDone / p.filesTotal : 0;
+  const fraction = progressFraction(p);
+  const counted = fraction !== null;
+  const frac = fraction ?? 0;
   return (
-    <div aria-live="polite">
+    <div>
       <div
         className="h-1 overflow-hidden rounded-full bg-track"
         role="progressbar"
@@ -877,11 +904,9 @@ function MapCanvas({
           tabIndex={0}
           role="application"
           aria-roledescription="disk map"
-          aria-label={
-            cursorRef
-              ? `Disk map. ${describe(cursorRef)}. Arrow keys move between cells, Enter lists the files of the cell.`
-              : "Disk map: where the files lie on the volume"
-          }
+          // A fixed name: the live region below reads the cell, so a move is not read twice.
+          aria-label="Disk map: where the files lie on the volume"
+          aria-description="Arrow keys move between cells, Enter lists the files of the cell."
           onFocus={() => {
             setFocused(true);
           }}
