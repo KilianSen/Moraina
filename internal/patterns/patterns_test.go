@@ -546,7 +546,9 @@ func TestAdvice(t *testing.T) {
 			}
 		}
 	}
-	if c := rule(t, win, "wsl-disk").Command; c != "wsl --manage DISTRO_NAME --compact" {
+	// wsl --manage --compact is not in Microsoft's documentation; the
+	// rule stops WSL and its description gives the documented steps.
+	if c := rule(t, win, "wsl-disk").Command; c != "wsl --shutdown" {
 		t.Errorf("wsl-disk command = %q", c)
 	}
 	// Yarn 2+ loads packages from its global cache: rebuildable, not safe.

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"diskvis/internal/drive"
 	"diskvis/internal/patterns"
 )
 
@@ -196,6 +197,7 @@ func (t *Tree) Insights(id uint32, m Mode, now time.Time, opts InsightOptions) *
 		w.r.unlock()
 		return nil
 	}
+	w.compress = opts.Windows && canCompress(t.path(root))
 	if root.IsDir() && !root.has(flagLink|flagMount|flagExcluded|flagCloud) && root.tag() == 0 {
 		w.walk(root)
 	}
@@ -224,6 +226,8 @@ type insightWalk struct {
 
 	rebuild map[patterns.Tag]bool   // rebuildable project rules (node_modules, target, ...)
 	vmDisk  map[patterns.Tag]string // WSL and Docker disk rules
+	// compress: NTFS compression works where the scan is (compact advice).
+	compress bool
 
 	dups       map[uint64][]*Node // folder signature -> folders above duplicateMinSize
 	dupSig     map[*Node]uint64
@@ -511,7 +515,7 @@ func (w *insightWalk) finish(f *frame) uint64 {
 		w.compressionInsight(d, f.saved, false)
 		f.repSaved = f.saved
 	}
-	if w.opts.Windows && !f.noCompress && f.packable-f.repPack >= compressibleMin && (f.packable-f.repPack)*2 >= d.Size()-f.repPack {
+	if w.compress && !f.noCompress && f.packable-f.repPack >= compressibleMin && (f.packable-f.repPack)*2 >= d.Size()-f.repPack {
 		w.compressionInsight(d, f.packable, true)
 		f.repPack = f.packable
 	}
@@ -923,11 +927,26 @@ func (w *insightWalk) compressionInsight(d *Node, n int64, packable bool) {
 		}}
 	} else {
 		in.Note = "Files here take less space on disk than their size: they are compressed (NTFS compression) or sparse. Copying them elsewhere needs their full size."
+		if !w.opts.Windows {
+			in.Note = "Files here take less space on disk than their size: the filesystem compresses them, or they are sparse. Copying them elsewhere needs their full size."
+		}
 		in.Total = n
 		in.Size = n
 		in.Alloc = n
 	}
 	w.add(InsightCompression, in)
+}
+
+// ntfsCompression tells whether NTFS compression works where a path is;
+// tests replace it.
+var ntfsCompression = drive.NTFSCompression
+
+// canCompress reports whether compact /c can work where path is: on NTFS
+// with clusters of at most 4 KiB, not on ReFS (Dev Drives), exFAT or
+// FAT32. When that cannot be asked, the advice is given.
+func canCompress(path string) bool {
+	ok, known := ntfsCompression(path)
+	return ok || !known
 }
 
 // compactCommand is the compact.exe command line that compresses the
@@ -968,12 +987,6 @@ func (w *insightWalk) vmDiskInsight(c *Node, kind string) {
 		Command{Label: "Compact it from an administrator PowerShell (needs the Hyper-V module)", Command: "Optimize-VHD -Path " + psPath + " -Mode Full"},
 		Command{Label: "…or, without Hyper-V, with diskpart from an administrator prompt: run diskpart, then these lines", Command: `select vdisk file="` + path + `"` + "\nattach vdisk readonly\ncompact vdisk\ndetach vdisk\nexit"},
 	)
-	if kind == "wsl" && app == "" {
-		steps = append(steps, Command{
-			Label:   "…or, with a recent WSL, let it compact the disk itself: replace DISTRO_NAME with the distribution's name from wsl --list --verbose",
-			Command: "wsl --manage DISTRO_NAME --compact",
-		})
-	}
 	name := "WSL disk"
 	switch {
 	case kind == "docker":
