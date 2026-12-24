@@ -150,7 +150,7 @@ func instanceID(elevated bool) string {
 // distributed notification any process of the session (sandboxed ones
 // included) could post, to make Moraina scan or open what it likes.
 func (s *IntegrationService) singleInstance() *application.SingleInstanceOptions {
-	if !singleInstanceUsable() {
+	if serverMode || !singleInstanceUsable() {
 		return nil
 	}
 	id := singleInstanceID()
@@ -557,6 +557,9 @@ func (s *IntegrationService) Status() IntegrationStatus {
 // SetAutostart adds or removes the entry that starts Moraina, minimised to
 // the tray, when the user logs in. It returns the new status.
 func (s *IntegrationService) SetAutostart(on bool) (IntegrationStatus, error) {
+	if serverMode {
+		return s.Status(), errServerMode
+	}
 	if elevate.IsElevated() {
 		return s.Status(), errElevatedIntegration
 	}
@@ -567,6 +570,9 @@ func (s *IntegrationService) SetAutostart(on bool) (IntegrationStatus, error) {
 // SetContextMenu adds or removes "Scan with Moraina" in the file manager's
 // context menu. It returns the new status.
 func (s *IntegrationService) SetContextMenu(on bool) (IntegrationStatus, error) {
+	if serverMode {
+		return s.Status(), errServerMode
+	}
 	if elevate.IsElevated() {
 		return s.Status(), errElevatedIntegration
 	}

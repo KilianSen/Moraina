@@ -50,6 +50,7 @@ func TestNotifierShutdownWhileStarting(t *testing.T) {
 // A notification sent while the app quits, or whose service start was
 // overtaken by the quit, is dropped: no command-line fallback runs then.
 func TestNotifierQuitting(t *testing.T) {
+	skipInServerMode(t)
 	release := make(chan struct{})
 	started := make(chan struct{})
 	n := &notifier{startup: func() (*notifications.NotificationService, error) {

@@ -92,3 +92,14 @@ jobs:
     # (actions/runner#4453): UPDATE_SIGNING_KEY lives in "release", and
     # only that job, deployable from master alone, can read it.
     secrets: inherit
+
+  screenshots:
+    name: README screenshots
+    needs: release
+    # Refreshes docs/screenshots from staging and opens a pull request into
+    # staging if they changed (screenshots.yml). Called here because the
+    # release, published with GITHUB_TOKEN, starts no other workflows.
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/screenshots.yml
