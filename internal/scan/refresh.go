@@ -150,7 +150,7 @@ func (s *Scan) Refresh(dirty []Dirty) (RefreshResult, error) {
 	if r.list == nil {
 		r.list = listDir
 	}
-	r.run(s.Tree.targets(dirty))
+	r.run(s.Tree.targets(longNames(dirty)))
 	res := RefreshResult{Listed: int(r.listed.Load()), Removed: r.removed, Version: s.refresh.version.Load()}
 	for id := range r.changed {
 		res.Changed = append(res.Changed, id)

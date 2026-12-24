@@ -2,6 +2,9 @@ package scan
 
 import (
 	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
 
 	"golang.org/x/sys/windows"
 )
@@ -55,4 +58,65 @@ func (t *Tree) carrierAt(path string) *Node {
 		return nil
 	}
 	return n
+}
+
+// longNames returns dirty with short (8.3) names in its paths replaced by
+// the long ones: a change notification names a file by the name it was
+// opened by, and a program working through a short path (C:\PROGRA~1\…,
+// installers) makes paths whose folders are no names in the tree.
+func longNames(dirty []Dirty) []Dirty {
+	var out []Dirty
+	for i, d := range dirty {
+		if !strings.Contains(d.Path, "~") {
+			continue
+		}
+		long := longName(d.Path)
+		if long == d.Path {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(dirty)
+		}
+		out[i].Path = long
+	}
+	if out == nil {
+		return dirty
+	}
+	return out
+}
+
+// longName returns path with its short names made long, as far as it
+// exists: the part that no longer does (a file deleted meanwhile) is kept.
+func longName(path string) string {
+	rest := ""
+	for p := path; ; {
+		if long, ok := getLongPathName(p); ok {
+			return filepath.Join(long, rest)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
+}
+
+func getLongPathName(path string) (string, bool) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", false
+	}
+	buf := make([]uint16, windows.MAX_PATH)
+	for {
+		n, err := windows.GetLongPathName(p, &buf[0], uint32(len(buf)))
+		switch {
+		case err != nil || n == 0:
+			return "", false
+		case int(n) > len(buf):
+			buf = make([]uint16, n)
+		default:
+			return windows.UTF16ToString(buf[:n]), true
+		}
+	}
 }
