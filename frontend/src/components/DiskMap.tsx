@@ -54,6 +54,7 @@ import { DriveHealthBadge } from "./DriveHealth";
 import { EmptyState } from "./EmptyState";
 import { Name } from "./Name";
 import { ProgressAnnouncer } from "./ProgressAnnouncer";
+import { Segmented } from "./Segmented";
 
 const isWindows = navigator.userAgent.includes("Windows");
 
@@ -523,37 +524,19 @@ function PaneSwitch({
   fragmentedCount: number | null;
   hasCell: boolean;
 }) {
-  const panes: { id: Pane; label: string; disabled?: boolean }[] = [
-    { id: "overview", label: "Overview" },
-    {
-      id: "fragmented",
-      label: fragmentedCount ? `Most fragmented (${formatCount(fragmentedCount)})` : "Most fragmented",
-    },
-    { id: "cell", label: "Cell", disabled: !hasCell },
-  ];
   return (
     <div className="flex h-9 shrink-0 items-center border-b border-line px-3">
-      <div role="radiogroup" aria-label="Details" className="flex rounded-md border border-line-strong bg-sunken p-px">
-        {panes.map((p) => {
-          const on = p.id === pane;
-          return (
-            <button
-              key={p.id}
-              role="radio"
-              aria-checked={on}
-              disabled={p.disabled}
-              onClick={() => {
-                onPane(p.id);
-              }}
-              className={`h-[22px] rounded-[5px] px-2.5 text-[12px] font-medium whitespace-nowrap focus-ring disabled:opacity-40 ${
-                on ? "bg-surface text-fg shadow-sm" : "text-fg-muted enabled:hover:text-fg"
-              }`}
-            >
-              {p.label}
-            </button>
-          );
-        })}
-      </div>
+      <Segmented
+        label="Details"
+        size="sm"
+        value={pane}
+        onChange={onPane}
+        options={[
+          ["overview", "Overview"],
+          ["fragmented", fragmentedCount ? `Most fragmented (${formatCount(fragmentedCount)})` : "Most fragmented"],
+          ["cell", "Cell", hasCell ? undefined : "Click a cell of the map to see what is in it", !hasCell],
+        ]}
+      />
     </div>
   );
 }
