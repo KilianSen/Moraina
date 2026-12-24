@@ -92,12 +92,12 @@ func fileID(h windows.Handle, d *windows.ByHandleFileInformation) identity {
 		lo := binary.LittleEndian.Uint64(info.FileID[0:])
 		hi := binary.LittleEndian.Uint64(info.FileID[8:])
 		if lo != 0 || hi != 0 {
-			return identity{vol: info.VolumeSerialNumber, ino: lo, hi: hi, ok: true}
+			return identity{vol: info.VolumeSerialNumber, ino: [2]uint64{lo, hi}, ok: true}
 		}
 	}
 	ino := uint64(d.FileIndexHigh)<<32 | uint64(d.FileIndexLow)
 	// Some network file systems report no file index.
-	return identity{vol: uint64(d.VolumeSerialNumber), ino: ino, ok: ino != 0}
+	return identity{vol: uint64(d.VolumeSerialNumber), ino: [2]uint64{ino}, ok: ino != 0}
 }
 
 // fileAttributeTagInfo is FILE_ATTRIBUTE_TAG_INFO.

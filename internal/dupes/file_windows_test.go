@@ -92,7 +92,7 @@ func TestFileID(t *testing.T) {
 	if ia.vol&0xFFFFFFFF != uint64(da.VolumeSerialNumber) {
 		t.Errorf("volume serial %#x, BY_HANDLE says %#x", ia.vol, da.VolumeSerialNumber)
 	}
-	if index := uint64(da.FileIndexHigh)<<32 | uint64(da.FileIndexLow); ia.hi == 0 && ia.ino != index {
-		t.Errorf("NTFS file ID %#x, file index %#x", ia.ino, index)
+	if index := uint64(da.FileIndexHigh)<<32 | uint64(da.FileIndexLow); ia.ino[1] == 0 && ia.ino[0] != index {
+		t.Errorf("NTFS file ID %#x, file index %#x", ia.ino[0], index)
 	}
 }

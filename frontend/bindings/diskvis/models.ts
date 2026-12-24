@@ -196,6 +196,19 @@ export interface DupFile {
      * Links counts other names of this same file (hard links) in the scan.
      */
     "links"?: number;
+
+    /**
+     * Clone numbers the copies of the group that share all their data
+     * blocks (APFS clones, Btrfs/XFS reflinks, ReFS block clones): removing
+     * one frees nothing while another of the set stays. 0 for none.
+     */
+    "clone"?: number;
+
+    /**
+     * MayShare marks a copy that shares blocks with a file outside the
+     * group or only partly: removing it may free nothing.
+     */
+    "mayShare"?: boolean;
 }
 
 /**
@@ -211,7 +224,8 @@ export interface DupGroup {
 
     /**
      * Wasted is what removing all copies but one would free, in the
-     * requested mode.
+     * requested mode. Clones of each other count once, copies that may
+     * share their blocks not at all.
      */
     "wasted": number;
     "files": DupFile[] | null;
