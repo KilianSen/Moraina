@@ -117,11 +117,12 @@ type refresher struct {
 	changed map[uint32]bool
 	removed []uint32
 	listed  atomic.Int64
-	// nlinks holds the link counts of changed files in the folder being
-	// patched that need one, asked before the tree is locked (prepare);
-	// for new files countLinks puts it in the listing's entries. Set and
-	// read only under the tree's write lock (apply).
-	nlinks map[string]uint32
+	// nows holds what changed files in the folder being patched say of
+	// themselves (their link counts, for one), asked before the tree is
+	// locked (prepare); for new files countLinks puts the link count in
+	// the listing's entries. Set and read only under the tree's write lock
+	// (apply).
+	nows map[string]fileNow
 }
 
 // followed is what Scan.resolveFollow found out about a link.
@@ -392,7 +393,7 @@ func (r *refresher) dir(n *Node) (kept []*Node, parent *Node) {
 		covered := coveredAbove(n)
 		t.mu.RUnlock()
 		tags, cov := s.match(item{node: n, path: path, dev: dev, covered: covered}, entries)
-		follows, nlinks := r.prepare(n, item{node: n, path: path, dev: dev, covered: cov}, entries)
+		follows, nows := r.prepare(n, item{node: n, path: path, dev: dev, covered: cov}, entries)
 
 		t.lockW()
 		if t.lookup(n.ID) == nil {
@@ -406,9 +407,9 @@ func (r *refresher) dir(n *Node) (kept []*Node, parent *Node) {
 			t.unlockW()
 			continue
 		}
-		r.nlinks = nlinks
+		r.nows = nows
 		subs, kept = r.apply(n, item{node: n, path: path, dev: dev, covered: cov}, entries, err, tags, follows)
-		r.nlinks = nil
+		r.nows = nil
 		t.unlockW()
 		break
 	}
@@ -419,24 +420,33 @@ func (r *refresher) dir(n *Node) (kept []*Node, parent *Node) {
 // prepare makes the system calls that patching the folder n with its
 // listing entries may need, before the tree is locked for writing (a slow
 // file system would stall every view meanwhile): the link counts of
-// changed files that need one (returned for r.nlinks) and where new links
-// lead with FollowLinks (returned, by name). Nothing is claimed here: apply claims a target for
+// changed files that need one and their sizes and times as the files
+// themselves say (returned for r.nows, see below), and where new links lead
+// with FollowLinks (returned, by name). Nothing is claimed here: apply claims a target for
 // the followed link it really adds (the folder may be gone by then, or be
 // listed again), so every attempt asks afresh. What it finds out is a
 // hint for apply: if the folder changed meanwhile, apply asks again for
 // what it lacks.
-func (r *refresher) prepare(n *Node, it item, entries []entry) (follows map[string]followed, nlinks map[string]uint32) {
+//
+// Where the listing has no link counts (Windows) its sizes and times come
+// from the files' directory entries, which NTFS updates only through the
+// name a file is written by, and late for open files: what the tree has
+// may be right where they are not (from the MFT; a further hard link
+// corrected by the scan, see firstLinks). So a changed file of an MFT scan,
+// or one counted as a further link, is asked, and its entry corrected.
+func (r *refresher) prepare(n *Node, it item, entries []entry) (follows map[string]followed, nows map[string]fileNow) {
 	s, t := r.s, r.s.Tree
 	type old struct {
 		size, mtime int64
 		target      string
 		flags       uint32
 	}
+	exact := s.mft.active.Load()
 	var olds map[string]old
 	t.mu.RLock()
 	for _, c := range n.children {
 		f := c.flags.Load()
-		if f&(flagLink|flagFollowed) != 0 || f&flagDir == 0 && c.alloc.Load() == 0 {
+		if f&(flagLink|flagFollowed) != 0 || f&flagDir == 0 && (exact || f&flagLinked != 0 || c.alloc.Load() == 0) {
 			if olds == nil {
 				olds = map[string]old{}
 			}
@@ -454,10 +464,12 @@ func (r *refresher) prepare(n *Node, it item, entries []entry) (follows map[stri
 		switch {
 		case !e.dir && !e.link && had && o.flags&(flagDir|flagLink|flagFollowed) == 0 &&
 			e.nlink == 0 && !e.cloud && (e.size != o.size || e.mtime != o.mtime || o.flags&flagCloud != 0):
-			if nlinks == nil {
-				nlinks = map[string]uint32{}
+			if now, ok := askFile(filepath.Join(it.path, e.name), e); ok {
+				if nows == nil {
+					nows = map[string]fileNow{}
+				}
+				nows[e.name] = now
 			}
-			nlinks[e.name] = linkCount(filepath.Join(it.path, e.name))
 		case e.link && s.opts.FollowLinks && (!had || o.flags&flagFollowed != 0 && o.target != e.target) &&
 			(s.opts.Exclude == nil || !s.opts.Exclude.match(exHere, e.name)):
 			if follows == nil {
@@ -467,7 +479,21 @@ func (r *refresher) prepare(n *Node, it item, entries []entry) (follows map[stri
 		}
 	}
 	r.newLinks(n, it.path, entries, exHere)
-	return follows, nlinks
+	return follows, nows
+}
+
+// askFile asks the file at path what it says of itself (fileNowOf) and
+// corrects its listing entry e with that.
+func askFile(path string, e *entry) (fileNow, bool) {
+	now, ok := fileNowOf(path)
+	if !ok {
+		return now, false
+	}
+	e.size, e.mtime = now.size, now.mtime
+	if now.alloc > 0 || e.alloc == 0 {
+		e.alloc = now.alloc // not for a WOF-compressed file, which allocates nothing of its own
+	}
+	return now, true
 }
 
 // newLinks works out which new files among the listing entries of the
@@ -878,8 +904,8 @@ func (r *refresher) isLink(e *entry, dir string) bool {
 // linkCount returns the link count of the file name in dir, as prepare
 // found it out, or else from the file.
 func (r *refresher) linkCount(dir, name string) uint32 {
-	if n, ok := r.nlinks[name]; ok {
-		return n
+	if now, ok := r.nows[name]; ok {
+		return now.nlink
 	}
 	return linkCount(filepath.Join(dir, name))
 }

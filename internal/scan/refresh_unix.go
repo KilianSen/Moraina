@@ -19,3 +19,13 @@ func isNotDir(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
 
 // linkCount is not needed on Unix, where the listing has link counts.
 func linkCount(string) uint32 { return 0 }
+
+// fileNow is what a file says of itself; see the Windows fileNowOf.
+type fileNow struct {
+	size, alloc, mtime int64
+	nlink              uint32
+}
+
+// fileNowOf is not needed on Unix, where the listing's sizes and times are
+// the files' own.
+func fileNowOf(string) (fileNow, bool) { return fileNow{}, false }

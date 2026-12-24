@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -24,6 +25,40 @@ func refreshVolOf(v *volInfo, s *Scan) *volInfo {
 
 // isNotDir reports whether err says a path is not a folder.
 func isNotDir(err error) bool { return errors.Is(err, windows.ERROR_DIRECTORY) }
+
+// fileNow is what a file says of itself, as opposed to its directory
+// entry: its size, allocation, time (unix seconds) and link count.
+type fileNow struct {
+	size, alloc, mtime int64
+	nlink              uint32
+}
+
+// fileNowOf asks the file at path for its size, allocation, time and link
+// count, opening it for its attributes only (no cloud file is recalled).
+func fileNowOf(path string) (fileNow, bool) {
+	p, err := windows.UTF16PtrFromString(longPath(path))
+	if err != nil {
+		return fileNow{}, false
+	}
+	h, err := windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return fileNow{}, false
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	var std fileStandardInfo
+	var basic struct {
+		creation, access, write, change int64
+		attrs, _                        uint32
+	}
+	if windows.GetFileInformationByHandleEx(h, windows.FileStandardInfo, (*byte)(unsafe.Pointer(&std)), uint32(unsafe.Sizeof(std))) != nil ||
+		windows.GetFileInformationByHandleEx(h, windows.FileBasicInfo, (*byte)(unsafe.Pointer(&basic)), uint32(unsafe.Sizeof(basic))) != nil ||
+		std.Directory {
+		return fileNow{}, false
+	}
+	return fileNow{std.EndOfFile, std.AllocationSize, filetimeToUnix(basic.write), std.NumberOfLinks}, true
+}
 
 // linkCount returns the number of hard links of the file at path, 0 if it
 // cannot be asked.
