@@ -27,11 +27,20 @@ func reveal(path string) error {
 		return err
 	}
 	exe := filepath.Join(winDir, "explorer.exe")
-	cmd := exec.CommandContext(context.Background(), exe) //nolint:gosec // G204: a fixed system program, the path is passed below
 	// explorer parses its command line itself and does not understand Go's
 	// argument quoting ("/select,C:\a b" in quotes). Paths cannot contain
 	// quotes on Windows, so quoting just the path is safe.
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + exe + `" /select,"` + path + `"`}
+	args := `/select,"` + path + `"`
+	if windows.GetCurrentProcessToken().IsElevated() {
+		// Through the desktop's Explorer, as open does: an explorer.exe
+		// started with the administrator's token usually hands the window
+		// to the user's shell anyway, but that is Explorer's choice.
+		if err := shellExecuteAsUser(exe, args, windows.SW_SHOWNORMAL); err == nil {
+			return nil
+		}
+	}
+	cmd := exec.CommandContext(context.Background(), exe) //nolint:gosec // G204: a fixed system program, the path is passed below
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + exe + `" ` + args}
 	if err := cmd.Start(); err != nil {
 		return &fs.PathError{Op: "reveal", Path: path, Err: err}
 	}
@@ -151,13 +160,50 @@ func trash(path string, owner uintptr) error {
 	return nil
 }
 
-// canTrash refuses what the Recycle Bin call would mishandle (see recyclable).
+// canTrash refuses what the Recycle Bin call would mishandle (see
+// recyclable), on the drive of the path as given and on the volume the
+// item really is on: through a junction or a mounted folder, C:\link\file
+// can lie on a network share or a removable drive, which has no Recycle
+// Bin.
 func canTrash(path string, want Expect) error {
 	if err := recyclable(path, want.Longest); err != nil {
 		return &fs.PathError{Op: opTrash, Path: path, Err: err}
 	}
+	if rp := realPath(path); !sameName(filepath.Clean(path), rp) {
+		if err := recyclableDrive(rp); err != nil {
+			return &fs.PathError{Op: opTrash, Path: path, Err: fmt.Errorf("it is really at %s: %w", rp, err)}
+		}
+	}
+	if err := recyclableVolume(path); err != nil {
+		return &fs.PathError{Op: opTrash, Path: path, Err: err}
+	}
 	return nil
 }
+
+// recyclableVolume refuses path if the volume its folder lies on, mount
+// points and junctions followed, is not a fixed drive.
+func recyclableVolume(path string) error {
+	dir, err := windows.UTF16PtrFromString(filepath.Dir(filepath.Clean(path)))
+	if err != nil {
+		return err
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	if err := windows.GetVolumePathName(dir, &buf[0], uint32(len(buf))); err != nil {
+		return fmt.Errorf("cannot tell which drive it is on (%w): %w", err, errNotRecyclable)
+	}
+	if t := windows.GetDriveType(&buf[0]); t != windows.DRIVE_FIXED {
+		return fmt.Errorf("it is on %s, not a local fixed drive (type %d): %w", windows.UTF16ToString(buf), t, errNotRecyclable)
+	}
+	return nil
+}
+
+// tagNameSurrogate marks the reparse tags of links (symbolic links,
+// junctions), which are acted on as themselves.
+const tagNameSurrogate = 0x20000000
+
+// filetimeUnixEpoch is the Unix epoch in FILETIME units: 100 ns
+// intervals from 1601 to 1970.
+const filetimeUnixEpoch = 116444736000000000
 
 // identify describes what is at path the way the scanner's lister does:
 // a reparse point with a name-surrogate tag (symlink, junction) is a link,
@@ -174,18 +220,60 @@ func identify(path string) (Expect, error) {
 		return Expect{}, &fs.PathError{Op: "stat", Path: path, Err: err}
 	}
 	_ = windows.FindClose(h)
-	const tagNameSurrogate = 0x20000000
 	switch {
 	case fd.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && fd.Reserved0&tagNameSurrogate != 0:
 		return Expect{Kind: KindLink}, nil
 	case fd.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0:
 		return Expect{Kind: KindDir}, nil
 	}
-	const filetimeUnixEpoch = 116444736000000000 // 100 ns intervals from 1601 to 1970
 	mtime := int64(fd.LastWriteTime.HighDateTime)<<32 | int64(fd.LastWriteTime.LowDateTime)
 	return Expect{
 		Kind:  KindFile,
 		Size:  int64(fd.FileSizeHigh)<<32 | int64(fd.FileSizeLow),
+		MTime: (mtime - filetimeUnixEpoch) / 10_000_000,
+	}, nil
+}
+
+// identifyFile describes the file at path as its own record has it, not
+// its folder's entry, which identify reads: NTFS updates the copy of the
+// size and times in a folder entry only for the name a file was written
+// through, and only when that handle closes. A file with several hard
+// links, or one being written, differs there from what an MFT scan read.
+// The file is opened for its attributes only, the link itself and not
+// what it points to, which recalls no cloud placeholder.
+func identifyFile(path string) (Expect, error) {
+	p, err := windows.UTF16PtrFromString(longPath(path))
+	if err != nil {
+		return Expect{}, err
+	}
+	h, err := windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return Expect{}, &fs.PathError{Op: "stat", Path: path, Err: err}
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return Expect{}, &fs.PathError{Op: "stat", Path: path, Err: err}
+	}
+	switch {
+	case info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0:
+		return Expect{Kind: KindDir}, nil
+	case info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0:
+		var tag struct{ attributes, tag uint32 } // FILE_ATTRIBUTE_TAG_INFO
+		if err := windows.GetFileInformationByHandleEx(h, windows.FileAttributeTagInfo,
+			(*byte)(unsafe.Pointer(&tag)), uint32(unsafe.Sizeof(tag))); err != nil {
+			return Expect{}, &fs.PathError{Op: "stat", Path: path, Err: err}
+		}
+		if tag.tag&tagNameSurrogate != 0 {
+			return Expect{Kind: KindLink}, nil
+		}
+	}
+	mtime := int64(info.LastWriteTime.HighDateTime)<<32 | int64(info.LastWriteTime.LowDateTime)
+	return Expect{
+		Kind:  KindFile,
+		Size:  int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow),
 		MTime: (mtime - filetimeUnixEpoch) / 10_000_000,
 	}, nil
 }
@@ -265,6 +353,12 @@ func recyclable(path string, longest int) error {
 			return fmt.Errorf("name %q ends in a dot or space: %w", part, errNotRecyclable)
 		}
 	}
+	return recyclableDrive(path)
+}
+
+// recyclableDrive refuses path unless its drive letter is a local fixed
+// drive that is not a subst drive.
+func recyclableDrive(path string) error {
 	vol := filepath.VolumeName(path)
 	if len(vol) != 2 || vol[1] != ':' {
 		return fmt.Errorf("not on a local drive: %w", errNotRecyclable)

@@ -63,6 +63,9 @@ func FuzzParseRecord(f *testing.F) {
 func FuzzRuns(f *testing.F) {
 	f.Add([]byte{0x21, 0x10, 0x00, 0x01, 0x11, 0x05, 0xFF, 0x01, 0x08, 0x00})
 	f.Add([]byte{0x31, 0x01, 0xFF, 0xFF, 0x7F, 0x00})
+	f.Add(append(append(run8(1<<47, 1), run8(1<<47, 0)...), 0))
+	f.Add(append(run8(1<<48, 1), 0))
+	f.Add(append(run8(maxClusters-1, 1), 0))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		runs, err := decodeRuns(b, 0)
 		if err != nil {
@@ -72,6 +75,10 @@ func FuzzRuns(f *testing.F) {
 		for _, r := range runs {
 			if r.vcn != vcn || r.length <= 0 || r.lcn < -1 {
 				t.Fatalf("bad run %+v", r)
+			}
+			// Byte offsets at the largest cluster size must not wrap.
+			if r.vcn+r.length > maxClusters || r.lcn+r.length > maxClusters {
+				t.Fatalf("run %+v past cluster %d", r, maxClusters)
 			}
 			vcn += r.length
 		}
@@ -101,6 +108,36 @@ func FuzzVolume(f *testing.F) {
 			return
 		}
 		_, _ = v.ReadTable(t.Context(), nil)
+	})
+}
+
+// FuzzMFTRecord0 opens and reads a tiny volume whose $MFT record states
+// any size and runlist: the values that wrap offsets or claim huge tables
+// need several exact bytes, which FuzzVolume's one-byte changes do not
+// find.
+func FuzzMFTRecord0(f *testing.F) {
+	f.Add(int64(16*1024), append(append(run8(1<<47, 1), run8(1<<47, 0)...), run8(16, 0)...))
+	f.Add(int64(16*1024), append(run8(1<<48, 1), run8(16, 0)...))
+	f.Add(int64(512), run8(1, 1))
+	f.Add(int64(maxRecords)*1024, append([]byte{0x08}, le.AppendUint64(nil, 1<<16)...))
+	f.Add(int64(maxRecords)*1024, run8(1<<16, 1))
+	f.Add(int64(64*1024), run8(1, 1))
+	f.Fuzz(func(t *testing.T, size int64, runs []byte) {
+		if len(runs) > 512 {
+			return
+		}
+		v, err := Open(bytes.NewReader(synthVolume(size, runs)))
+		if err != nil {
+			return
+		}
+		if v.Records() > 4*synthCluster/uint64(v.RecordSize) {
+			t.Fatalf("accepted %d records on a 256 KiB volume", v.Records())
+		}
+		tab, err := v.ReadTable(t.Context(), nil)
+		if err != nil {
+			return
+		}
+		tab.Dirs().Lookup(RootRecord, "x")
 	})
 }
 

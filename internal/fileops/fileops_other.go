@@ -28,6 +28,7 @@ func protectedName(string) bool { return false }
 func sameName(a, b string) bool { return a == b }
 
 func systemFolders() []string  { return nil }
+func systemContents() []string { return nil }
 func profileParents() []string { return nil }
 
 // VolumeID is not supported here.

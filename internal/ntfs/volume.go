@@ -18,6 +18,11 @@ const (
 	maxRecordSize = 64 << 10
 	maxRecords    = 1<<31 - 1 // record numbers are kept in int32 indexes
 	maxMFTRuns    = 1 << 20
+	// maxClusters bounds cluster numbers and counts: times the largest
+	// cluster size (2 MiB) it still fits an int64, so that no byte offset
+	// or length computed from a run wraps. 2^42 clusters is 16 PiB even
+	// at 4 KiB, far past what NTFS addresses (2^32 clusters).
+	maxClusters = 1<<42 - 1
 	// chunkSize is how much of the MFT one read fetches.
 	chunkSize = 4 << 20
 )
@@ -102,7 +107,7 @@ func parseBoot(b []byte) (*Volume, int64, error) {
 		return nil, 0, fmt.Errorf("%w: record size %d", ErrNotNTFS, record)
 	}
 	lcn := int64(le.Uint64(b[0x30:]))
-	if lcn <= 0 || lcn > 1<<48 {
+	if lcn <= 0 || lcn > maxClusters {
 		return nil, 0, fmt.Errorf("%w: MFT cluster %d", ErrNotNTFS, lcn)
 	}
 	var size int64
@@ -148,15 +153,31 @@ func (v *Volume) readMFTRuns(lcn int64) error {
 			return err
 		}
 	}
-	if v.MFTSize <= 0 || v.MFTSize/int64(v.RecordSize) > maxRecords {
+	// At least the reserved metafile records, the root among them, and
+	// no more than the volume holds.
+	if v.MFTSize < int64(v.RecordSize)*FirstUserRecord || v.MFTSize/int64(v.RecordSize) > maxRecords ||
+		v.Size > 0 && v.MFTSize > v.Size {
 		return fmt.Errorf("ntfs: $MFT size %d: %w", v.MFTSize, ErrCorrupt)
 	}
+	cs := int64(v.ClusterSize)
 	have := int64(0)
 	for _, r := range v.runs {
+		// $MFT is never sparse: a sparse run would let a damaged record
+		// claim a table of any size without a cluster behind it.
+		if r.lcn < 0 || v.Size > 0 && mulSat(r.lcn+r.length, cs) > v.Size+cs {
+			return fmt.Errorf("ntfs: $MFT run at cluster %d: %w", r.lcn, ErrCorrupt)
+		}
 		have += r.length
 	}
-	if have*int64(v.ClusterSize) < v.MFTSize {
-		return fmt.Errorf("ntfs: $MFT runs cover %d of %d bytes: %w", have*int64(v.ClusterSize), v.MFTSize, ErrCorrupt)
+	if mulSat(have, cs) < v.MFTSize {
+		return fmt.Errorf("ntfs: $MFT runs cover %d of %d bytes: %w", mulSat(have, cs), v.MFTSize, ErrCorrupt)
+	}
+	if v.Size == 0 {
+		// No volume size to check against: the end of the MFT must at
+		// least be there to read.
+		if err := v.readVirtual(make([]byte, cs), (v.MFTSize-1)/cs*cs); err != nil {
+			return fmt.Errorf("ntfs: reading the end of $MFT: %w", err)
+		}
 	}
 	return nil
 }
@@ -338,14 +359,16 @@ func walkRuns(b []byte, vcn int64, fn func(run)) error {
 		if ln == 0 || ln > 8 || lo > 8 || off+1+ln+lo > len(b) {
 			return fmt.Errorf("ntfs: runlist: %w", ErrCorrupt)
 		}
+		// The stream and every run end by maxClusters, so their byte
+		// offsets do not wrap.
 		length := int64(readUint(b[off+1 : off+1+ln]))
-		if length <= 0 || length > 1<<48 {
+		if length <= 0 || length > maxClusters-vcn {
 			return fmt.Errorf("ntfs: runlist length: %w", ErrCorrupt)
 		}
 		r := run{vcn: vcn, length: length, lcn: -1}
 		if lo > 0 {
 			lcn += readInt(b[off+1+ln : off+1+ln+lo])
-			if lcn < 0 || lcn > 1<<48 {
+			if lcn < 0 || lcn > maxClusters-length {
 				return fmt.Errorf("ntfs: runlist cluster: %w", ErrCorrupt)
 			}
 			r.lcn = lcn
@@ -401,6 +424,9 @@ func (v *Volume) readVirtual(buf []byte, off int64) error {
 		r := v.runs[i]
 		within := off - r.vcn*cs
 		n := min(int64(len(buf)), r.length*cs-within)
+		if n <= 0 {
+			return fmt.Errorf("ntfs: MFT offset %d: %w", off, ErrCorrupt)
+		}
 		if r.lcn < 0 {
 			clear(buf[:n])
 		} else if _, err := v.r.ReadAt(buf[:n], r.lcn*cs+within); err != nil {

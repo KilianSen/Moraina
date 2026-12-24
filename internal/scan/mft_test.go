@@ -606,3 +606,24 @@ func TestCloudFolder(t *testing.T) {
 		}
 	}
 }
+
+// A table without a root folder (fewer than 6 records, from a damaged
+// MFT) is an error, so that the scan lists folders instead, not a panic.
+func TestMFTTinyTable(t *testing.T) {
+	for _, n := range []int{0, 3, ntfs.RootRecord + 1} {
+		tab := &ntfs.Table{Files: make([]ntfs.File, n)}
+		idx := indexFolders(tab)
+		for _, rel := range [][]string{nil, {"x"}} {
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Errorf("%d records, %q: panic: %v", n, rel, r)
+					}
+				}()
+				if _, err := findRecord(tab, idx, rel); err == nil {
+					t.Errorf("%d records, %q: no error", n, rel)
+				}
+			}()
+		}
+	}
+}

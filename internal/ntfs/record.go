@@ -362,9 +362,9 @@ func (r *Record) add(a *attr) error {
 			a.total = min(a.total, mulSat(allocatedClusters(a.runs), r.cluster))
 		}
 		if len(a.name) > 0 {
-			r.Streams += a.total
+			r.Streams = addSat(r.Streams, a.total)
 			if isWofName(a.name) {
-				r.Wof += a.total
+				r.Wof = addSat(r.Wof, a.total)
 			}
 			return nil
 		}
@@ -484,6 +484,14 @@ func mulSat(a, b int64) int64 {
 		return math.MaxInt64
 	}
 	return a * b
+}
+
+// addSat returns a+b for a, b >= 0, or math.MaxInt64 if that overflows.
+func addSat(a, b int64) int64 {
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }
 
 // allocatedClusters counts the clusters a runlist allocates (its runs that

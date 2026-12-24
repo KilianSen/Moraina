@@ -21,3 +21,6 @@ func identify(path string) (Expect, error) {
 	}
 	return Expect{Kind: KindFile, Size: fi.Size(), MTime: fi.ModTime().Unix()}, nil
 }
+
+// identifyFile is identify: lstat already asks the file itself.
+func identifyFile(path string) (Expect, error) { return identify(path) }
