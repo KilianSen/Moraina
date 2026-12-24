@@ -35,7 +35,7 @@ mocked UI so far:
 - [ ] "Rescan as administrator" relaunches with only the current tab's path; the other tabs close.
 - [ ] Each cancelled scan of a stuck share can leave up to `Workers` threads blocked in the OS; repeated rescans pile them up (cap them, or `CancelSynchronousIo`).
 - [ ] Live refresh: a renamed folder gets new IDs (collapses); renaming a parent of a watched folder fails on Windows ("Stop watching" in the Live menu); every removed node keeps its 8-byte ID slot. Hard links: on Unix a new hard link to a file that had one name at the scan is counted in full until the folder of that name is listed again (Windows asks the file for its other names); when the link carrying a file's allocation is deleted and no other link of it is known yet, the allocation comes back only when another link's folder is listed again.
-- [ ] Snapshots do not save which files are further hard links (flagLinked): insights of a saved scan of hard-linked trees (rsnapshot, `cp -al`) still report them as compressed and their copies as reclaimable.
+- [ ] Snapshots saved before format 1.2 do not know which files are further hard links (flagLinked, saved since 1.2): insights of such an old saved scan of hard-linked trees (rsnapshot, `cp -al`) still report them as compressed and their copies as reclaimable; rescan to fix.
 - [ ] Hard links are only deduplicated on local NTFS and Unix filesystems.
 - [ ] Cleanup: a monorepo package without its own lockfile or `.git` gets "review"; subst and mapped drives are not recognized as aliases of rule paths.
 - [ ] The confirm dialog calls folders skipped to avoid a cloud download "not scanned (the scan was stopped)"; it should name the real reason.

@@ -20,8 +20,8 @@
 //
 //	bits     uvarint: bits 0-7 the scan.Rec* flags up to RecExcluded
 //	         (unknown ones are ignored), bit 8 a tag follows, bit 9 a link
-//	         target follows, bit 10 scan.RecFollowed (since 1.1); higher
-//	         bits are ignored
+//	         target follows, bit 10 scan.RecFollowed (since 1.1), bit 11
+//	         scan.RecLinked (since 1.2); higher bits are ignored
 //	name     uvarint length + bytes (the root's is unused)
 //	mtime    zigzag: modification time (unix seconds) minus the previous
 //	         record's
@@ -45,7 +45,11 @@
 // Minor versions: 1.0 the first; 1.1 adds the hidden (bit 6), excluded
 // (bit 7) and followed (bit 10) flags and Meta.Rules. A 1.0 reader reads a
 // 1.1 file without them (an excluded folder then counts as an empty
-// folder); a 1.1 reader reads a 1.0 file as before.
+// folder); a 1.1 reader reads a 1.0 file as before. 1.2 adds the linked
+// flag (bit 11: a further hard link, whose data is counted on another
+// file); older readers ignore it, as they ignore every bit above 10, and
+// read such a file as a file allocating nothing (as before 1.2, when it
+// was not saved).
 //
 // Tags index the rules the scan used (Meta.Rules, by ID; a file without
 // them used patterns.Default's), which a reader may map to its own rules
@@ -69,13 +73,14 @@ const Ext = ".diskvis"
 const (
 	magic        = "DiskVis\x1a"
 	major        = 1
-	minor        = 1
+	minor        = 2
 	maxMeta      = 1 << 20
 	maxName      = 1 << 14
 	maxTarget    = 1 << 15
 	bitTag       = 1 << 8
 	bitTarget    = 1 << 9
 	bitFollowed  = 1 << 10
+	bitLinked    = 1 << 11
 	recFlagsMask = 0xff
 	trailerMark  = "\x00END"
 )
