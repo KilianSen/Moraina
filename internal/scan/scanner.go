@@ -111,8 +111,7 @@ type Scan struct {
 	// nothing is counted twice.
 	binds map[string]bool
 
-	linkMu sync.Mutex
-	links  map[[2]uint64]struct{} // hard links already counted (dev, ino)
+	hard hardLinks // files with several links; see links.go
 
 	deniedMu    sync.Mutex
 	deniedPaths []string // the first maxDeniedPaths folders denied
@@ -180,7 +179,6 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 		start:      time.Now(),
 		done:       make(chan struct{}),
 		idle:       make(chan struct{}),
-		links:      make(map[[2]uint64]struct{}),
 	}
 	s.Tree.Root.mtime.Store(fi.ModTime().Unix())
 	s.rootDev = devOf(fi)
@@ -229,6 +227,7 @@ func (s *Scan) startListing() {
 	idle := s.idle
 	go func() {
 		workers.Wait()
+		s.endLinks()
 		s.stop(false) // before Idle, so a scan that is idle is also done
 		listers.Wait()
 		if d := idleDelay.Load(); d > 0 {
@@ -398,6 +397,8 @@ func (s *Scan) readDir(it item, l *listerHandle) []item {
 	// Hard links are counted once among the entries that are not
 	// excluded (on Windows; elsewhere addEntry does it).
 	l.vol.countLinks(it.path, entries, func(i int) bool { return len(excluded) > i && excluded[i] })
+	var notes []linkNote
+	track := l.vol.tracksLinks(it.path)
 	for i := range entries {
 		e := &entries[i]
 		n := newNode(e.name, dir, e.mtime)
@@ -417,17 +418,15 @@ func (s *Scan) readDir(it item, l *listerHandle) []item {
 		}
 		s.addEntry(&d, it, covered, n, e)
 		d.kids = append(d.kids, n)
+		if track && e.ino != 0 && !e.dir && !e.link {
+			notes = append(notes, linkNote{e.ino, n, e.linked})
+		}
 	}
 	if s.ctx.Err() != nil || !s.Tree.attach(dir, d.kids) {
-		// Cancelled, or removed meanwhile: nothing more to read below
-		// it, and the links followed here hold their targets no more.
-		for _, k := range d.kids {
-			if k.has(flagFollowed) {
-				s.release(k)
-			}
-		}
+		s.discard(d.kids)
 		return nil
 	}
+	l.vol.noteLinks(notes)
 	s.Tree.setLinkTargets(d.links)
 
 	ndirs := int64(len(d.sub)) + d.ncloud
@@ -437,6 +436,21 @@ func (s *Scan) readDir(it item, l *listerHandle) []item {
 	s.bytes.Add(d.size)
 	s.alloc.Add(d.alloc)
 	return d.sub
+}
+
+// discard lets go of the nodes of a listing that is not added to the tree
+// (the scan was cancelled, or the folder removed meanwhile): nothing more
+// is read below it, the links followed there hold their targets no more,
+// nor do the files there carry the data of other links.
+func (s *Scan) discard(kids []*Node) {
+	for _, k := range kids {
+		if k.has(flagFollowed) {
+			s.release(k)
+		}
+		if !k.IsDir() {
+			s.hard.discard(k)
+		}
+	}
 }
 
 // IsPermission reports whether err means access was denied:
@@ -535,8 +549,11 @@ func (s *Scan) addEntry(d *dirResult, it item, covered bool, n *Node, e *entry) 
 		if e.alloc == 0 && e.size > 0 && !e.linked && !e.cloud {
 			n.setFlag(flagNoData)
 		}
-		if e.nlink > 1 && !s.firstLink(e.dev, e.ino) {
+		if e.nlink > 1 && !s.hard.see(linkKey{e.dev, e.ino}, n, e.carrier) {
 			e.alloc, e.linked = 0, true // a hard link to data already counted
+		}
+		if e.linked {
+			n.setFlag(flagLinked)
 		}
 		n.size.Store(e.size)
 		n.alloc.Store(e.alloc)
@@ -575,17 +592,6 @@ func (s *Scan) skipFirmlinked(n *Node, source string, links *[]linkTarget) {
 	*links = append(*links, linkTarget{n, source})
 }
 
-func (s *Scan) firstLink(dev, ino uint64) bool {
-	key := [2]uint64{dev, ino}
-	s.linkMu.Lock()
-	defer s.linkMu.Unlock()
-	if _, seen := s.links[key]; seen {
-		return false
-	}
-	s.links[key] = struct{}{}
-	return true
-}
-
 // entry is one directory entry as returned by a platform lister.
 type entry struct {
 	name            string
@@ -599,6 +605,36 @@ type entry struct {
 	// linked is set when alloc was cleared because another hard link of
 	// the file was counted already.
 	linked bool
+	// carrier, found before a live refresh adds a new hard link, is the
+	// node of another link of the file whose data the tree counts.
+	carrier *Node
+}
+
+// linkNote tells which node a listed file with a file ID became (Windows),
+// for working out the carriers of hard links once the scan is done.
+type linkNote struct {
+	ino    uint64
+	n      *Node
+	linked bool
+}
+
+// endLinks is called when a listing scan is done: the volume information
+// hands over which nodes are links of which (Windows) and lets go of what
+// it kept for counting them.
+func (s *Scan) endLinks() {
+	t := s.Tree
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	s.vol.endScan(func(ino uint64, carrier, link uint32) {
+		if int(carrier) >= len(t.nodes) || int(link) >= len(t.nodes) || carrier == 0 {
+			return
+		}
+		c, l := t.nodes[carrier], t.nodes[link]
+		if c.ID != carrier || l.ID != link || c.IsDir() || l.IsDir() {
+			return
+		}
+		s.hard.add(linkKey{0, ino}, c, l)
+	})
 }
 
 // listDirStd lists a directory with the standard library only. It is the

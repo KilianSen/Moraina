@@ -389,6 +389,7 @@ func (s *Scan) buildMFT(tab *ntfs.Table, idx *folders, root uint32) error {
 	if s.ctx.Err() != nil {
 		return s.ctx.Err()
 	}
+	s.vol.markCounted(b.counted)
 	s.publishMFT(b.order, b.rootKids, b.rootTotals, b.links)
 	return nil
 }
@@ -485,8 +486,13 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 		if alloc == 0 && size > 0 && !cloud {
 			n.setFlag(flagNoData)
 		}
-		if b.counted[word]&bit != 0 {
+		switch {
+		case b.counted[word]&bit != 0:
 			alloc = 0 // a hard link to data already counted
+			n.setFlag(flagLinked)
+			b.s.hard.see(mftLinkKey(rec, f), n, nil)
+		case b.names(rec) > 1:
+			b.s.hard.see(mftLinkKey(rec, f), n, nil)
 		}
 		b.counted[word] |= bit
 		n.size.Store(size)
@@ -495,6 +501,19 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 		t[1] += alloc
 		t[2]++
 	}
+}
+
+// names returns how many names (hard links) the file in record rec has.
+func (b *mftBuilder) names(rec uint32) int {
+	n := 0
+	b.tab.Names(rec, func(ntfs.NameRef) { n++ })
+	return n
+}
+
+// mftLinkKey is the hardLinks key of the file f in record rec: its file
+// ID, as a folder listing has it.
+func mftLinkKey(rec uint32, f *ntfs.File) linkKey {
+	return linkKey{0, uint64(rec) | uint64(f.Seq)<<48}
 }
 
 // queue marks the folder record rec queued and reports whether it was not

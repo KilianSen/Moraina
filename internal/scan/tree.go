@@ -40,6 +40,10 @@ const (
 	// in it) that an MFT scan found: a folder listing never shows them, so
 	// a live refresh keeps them and lists nothing below them.
 	flagMeta
+	// flagLinked marks a file that is a further hard link of data counted
+	// on another node, its carrier (see hardLinks): it allocates nothing
+	// here, and removing it alone frees nothing.
+	flagLinked
 )
 
 // tagShift is where a node's patterns.Tag lives in its flags, so that the
@@ -283,10 +287,10 @@ func (t *Tree) Get(id uint32) *Node {
 // forget lets go of the nodes below the node n, which was just removed
 // (Remove, a live refresh), so that their memory can be freed: their IDs
 // now lead to n, which keeps them unknown (lookup finds n removed) and
-// leads Nearest to the folder above n. release, if not nil, is called for
-// n and each node below it that is a followed link, so that its target can
-// be followed again. Caller holds t.mu for writing.
-func (t *Tree) forget(n *Node, release func(*Node)) {
+// leads Nearest to the folder above n. gone, if not nil, is called for n
+// and each node below it (see Scan.forgotten). Caller holds t.mu for
+// writing.
+func (t *Tree) forget(n *Node, gone func(*Node)) {
 	stack := slices.Clone(n.children)
 	n.children = nil
 	for len(stack) > 0 {
@@ -298,16 +302,16 @@ func (t *Tree) forget(n *Node, release func(*Node)) {
 		if c.has(flagLink | flagFollowed) {
 			delete(t.linkTargets, c.ID)
 		}
-		if c.has(flagFollowed) && release != nil {
-			release(c)
+		if gone != nil {
+			gone(c)
 		}
 		stack = append(stack, c.children...)
 	}
 	if n.has(flagLink | flagFollowed) {
 		delete(t.linkTargets, n.ID)
 	}
-	if n.has(flagFollowed) && release != nil {
-		release(n)
+	if gone != nil {
+		gone(n)
 	}
 }
 

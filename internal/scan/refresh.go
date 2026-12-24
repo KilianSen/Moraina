@@ -96,7 +96,7 @@ func (s *Scan) refreshVol() *volInfo {
 		if s.vol == nil {
 			s.vol = newVolInfo(s.Tree.RootPath)
 		}
-		r.vol = refreshVolOf(s.vol)
+		r.vol = refreshVolOf(s.vol, s)
 	})
 	return r.vol
 }
@@ -119,7 +119,8 @@ type refresher struct {
 	listed  atomic.Int64
 	more    []target // parents of folders that turned out to be gone
 	// nlinks holds the link counts of changed files in the folder being
-	// patched that need one, asked before the tree is locked (prepare).
+	// patched that need one, asked before the tree is locked (prepare);
+	// for new files countLinks puts it in the listing's entries.
 	nlinks map[string]uint32
 }
 
@@ -402,7 +403,31 @@ func (r *refresher) prepare(n *Node, it item, entries []entry) map[string]follow
 			follows[e.name] = s.resolveFollow(it, e.name)
 		}
 	}
+	r.newLinks(n, it.path, entries, exHere)
 	return follows
+}
+
+// newLinks works out which new files among the listing entries of the
+// folder n, at path, may be hard links of files counted already, where the
+// listing has no link counts (Windows; see volInfo.countLinks). exHere is
+// what the excluder matches in the folder.
+func (r *refresher) newLinks(n *Node, path string, entries []entry, exHere map[string]bool) {
+	if !r.vol.linksByID(path) {
+		return
+	}
+	t := r.s.Tree
+	files := map[string]bool{}
+	t.mu.RLock()
+	for _, c := range n.children {
+		if c.flags.Load()&(flagDir|flagLink) == 0 {
+			files[c.Name] = true
+		}
+	}
+	t.mu.RUnlock()
+	ex := r.s.opts.Exclude
+	r.vol.countLinks(path, entries, func(i int) bool {
+		return files[entries[i].name] || ex != nil && ex.match(exHere, entries[i].name)
+	})
 }
 
 // gone reports whether a listing failed because the folder is not there
@@ -452,7 +477,18 @@ func (r *refresher) apply(n *Node, it item, entries []entry, listErr error, tags
 	if ex := r.s.opts.Exclude; ex != nil {
 		l.exHere = ex.inDir(it.path)
 	}
+	// The entries of children there are first: a file of a new name that
+	// is a hard link of one of them (on Unix, where the link count tells)
+	// finds it known as linked.
+	var fresh []int
 	for i := range entries {
+		if l.byName[entries[i].name] == nil {
+			fresh = append(fresh, i)
+			continue
+		}
+		r.entry(l, i, &entries[i])
+	}
+	for _, i := range fresh {
 		r.entry(l, i, &entries[i])
 	}
 	for _, c := range l.byName {
@@ -556,7 +592,11 @@ func (r *refresher) commit(n *Node, l *listing) {
 func (r *refresher) drop(p *patch, c *Node) {
 	p.drop(c)
 	c.setFlag(flagRemoved)
-	r.s.Tree.forget(c, r.s.release)
+	r.s.Tree.forget(c, func(n *Node) {
+		if took := r.s.forgotten(n); took != nil {
+			r.mark(took)
+		}
+	})
 	if len(r.removed) < maxRefreshIDs {
 		r.removed = append(r.removed, c.ID)
 	}
@@ -669,8 +709,19 @@ func (r *refresher) updateFile(p *patch, c *Node, e *entry, dir string) {
 		// compressed or made sparse. A node allocating nothing may be a
 		// further hard link, which stays at nothing.
 		alloc = oldAlloc
-		if oldAlloc != 0 && e.alloc != oldAlloc ||
-			e.cloud != c.has(flagCloud) && (oldAlloc != 0 || e.cloud || !r.isLink(e, dir)) {
+		switch {
+		case c.has(flagLinked):
+			// A further hard link takes over the data if its carrier left
+			// the tree.
+			if r.takeOver(c, e, dir) {
+				alloc = e.alloc
+			}
+		case oldAlloc != 0 && e.nlink > 1 && !r.s.hard.see(linkKey{e.dev, e.ino}, c, nil):
+			// Linked since the scan to a file counted in full meanwhile.
+			alloc = 0
+			c.setFlag(flagLinked)
+		case oldAlloc != 0 && e.alloc != oldAlloc,
+			e.cloud != c.has(flagCloud) && (oldAlloc != 0 || e.cloud || !r.isLink(e, dir)):
 			alloc = e.alloc
 			setNoData(c, e)
 		}
@@ -679,7 +730,11 @@ func (r *refresher) updateFile(p *patch, c *Node, e *entry, dir string) {
 		// listing has no link count: the file is asked, only for files
 		// that were counted as such a link (or as allocating nothing).
 		alloc = 0
+		if c.has(flagLinked) && r.takeOver(c, e, dir) {
+			alloc = e.alloc
+		}
 	default:
+		c.flags.And(^flagLinked)
 		setNoData(c, e)
 	}
 	if cloud := e.cloud; cloud != c.has(flagCloud) {
@@ -699,6 +754,26 @@ func (r *refresher) updateFile(p *patch, c *Node, e *entry, dir string) {
 	p.size += size - oldSize
 	p.alloc += alloc - oldAlloc
 	r.mark(c)
+}
+
+// takeOver tells the tree's hard links that the further link c is listed
+// again with the entry e, and reports whether c now carries the file's
+// data (its carrier left the tree): then it is no further link any more.
+func (r *refresher) takeOver(c *Node, e *entry, dir string) bool {
+	var key linkKey
+	switch {
+	case e.nlink > 1 && e.ino != 0:
+		key = linkKey{e.dev, e.ino}
+	case e.ino != 0 && r.vol.linksByID(dir):
+		key = linkKey{0, e.ino}
+	default:
+		return false
+	}
+	if !r.s.hard.relisted(key, c) {
+		return false
+	}
+	c.flags.And(^flagLinked)
+	return true
 }
 
 // setNoData sets flagNoData on the file c as its listing entry e says.

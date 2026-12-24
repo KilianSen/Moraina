@@ -654,3 +654,47 @@ func TestRefreshKeepsMFTMetafiles(t *testing.T) {
 	}
 	checkTotals(t, tr.Root)
 }
+
+// Hard links in an MFT scan are known by file: removing the link that
+// carries the allocation hands it to another link, so the folder keeps
+// its allocation while the data is on disk.
+func TestMFTHardLinkCarrier(t *testing.T) {
+	s := scanImage(t, "c4k")
+	tr := s.Tree
+	links := nodeAt(t, tr, "links")
+	before := links.Alloc()
+	var carriers []*Node
+	linked := 0
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		for _, c := range n.children {
+			switch {
+			case c.IsDir():
+				walk(c)
+			case c.has(flagLinked):
+				linked++
+				if c.Alloc() != 0 {
+					t.Errorf("%s: further link allocates %d", c.Name, c.Alloc())
+				}
+			case c.Alloc() > 0:
+				carriers = append(carriers, c)
+			}
+		}
+	}
+	walk(links)
+	if len(carriers) != 2 || linked != 122 {
+		t.Fatalf("%d carriers, %d further links; want 2 and 122", len(carriers), linked)
+	}
+	for _, c := range carriers {
+		if err := s.Remove(c.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := links.Alloc(); got != before {
+		t.Errorf("links alloc %d after removing the carriers, want %d", got, before)
+	}
+	if got := s.Progress().Alloc; got != tr.Root.Alloc() {
+		t.Errorf("progress alloc %d, root %d", got, tr.Root.Alloc())
+	}
+	checkTotals(t, tr.Root)
+}

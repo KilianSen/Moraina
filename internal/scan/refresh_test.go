@@ -550,3 +550,113 @@ func TestRefreshAllocOnlyChange(t *testing.T) {
 		t.Errorf("progress alloc %d", got)
 	}
 }
+
+// Hard links and live refresh: new links of data counted already add no
+// allocation; when the link carrying the allocation goes while another
+// stays, the other takes it over (Remove too); totals match a rescan.
+func TestRefreshHardLinks(t *testing.T) {
+	root := t.TempDir()
+	j := func(p ...string) string { return filepath.Join(append([]string{root}, p...)...) }
+	const mib = 1 << 20
+	write(t, j("a.bin"), mib)
+	if err := os.Link(j("a.bin"), j("b.bin")); err != nil {
+		t.Skip(err)
+	}
+	write(t, j("single.bin"), mib)
+	s := scanDone(t, root, Options{})
+	alloc := func() int64 { return scanDone(t, root, Options{}).Tree.Root.Alloc() }
+	check := func(step string) {
+		t.Helper()
+		if got, want := s.Tree.Root.Alloc(), alloc(); got != want {
+			t.Errorf("%s: alloc %d after refresh, %d by rescan", step, got, want)
+		}
+		if got := s.Progress().Alloc; got != s.Tree.Root.Alloc() {
+			t.Errorf("%s: progress alloc %d, root %d", step, got, s.Tree.Root.Alloc())
+		}
+		checkTotals(t, s.Tree.Root)
+	}
+	refresh := func(dirs ...string) {
+		t.Helper()
+		d := make([]Dirty, 0, len(dirs))
+		for _, p := range dirs {
+			d = append(d, Dirty{Path: p})
+		}
+		if _, err := s.Refresh(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A new folder of links to data counted already (pnpm, WinSxS), and a
+	// new link to a file that had one name at the scan.
+	mkdir(t, j("store"))
+	for _, n := range []string{"l1.bin", "l2.bin", "l3.bin"} {
+		if err := os.Link(j("a.bin"), j("store", n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(j("single.bin"), j("single-link.bin")); err != nil {
+		t.Fatal(err)
+	}
+	refresh(root)
+	check("new links")
+
+	// The link carrying the allocation is deleted; the data stays.
+	carrier := func() string {
+		t.Helper()
+		var name string
+		s.Tree.mu.RLock()
+		defer s.Tree.mu.RUnlock()
+		var walk func(n *Node, rel string)
+		walk = func(n *Node, rel string) {
+			for _, c := range n.children {
+				switch {
+				case c.IsDir():
+					walk(c, filepath.Join(rel, c.Name))
+				case c.Alloc() > 0 && strings.HasPrefix(c.Name, "l") || c.Name == "a.bin" || c.Name == "b.bin":
+					if c.Alloc() > 0 {
+						name = filepath.Join(rel, c.Name)
+					}
+				}
+			}
+		}
+		walk(s.Tree.Root, "")
+		return name
+	}
+	first := carrier()
+	if first == "" {
+		t.Fatal("no node carries the linked data")
+	}
+	if err := os.Remove(j(first)); err != nil {
+		t.Fatal(err)
+	}
+	refresh(filepath.Dir(j(first)))
+	check("carrier deleted")
+
+	// Trashed through the app: Remove, then the refresh that sees it gone.
+	second := carrier()
+	if second == "" {
+		t.Fatal("the data was not handed to another link")
+	}
+	id := idOf(t, s.Tree, filepath.ToSlash(second))
+	if err := os.Remove(j(second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(id); err != nil {
+		t.Fatal(err)
+	}
+	refresh(filepath.Dir(j(second)))
+	check("carrier removed")
+
+	// Every link gone, then a new file in its place: counted in full.
+	for _, p := range []string{"a.bin", "b.bin", "store/l1.bin", "store/l2.bin", "store/l3.bin"} {
+		_ = os.Remove(j(filepath.FromSlash(p)))
+	}
+	refresh(root, j("store"))
+	check("all links deleted")
+	write(t, j("store", "l1.bin"), mib)
+	if err := os.Link(j("store", "l1.bin"), j("store", "l2.bin")); err != nil {
+		t.Fatal(err)
+	}
+	refresh(j("store"))
+	check("new linked file")
+}
