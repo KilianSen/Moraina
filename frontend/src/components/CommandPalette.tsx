@@ -45,7 +45,8 @@ export interface CommandItem {
   keywords?: string;
   icon: LucideIcon;
   accent?: boolean;
-  run: (newTab: boolean) => void;
+  /** Runs the command with the palette's current handlers (h). */
+  run: (h: Props, newTab: boolean) => void;
 }
 
 interface Props {
@@ -76,13 +77,26 @@ const GROUPS: CommandItem["group"][] = ["Active scan", "Drives", "Actions", "Sav
  * drive, saved scan, or app action in a couple of keystrokes.
  */
 export function CommandPalette(p: Props) {
-  const { onClose } = p;
+  const { onClose, volumes, recentScans, hasScan, canRescan, mode, theme } = p;
   const [query, setQuery] = useState("");
-  const [index, setIndex] = useState(0);
+  // The highlighted command, by id: the list changes while the palette is
+  // open (a scan finishes, a drive comes), and the same command stays
+  // highlighted. null (or gone from the list): the first one.
+  const [activeId, setActiveId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const titleId = useId();
+  const uid = useId();
+  const titleId = `${uid}title`;
+  const listId = `${uid}list`;
+  const optionId = (i: number) => `${uid}option-${i}`;
   const { ref: modalRef, onKeyDown: onModalKey, closeThen } = useModal({ onClose });
+  // The handlers, which App makes anew on each render: a command gets the
+  // current ones when run, so the list is only built again when what it
+  // shows changes (not 4 times a second while a scan runs).
+  const handlers = useRef(p);
+  useEffect(() => {
+    handlers.current = p;
+  });
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -90,8 +104,8 @@ export function CommandPalette(p: Props) {
 
   const all = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [];
-    if (p.hasScan) {
-      if (p.canRescan) {
+    if (hasScan) {
+      if (canRescan) {
         items.push({
           id: "scan:rescan",
           group: "Active scan",
@@ -99,8 +113,8 @@ export function CommandPalette(p: Props) {
           detail: isMac ? "⌘R" : "F5",
           keywords: "refresh reload scan again",
           icon: RefreshCw,
-          run: () => {
-            p.onScanCommand("rescan");
+          run: (h) => {
+            h.onScanCommand("rescan");
           },
         });
       }
@@ -112,8 +126,8 @@ export function CommandPalette(p: Props) {
           detail: isMac ? "⌘F" : "Ctrl+F",
           keywords: "find filter query",
           icon: Search,
-          run: () => {
-            p.onScanCommand("view:search");
+          run: (h) => {
+            h.onScanCommand("view:search");
           },
         },
         {
@@ -123,8 +137,8 @@ export function CommandPalette(p: Props) {
           detail: isMac ? "⌘↑" : `${altKey}↑`,
           keywords: "parent folder back",
           icon: ArrowUp,
-          run: () => {
-            p.onScanCommand("up");
+          run: (h) => {
+            h.onScanCommand("up");
           },
         },
         {
@@ -134,8 +148,8 @@ export function CommandPalette(p: Props) {
           detail: `${altKey}1`,
           keywords: "map visual blocks",
           icon: LayoutGrid,
-          run: () => {
-            p.onScanCommand("view:map");
+          run: (h) => {
+            h.onScanCommand("view:map");
           },
         },
         {
@@ -145,8 +159,8 @@ export function CommandPalette(p: Props) {
           detail: `${altKey}2`,
           keywords: "biggest top files",
           icon: Files,
-          run: () => {
-            p.onScanCommand("view:files");
+          run: (h) => {
+            h.onScanCommand("view:files");
           },
         },
         {
@@ -156,8 +170,8 @@ export function CommandPalette(p: Props) {
           detail: `${altKey}3`,
           keywords: "extensions categories",
           icon: ChartPie,
-          run: () => {
-            p.onScanCommand("view:types");
+          run: (h) => {
+            h.onScanCommand("view:types");
           },
         },
         {
@@ -167,8 +181,8 @@ export function CommandPalette(p: Props) {
           detail: `${altKey}4`,
           keywords: "old stale modified",
           icon: CalendarClock,
-          run: () => {
-            p.onScanCommand("view:age");
+          run: (h) => {
+            h.onScanCommand("view:age");
           },
         },
         {
@@ -178,8 +192,8 @@ export function CommandPalette(p: Props) {
           detail: `${altKey}5`,
           keywords: "delete free space reclaim cache",
           icon: Sparkles,
-          run: () => {
-            p.onScanCommand("view:cleanup");
+          run: (h) => {
+            h.onScanCommand("view:cleanup");
           },
         },
         {
@@ -189,8 +203,8 @@ export function CommandPalette(p: Props) {
           detail: `${altKey}6`,
           keywords: "insights",
           icon: Lightbulb,
-          run: () => {
-            p.onScanCommand("view:patterns");
+          run: (h) => {
+            h.onScanCommand("view:patterns");
           },
         },
         {
@@ -200,8 +214,8 @@ export function CommandPalette(p: Props) {
           detail: `${altKey}7`,
           keywords: "identical copies hash",
           icon: CopyCheck,
-          run: () => {
-            p.onScanCommand("view:dupes");
+          run: (h) => {
+            h.onScanCommand("view:dupes");
           },
         },
         {
@@ -211,13 +225,13 @@ export function CommandPalette(p: Props) {
           detail: `${altKey}8`,
           keywords: "extents fragmentation",
           icon: Grid3x3,
-          run: () => {
-            p.onScanCommand("view:diskmap");
+          run: (h) => {
+            h.onScanCommand("view:diskmap");
           },
         },
       );
     }
-    const sorted = [...p.volumes].sort((a, b) => Number(a.network) - Number(b.network));
+    const sorted = [...volumes].sort((a, b) => Number(a.network) - Number(b.network));
     for (const v of sorted) {
       if (!v.available) {
         continue;
@@ -231,8 +245,8 @@ export function CommandPalette(p: Props) {
         keywords: `${v.path} ${v.fs} ${v.network ? "network" : "local"} drive scan`,
         icon: v.network ? Network : HardDrive,
         accent: used > 90,
-        run: (newTab) => {
-          p.onScan(v.path, newTab);
+        run: (h, newTab) => {
+          h.onScan(v.path, newTab);
         },
       });
     }
@@ -243,8 +257,8 @@ export function CommandPalette(p: Props) {
         label: "Choose a folder to scan…",
         keywords: "open browse directory path",
         icon: FolderSearch,
-        run: (newTab) => {
-          p.onPickFolder(newTab);
+        run: (h, newTab) => {
+          h.onPickFolder(newTab);
         },
       },
       {
@@ -254,19 +268,19 @@ export function CommandPalette(p: Props) {
         detail: isMac ? "⌘T" : "Ctrl+T",
         keywords: "tab welcome start",
         icon: Plus,
-        run: () => {
-          p.onNewTab();
+        run: (h) => {
+          h.onNewTab();
         },
       },
       {
         id: "action:size-mode",
         group: "Actions",
-        label: p.mode === "alloc" ? "Show logical file sizes" : "Show allocated size on disk",
-        detail: p.mode === "alloc" ? "Currently: On disk" : "Currently: Size",
+        label: mode === "alloc" ? "Show logical file sizes" : "Show allocated size on disk",
+        detail: mode === "alloc" ? "Currently: On disk" : "Currently: Size",
         keywords: "size allocated disk logical mode",
         icon: HardDrive,
-        run: () => {
-          p.onMode(p.mode === "alloc" ? "size" : "alloc");
+        run: (h) => {
+          h.onMode(mode === "alloc" ? "size" : "alloc");
         },
       },
       {
@@ -275,8 +289,8 @@ export function CommandPalette(p: Props) {
         label: "Drive health (SMART)",
         keywords: "smart temperature wear ssd hdd health",
         icon: HeartPulse,
-        run: () => {
-          p.onHealth();
+        run: (h) => {
+          h.onHealth();
         },
       },
       {
@@ -285,41 +299,41 @@ export function CommandPalette(p: Props) {
         label: "Free space over time",
         keywords: "history chart trend graph storage",
         icon: LineChart,
-        run: () => {
-          p.onHistory();
+        run: (h) => {
+          h.onHistory();
         },
       },
       {
         id: "action:theme-dark",
         group: "Actions",
         label: "Theme: Dark",
-        detail: p.theme === Theme.ThemeDark ? "Active" : undefined,
+        detail: theme === Theme.ThemeDark ? "Active" : undefined,
         keywords: "appearance dark mode color",
         icon: Moon,
-        run: () => {
-          p.onTheme(Theme.ThemeDark);
+        run: (h) => {
+          h.onTheme(Theme.ThemeDark);
         },
       },
       {
         id: "action:theme-light",
         group: "Actions",
         label: "Theme: Light",
-        detail: p.theme === Theme.ThemeLight ? "Active" : undefined,
+        detail: theme === Theme.ThemeLight ? "Active" : undefined,
         keywords: "appearance light mode color",
         icon: Sun,
-        run: () => {
-          p.onTheme(Theme.ThemeLight);
+        run: (h) => {
+          h.onTheme(Theme.ThemeLight);
         },
       },
       {
         id: "action:theme-system",
         group: "Actions",
         label: "Theme: Follow system",
-        detail: p.theme === Theme.ThemeSystem ? "Active" : undefined,
+        detail: theme === Theme.ThemeSystem ? "Active" : undefined,
         keywords: "appearance system auto theme",
         icon: SunMoon,
-        run: () => {
-          p.onTheme(Theme.ThemeSystem);
+        run: (h) => {
+          h.onTheme(Theme.ThemeSystem);
         },
       },
       {
@@ -329,8 +343,8 @@ export function CommandPalette(p: Props) {
         detail: isMac ? "⌘," : "Ctrl+,",
         keywords: "preferences options config",
         icon: Settings,
-        run: () => {
-          p.onSettings();
+        run: (h) => {
+          h.onSettings();
         },
       },
       {
@@ -340,12 +354,12 @@ export function CommandPalette(p: Props) {
         detail: isMac ? "⌘/" : "Ctrl+/",
         keywords: "keys hotkeys help",
         icon: Keyboard,
-        run: () => {
-          p.onShortcuts();
+        run: (h) => {
+          h.onShortcuts();
         },
       },
     );
-    for (const s of p.recentScans) {
+    for (const s of recentScans) {
       items.push({
         id: `recent:${s.path}`,
         group: "Saved scans",
@@ -353,13 +367,13 @@ export function CommandPalette(p: Props) {
         detail: `Saved ${formatTaken(s.takenAt)}`,
         keywords: `${s.path} snapshot saved scan`,
         icon: s.remote ? Globe : FileClock,
-        run: () => {
-          p.onOpenRecent(s.path);
+        run: (h) => {
+          h.onOpenRecent(s.path);
         },
       });
     }
     return items;
-  }, [p]);
+  }, [volumes, recentScans, hasScan, canRescan, mode, theme]);
 
   const filtered = useMemo(() => {
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -372,12 +386,16 @@ export function CommandPalette(p: Props) {
     });
   }, [all, query]);
 
-  const clampedIndex = filtered.length > 0 ? Math.min(index, filtered.length - 1) : 0;
+  const activeIndex = Math.max(
+    0,
+    filtered.findIndex((item) => item.id === activeId),
+  );
+  const activeItem = filtered[activeIndex];
 
   useEffect(() => {
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-cmd-index="${clampedIndex}"]`);
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-cmd-index="${activeIndex}"]`);
     el?.scrollIntoView({ block: "nearest" });
-  }, [clampedIndex]);
+  }, [activeIndex]);
 
   const execute = (item: CommandItem | undefined, newTab: boolean) => {
     if (!item) {
@@ -387,28 +405,35 @@ export function CommandPalette(p: Props) {
     // again: a command can then move focus (to the search box, the tree) or
     // open another dialog without the palette's cleanup undoing it.
     closeThen(() => {
-      item.run(newTab);
+      item.run(handlers.current, newTab);
     });
   };
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      if (filtered.length > 0) {
-        setIndex((clampedIndex + 1) % filtered.length);
-      }
-      return;
+  const highlight = (i: number) => {
+    const item = filtered[(i + filtered.length) % filtered.length];
+    if (item) {
+      setActiveId(item.id);
     }
-    if (e.key === "ArrowUp") {
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const ctrl = isMac ? e.metaKey : e.ctrlKey;
+    const key = e.key.toLowerCase();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      if (filtered.length > 0) {
-        setIndex((clampedIndex - 1 + filtered.length) % filtered.length);
-      }
+      highlight(activeIndex + (e.key === "ArrowDown" ? 1 : -1));
       return;
     }
     if (e.key === "Enter") {
       e.preventDefault();
-      execute(filtered[clampedIndex], e.ctrlKey || e.metaKey);
+      execute(activeItem, e.ctrlKey || e.metaKey);
+      return;
+    }
+    // The key that opened the palette closes it again (the app's own
+    // shortcut does not see keys pressed in a dialog).
+    if (ctrl && !e.altKey && ((key === "k" && !e.shiftKey) || (key === "p" && e.shiftKey))) {
+      e.preventDefault();
+      onClose();
       return;
     }
     onModalKey(e);
@@ -437,7 +462,6 @@ export function CommandPalette(p: Props) {
       <motion.div
         role="dialog"
         aria-modal="true"
-        data-palette=""
         aria-labelledby={titleId}
         initial={{ opacity: 0, scale: 0.96, y: -8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -456,10 +480,17 @@ export function CommandPalette(p: Props) {
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
-              setIndex(0);
+              setActiveId(null);
             }}
             placeholder="Jump to a drive, saved scan, or action…"
             aria-label="Command palette search"
+            // The combobox pattern: the focus stays here, and the highlighted
+            // option (the one Enter runs) is announced as the active one.
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={activeItem ? optionId(activeIndex) : undefined}
             spellCheck={false}
             autoComplete="off"
             className="min-w-0 flex-1 bg-transparent text-[14px] text-fg outline-none placeholder:text-fg-subtle"
@@ -468,30 +499,54 @@ export function CommandPalette(p: Props) {
             Esc
           </kbd>
         </div>
-        <div ref={listRef} role="listbox" aria-label="Commands" className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div
+          ref={listRef}
+          id={listId}
+          role="listbox"
+          aria-label="Commands"
+          className="min-h-0 flex-1 overflow-y-auto p-2"
+        >
           {grouped.length === 0 ? (
-            <div className="px-3 py-8 text-center text-[13px] text-fg-muted">No matching commands.</div>
+            <div role="presentation" className="px-3 py-8 text-center text-[13px] text-fg-muted">
+              No matching commands.
+            </div>
           ) : (
-            grouped.map(({ group, items }) => (
-              <div key={group} className="mb-2 last:mb-0">
-                <div className="px-2.5 py-1 text-[11px] font-semibold text-fg-subtle">{group}</div>
+            grouped.map(({ group, items }, groupIdx) => (
+              <div key={group} role="group" aria-labelledby={`${uid}group-${groupIdx}`} className="mb-2 last:mb-0">
+                <div
+                  id={`${uid}group-${groupIdx}`}
+                  role="presentation"
+                  className="px-2.5 py-1 text-[11px] font-semibold text-fg-subtle"
+                >
+                  {group}
+                </div>
                 {items.map(({ item, flatIdx }) => {
-                  const active = flatIdx === clampedIndex;
+                  const active = flatIdx === activeIndex;
                   const Icon = item.icon;
                   return (
-                    <button
+                    // Not focusable: the focus stays in the search field, so
+                    // Enter always runs the highlighted command.
+                    <div
                       key={item.id}
-                      type="button"
+                      id={optionId(flatIdx)}
                       role="option"
+                      tabIndex={-1}
                       aria-selected={active}
                       data-cmd-index={flatIdx}
-                      onMouseEnter={() => {
-                        setIndex(flatIdx);
+                      onMouseDown={(e) => {
+                        e.preventDefault(); // keeps the focus in the field
+                      }}
+                      onMouseMove={() => {
+                        // Not on mouseenter: the list moving under a still
+                        // mouse (typing, a scan finishing) must not take over.
+                        if (!active) {
+                          setActiveId(item.id);
+                        }
                       }}
                       onClick={(e) => {
                         execute(item, e.ctrlKey || e.metaKey);
                       }}
-                      className={`relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors outline-none ${
+                      className={`relative flex w-full cursor-default items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors ${
                         active ? "text-fg" : "text-fg-muted hover:text-fg"
                       }`}
                     >
@@ -514,7 +569,7 @@ export function CommandPalette(p: Props) {
                       {item.detail && (
                         <span className="tabular relative z-10 shrink-0 text-[11px] text-fg-subtle">{item.detail}</span>
                       )}
-                    </button>
+                    </div>
                   );
                 })}
               </div>

@@ -462,16 +462,15 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const ctrl = isMac ? e.metaKey : e.ctrlKey;
-      // Ctrl+K / Cmd+K (or Ctrl+Shift+P / Cmd+Shift+P): command palette.
+      // Ctrl+K / Cmd+K (or Ctrl+Shift+P / Cmd+Shift+P): command palette. (The
+      // palette closes itself on the same keys: keys pressed in a dialog do
+      // not get here.)
       if (
-        ((e.key.toLowerCase() === "k" && ctrl && !e.altKey && !e.shiftKey) ||
-          (e.key.toLowerCase() === "p" && ctrl && e.shiftKey && !e.altKey)) &&
-        !document.querySelector('[aria-modal="true"]:not([data-palette])')
+        (e.key.toLowerCase() === "k" && ctrl && !e.altKey && !e.shiftKey) ||
+        (e.key.toLowerCase() === "p" && ctrl && e.shiftKey && !e.altKey)
       ) {
         e.preventDefault();
-        if (paletteOpen) {
-          setPaletteOpen(false);
-        } else if (!modalOpen) {
+        if (!modalOpen && !document.querySelector('[aria-modal="true"]')) {
           setPaletteOpen(true);
         }
         return;
@@ -534,7 +533,7 @@ export default function App() {
     return () => {
       window.removeEventListener("keydown", onKey);
     };
-  }, [modalOpen, paletteOpen, cycleTab, newTab, closeTab, selectTab]);
+  }, [modalOpen, cycleTab, newTab, closeTab, selectTab]);
 
   const pickFolder = useCallback(
     (inNewTab: boolean) => {
