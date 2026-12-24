@@ -30,7 +30,7 @@ func link(t *testing.T, target, link string) {
 func TestGuard(t *testing.T) {
 	t.Cleanup(Release)
 	trustOnly(t) // as root, the test's own links would be root's
-	base := t.TempDir()
+	base := realTemp(t)
 	dir := filepath.Join(base, "Moraina")
 	if err := Guard(dir, "scans"); err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestGuard(t *testing.T) {
 	}
 	Release()
 
-	protected := t.TempDir()
+	protected := realTemp(t)
 	// The config folder itself a link.
 	linked := filepath.Join(base, "linked")
 	link(t, protected, linked)
@@ -106,9 +106,21 @@ func TestSystemLinkUsers(t *testing.T) {
 	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
 		t.Skip("as root, every link made here is root's")
 	}
-	l := filepath.Join(t.TempDir(), "l")
-	link(t, t.TempDir(), l)
+	l := filepath.Join(realTemp(t), "l")
+	link(t, realTemp(t), l)
 	if systemLink(l) {
 		t.Errorf("a link of the user's trusted: %s", l)
 	}
+}
+
+// realTemp is t.TempDir with the system's own links resolved (on macOS the
+// temp folder is under /var, a link to /private/var): the tests replace
+// trustedLink, so a system link in their paths would be refused.
+func realTemp(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }

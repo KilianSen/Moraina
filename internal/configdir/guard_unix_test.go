@@ -28,7 +28,7 @@ func TestSystemLink(t *testing.T) {
 	}
 	// A folder of the user's, even one root could not have been tricked
 	// into: its entries are the user's to replace.
-	dir := t.TempDir()
+	dir := realTemp(t)
 	if ownedByRoot(dir, true) {
 		t.Errorf("the user's folder %s counted as root's", dir)
 	}
@@ -40,7 +40,7 @@ func TestSystemLink(t *testing.T) {
 // (Windows trusts no link: there the folder held must be at its path.)
 func TestGuardTrustedLink(t *testing.T) {
 	t.Cleanup(Release)
-	base := t.TempDir()
+	base := realTemp(t)
 	private := filepath.Join(base, "private")
 	if err := os.Mkdir(private, 0o700); err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestGuardTrustedLink(t *testing.T) {
 	sys := filepath.Join(base, "var")
 	link(t, private, sys)
 	planted := filepath.Join(private, "planted")
-	link(t, t.TempDir(), planted)
+	link(t, realTemp(t), planted)
 
 	trustOnly(t, sys)
 	if err := Guard(filepath.Join(sys, "folders", "Moraina"), "scans"); err != nil {
