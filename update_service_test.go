@@ -84,7 +84,7 @@ func TestUpdateTabArgs(t *testing.T) {
 	a := s.testScan(t, rootA)
 	b := s.testScan(t, rootB)
 	saved := filepath.Join(t.TempDir(), "b"+snapshotExt)
-	if err := s.SaveScanTo(b.Generation, saved); err != nil {
+	if err := s.saveScanTo(b.Generation, saved); err != nil {
 		t.Fatal(err)
 	}
 	opened, err := s.OpenScan(saved, b.Generation)

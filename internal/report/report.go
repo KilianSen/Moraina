@@ -121,6 +121,11 @@ func BuildAt(s *scan.Scan, id uint32, version string, opts Options) *Report {
 	if rootItem.ID != t.Root.ID {
 		files, dirs = rootItem.Files, rootItem.Dirs
 	}
+	// When the folder was scanned: a saved scan's own time, not today's.
+	scanned := s.StartedAt()
+	if o := s.Origin(); o != nil && o.TakenAt > 0 {
+		scanned = time.UnixMilli(o.TakenAt)
+	}
 	r := &Report{
 		Version:   version,
 		Root:      path,
@@ -131,7 +136,7 @@ func BuildAt(s *scan.Scan, id uint32, version string, opts Options) *Report {
 		Alloc:     rootItem.Alloc,
 		Errors:    p.Errors,
 		ElapsedMs: p.ElapsedMs,
-		ScannedAt: time.Now().UTC().Truncate(time.Second),
+		ScannedAt: scanned.UTC().Truncate(time.Second),
 		tree:      t,
 		rootID:    rootItem.ID,
 		opts:      opts,

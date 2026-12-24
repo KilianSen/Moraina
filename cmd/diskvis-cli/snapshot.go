@@ -29,5 +29,5 @@ func saveSnapshot(ctx context.Context, s *scan.Scan, path string, stdout io.Writ
 	if filepath.Ext(path) == "" && !strings.HasSuffix(path, ".") {
 		path += snapshot.Ext
 	}
-	return snapshot.WriteFile(ctx, path, s.Tree, meta)
+	return snapshot.SaveFile(ctx, path, s.Tree, meta)
 }

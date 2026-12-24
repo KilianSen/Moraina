@@ -46,6 +46,9 @@ type DiskService struct {
 	activeTab int
 	// snap holds the autosaves (snapshots.go).
 	snap snapshots
+	// sessionMine are the files this process last wrote to the session
+	// file, or restored from it (session.go). Guarded by sessionMu.
+	sessionMine []string
 
 	// The settings (settings_service.go).
 	prefs     *settings.Store

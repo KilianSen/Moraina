@@ -26,7 +26,7 @@ func TestExportReportTo(t *testing.T) {
 	out := t.TempDir()
 	for _, format := range []string{FormatHTML, FormatXLSX, FormatCSV, FormatText} {
 		path := filepath.Join(out, "report"+exportExt[format])
-		if err := s.ExportReportTo(sc.Generation, sc.Tree.Root.ID, ExportOptions{Format: format, Depth: -1, Files: 5, Mode: "size"}, path); err != nil {
+		if err := s.exportReportTo(sc.Generation, sc.Tree.Root.ID, ExportOptions{Format: format, Depth: -1, Files: 5, Mode: "size"}, path); err != nil {
 			t.Fatalf("%s: %v", format, err)
 		}
 		data, err := os.ReadFile(path)
@@ -54,7 +54,7 @@ func TestExportReportTo(t *testing.T) {
 			}
 		}
 	}
-	if err := s.ExportReportTo(sc.Generation+1, sc.Tree.Root.ID, ExportOptions{Format: FormatCSV}, filepath.Join(out, "x.csv")); err == nil {
+	if err := s.exportReportTo(sc.Generation+1, sc.Tree.Root.ID, ExportOptions{Format: FormatCSV}, filepath.Join(out, "x.csv")); err == nil {
 		t.Error("export of an older generation's IDs")
 	}
 	if got := reportName(sc, sc.Tree.Root.ID, ".html"); !strings.HasSuffix(got, ".html") || strings.ContainsAny(got, `\/:`) {

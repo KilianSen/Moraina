@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"diskvis/internal/configdir"
+	"diskvis/internal/fsutil"
 )
 
 // AlertsFileName is the name of the file that remembers which low-space
@@ -70,31 +71,51 @@ type Alerts struct {
 // A missing or unreadable file starts afresh.
 func OpenAlerts(path string) *Alerts {
 	a := &Alerts{path: path, state: map[string]alerted{}}
-	if path == "" {
-		return a
-	}
-	data, err := os.ReadFile(path) //nolint:gosec // our own file in the config folder
-	if err == nil {
-		_ = json.Unmarshal(data, &a.state)
-		if a.state == nil {
-			a.state = map[string]alerted{}
-		}
-	}
+	a.loadLocked()
 	return a
+}
+
+// loadLocked reads the state from the file, if it can. Caller holds a.mu.
+func (a *Alerts) loadLocked() {
+	if a.path == "" {
+		return
+	}
+	data, err := os.ReadFile(a.path)
+	if err != nil {
+		return
+	}
+	state := map[string]alerted{}
+	if json.Unmarshal(data, &state) == nil {
+		a.state = state
+	}
 }
 
 // Check reports whether to alert about the volume at path, free of total
 // bytes, at now, with its threshold: when it is low and was not alerted
 // about within RepeatAfter, or its free space dropped by another quarter of
-// the limit since. An alert it reports is remembered as shown.
+// the limit since. An alert it reports is remembered as shown; once the
+// free space is back above the limit, the next drop below it alerts again.
+//
+// Another DiskVis may check the same volumes (one running as
+// administrator): the file is read again under a lock first, so that an
+// alert the other just showed is not shown twice.
 func (a *Alerts) Check(path string, total, free int64, t Threshold, now time.Time) bool {
 	limit := t.Limit(total)
-	if limit <= 0 || free >= limit {
-		return false
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.path != "" {
+		release := fsutil.Lock(a.path)
+		defer release()
+		a.loadLocked()
+	}
 	last, seen := a.state[path]
+	if limit <= 0 || free >= limit {
+		if seen {
+			delete(a.state, path)
+			_ = a.saveLocked()
+		}
+		return false
+	}
 	step := max(limit/stepFraction, 1)
 	due := !seen || now.Sub(time.Unix(last.At, 0)) >= RepeatAfter || free <= last.Free-step
 	if !due {

@@ -19,6 +19,7 @@ import (
 	"diskvis/internal/integrate"
 	"diskvis/internal/scan"
 	"diskvis/internal/settings"
+	"diskvis/internal/snapshot"
 	"diskvis/internal/volumes"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -133,15 +134,31 @@ func singleInstanceID() string {
 }
 
 // singleInstance makes a second launch hand its arguments to this
-// instance and exit. nil (no lock) where the lock cannot work.
+// instance and exit. nil (no lock) where the lock cannot work, or another
+// program holds it (Windows: lockSquatted), so that DiskVis does not exit
+// at start.
+//
+// What a second launch hands over is encrypted with a key derived from
+// this user's secret in the config folder: on macOS the hand-over is a
+// distributed notification any process of the session (sandboxed ones
+// included) could post, to make DiskVis scan or open what it likes.
 func (s *IntegrationService) singleInstance() *application.SingleInstanceOptions {
 	if !singleInstanceUsable() {
 		return nil
 	}
-	return &application.SingleInstanceOptions{
-		UniqueID:               singleInstanceID(),
+	id := singleInstanceID()
+	if lockSquatted(id) {
+		log.Printf("the single instance lock is held by another program: running without it")
+		return nil
+	}
+	opts := &application.SingleInstanceOptions{
+		UniqueID:               id,
 		OnSecondInstanceLaunch: s.secondInstance,
 	}
+	if key, ok := snapshot.DeriveKey("single-instance"); ok {
+		opts.EncryptionKey = key
+	}
+	return opts
 }
 
 // secondInstance handles DiskVis started again: a folder or saved scan on
@@ -394,6 +411,20 @@ func (s *IntegrationService) sampler(ctx context.Context) {
 	}
 }
 
+// updateTray shows vols in the tray icon t, unless t was removed (or
+// replaced) while the drives were listed, which can take seconds: trayMu
+// keeps apply from removing it meanwhile.
+func (s *IntegrationService) updateTray(t *trayIcon, vols []volumes.Volume, units settings.Units, in settings.Integration) {
+	s.trayMu.Lock()
+	defer s.trayMu.Unlock()
+	s.mu.Lock()
+	current := s.tray == t
+	s.mu.Unlock()
+	if current {
+		t.update(vols, units, in)
+	}
+}
+
 // sample looks at the drives once. History is recorded if it is on and
 // due (or force, after a scan); alerts are checked if they are on.
 func (s *IntegrationService) sample(now time.Time, force bool) {
@@ -415,7 +446,7 @@ func (s *IntegrationService) sample(now time.Time, force bool) {
 	}
 	s.mu.Unlock()
 	if t != nil {
-		t.update(vols, v.Display.Units, in)
+		s.updateTray(t, vols, v.Display.Units, in)
 	}
 	if due {
 		rs := make([]history.Reading, 0, len(vols))

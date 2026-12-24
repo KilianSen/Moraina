@@ -114,13 +114,22 @@ type Meta struct {
 	// in tag order (tag t is Rules[t-1]); empty in files before 1.1, whose
 	// tags are those of patterns.Default.
 	Rules []string `json:"rules,omitempty"`
-	// InstallID identifies the DiskVis installation (and user) that made
-	// the scan (see InstallID): a scan is only trusted to name files on
-	// this computer if it matches. Empty in files written before it.
+	// InstallID identified the DiskVis installation (and user) that made
+	// the scan, in files of earlier versions (see LegacyInstallID). It is
+	// no longer written: it proved nothing, as every file carried it.
 	InstallID string `json:"installId,omitempty"`
 	// Volume identifies the volume the root was on when it was scanned
 	// (fileops.VolumeID), "" if unknown.
 	Volume string `json:"volume,omitempty"`
+	// Seal vouches that this installation wrote the file and nobody
+	// changed it since (see seal.go); "" if it was not sealed.
+	Seal string `json:"seal,omitempty"`
+	// Sealed is set by the reader once the whole file was read and its
+	// seal checked out. Never stored.
+	Sealed bool `json:"-"`
+	// trusted: MetaFor described a scan this installation trusts (a live
+	// scan, or a saved one trusted as made here), so WriteFile seals it.
+	trusted bool
 }
 
 // Progress returns the totals as a finished scan reports them.
@@ -178,7 +187,9 @@ func FoldCase(goos string) bool {
 }
 
 // MetaFor describes a finished scan for saving it. A scan read back from a
-// snapshot keeps its origin's host, system and time.
+// snapshot keeps its origin's host, system and time; only a live scan, or
+// a saved one trusted as made here, is sealed when written (WriteFile), so
+// that saving a scan from elsewhere never makes it trusted.
 func MetaFor(sc *scan.Scan, generator string) Meta {
 	p := sc.Progress()
 	m := Meta{
@@ -191,16 +202,10 @@ func MetaFor(sc *scan.Scan, generator string) Meta {
 	}
 	if o := sc.Origin(); o != nil {
 		m.Host, m.OS, m.TakenAt, m.Volume = o.Host, o.OS, o.TakenAt, o.Volume
-		// A scan from elsewhere keeps its origin's ID; one trusted as made
-		// here gets this installation's, so the copy stays trusted.
-		if o.Remote {
-			m.InstallID = o.InstallID
-		} else {
-			m.InstallID = InstallID()
-		}
+		m.trusted = !o.Remote
 		return m
 	}
-	m.InstallID = InstallID()
+	m.trusted = true
 	m.Volume, _ = fileops.VolumeID(sc.Tree.RootPath)
 	return m
 }

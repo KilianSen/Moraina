@@ -79,17 +79,18 @@ func (s *DiskService) ExportReport(generation int, id uint32, opts ExportOptions
 	if filepath.Ext(path) == "" {
 		path += ext
 	}
-	return path, s.ExportReportTo(generation, id, opts, path)
+	return path, s.exportReportTo(generation, id, opts, path)
 }
 
-// ExportReportTo writes the report of the node id to path.
-func (s *DiskService) ExportReportTo(generation int, id uint32, opts ExportOptions, path string) error {
+// exportReportTo writes the report of the node id to path. Not bound: the
+// frontend exports through ExportReport, whose path the user picked.
+func (s *DiskService) exportReportTo(generation int, id uint32, opts ExportOptions, path string) error {
 	sc, err := s.exportScan(generation, id)
 	if err != nil {
 		return err
 	}
 	var reportErr error
-	err = settings.WriteAtomicFunc(path, func(w io.Writer) error {
+	err = settings.SaveAtomicFunc(path, func(w io.Writer) error {
 		reportErr = s.writeReport(w, sc, id, opts)
 		return reportErr
 	})

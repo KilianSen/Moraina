@@ -352,3 +352,21 @@ func TestTextLimit(t *testing.T) {
 		t.Fatalf("lines = %q", lines)
 	}
 }
+
+// A report of a saved scan gives the time it was scanned, not today's.
+func TestScannedAt(t *testing.T) {
+	sc := scanOf(t, file("a.bin", 10))
+	taken := time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC)
+	saved := scan.Loaded(sc.Tree, 2, sc.Progress(), nil, &scan.Origin{TakenAt: taken.UnixMilli()})
+	r := BuildAt(saved, saved.Tree.Root.ID, "test", Options{Depth: -1})
+	if !r.ScannedAt.Equal(taken) {
+		t.Errorf("ScannedAt = %v, want %v", r.ScannedAt, taken)
+	}
+	var buf bytes.Buffer
+	if err := WriteHTML(&buf, r, Extras{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Scanned " + taken.Local().Format("2006-01-02 15:04"); !strings.Contains(buf.String(), want) {
+		t.Errorf("the page does not say %q", want)
+	}
+}

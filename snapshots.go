@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"diskvis/internal/configdir"
+	"diskvis/internal/fsutil"
 	"diskvis/internal/scan"
 	"diskvis/internal/settings"
 	"diskvis/internal/snapshot"
@@ -47,13 +48,16 @@ func init() {
 // snapshotExt is the extension of saved scans.
 const snapshotExt = snapshot.Ext
 
+// autosaveSubdir is the folder in the config folder that autosaveDir is.
+const autosaveSubdir = "scans"
+
 // autosaveDir is where finished scans are saved automatically.
 func autosaveDir() (string, error) {
 	dir, err := configdir.Dir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "scans"), nil
+	return filepath.Join(dir, autosaveSubdir), nil
 }
 
 // snapshots is the DiskService's state for saved scans.
@@ -89,7 +93,7 @@ func recentScan(path string, m *snapshot.Meta, autosave bool) RecentScan {
 	return RecentScan{
 		Path: path, RootPath: m.RootPath, Host: m.Host, OS: m.OS, TakenAt: m.TakenAt,
 		Files: m.Files, Dirs: m.Dirs, Bytes: m.Bytes, Alloc: m.Alloc, Cancelled: m.Cancelled,
-		Autosave: autosave, Remote: !madeHere(m, path),
+		Autosave: autosave, Remote: !looksMadeHere(m, path),
 	}
 }
 
@@ -176,8 +180,21 @@ func (s *DiskService) autosave(ctx context.Context, sc *scan.Scan) (string, erro
 	}
 	s.snap.autosaved[sc.Generation] = path
 	s.snap.mu.Unlock()
-	pruneAutosaves(dir, key, s.store().Get().Snapshots.AutosaveKeep)
+	pruneAutosaves(dir, key, s.store().Get().Snapshots.AutosaveKeep, s.filesInUse())
 	return path, nil
+}
+
+// filesInUse are the saved scans pruning must not delete: those open tabs
+// were opened from or autosaved to, and those the session file lists
+// (maybe another DiskVis's tabs), all to be reopened.
+func (s *DiskService) filesInUse() []string {
+	files := s.sessionFiles()
+	if path, err := sessionFile(); err == nil {
+		sessionMu.Lock()
+		files = append(files, readSession(path)...)
+		sessionMu.Unlock()
+	}
+	return files
 }
 
 // staleTempAge is how old a temporary file of an unfinished save in the
@@ -208,8 +225,9 @@ func sweepAutosaveTemps() {
 	}
 }
 
-// pruneAutosaves keeps the newest keep autosaves whose names start with key.
-func pruneAutosaves(dir, key string, keep int) {
+// pruneAutosaves keeps the newest keep autosaves whose names start with key,
+// and those in inUse.
+func pruneAutosaves(dir, key string, keep int, inUse []string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -224,7 +242,10 @@ func pruneAutosaves(dir, key string, keep int) {
 	}
 	slices.Sort(mine) // by time: the names end in a sortable timestamp
 	for _, n := range mine[:max(len(mine)-keep, 0)] {
-		_ = os.Remove(filepath.Join(dir, n))
+		path := filepath.Join(dir, n)
+		if !slices.ContainsFunc(inUse, func(f string) bool { return sameRoot(f, path) }) {
+			_ = os.Remove(path)
+		}
 	}
 }
 
@@ -263,16 +284,18 @@ func addRecent(file string) {
 	if dir, err := autosaveDir(); err == nil && sameRoot(filepath.Dir(file), dir) {
 		return
 	}
-	legacyList() // made from the list as it was before this file joins it
 	recentMu.Lock()
 	defer recentMu.Unlock()
-	list := slices.DeleteFunc(readRecent(), func(p string) bool { return sameRoot(p, file) })
-	list = append([]string{file}, list...)
-	list = list[:min(len(list), maxRecent)]
 	path, err := recentFile()
 	if err != nil {
 		return
 	}
+	// Another DiskVis may add to the list at the same time.
+	release := fsutil.Lock(path)
+	defer release()
+	list := slices.DeleteFunc(readRecent(), func(p string) bool { return sameRoot(p, file) })
+	list = append([]string{file}, list...)
+	list = list[:min(len(list), maxRecent)]
 	data, _ := json.Marshal(list)
 	_ = settings.WriteAtomic(path, data) // another instance may be reading it
 }
@@ -408,17 +431,19 @@ func (s *DiskService) SaveScan(generation int) (string, error) {
 	if filepath.Ext(path) == "" {
 		path += snapshot.Ext
 	}
-	return path, s.SaveScanTo(generation, path)
+	return path, s.saveScanTo(generation, path)
 }
 
-// SaveScanTo saves the scan of generation to path.
-func (s *DiskService) SaveScanTo(generation int, path string) error {
+// saveScanTo saves the scan of generation to path. Not bound: the
+// frontend saves through SaveScan, whose path the user picked, so that
+// script in the window cannot write files where it likes.
+func (s *DiskService) saveScanTo(generation int, path string) error {
 	t, err := s.finishedScan(generation)
 	if err != nil {
 		return err
 	}
 	sc := t.sc
-	if err := snapshot.WriteFile(context.Background(), path, sc.Tree, snapshot.MetaFor(sc, "DiskVis "+version)); err != nil {
+	if err := snapshot.SaveFile(context.Background(), path, sc.Tree, snapshot.MetaFor(sc, "DiskVis "+version)); err != nil {
 		return err
 	}
 	addRecent(path)
