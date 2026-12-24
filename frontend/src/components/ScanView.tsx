@@ -965,6 +965,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   useEffect(() => {
     keyActions.current = { sel, fileActions, parent: parentCrumbId, openDir };
   });
+  // Picks a view as a click on its tab does (Alt+1 to Alt+9, the palette); set below.
+  const pickView = useRef<(id: Tab) => void>(() => undefined);
   useEffect(() => {
     if (!active || !hasScan) {
       return;
@@ -1012,7 +1014,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         const target = TABS[Number(e.code.slice(5)) - 1];
         if (target) {
           e.preventDefault();
-          setTab(target.id);
+          pickView.current(target.id);
         }
       } else if (e.key === "F6" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -1032,7 +1034,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     return () => {
       window.removeEventListener("keydown", onKey);
     };
-  }, [active, hasScan, tabKey, setTab]);
+  }, [active, hasScan, tabKey]);
 
   const selectionInfo = useLive(
     () => (scan && sel.multi ? Disk.Selection(gen, sel.list()) : null),
@@ -1089,12 +1091,10 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         if (parent) {
           up(parent);
         }
-      } else if (cmd === "view:search") {
-        goSearch();
       } else if (cmd.startsWith("view:")) {
         const id = cmd.slice(5) as Tab;
         if (TAB_IDS.includes(id)) {
-          setTab(id);
+          pickView.current(id);
         }
       }
     };
@@ -1102,7 +1102,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     return () => {
       window.removeEventListener("diskvis:cmd", onCmd);
     };
-  }, [active, scan, scanning, origin, startScan, goSearch, setTab]);
+  }, [active, scan, scanning, origin, startScan]);
   /** Clearing the search: back to the view it was started from, if any. */
   const leaveSearch = () => {
     setQuery("");
@@ -1119,6 +1119,18 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     setSearchFrom(null);
     setTab(id);
   };
+  // A view picked by key or in the palette: as a click on its tab, so a
+  // later Escape in the search does not go back to a view left long ago;
+  // Search as Ctrl+F (back to the view shown, the box focused).
+  useEffect(() => {
+    pickView.current = (id) => {
+      if (id === "search") {
+        goSearch();
+      } else {
+        chooseView(id);
+      }
+    };
+  });
   // Ctrl+F (Cmd+F) goes to the search box of the tab shown.
   const ctrlF = useRef(goSearch);
   useEffect(() => {

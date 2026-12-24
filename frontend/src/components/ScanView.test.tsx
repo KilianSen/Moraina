@@ -341,3 +341,44 @@ describe("ScanView units", () => {
     expect(tree()).toContain("1.50 MB");
   });
 });
+
+describe("ScanView view shortcuts and the search", () => {
+  const altDigit = (n: number) => {
+    act(() => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: String(n), code: `Digit${n}`, altKey: true, bubbles: true }),
+      );
+    });
+  };
+  const selected = () => document.querySelector("[role='tab'][aria-selected='true']")?.textContent ?? "";
+  const searchBox = () => document.querySelector<HTMLInputElement>("input[role='searchbox']");
+
+  it("goes back to the view Search was entered from by Alt+9, not to an older one", async () => {
+    answers.set("StartScan", () => ({ generation: 5, rootId: 1, rootPath: "C:\\", snapshot: null }));
+    answers.set("Progress", () => progress(5, true));
+    render(<ScanView {...viewProps({ seq: 1, kind: "scan", path: "C:\\" })} />);
+    await flush();
+    altDigit(2);
+    expect(selected()).toContain("Largest files");
+    // Ctrl+F from Largest files, then Alt+1 (Treemap), then Alt+9 (Search).
+    act(() => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }));
+    });
+    await flush();
+    expect(selected()).toContain("Search");
+    altDigit(1);
+    await flush();
+    expect(selected()).toContain("Treemap");
+    altDigit(9);
+    await flush();
+    expect(selected()).toContain("Search");
+    // Alt+9 puts the focus in the search box, as Ctrl+F does.
+    expect(document.activeElement).toBe(searchBox());
+    // Escape on the empty box: back to the Treemap, where Search was entered from.
+    act(() => {
+      searchBox()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await flush();
+    expect(selected()).toContain("Treemap");
+  });
+});
