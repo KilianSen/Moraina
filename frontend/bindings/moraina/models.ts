@@ -424,12 +424,12 @@ export interface InsightsInfo {
  */
 export interface IntegrationStatus {
     /**
-     * Autostart: DiskVis starts when the user logs in.
+     * Autostart: Moraina starts when the user logs in.
      */
     "autostart": integrate$0.Status;
 
     /**
-     * ContextMenu: "Scan with DiskVis" in the file manager.
+     * ContextMenu: "Scan with Moraina" in the file manager.
      */
     "contextMenu": integrate$0.Status;
 
@@ -722,7 +722,7 @@ export interface StartupInfo {
 
     /**
      * ForeignUser: elevated with another account's credentials than the
-     * user who launched DiskVis, so moving to the trash is turned off.
+     * user who launched Moraina, so moving to the trash is turned off.
      */
     "foreignUser": boolean;
 }

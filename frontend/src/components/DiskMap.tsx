@@ -114,7 +114,7 @@ interface Props {
 /**
  * Where the files of the scan lie on their volume, in the manner of a
  * defragmenter's cluster map, how fragmented they are, and what the
- * platform's own tools advise. DiskVis only reads here; it never moves data.
+ * platform's own tools advise. Moraina only reads here; it never moves data.
  * The analysis runs on demand and stays in the backend with the scan.
  */
 export function DiskMap(props: Props) {
@@ -385,7 +385,7 @@ export function DiskMap(props: Props) {
                 <EmptyState
                   icon={Grid3x3}
                   title="See where the files lie on the disk"
-                  hint="Analyze reads where each file of the scan is stored on the volume and how many pieces it is in, like a defragmenter's cluster map. DiskVis only reads; it never moves data."
+                  hint="Analyze reads where each file of the scan is stored on the volume and how many pieces it is in, like a defragmenter's cluster map. Moraina only reads; it never moves data."
                 />
               </div>
             )}

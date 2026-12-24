@@ -9,7 +9,7 @@ describe("snapshots", () => {
     expect(formatCountDelta(-1200)).toMatch(/^−1.?200$/);
   });
   it("recognises saved scans", () => {
-    expect(isSnapshotPath("C:\\x\\nas.DiskVis")).toBe(true);
+    expect(isSnapshotPath("C:\\x\\nas.Moraina")).toBe(true);
     expect(isSnapshotPath("/home/report.json")).toBe(true);
     expect(isSnapshotPath("/home/folder")).toBe(false);
   });

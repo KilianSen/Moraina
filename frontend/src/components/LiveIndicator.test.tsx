@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LiveState, type LiveStatus } from "../../bindings/diskvis/models";
+import { LiveState, type LiveStatus } from "../../bindings/moraina/models";
 
-vi.mock("../lib/api", async () => ({ LiveState: (await import("../../bindings/diskvis/models")).LiveState }));
+vi.mock("../lib/api", async () => ({ LiveState: (await import("../../bindings/moraina/models")).LiveState }));
 
 import { LiveIndicator } from "./LiveIndicator";
 

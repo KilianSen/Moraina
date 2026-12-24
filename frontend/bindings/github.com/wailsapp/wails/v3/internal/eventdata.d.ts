@@ -7,16 +7,16 @@ import type { Events } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import type * as main$0 from "../../../../../diskvis/models.js";
+import type * as main$0 from "../../../../../moraina/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import type * as scan$0 from "../../../../../diskvis/internal/scan/models.js";
+import type * as scan$0 from "../../../../../moraina/internal/scan/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import type * as settings$0 from "../../../../../diskvis/internal/settings/models.js";
+import type * as settings$0 from "../../../../../moraina/internal/settings/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import type * as update$0 from "../../../../../diskvis/internal/update/models.js";
+import type * as update$0 from "../../../../../moraina/internal/update/models.js";
 
 declare module "@wailsio/runtime" {
     namespace Events {

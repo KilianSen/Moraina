@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Settings } from "../../bindings/diskvis/internal/settings/models";
+import type { Settings } from "../../bindings/moraina/internal/settings/models";
 
 const Disk = vi.hoisted(() => ({ GetSettings: vi.fn(), SetWindowDark: vi.fn() }));
 vi.mock("./api", () => ({ Disk }));

@@ -29,7 +29,7 @@ const TIP_WIDTH = 190;
 
 /**
  * A line chart of values over time with a hover readout, as the free space
- * history draws it: gaps (DiskVis was not running) break the line, lone
+ * history draws it: gaps (Moraina was not running) break the line, lone
  * points show as dots.
  */
 export function TimeChart({

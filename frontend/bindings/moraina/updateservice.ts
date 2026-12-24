@@ -3,8 +3,8 @@
 
 /**
  * UpdateService is the API for updates: it checks GitHub's releases for a
- * newer DiskVis, downloads and verifies it (internal/update) and installs
- * it when the user restarts DiskVis.
+ * newer Moraina, downloads and verifies it (internal/update) and installs
+ * it when the user restarts Moraina.
  * @module
  */
 
@@ -41,7 +41,7 @@ export function OpenReleasePage(): $CancellablePromise<void> {
 }
 
 /**
- * RestartToUpdate installs the downloaded update and restarts DiskVis with
+ * RestartToUpdate installs the downloaded update and restarts Moraina with
  * the open tabs, showing the tab of the scan of generation active (0 for
  * none). It is refused while a scan, a search for duplicates or moving to
  * the trash runs. On Windows, an installer that installs for all users

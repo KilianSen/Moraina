@@ -323,7 +323,7 @@ export function Open(generation: number, id: number): $CancellablePromise<void> 
 }
 
 /**
- * OpenFullDiskAccess opens the macOS setting that lets DiskVis read
+ * OpenFullDiskAccess opens the macOS setting that lets Moraina read
  * folders guarded by privacy protection.
  */
 export function OpenFullDiskAccess(): $CancellablePromise<void> {
@@ -407,7 +407,7 @@ export function RefreshInsights(generation: number, id: number, mode: string): $
 }
 
 /**
- * RescanElevated starts DiskVis again as administrator to scan path, and
+ * RescanElevated starts Moraina again as administrator to scan path, and
  * quits this instance once the new one has started. If the user declines
  * the UAC prompt, the error says so and this instance goes on. Windows
  * only.
@@ -417,7 +417,7 @@ export function RescanElevated(path: string): $CancellablePromise<void> {
 }
 
 /**
- * RescanElevatedTabs starts DiskVis again as administrator to scan the
+ * RescanElevatedTabs starts Moraina again as administrator to scan the
  * folder of the scan of generation again, and quits this instance once the
  * new one has started, like RescanElevated. The other tabs go along, in
  * their order: each one that has a saved scan (opened from one, or

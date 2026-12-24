@@ -8,7 +8,7 @@ vi.mock("../lib/api", async () => ({
   Disk,
   isMac: false,
   sizeOf: (x: { size: number; alloc: number }, mode: string) => (mode === "alloc" ? x.alloc : x.size),
-  Safety: (await import("../../bindings/diskvis/internal/patterns/models")).Safety,
+  Safety: (await import("../../bindings/moraina/internal/patterns/models")).Safety,
 }));
 
 import { Search } from "./Search";

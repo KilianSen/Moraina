@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Clipboard, ExternalLink, FolderSearch, Trash2, TriangleAlert } from "lucide-react";
 import { Disk, type Item, type Mode, sizeOf } from "./api";
-import type { TrashCandidate } from "../../bindings/diskvis/models";
+import type { TrashCandidate } from "../../bindings/moraina/models";
 import { formatBytes, formatCount } from "./format";
 import { ConfirmDialog, ContextMenu, NoticeDialog, type MenuItem } from "../components/ContextMenu";
 import { Toast } from "../components/Toast";

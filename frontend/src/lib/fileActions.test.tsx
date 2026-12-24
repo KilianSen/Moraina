@@ -2,8 +2,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Item } from "../../bindings/diskvis/internal/scan/models";
-import type { TrashCandidate } from "../../bindings/diskvis/models";
+import type { Item } from "../../bindings/moraina/internal/scan/models";
+import type { TrashCandidate } from "../../bindings/moraina/models";
 
 const Disk = vi.hoisted(() => ({
   Selection: vi.fn(),

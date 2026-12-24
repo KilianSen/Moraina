@@ -40,7 +40,7 @@ import {
   isMac,
   sizeOf,
 } from "../lib/api";
-import type { Sample } from "../../bindings/diskvis/internal/history/models";
+import type { Sample } from "../../bindings/moraina/internal/history/models";
 import { formatBytes, formatCount } from "../lib/format";
 import { useLive, useStored, useWindowWidth } from "../lib/hooks";
 import { useLiveRefresh } from "../lib/live";
@@ -108,10 +108,10 @@ const COLORING_SETTING: Record<Coloring, TreemapColoring> = {
 };
 
 const TRASH_NAME = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
-const FOREIGN_TRASH = `DiskVis runs as another administrator account: moving to the ${TRASH_NAME} is off in this window.`;
+const FOREIGN_TRASH = `Moraina runs as another administrator account: moving to the ${TRASH_NAME} is off in this window.`;
 
 /** The other-account warning, dismissed for this session. */
-const FOREIGN_DISMISSED = "diskvis.foreignDismissed";
+const FOREIGN_DISMISSED = "moraina.foreignDismissed";
 
 /** The split between the tree and the right-hand panel. */
 const MIN_LEFT = 420;
@@ -119,7 +119,7 @@ const MIN_RIGHT = 360;
 const clampLeft = (w: number, windowWidth: number) => Math.max(MIN_LEFT, Math.min(windowWidth - MIN_RIGHT, w));
 
 /** The split, remembered between runs (a fraction of the window's width). */
-const SPLIT_KEY = "diskvis.split";
+const SPLIT_KEY = "moraina.split";
 function readSplit(): number {
   const f = Number(localStorage.getItem(SPLIT_KEY));
   return f >= 0.15 && f <= 0.85 ? f : 0.5;
@@ -240,7 +240,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const [startedAt, setStartedAt] = useState(0);
   const [tick, setTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [storedTab, setTab] = useStored<Tab>("diskvis.tab", "map", TAB_IDS);
+  const [storedTab, setTab] = useStored<Tab>("moraina.tab", "map", TAB_IDS);
   // The comparison with a baseline, for the scan of its generation.
   const [compare, setCompare] = useState<CompareInfo | null>(null);
   const [comparing, setComparing] = useState(false); // a Compare call is running
@@ -1101,9 +1101,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         }
       }
     };
-    window.addEventListener("diskvis:cmd", onCmd);
+    window.addEventListener("moraina:cmd", onCmd);
     return () => {
-      window.removeEventListener("diskvis:cmd", onCmd);
+      window.removeEventListener("moraina:cmd", onCmd);
     };
   }, [active, scan, scanning, origin, startScan]);
   /** Clearing the search: back to the view it was started from, if any. */
@@ -1470,7 +1470,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           </span>
           <button
             className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg"
-            title="Dismiss until DiskVis restarts"
+            title="Dismiss until Moraina restarts"
             aria-label="Dismiss"
             onClick={() => {
               sessionStorage.setItem(FOREIGN_DISMISSED, "1");

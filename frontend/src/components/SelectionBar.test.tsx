@@ -9,7 +9,7 @@ vi.mock("@wailsio/runtime", () => ({
   Events: { On: () => () => undefined },
 }));
 
-import type { SelectionInfo } from "../../bindings/diskvis/internal/scan/models";
+import type { SelectionInfo } from "../../bindings/moraina/internal/scan/models";
 import { ANNOUNCE_DELAY, SelectionBar } from "./SelectionBar";
 
 beforeEach(() => {

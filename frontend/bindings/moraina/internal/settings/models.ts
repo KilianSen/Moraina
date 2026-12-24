@@ -91,7 +91,7 @@ export interface Elevation {
 }
 
 /**
- * ElevationOffer says whether DiskVis offers to rescan as administrator.
+ * ElevationOffer says whether Moraina offers to rescan as administrator.
  */
 export enum ElevationOffer {
     /**
@@ -142,14 +142,14 @@ export interface Integration {
     "tray": boolean;
 
     /**
-     * CloseToTray keeps DiskVis running in the tray when its window is
+     * CloseToTray keeps Moraina running in the tray when its window is
      * closed. Only with Tray.
      */
     "closeToTray": boolean;
 
     /**
      * HistoryMinutes is how often the free space of every drive is
-     * recorded while DiskVis runs: 0 (off), 15 or 60.
+     * recorded while Moraina runs: 0 (off), 15 or 60.
      */
     "historyMinutes": number;
 
@@ -373,7 +373,7 @@ export enum Units {
 };
 
 /**
- * UpdateMode is what DiskVis does about new releases.
+ * UpdateMode is what Moraina does about new releases.
  */
 export enum UpdateMode {
     /**
@@ -385,7 +385,7 @@ export enum UpdateMode {
      * The update modes.
      *
      * UpdatesAuto downloads a new release in the background; it is
-     * installed when DiskVis restarts (or at once with "Restart now").
+     * installed when Moraina restarts (or at once with "Restart now").
      */
     UpdatesAuto = "auto",
 

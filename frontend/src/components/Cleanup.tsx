@@ -145,7 +145,7 @@ interface GroupProps extends Actions {
 }
 
 const SCAN_HINT = `Wait for the scan to finish before moving items to the ${trashName}.`;
-const NO_TRASH_HINT = `DiskVis does not move these to the ${trashName}: clean them up as described above.`;
+const NO_TRASH_HINT = `Moraina does not move these to the ${trashName}: clean them up as described above.`;
 
 /** The previous or next item row, if there is one. */
 function sibling(el: HTMLElement, forward: boolean): HTMLElement | null {

@@ -28,7 +28,7 @@ describe("updateNotice", () => {
   const st = (over: Partial<UpdateInfo>) => ({ latest: "1.2.0", skipped: false, ...over }) as UpdateInfo;
   it("badges an available or ready version", () => {
     expect(updateNotice(st({ state: UpdateState.StateAvailable }))).toEqual({
-      text: "DiskVis 1.2.0 is available",
+      text: "Moraina 1.2.0 is available",
       ready: false,
     });
     expect(updateNotice(st({ state: UpdateState.StateReady }))?.ready).toBe(true);

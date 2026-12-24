@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CalendarClock, Folder, Search as SearchIcon } from "lucide-react";
-import type { AgeReport } from "../../bindings/diskvis/internal/scan/models";
+import type { AgeReport } from "../../bindings/moraina/internal/scan/models";
 import { type Mode, sizeOf } from "../lib/api";
 import { formatAgo, formatBytes, formatCount, formatPercent } from "../lib/format";
 import { useDarkMode } from "../lib/hooks";

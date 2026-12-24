@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { State } from "../../bindings/diskvis/internal/update/models";
+import { State } from "../../bindings/moraina/internal/update/models";
 import type { UpdateInfo } from "../lib/updates";
 
 vi.mock("../lib/api", () => ({ Updates: {}, UpdateStatus: "update" }));

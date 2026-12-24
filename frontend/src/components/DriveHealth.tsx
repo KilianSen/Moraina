@@ -351,7 +351,7 @@ export function HealthSheet({
           )}
           {reports && reports.length > 0 && (
             <p className="pt-1 text-[11px] text-fg-subtle">
-              DiskVis only reads what the drives say about themselves; it never writes to them.
+              Moraina only reads what the drives say about themselves; it never writes to them.
             </p>
           )}
         </div>
@@ -823,7 +823,7 @@ function HistorySection({
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-dashed border-line-strong px-3 py-2 text-[12px] text-fg-muted">
           <span className="min-w-0 flex-1">
             The health history is off{(samples?.length ?? 0) > 0 ? ": what is shown was recorded before" : ""}. It is
-            recorded along with the free space, every 6 hours while DiskVis runs, when Disk history is on (Settings ›
+            recorded along with the free space, every 6 hours while Moraina runs, when Disk history is on (Settings ›
             Integration).
           </span>
           <button
@@ -839,7 +839,7 @@ function HistorySection({
       ) : samples.length < 2 ? (
         on && (
           <div className="text-[12px] text-fg-muted">
-            Recorded every 6 hours while DiskVis runs: the charts appear after a few readings.
+            Recorded every 6 hours while Moraina runs: the charts appear after a few readings.
           </div>
         )
       ) : (
