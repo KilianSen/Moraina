@@ -123,9 +123,10 @@ type refresher struct {
 	nlinks map[string]uint32
 }
 
-// followed is what Scan.follow decided for a link.
+// followed is what Scan.resolveFollow found out about a link.
 type followed struct {
 	target string
+	id     fileID
 	dev    uint64
 	ok     bool
 }
@@ -313,7 +314,6 @@ func (r *refresher) dir(n *Node) []*Node {
 	}
 	var subs []item
 	var kept []*Node
-	var follows map[string]followed
 	for attempt := 0; ; attempt++ {
 		seq := t.removals.Load()
 		entries, err := r.list(path, r.vol)
@@ -328,7 +328,7 @@ func (r *refresher) dir(n *Node) []*Node {
 		covered := coveredAbove(n)
 		t.mu.RUnlock()
 		tags, cov := s.match(item{node: n, path: path, dev: dev, covered: covered}, entries)
-		follows = r.prepare(n, item{node: n, path: path, dev: dev, covered: cov}, entries, follows)
+		follows := r.prepare(n, item{node: n, path: path, dev: dev, covered: cov}, entries)
 
 		t.lockW()
 		if t.lookup(n.ID) == nil {
@@ -354,11 +354,12 @@ func (r *refresher) dir(n *Node) []*Node {
 // listing entries may need, before the tree is locked for writing (a slow
 // file system would stall every view meanwhile): the link counts of
 // changed files (r.nlinks) and where new links lead with FollowLinks
-// (returned, by name; those in follows, from an earlier attempt, are kept:
-// following registers the target, so asking again would refuse it). What
-// it finds out is a hint for apply: if the folder changed meanwhile,
-// apply asks again for what it lacks.
-func (r *refresher) prepare(n *Node, it item, entries []entry, follows map[string]followed) map[string]followed {
+// (returned, by name). Nothing is claimed here: apply claims a target for
+// the followed link it really adds (the folder may be gone by then, or be
+// listed again), so every attempt asks afresh. What it finds out is a
+// hint for apply: if the folder changed meanwhile, apply asks again for
+// what it lacks.
+func (r *refresher) prepare(n *Node, it item, entries []entry) map[string]followed {
 	s, t := r.s, r.s.Tree
 	type old struct {
 		size, mtime int64
@@ -382,6 +383,7 @@ func (r *refresher) prepare(n *Node, it item, entries []entry, follows map[strin
 		exHere = s.opts.Exclude.inDir(it.path)
 	}
 	r.nlinks = nil
+	var follows map[string]followed
 	for i := range entries {
 		e := &entries[i]
 		o, had := olds[e.name]
@@ -394,14 +396,10 @@ func (r *refresher) prepare(n *Node, it item, entries []entry, follows map[strin
 			r.nlinks[e.name] = linkCount(filepath.Join(it.path, e.name))
 		case e.link && s.opts.FollowLinks && (!had || o.flags&flagFollowed != 0 && o.target != e.target) &&
 			(s.opts.Exclude == nil || !s.opts.Exclude.match(exHere, e.name)):
-			if _, asked := follows[e.name]; asked {
-				continue
-			}
 			if follows == nil {
 				follows = map[string]followed{}
 			}
-			target, dev, ok := s.follow(it, e.name)
-			follows[e.name] = followed{target, dev, ok}
+			follows[e.name] = s.resolveFollow(it, e.name)
 		}
 	}
 	return follows
@@ -552,7 +550,7 @@ func (r *refresher) commit(n *Node, l *listing) {
 func (r *refresher) drop(p *patch, c *Node) {
 	p.drop(c)
 	c.setFlag(flagRemoved)
-	r.s.Tree.forget(c)
+	r.s.Tree.forget(c, r.s.release)
 	if len(r.removed) < maxRefreshIDs {
 		r.removed = append(r.removed, c.ID)
 	}
@@ -607,7 +605,8 @@ func (r *refresher) update(p *patch, c *Node, e *entry, it item, excluded bool) 
 
 // updateLink brings the link c up to date with e, or reports false if e
 // is no link (and no firmlinked folder) any more, or is a followed link
-// that points elsewhere now: its subtree is the old target's.
+// that points elsewhere now: its subtree is the old target's (drop
+// releases that target, before the new node claims one).
 func (r *refresher) updateLink(c *Node, e *entry, it item) bool {
 	t := r.s.Tree
 	if _, firm := r.s.firmlinks[filepath.Join(it.path, e.name)]; !e.link && !firm {

@@ -418,11 +418,15 @@ func (s *Scan) readDir(it item, l *listerHandle) []item {
 		s.addEntry(&d, it, covered, n, e)
 		d.kids = append(d.kids, n)
 	}
-	if s.ctx.Err() != nil {
+	if s.ctx.Err() != nil || !s.Tree.attach(dir, d.kids) {
+		// Cancelled, or removed meanwhile: nothing more to read below
+		// it, and the links followed here hold their targets no more.
+		for _, k := range d.kids {
+			if k.has(flagFollowed) {
+				s.release(k)
+			}
+		}
 		return nil
-	}
-	if !s.Tree.attach(dir, d.kids) {
-		return nil // removed meanwhile: nothing more to read below it
 	}
 	s.Tree.setLinkTargets(d.links)
 
@@ -471,12 +475,16 @@ type dirResult struct {
 	follows map[string]followed
 }
 
-// follow is Scan.follow, unless it was asked already (follows).
-func (d *dirResult) follow(s *Scan, it item, name string) (target string, dev uint64, ok bool) {
-	if f, ok := d.follows[name]; ok {
-		return f.target, f.dev, f.ok
+// follow is Scan.follow, unless where the link leads was found out
+// already (follows): then it only claims the target for n.
+func (d *dirResult) follow(s *Scan, it item, n *Node) (target string, dev uint64, ok bool) {
+	if f, ok := d.follows[n.Name]; ok {
+		if !s.claim(n, f) {
+			return "", 0, false
+		}
+		return f.target, f.dev, true
 	}
-	return s.follow(it, name)
+	return s.follow(it, n)
 }
 
 // addEntry sets up n for the listing entry e of the directory it.
@@ -489,7 +497,7 @@ func (s *Scan) addEntry(d *dirResult, it item, covered bool, n *Node, e *entry) 
 		// Links are listed but not followed, so nothing is counted twice
 		// and loops are impossible, unless FollowLinks makes sure of that.
 		if s.opts.FollowLinks {
-			if target, dev, ok := d.follow(s, it, n.Name); ok {
+			if target, dev, ok := d.follow(s, it, n); ok {
 				n.setFlag(flagDir | flagFollowed)
 				// The target is read by its resolved path: on Windows that
 				// tells listDir which volume's file IDs it lists.

@@ -193,7 +193,7 @@ func TestTreemapBudget(t *testing.T) {
 func TestRemovedNodesNotServed(t *testing.T) {
 	tr := buildTree(dir("gone", file("x", 1)), file("keep", 1))
 	gone := tr.Root.children[0]
-	if err := tr.remove(gone.ID); err != nil {
+	if err := tr.remove(gone.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if kids := tr.SortedChildren(gone.ID, ModeSize); kids != nil {
