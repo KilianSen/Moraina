@@ -90,3 +90,26 @@ func longName(p string) string {
 	}
 	return stripLong(windows.UTF16ToString(buf[:n]))
 }
+
+// longForm returns path cleaned, with every 8.3 short name in it expanded
+// to the long name (C:\Users\RUNNER~1 is C:\Users\runneradmin): the
+// longest existing part is expanded, the rest kept as written. Links are
+// not followed. Paths compared by name (the elevated rules) go through it,
+// so a short spelling of a folder is the folder.
+func longForm(path string) string {
+	clean := filepath.Clean(path)
+	if !strings.Contains(clean, "~") {
+		return clean // no component can be a short name
+	}
+	for dir, rest := clean, ""; ; {
+		if long := longName(dir); long != "" {
+			return filepath.Join(long, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return clean
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
+}

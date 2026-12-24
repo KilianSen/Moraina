@@ -49,9 +49,32 @@ type elevatedRules struct {
 	others []string
 }
 
-// check refuses path if the rules forbid moving it to the trash.
+// normalized returns the rules with every folder in its long form
+// (longForm), the form check compares paths in.
+func (r elevatedRules) normalized() elevatedRules {
+	long := func(dirs []string) []string {
+		out := make([]string, 0, len(dirs))
+		for _, d := range dirs {
+			if d != "" && filepath.IsAbs(d) {
+				out = append(out, longForm(d))
+			}
+		}
+		return out
+	}
+	return elevatedRules{
+		system:         long(r.system),
+		cleanable:      long(r.cleanable),
+		profileParents: long(r.profileParents),
+		own:            long(r.own),
+		others:         long(r.others),
+	}
+}
+
+// check refuses path if the rules forbid moving it to the trash. path is
+// compared in its long form, like the folders of normalized rules: an 8.3
+// short name (C:\Users\RUNNER~1) is the folder it names, not another one.
 func (r elevatedRules) check(path string) error {
-	clean := filepath.Clean(path)
+	clean := longForm(path)
 	if !r.isCleanable(clean) {
 		for _, d := range r.system {
 			if d == "" || !filepath.IsAbs(d) {

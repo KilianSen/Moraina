@@ -156,7 +156,7 @@ func currentElevatedRules() elevatedRules {
 			r.own = append(r.own, p)
 		}
 	}
-	return r
+	return r.normalized()
 }
 
 // currentSID is the SID this process runs as, "" if unknown.
