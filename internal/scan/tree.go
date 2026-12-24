@@ -147,6 +147,10 @@ type Tree struct {
 	// removals counts Remove calls, so that a live refresh can tell that a
 	// listing it read may already be out of date (see refresh.go).
 	removals atomic.Uint64
+
+	// tombs holds, per folder, the stand-in that the IDs of nodes removed
+	// from it lead to (see forget). Guarded by mu.
+	tombs map[*Node]*Node
 }
 
 type linkTarget struct {
@@ -284,21 +288,28 @@ func (t *Tree) Get(id uint32) *Node {
 	return t.lookup(id)
 }
 
-// forget lets go of the nodes below the node n, which was just removed
-// (Remove, a live refresh), so that their memory can be freed: their IDs
-// now lead to n, which keeps them unknown (lookup finds n removed) and
-// leads Nearest to the folder above n. gone, if not nil, is called for n
-// and each node below it (see Scan.forgotten). Caller holds t.mu for
+// forget lets go of the node n, which was just removed (Remove, a live
+// refresh), and the nodes below it, so that their memory can be freed:
+// their IDs now lead to a stand-in for removed children of n's folder (a
+// tombstone, one per folder), which keeps them unknown (lookup finds it
+// removed) and leads Nearest to that folder. gone, if not nil, is called
+// for n and each node below it (see Scan.forgotten). Caller holds t.mu for
 // writing.
 func (t *Tree) forget(n *Node, gone func(*Node)) {
+	tomb := t.tomb(n.Parent)
+	if int(n.ID) < len(t.nodes) && t.nodes[n.ID] == n {
+		t.nodes[n.ID] = tomb
+	}
+	t.bury(n, tomb)
 	stack := slices.Clone(n.children)
 	n.children = nil
 	for len(stack) > 0 {
 		c := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if int(c.ID) < len(t.nodes) && t.nodes[c.ID] == c {
-			t.nodes[c.ID] = n
+			t.nodes[c.ID] = tomb
 		}
+		t.bury(c, tomb)
 		if c.has(flagLink | flagFollowed) {
 			delete(t.linkTargets, c.ID)
 		}
@@ -312,6 +323,36 @@ func (t *Tree) forget(n *Node, gone func(*Node)) {
 	}
 	if gone != nil {
 		gone(n)
+	}
+}
+
+// tomb returns the tombstone of the folder p: a node that stands for the
+// children removed from it. Caller holds t.mu for writing.
+func (t *Tree) tomb(p *Node) *Node {
+	if tb := t.tombs[p]; tb != nil {
+		return tb
+	}
+	tb := &Node{Parent: p, ID: tombID}
+	tb.setFlag(flagRemoved)
+	if t.tombs == nil {
+		t.tombs = map[*Node]*Node{}
+	}
+	t.tombs[p] = tb
+	return tb
+}
+
+// tombID is the ID of tombstones, which is no node's: Retag and the like
+// skip slots whose node has another ID than its index.
+const tombID = 1<<32 - 1
+
+// bury lets go of the tombstone of the folder d, which is being removed:
+// the IDs that lead to it now lead on to tomb, the tombstone of the folder
+// it was removed from (or above), so that nothing refers to d any more.
+// Caller holds t.mu for writing.
+func (t *Tree) bury(d, tomb *Node) {
+	if tb := t.tombs[d]; tb != nil {
+		tb.Parent = tomb
+		delete(t.tombs, d)
 	}
 }
 

@@ -272,3 +272,51 @@ func TestRemoveFreesSubtree(t *testing.T) {
 		}
 	}
 }
+
+// The removed node itself is freed too, not only what is below it: a live
+// tree with churn does not keep every node deleted since the scan. Its ID
+// stays unknown and leads Nearest to its folder, also once that folder is
+// removed in turn.
+func TestRemoveFreesRemovedNode(t *testing.T) {
+	tr := syntheticTree(2000)
+	dir := tr.Root.children[0]
+	var sub *Node
+	for _, c := range dir.children {
+		if c.IsDir() && len(c.children) > 0 {
+			sub = c
+			break
+		}
+	}
+	if sub == nil {
+		t.Fatal("no folder with children")
+	}
+	ref, id, inner := func() (weak.Pointer[Node], uint32, uint32) {
+		k := sub.children[0]
+		return weak.Make(k), k.ID, sub.ID
+	}()
+	if err := tr.remove(id, nil); err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	if ref.Value() != nil {
+		t.Error("the removed node is still referenced")
+	}
+	if tr.Get(id) != nil || tr.Nearest(id) != inner {
+		t.Errorf("after removing it: Get %v, Nearest %d (want %d)", tr.Get(id), tr.Nearest(id), inner)
+	}
+	subRef := weak.Make(sub)
+	sub = nil
+	if err := tr.remove(inner, nil); err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	if subRef.Value() != nil {
+		t.Error("the removed folder is still referenced (by the tombstone of its children)")
+	}
+	if got := tr.Nearest(id); got != dir.ID {
+		t.Errorf("Nearest(%d) = %d after its folder was removed, want %d", id, got, dir.ID)
+	}
+	if got := tr.Nearest(inner); got != dir.ID {
+		t.Errorf("Nearest(%d) = %d, want %d", inner, got, dir.ID)
+	}
+}
