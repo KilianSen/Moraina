@@ -26,6 +26,12 @@ contents:
     dst: "/usr/bin/diskvis"
     file_info:
       mode: 0755
+  # The command-line scanner (build/linux/Taskfile.yml build:cli). DiskVis
+  # suggests `sudo diskvis-cli scan` for folders it cannot read.
+  - src: "./bin/diskvis-cli"
+    dst: "/usr/bin/diskvis-cli"
+    file_info:
+      mode: 0755
   - src: "./build/appicon.svg"
     dst: "/usr/share/icons/hicolor/scalable/apps/diskvis.svg"
     file_info:
