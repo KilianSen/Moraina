@@ -117,17 +117,25 @@ export function TabStrip({
     measure();
   }, [activeKey, measure]);
   useLayoutEffect(reveal, [reveal, tabs.length]);
+  // The strip as a whole resizes with the window: show the active tab again.
+  // The tab list alone also resizes when a scroll button comes or goes: that
+  // only changes which edges clip (revealing there would undo a wheel scroll).
+  const stripRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    const strip = stripRef.current;
     const list = listRef.current;
-    if (!list || typeof ResizeObserver === "undefined") {
+    if (!strip || !list || typeof ResizeObserver === "undefined") {
       return;
     }
-    const ro = new ResizeObserver(reveal);
-    ro.observe(list);
+    const outer = new ResizeObserver(reveal);
+    const inner = new ResizeObserver(measure);
+    outer.observe(strip);
+    inner.observe(list);
     return () => {
-      ro.disconnect();
+      outer.disconnect();
+      inner.disconnect();
     };
-  }, [reveal]);
+  }, [reveal, measure]);
 
   const scrollBy = (dir: -1 | 1) => {
     const list = listRef.current;
@@ -167,7 +175,7 @@ export function TabStrip({
   };
 
   return (
-    <div data-tab-strip className="flex min-w-0 flex-1 items-center gap-1 self-stretch">
+    <div ref={stripRef} data-tab-strip className="flex min-w-0 flex-1 items-center gap-1 self-stretch">
       {clipped.left && <ScrollButton dir={-1} onClick={scrollBy} />}
       <div
         ref={listRef}
