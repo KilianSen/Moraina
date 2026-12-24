@@ -56,6 +56,24 @@ func SetLaunchingUser(user string) {
 	launching.mu.Unlock()
 }
 
+// LaunchingUser returns the user recorded by SetLaunchingUser, "" if none
+// (a normal instance, or an elevated one started without --for-user).
+func LaunchingUser() string {
+	launching.mu.Lock()
+	defer launching.mu.Unlock()
+	return launching.sid
+}
+
+// ActingUser is the user this instance acts for: the one who launched it
+// if known (an elevated instance may run as another account), else the
+// user it runs as.
+func ActingUser() string {
+	if u := LaunchingUser(); u != "" {
+		return u
+	}
+	return CurrentUser()
+}
+
 // ForeignUser reports whether this process runs as another user than the
 // one who launched it (SetLaunchingUser): elevated with another
 // administrator's credentials. False if the launching user is unknown.

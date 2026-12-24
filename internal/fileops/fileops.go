@@ -81,7 +81,8 @@ const opTrash = "move to trash"
 // it: path is absolute and exists, is not inside a trash or system folder,
 // can be moved to the trash on its volume, and still matches want. A system
 // or profile folder itself (CheckSystem) is refused too, and, in a process
-// running as administrator, anything inside the operating system's folders.
+// running as administrator (root), anything inside the operating system's
+// folders (but the contents of Windows\Temp) or another user's profile.
 func CanTrash(path string, want Expect) error {
 	if err := check(opTrash, path); err != nil {
 		return err
@@ -89,11 +90,12 @@ func CanTrash(path string, want Expect) error {
 	// Checked as given and as the file system sees it: through a link (a
 	// junction to C:\, a symbolic link to /usr) or an 8.3 short name in
 	// its folders, path may be a system or trash folder under another name.
+	rules := currentElevatedRules()
 	for _, p := range uniq(path, realPath(path)) {
 		if err := CheckSystem(p); err != nil {
 			return err
 		}
-		if err := checkSystemContents(p, systemContents()); err != nil {
+		if err := rules.check(p); err != nil {
 			return &fs.PathError{Op: opTrash, Path: path, Err: err}
 		}
 		if part := protectedPart(p); part != "" {

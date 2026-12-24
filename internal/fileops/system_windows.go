@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"diskvis/internal/elevate"
+
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -94,24 +96,34 @@ func syncRoot(name, sid string) string {
 // isElevated reports whether DiskVis runs as administrator; tests replace it.
 var isElevated = func() bool { return windows.GetCurrentProcessToken().IsElevated() }
 
-// systemContents are the folders whose contents an elevated DiskVis
-// refuses to move to the trash: Windows (with its Installer cache, WinSxS,
-// System32…), Program Files, Windows' and installers' data in ProgramData,
-// and the recovery folder. Unelevated, their permissions already refuse.
-func systemContents() []string {
+// actingUser is the SID of the user DiskVis acts for (see
+// elevate.ActingUser); tests replace it.
+var actingUser = elevate.ActingUser
+
+// currentElevatedRules are the rules of an elevated DiskVis (none
+// unelevated, where the folders' permissions already refuse):
+//   - Windows (with its Installer cache, WinSxS, System32…), Program
+//     Files, Windows' and installers' data in ProgramData and the recovery
+//     folder are refused, but what is inside Windows\Temp may go: the
+//     classic cleanup target. The folder is found through the system, not
+//     the environment, which the user may set for the elevated process.
+//   - Other accounts' profiles: every folder in C:\Users but the profile
+//     of the user DiskVis acts for (Default, Public, All Users included),
+//     and the profiles Windows lists elsewhere.
+func currentElevatedRules() elevatedRules {
 	if !isElevated() {
-		return nil
+		return elevatedRules{}
 	}
-	var out []string
+	var r elevatedRules
 	for _, id := range []*windows.KNOWNFOLDERID{
 		windows.FOLDERID_Windows, windows.FOLDERID_ProgramFiles, windows.FOLDERID_ProgramFilesX86,
 	} {
 		if p, err := windows.KnownFolderPath(id, windows.KF_FLAG_DONT_VERIFY); err == nil {
-			out = append(out, p)
+			r.system = append(r.system, p)
 		}
 	}
 	for _, env := range []string{"SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"} {
-		out = append(out, os.Getenv(env))
+		r.system = append(r.system, os.Getenv(env))
 	}
 	data := os.Getenv("ProgramData")
 	if p, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, windows.KF_FLAG_DONT_VERIFY); err == nil {
@@ -120,12 +132,87 @@ func systemContents() []string {
 	if data != "" {
 		// Microsoft: Windows, Defender, the Start menu…; Package Cache:
 		// installers kept to repair and uninstall programs.
-		out = append(out, filepath.Join(data, "Microsoft"), filepath.Join(data, "Package Cache"))
+		r.system = append(r.system, filepath.Join(data, "Microsoft"), filepath.Join(data, "Package Cache"))
 	}
 	if drive := os.Getenv("SystemDrive"); len(drive) == 2 && strings.HasSuffix(drive, ":") {
-		out = append(out, drive+`\Recovery`)
+		r.system = append(r.system, drive+`\Recovery`)
+	}
+	if win, err := windows.GetSystemWindowsDirectory(); err == nil && win != "" {
+		r.cleanable = append(r.cleanable, filepath.Join(win, "Temp"))
+	}
+
+	r.profileParents = profileParents()
+	acting := actingUser()
+	profiles := profileList()
+	for sid, p := range profiles {
+		if strings.EqualFold(sid, acting) {
+			r.own = append(r.own, p)
+		} else {
+			r.others = append(r.others, p)
+		}
+	}
+	if self := currentSID(); self != "" && strings.EqualFold(self, acting) {
+		if p, err := windows.KnownFolderPath(windows.FOLDERID_Profile, windows.KF_FLAG_DONT_VERIFY); err == nil {
+			r.own = append(r.own, p)
+		}
+	}
+	return r
+}
+
+// currentSID is the SID this process runs as, "" if unknown.
+func currentSID() string {
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return ""
+	}
+	return u.User.Sid.String()
+}
+
+// profileListKey lists the accounts' profiles: under each SID,
+// ProfileImagePath is the folder.
+const profileListKey = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList`
+
+// profileList maps each SID in Windows' profile list to its profile folder
+// (read only).
+func profileList() map[string]string {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, profileListKey, registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = k.Close() }()
+	sids, err := k.ReadSubKeyNames(-1)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]string, len(sids))
+	for _, sid := range sids {
+		if p := profileImagePath(sid); p != "" {
+			out[sid] = p
+		}
 	}
 	return out
+}
+
+// profileImagePath returns the profile folder of sid, "" if none.
+func profileImagePath(sid string) string {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, profileListKey+`\`+sid, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = k.Close() }()
+	p, typ, err := k.GetStringValue("ProfileImagePath")
+	if err != nil {
+		return ""
+	}
+	if typ == registry.EXPAND_SZ {
+		if x, err := registry.ExpandString(p); err == nil {
+			p = x
+		}
+	}
+	if !filepath.IsAbs(p) {
+		return ""
+	}
+	return p
 }
 
 // profileParents is the folder of user profiles (C:\Users).
