@@ -53,6 +53,10 @@ mocked UI so far:
 ## Engineering
 
 - [ ] Code signing (Windows certificate, Apple Developer ID + notarization).
+  macOS needs it most: with the ad-hoc signature every update loses the Full
+  Disk Access and Finder Automation grants (TCC matches the signature). The
+  release job only has to import a certificate into a keychain and set
+  `MACOS_SIGN_IDENTITY` for `darwin:package:universal` (see README, Releases).
 - [ ] Updates while the repository is private: the updater reads releases without signing in, so it only reports "unavailable".
 - [ ] Lower memory use (~140 B per node today): share repeated names, compact the node layout.
 - [ ] Frontend component tests beyond the pure helpers.

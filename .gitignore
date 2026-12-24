@@ -5,6 +5,9 @@ frontend/dist
 frontend/node_modules
 .claude/worktrees/
 build/linux/diskvis.desktop
+# Wails' desktop entry template, which `update build-assets` (set-version.sh)
+# regenerates; the packages use the generated build/linux/diskvis.desktop.
+build/linux/desktop
 build/linux/appimage/build/
 /diskvis.exe
 /diskvis-cli.exe

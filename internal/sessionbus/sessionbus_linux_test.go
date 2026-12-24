@@ -9,18 +9,21 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-// Run under dbus-run-session for a private bus; without a bus the test
-// checks that the absence is reported, not fatal.
+// Run under dbus-run-session for a private bus; without a bus (or with a
+// dead bus address) the test checks that the absence is reported, not
+// fatal, and skips.
 func TestSessionBus(t *testing.T) {
 	ok, err := Available()
 	if !ok {
-		if os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" {
-			t.Fatalf("a bus address is set but no bus: %v", err)
-		}
 		if err == nil || TrayHost() {
 			t.Fatal("no bus, yet no error or a tray host")
 		}
-		t.Skipf("no session bus: %v", err)
+		// A stale address (an ssh or tmux session's, a container's) is
+		// common; set DISKVIS_REQUIRE_SESSION_BUS=1 where a bus is set up.
+		if os.Getenv("DISKVIS_REQUIRE_SESSION_BUS") == "1" {
+			t.Fatalf("no session bus: %v", err)
+		}
+		t.Skipf("no session bus (DBUS_SESSION_BUS_ADDRESS=%q): %v", os.Getenv("DBUS_SESSION_BUS_ADDRESS"), err)
 	}
 	conn, _ := connect()
 	const name = "com.kiliansen.diskvis.test.Watcher"

@@ -22,6 +22,9 @@ const (
 	installIDWait  = 20 * time.Millisecond
 )
 
+// installIDSleep waits between the tries (a test replaces it).
+var installIDSleep = time.Sleep
+
 // InstallID returns the random ID of this DiskVis installation and user,
 // stored in the config folder and created there the first time; "" if
 // the config folder cannot be used. Snapshots record it (Meta.InstallID),
@@ -49,7 +52,7 @@ func InstallID() string {
 			if got := readInstallID(path); got != "" {
 				return got
 			}
-			time.Sleep(installIDWait)
+			installIDSleep(installIDWait)
 		}
 		// Damaged: replace it, in one step, and go by what is there then
 		// (another process may have replaced it too).

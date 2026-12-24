@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -230,5 +231,250 @@ func TestRenameNoReplace(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(dst); string(b) != src {
 		t.Fatal("file not moved")
+	}
+}
+
+// fakeMount makes top look like the top of a file system of its own (device
+// 2, everything else device 1) for devOfPath.
+func fakeMount(t *testing.T, top string) {
+	t.Helper()
+	saved := devOfPath
+	devOfPath = func(p string) (uint64, error) {
+		if _, err := os.Lstat(p); err != nil {
+			return 0, err
+		}
+		if p == top || strings.HasPrefix(p, top+"/") {
+			return 2, nil
+		}
+		return 1, nil
+	}
+	t.Cleanup(func() { devOfPath = saved })
+}
+
+// onTmpfs skips the test if dir is on a file system in memory, which
+// canTrash refuses.
+func skipOnTmpfs(t *testing.T, dir string) {
+	t.Helper()
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil || st.Type == unix.TMPFS_MAGIC || uint32(st.Type) == unix.RAMFS_MAGIC {
+		t.Skipf("%s is on a tmpfs (set TMPDIR to a disk folder)", dir)
+	}
+}
+
+// A symbolic link is checked on its own folder's file system: a dangling
+// one, or one into a tmpfs, can be moved to the trash.
+func TestCanTrashLink(t *testing.T) {
+	tmp := t.TempDir()
+	skipOnTmpfs(t, tmp)
+	dangling := filepath.Join(tmp, "dangling")
+	if err := os.Symlink(filepath.Join(tmp, "missing"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	if err := canTrash(dangling, Expect{Kind: KindLink}); err != nil {
+		t.Errorf("canTrash(dangling link) = %v", err)
+	}
+	if shm, err := os.MkdirTemp("/dev/shm", "diskvis-test-"); err == nil {
+		t.Cleanup(func() { _ = os.RemoveAll(shm) })
+		toShm := filepath.Join(tmp, "to-shm")
+		if err := os.Symlink(shm, toShm); err != nil {
+			t.Fatal(err)
+		}
+		if err := canTrash(toShm, Expect{Kind: KindLink}); err != nil {
+			t.Errorf("canTrash(link into /dev/shm) = %v", err)
+		}
+	}
+
+	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, "data"))
+	if err := Trash(dangling, expectOf(t, dangling), 0); err != nil {
+		t.Fatalf("Trash(dangling link) = %v", err)
+	}
+	if target, err := os.Readlink(filepath.Join(tmp, "data", "Trash", "files", "dangling")); err != nil ||
+		target != filepath.Join(tmp, "missing") {
+		t.Errorf("trashed link: %q, %v", target, err)
+	}
+}
+
+func TestMountPoint(t *testing.T) {
+	tmp := t.TempDir()
+	top := filepath.Join(tmp, "top")
+	item := filepath.Join(top, "a", "b", "item")
+	if err := os.MkdirAll(item, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fakeMount(t, top)
+	if got, err := mountPoint(item, 2); err != nil || got != top {
+		t.Errorf("mountPoint = %q, %v; want %q", got, err, top)
+	}
+	if got, err := mountPoint(filepath.Join(top, "x"), 2); err != nil || got != top {
+		t.Errorf("mountPoint of an item at the top = %q, %v; want %q", got, err, top)
+	}
+	// One file system all the way up: the root.
+	if got, err := mountPoint(filepath.Join(tmp, "y"), 1); err != nil || got != "/" {
+		t.Errorf("mountPoint on the root file system = %q, %v", got, err)
+	}
+}
+
+// The topdir trash: $top/.Trash/$uid if $top/.Trash is a real directory
+// with the sticky bit, else $top/.Trash-$uid.
+func TestTopdirTrash(t *testing.T) {
+	uid := strconv.Itoa(os.Getuid())
+	for _, c := range []struct {
+		name  string
+		setup func(t *testing.T, top string)
+		want  string
+	}{
+		{"none", func(*testing.T, string) {}, ".Trash-" + uid},
+		{"sticky", func(t *testing.T, top string) {
+			mkdirMode(t, filepath.Join(top, ".Trash"), 0o1777)
+		}, filepath.Join(".Trash", uid)},
+		{"not sticky", func(t *testing.T, top string) {
+			mkdirMode(t, filepath.Join(top, ".Trash"), 0o777)
+		}, ".Trash-" + uid},
+		{"link", func(t *testing.T, top string) {
+			mkdirMode(t, filepath.Join(top, "sticky"), 0o1777)
+			if err := os.Symlink("sticky", filepath.Join(top, ".Trash")); err != nil {
+				t.Fatal(err)
+			}
+		}, ".Trash-" + uid},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			top := filepath.Join(t.TempDir(), "top")
+			item := filepath.Join(top, "d", "item")
+			if err := os.MkdirAll(item, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			c.setup(t, top)
+			fakeMount(t, top)
+			dir, gotTop, err := topdirTrash(item, 2)
+			if err != nil || gotTop != top || dir != filepath.Join(top, c.want) {
+				t.Fatalf("topdirTrash = %q, %q, %v; want %q", dir, gotTop, err, filepath.Join(top, c.want))
+			}
+			for _, d := range []string{dir, filepath.Join(dir, "files"), filepath.Join(dir, "info")} {
+				if fi, err := os.Lstat(d); err != nil || !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
+					t.Errorf("%s: %v, %v; want a private directory", d, fi, err)
+				}
+			}
+		})
+	}
+}
+
+func mkdirMode(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	perm := mode.Perm()
+	if mode&0o1000 != 0 {
+		perm |= os.ModeSticky
+	}
+	if err := os.Chmod(dir, perm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An item on another file system than the home trash goes to the trash at
+// the top of its own, recorded relative to the top.
+func TestTrashItemOtherFilesystem(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, "data"))
+	top := filepath.Join(tmp, "top")
+	item := filepath.Join(top, "d", "item")
+	if err := os.MkdirAll(filepath.Dir(item), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(item, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeMount(t, top)
+	if err := trashItem(item, time.Date(2026, 1, 2, 3, 4, 5, 0, time.Local)); err != nil {
+		t.Fatal(err)
+	}
+	trash := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+	if b, err := os.ReadFile(filepath.Join(trash, "files", "item")); err != nil || string(b) != "x" {
+		t.Fatalf("trashed item: %q, %v", b, err)
+	}
+	info, err := os.ReadFile(filepath.Join(trash, "info", "item.trashinfo"))
+	if err != nil || !strings.Contains(string(info), "\nPath=d/item\n") {
+		t.Fatalf("trashinfo = %q, %v", info, err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "data", "Trash", "files", "item")); err == nil {
+		t.Error("the item went to the home trash")
+	}
+}
+
+// A bind mount shares its file system's device, but rename cannot cross
+// it (EXDEV): the item then goes to the topdir trash.
+func TestTrashItemBindMount(t *testing.T) {
+	tmp := t.TempDir()
+	top := filepath.Join(tmp, "top")
+	home := filepath.Join(top, "data")
+	t.Setenv("XDG_DATA_HOME", home)
+	item := filepath.Join(top, "mnt", "item")
+	if err := os.MkdirAll(filepath.Dir(item), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(item, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeMount(t, top)
+	saved := renameIntoTrash
+	triedHome := false
+	renameIntoTrash = func(src, dst string) error {
+		if strings.HasPrefix(dst, home+"/") {
+			triedHome = true
+			return &os.LinkError{Op: "rename", Old: src, New: dst, Err: unix.EXDEV}
+		}
+		return saved(src, dst)
+	}
+	t.Cleanup(func() { renameIntoTrash = saved })
+	if err := trashItem(item, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !triedHome {
+		t.Error("the home trash on the same device was not tried first")
+	}
+	trash := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+	if _, err := os.Lstat(filepath.Join(trash, "files", "item")); err != nil {
+		t.Fatalf("item not in the topdir trash: %v", err)
+	}
+	// The home trash keeps no info file for the failed attempt.
+	if entries, _ := os.ReadDir(filepath.Join(home, "Trash", "info")); len(entries) != 0 {
+		t.Errorf("leftover info files in the home trash: %v", entries)
+	}
+}
+
+// On a file system without POSIX modes (FAT, exFAT, NTFS mounted with
+// umask=000) a trash directory owned by the user is used although it looks
+// writable by everyone.
+func TestTrashDirWithoutModes(t *testing.T) {
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, ".Trash-"+strconv.Itoa(os.Getuid()))
+	for _, d := range []string{dir, filepath.Join(dir, "files"), filepath.Join(dir, "info")} {
+		mkdirMode(t, d, 0o777)
+	}
+	saved := ignoresModes
+	t.Cleanup(func() { ignoresModes = saved })
+
+	ignoresModes = func(string) bool { return false }
+	if err := makeTrashDir(dir); err == nil {
+		t.Error("a world-writable trash directory was accepted on a file system with modes")
+	}
+	ignoresModes = func(string) bool { return true }
+	if err := makeTrashDir(dir); err != nil {
+		t.Errorf("on a file system without modes: %v", err)
+	}
+	// On a real (POSIX) file system the check stands.
+	ignoresModes = saved
+	if err := makeTrashDir(dir); err == nil {
+		t.Error("the real check accepted a world-writable trash directory")
+	}
+
+	for typ, want := range map[int64]bool{
+		msdosMagic: true, exfatMagic: true, ntfs3Magic: true, ntfsMagic: true, fuseMagic: true,
+		unix.EXT4_SUPER_MAGIC: false, unix.BTRFS_SUPER_MAGIC: false, unix.TMPFS_MAGIC: false,
+	} {
+		if modelessFS(typ) != want {
+			t.Errorf("modelessFS(%#x) = %v", typ, !want)
+		}
 	}
 }

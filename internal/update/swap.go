@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"diskvis/internal/appenv"
 )
 
 // Command-line flags of the updated DiskVis and of the installer helper.
@@ -186,10 +188,13 @@ func writeAtomic(path string, data []byte) error {
 	return nil
 }
 
-// startProcess starts path with args and does not wait for it.
+// startProcess starts path with args and does not wait for it. A new
+// AppImage gets the session's environment, not the one the old AppImage
+// set up (its variables point into the old one's mount).
 func startProcess(path string, args []string) error {
 	cmd := exec.CommandContext(context.Background(), path, args...) //nolint:gosec // our own exe, or open(1)
 	cmd.Dir = filepath.Dir(path)
+	cmd.Env = appenv.ForChild()
 	detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err

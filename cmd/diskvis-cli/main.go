@@ -48,6 +48,10 @@ const (
 	exitError       = 1
 	exitUsage       = 2
 	exitInterrupted = 130 // 128 + SIGINT, as shells report it
+	// exitClosedPipe: the program reading the output stopped (head,
+	// Select-Object -First). On Unix SIGPIPE ends the process with this
+	// status; Windows reports the closed pipe as a write error instead.
+	exitClosedPipe = 141 // 128 + SIGPIPE
 )
 
 // usageError is a mistake in the command line; it exits with exitUsage.
@@ -113,6 +117,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case errors.Is(err, flag.ErrHelp):
 		return exitOK
+	case closedPipe(err):
+		return exitClosedPipe
 	case errors.Is(err, errInterrupted):
 		_, _ = fmt.Fprintln(stderr, "diskvis-cli: interrupted")
 		return exitInterrupted

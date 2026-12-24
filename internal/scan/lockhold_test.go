@@ -5,7 +5,9 @@ import (
 	"errors"
 	"iter"
 	"os"
+	"runtime"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
@@ -73,6 +75,15 @@ func TestLockHoldMeasure(t *testing.T) {
 
 var errStopTest = errors.New("stop")
 
+// waitQueued returns once a writer is waiting for mu, which the caller
+// holds for reading: TryRLock fails from then on.
+func waitQueued(mu *sync.RWMutex) {
+	for mu.TryRLock() {
+		mu.RUnlock()
+		runtime.Gosched()
+	}
+}
+
 // TestExportLetsWritersIn: a writer waiting while Export runs gets in long
 // before the export is done, and the records still describe a tree.
 func TestExportLetsWritersIn(t *testing.T) {
@@ -89,7 +100,7 @@ func TestExportLetsWritersIn(t *testing.T) {
 				tr.unlockW()
 				close(wrote)
 			}()
-			time.Sleep(20 * time.Millisecond)
+			waitQueued(&tr.mu)
 		}
 		for len(dirs) > 0 && dirs[len(dirs)-1] == 0 {
 			dirs = dirs[:len(dirs)-1]
@@ -141,7 +152,7 @@ func TestNewDiffHoldsWritersNotReaders(t *testing.T) {
 				tr.unlockW()
 				close(wrote)
 			}()
-			time.Sleep(20 * time.Millisecond)
+			waitQueued(&tr.hold) // NewDiff holds hold, so the writer waits there
 			read := make(chan struct{})
 			go func() {
 				tr.mu.RLock()

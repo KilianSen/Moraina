@@ -99,10 +99,27 @@ tasks:
       DOCKER_MOUNTS:
         sh: 'wails3 tool docker-mounts'
 
+  build:cli:
+    summary: Builds diskvis-cli, which the deb, rpm and Arch packages install
+    desc: |
+      DiskVis suggests `sudo diskvis-cli scan` for folders it cannot read
+      (internal/elevate) when diskvis-cli is next to it or on PATH, else a
+      du command. The AppImage does not carry it: root cannot read the
+      AppImage's FUSE mount, so the suggested command would fail. bin/ also
+      gets it for the release tarball.
+    run: once
+    cmds:
+      - go build -trimpath -buildvcs=false -ldflags="-w -s -X main.version={{.VERSION}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}-cli" ./cmd/diskvis-cli
+    env:
+      GOOS: linux
+      CGO_ENABLED: '0'
+      GOARCH: '{{.ARCH | default ARCH}}'
+
   package:
     summary: Packages the application for Linux
     deps:
       - task: build
+      - task: build:cli
     cmds:
       - task: create:appimage
       - task: create:deb
@@ -130,6 +147,7 @@ tasks:
     summary: Creates a deb package
     deps:
       - task: build
+      - task: build:cli
     cmds:
       - task: generate:dotdesktop
       - task: generate:deb
@@ -138,6 +156,7 @@ tasks:
     summary: Creates a rpm package
     deps:
       - task: build
+      - task: build:cli
     cmds:
       - task: generate:dotdesktop
       - task: generate:rpm
@@ -146,6 +165,7 @@ tasks:
     summary: Creates a arch linux packager package
     deps:
       - task: build
+      - task: build:cli
     cmds:
       - task: generate:dotdesktop
       - task: generate:aur
