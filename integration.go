@@ -394,6 +394,20 @@ func (s *IntegrationService) sampler(ctx context.Context) {
 	}
 }
 
+// updateTray shows vols in the tray icon t, unless t was removed (or
+// replaced) while the drives were listed, which can take seconds: trayMu
+// keeps apply from removing it meanwhile.
+func (s *IntegrationService) updateTray(t *trayIcon, vols []volumes.Volume, units settings.Units, in settings.Integration) {
+	s.trayMu.Lock()
+	defer s.trayMu.Unlock()
+	s.mu.Lock()
+	current := s.tray == t
+	s.mu.Unlock()
+	if current {
+		t.update(vols, units, in)
+	}
+}
+
 // sample looks at the drives once. History is recorded if it is on and
 // due (or force, after a scan); alerts are checked if they are on.
 func (s *IntegrationService) sample(now time.Time, force bool) {
@@ -415,7 +429,7 @@ func (s *IntegrationService) sample(now time.Time, force bool) {
 	}
 	s.mu.Unlock()
 	if t != nil {
-		t.update(vols, v.Display.Units, in)
+		s.updateTray(t, vols, v.Display.Units, in)
 	}
 	if due {
 		rs := make([]history.Reading, 0, len(vols))
