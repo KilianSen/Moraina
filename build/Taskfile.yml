@@ -193,20 +193,42 @@ tasks:
       - wails3 generate bindings -f '{{.BUILD_FLAGS}}' -clean=true{{if eq .OBFUSCATED "true"}} -obfuscated{{end}} -ts -i
 
   generate:icons:
-    summary: Generates Windows `.ico` and Mac `.icns` from an image; on macOS, `-iconcomposerinput appicon.icon -macassetdir darwin` also produces `Assets.car` from a `.icon` file (skipped on other platforms).
+    summary: Compiles the Icon Composer icon (appicon.icon) into darwin/Assets.car for macOS 26 and later (on macOS with Xcode 26 only).
+    # The app icons are drawn by hand and committed, and no build may
+    # overwrite them:
+    #   darwin/icons.icns   the plate icon; its 16 and 32 px images are drawn
+    #                       on the pixel grid, not scaled down from 1024 px
+    #   windows/icon.ico    16-48 px drawn on the pixel grid
+    #                       (windows/icon-sizes/*.svg), 64-256 px from
+    #                       appicon.svg
+    #   appicon.png/.svg    the free-form icon (Linux, AppImage, README)
+    #   linux/icons/*.png, trayicon.png, tray/*
+    # `wails3 generate icons -input appicon.png` would rebuild icons.icns and
+    # icon.ico from appicon.png, and with -iconcomposerinput actool also
+    # writes an icons.icns. So this task runs only the Icon Composer step,
+    # into a scratch directory, and keeps just Assets.car from it. Elsewhere
+    # (no macOS 26 / Xcode 26) it does nothing: macOS uses icons.icns.
+    # Regenerate the committed icons by hand after changing the logo.
     run: once
+    platforms: [darwin]
     dir: build
     sources:
-      - "appicon.png"
-      - "appicon.icon"
+      - "appicon.icon/**/*"
     generates:
-      - "darwin/icons.icns"
-    # windows/icon.ico is not generated: it is committed, its 16-48 px images
-    # drawn on the pixel grid (windows/icon-sizes/*.svg) so they stay sharp,
-    # 64-256 px scaled from appicon.svg. Regenerate it by hand after changing
-    # the logo.
+      - "darwin/Assets.car"
     cmds:
-      - wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -windowsfilename "" -iconcomposerinput appicon.icon -macassetdir darwin
+      - |
+        os=$(sw_vers -productVersion | cut -d. -f1)
+        xcode=$(xcodebuild -version 2>/dev/null | head -n 1 | grep -Eo '[0-9]+' | head -n 1)
+        if [ "${os:-0}" -lt 26 ] || [ "${xcode:-0}" -lt 26 ]; then
+          echo "Skipping Assets.car (needs macOS 26 and Xcode 26); the app uses darwin/icons.icns."
+          exit 0
+        fi
+        rm -rf .icon-build
+        mkdir .icon-build
+        wails3 generate icons -input "" -iconcomposerinput appicon.icon -macassetdir .icon-build
+        cp .icon-build/Assets.car darwin/Assets.car
+        rm -rf .icon-build
 
   dev:frontend:
     summary: Runs the frontend in development mode

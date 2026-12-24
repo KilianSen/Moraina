@@ -12,12 +12,28 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// trayPNG is the tray icon on macOS and Linux: the app icon at 64 px
-// (scaled from build/appicon.png). Windows takes the icon from the
-// executable's resources.
+// The tray icons: the glyphs in build/tray are drawn on the pixel grid,
+// build/trayicon.png is the app icon at 64 px (see build/Taskfile.yml
+// generate:icons). Each platform gets what its tray expects:
 //
-//go:embed build/trayicon.png
-var trayPNG []byte
+//   - macOS: a template image (black and alpha) the menu bar tints for light
+//     and dark bars. Wails sizes it to the bar's thickness (22 pt), so it is
+//     44 px with a 16 pt glyph: a block rising from a treemap slab.
+//   - Windows: the same glyph in dark ink for a light taskbar and light ink
+//     for a dark one; Wails switches them with the system theme. Each .ico
+//     holds 16, 20, 24 and 32 px, and Windows takes the size its DPI needs.
+//   - Linux: the colour app icon, as the panel's colour is unknown and Wails
+//     has no dark-panel variant there.
+var (
+	//go:embed build/tray/menubar-template.png
+	trayTemplatePNG []byte
+	//go:embed build/tray/windows-light.ico
+	trayLightICO []byte
+	//go:embed build/tray/windows-dark.ico
+	trayDarkICO []byte
+	//go:embed build/trayicon.png
+	trayPNG []byte
+)
 
 // trayIcon is the icon in the notification area (menu bar on macOS). Its
 // menu lists the drives with their free space, each a click away from a
@@ -32,7 +48,13 @@ type trayIcon struct {
 func newTrayIcon(app *application.App, svc *IntegrationService) *trayIcon {
 	t := app.SystemTray.New()
 	ti := &trayIcon{t: t, svc: svc}
-	if runtime.GOOS != "windows" {
+	switch runtime.GOOS {
+	case "darwin":
+		t.SetTemplateIcon(trayTemplatePNG)
+	case "windows":
+		t.SetIcon(trayLightICO)
+		t.SetDarkModeIcon(trayDarkICO)
+	default:
 		t.SetIcon(trayPNG)
 	}
 	t.SetTooltip("Moraina")
