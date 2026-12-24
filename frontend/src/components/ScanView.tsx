@@ -1628,7 +1628,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   report={age ?? undefined}
                   mode={mode}
                   rootPath={scan.rootPath}
-                  selectedId={selectedId}
+                  sel={sel}
                   staleMonths={settings?.cleanup.staleMonths ?? 6}
                   onSearch={goSearch}
                   onSelect={reveal}
@@ -1665,11 +1665,12 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   items={grewMost}
                   mode={mode}
                   rootPath={scan.rootPath}
-                  selectedId={selectedId}
+                  sel={sel}
                   onSelect={reveal}
                   onContextMenu={openMenu}
                   onTrash={trashFrom}
                   onOpen={openDir}
+                  dense={dense}
                 />
               )}
               {tab === "dupes" && (
