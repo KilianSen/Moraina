@@ -1,8 +1,10 @@
 import { Fragment, useId } from "react";
 import { createPortal } from "react-dom";
+import { motion } from "motion/react";
 import { Keyboard, X } from "lucide-react";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
 import { shortcutGroups } from "../lib/shortcuts";
+import { SPRING_SHEET } from "../lib/motion";
 
 /**
  * The keyboard shortcuts, in a dialog. Opened with ? or Ctrl+/ (⌘/ on
@@ -24,11 +26,14 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
       }}
       onKeyDown={onModalKey}
     >
-      <div
+      <motion.div
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-raised shadow-[0_24px_64px_rgb(0_0_0/0.22)]"
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={SPRING_SHEET}
+        className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-raised shadow-[0_24px_64px_rgb(0_0_0/0.28)]"
       >
         <header className="flex shrink-0 items-center gap-2 border-b border-line px-5 py-3">
           <Keyboard className="size-4 text-fg-muted" aria-hidden />
@@ -52,12 +57,12 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
                 <dl className="divide-y divide-line">
                   {g.items.map((it) => (
                     <div key={it.does} className="flex items-baseline justify-between gap-4 py-1.5">
-                      <dt className="min-w-0 text-[12px] text-fg">{it.does}</dt>
-                      <dd className="flex shrink-0 flex-wrap justify-end gap-1">
+                      <dt className="min-w-28 flex-1 text-[12px] text-fg">{it.does}</dt>
+                      <dd className="flex max-w-[60%] flex-wrap justify-end gap-1">
                         {it.keys.map((k, i) => (
                           <Fragment key={k}>
                             {i > 0 && <span className="text-[11px] text-fg-subtle">or</span>}
-                            <kbd className="rounded border border-line-strong bg-surface px-1.5 font-mono text-[11px] leading-5 text-fg">
+                            <kbd className="rounded-md border border-line-strong/80 bg-sunken px-1.5 font-mono text-[11px] leading-5 text-fg">
                               {k}
                             </kbd>
                           </Fragment>
@@ -70,7 +75,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
             ))}
           </div>
         </div>
-      </div>
+      </motion.div>
     </div>,
     document.body,
   );

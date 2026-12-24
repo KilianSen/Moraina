@@ -43,12 +43,12 @@ export function RecentScansSection({
         </button>
       </div>
       {scans.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-line-strong px-4 py-3 text-[12px] text-fg-muted">
+        <p className="rounded-xl border border-dashed border-line-strong/80 px-4 py-3 text-[12px] text-fg-muted">
           Scans you save (Scans › Save scan…) are listed here. They open instantly, as they were then, and can be
           compared with a new scan to see what changed.
         </p>
       ) : (
-        <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-raised">
+        <ul className="divide-y divide-line/80 overflow-hidden rounded-xl border border-line/80 bg-raised hig-card">
           {scans.map((s) => (
             <li key={s.path}>
               <button
@@ -56,18 +56,18 @@ export function RecentScansSection({
                 onClick={() => {
                   onOpen(s.path);
                 }}
-                className="flex w-full items-center gap-3 px-4 py-2.5 text-left focus-ring transition-colors hover:bg-sunken active:bg-pressed"
+                className="flex w-full items-center gap-3 px-4 py-2.5 text-left focus-ring transition-colors hover:bg-hover active:bg-pressed"
               >
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sunken text-fg-muted">
-                  <SavedIcon scan={s} className="size-4.5" />
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sunken text-fg-muted">
+                  <SavedIcon scan={s} className="size-4" />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">
                     <Name text={s.rootPath} />
                   </span>
-                  <span className="tabular block truncate text-[12px] text-fg-muted">{savedDetail(s)}</span>
+                  <span className="tabular block truncate text-[12px] text-fg-subtle">{savedDetail(s)}</span>
                 </span>
-                <span className="tabular shrink-0 rounded-full border border-line px-2 text-[11px] leading-5 text-fg-muted">
+                <span className="tabular shrink-0 rounded-full bg-sunken px-2.5 py-0.5 text-[11px] text-fg-muted">
                   Saved {formatTaken(s.takenAt)}
                 </span>
               </button>

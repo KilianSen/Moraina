@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { motion } from "motion/react";
 import { ChevronDown, type LucideIcon } from "lucide-react";
 import { useSize } from "../lib/hooks";
 import { fitTabs, tabWidth } from "../lib/viewTabs";
+import { POPOVER_TRANSITION, SPRING_PILL } from "../lib/motion";
 
 /** A view of the right-hand panel, as its tab shows it. */
 export interface ViewTab<T extends string> {
@@ -73,27 +75,39 @@ export function ViewTabs<T extends string>({
   };
 
   return (
-    <div ref={boxRef} className="flex min-w-0 shrink-0 items-center border-b border-line px-2">
+    <div ref={boxRef} className="flex min-w-0 shrink-0 items-center border-b border-line/70 bg-surface px-2.5 py-1.5">
       <div role="tablist" aria-label="Views" className="flex min-w-0 gap-0.5" onKeyDown={onKeyDown}>
-        {shown.map(({ id, label, icon: Icon, badge }) => (
-          <button
-            key={id}
-            id={`${idPrefix}tab-${id}`}
-            role="tab"
-            aria-selected={active === id}
-            aria-controls={`${idPrefix}tabpanel`}
-            tabIndex={active === id ? 0 : -1}
-            onClick={() => {
-              choose(id, false);
-            }}
-            className={`relative my-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 font-medium whitespace-nowrap focus-ring transition-colors after:absolute after:inset-x-3 after:-bottom-1 after:h-[3px] after:rounded-full hover:bg-hover ${
-              active === id ? "text-fg after:bg-accent" : "text-fg-muted hover:text-fg"
-            }`}
-          >
-            <Icon className="size-4 shrink-0" aria-hidden /> {label}
-            {badge}
-          </button>
-        ))}
+        {shown.map(({ id, label, icon: Icon, badge }) => {
+          const isActive = active === id;
+          return (
+            <button
+              key={id}
+              id={`${idPrefix}tab-${id}`}
+              role="tab"
+              aria-selected={isActive}
+              aria-controls={`${idPrefix}tabpanel`}
+              tabIndex={isActive ? 0 : -1}
+              onClick={() => {
+                choose(id, false);
+              }}
+              className={`relative flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium whitespace-nowrap focus-ring transition-colors ${
+                isActive ? "text-fg" : "text-fg-muted hover:bg-hover/70 hover:text-fg"
+              }`}
+            >
+              {isActive && (
+                <motion.span
+                  layoutId={`${idPrefix}view-pill`}
+                  aria-hidden
+                  transition={SPRING_PILL}
+                  className="absolute inset-0 rounded-lg bg-raised hig-pill"
+                />
+              )}
+              <Icon className={`relative z-10 size-3.5 shrink-0 ${isActive ? "text-accent-text" : ""}`} aria-hidden />
+              <span className="relative z-10">{label}</span>
+              {badge && <span className="relative z-10">{badge}</span>}
+            </button>
+          );
+        })}
       </div>
       {more.length > 0 && (
         <MoreMenu
@@ -146,7 +160,7 @@ function MoreMenu<T extends string>({ tabs, onChoose }: { tabs: ViewTab<T>[]; on
   return (
     <div ref={ref} className="relative shrink-0" onKeyDown={onKeyDown}>
       <button
-        className="my-1 flex h-8 items-center gap-1 rounded-md px-2.5 font-medium whitespace-nowrap text-fg-muted focus-ring hover:bg-hover hover:text-fg"
+        className="ml-1 flex h-7 items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium whitespace-nowrap text-fg-muted focus-ring hover:bg-hover hover:text-fg"
         aria-haspopup="menu"
         aria-expanded={open}
         title={tabs.map((t) => t.label).join(", ")}
@@ -157,10 +171,13 @@ function MoreMenu<T extends string>({ tabs, onChoose }: { tabs: ViewTab<T>[]; on
         More <ChevronDown className="size-3.5 opacity-70" aria-hidden />
       </button>
       {open && (
-        <div
+        <motion.div
           role="menu"
           aria-label="More views"
-          className="absolute top-9 right-0 z-20 w-52 rounded-lg border border-line bg-raised p-1 shadow-xl"
+          initial={{ opacity: 0, y: -4, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={POPOVER_TRANSITION}
+          className="absolute top-9 right-0 z-20 w-52 origin-top-right rounded-xl border border-line bg-raised p-1 shadow-xl"
         >
           {tabs.map(({ id, label, icon: Icon, badge }) => (
             <button
@@ -177,7 +194,7 @@ function MoreMenu<T extends string>({ tabs, onChoose }: { tabs: ViewTab<T>[]; on
               {badge}
             </button>
           ))}
-        </div>
+        </motion.div>
       )}
     </div>
   );

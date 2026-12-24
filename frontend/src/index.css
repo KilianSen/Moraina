@@ -10,9 +10,9 @@
 
 @theme {
   --font-sans:
-    "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, "Inter", "Cantarell", "Ubuntu",
-    sans-serif;
-  --font-mono: "Cascadia Mono", "SF Mono", ui-monospace, Menlo, "DejaVu Sans Mono", monospace;
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui,
+    "Cantarell", "Ubuntu", sans-serif;
+  --font-mono: "SF Mono", "Cascadia Mono", ui-monospace, Menlo, "DejaVu Sans Mono", monospace;
   --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
 
   @keyframes indeterminate {
@@ -79,34 +79,34 @@
 
 :root {
   color-scheme: light;
-  --dv-canvas: #f3f3f3;
+  --dv-canvas: #f5f5f7;
   --dv-surface: #ffffff;
   --dv-raised: #ffffff;
-  --dv-sunken: #f5f5f5;
-  --dv-line: #e5e5e5;
-  --dv-line-strong: #cfcfcf;
-  --dv-fg: #1b1b1b;
-  --dv-fg-muted: #555555;
-  --dv-fg-subtle: #636363;
+  --dv-sunken: #ebebf0;
+  --dv-line: #e2e2e7;
+  --dv-line-strong: #cfcfd6;
+  --dv-fg: #1d1d1f;
+  --dv-fg-muted: #515155;
+  --dv-fg-subtle: #626268;
   --dv-hover: rgb(0 0 0 / 0.045);
-  --dv-pressed: rgb(0 0 0 / 0.075);
-  --dv-accent: #0067c0;
-  --dv-accent-hover: #1a75c4;
+  --dv-pressed: rgb(0 0 0 / 0.08);
+  --dv-accent: #007aff;
+  --dv-accent-hover: #0066d6;
   --dv-on-accent: #ffffff;
-  --dv-accent-text: #005fb8;
-  --dv-select: rgb(0 103 192 / 0.1);
-  --dv-select-focus: rgb(0 103 192 / 0.17);
-  --dv-track: rgb(0 0 0 / 0.07);
-  --dv-bar: #3b8ad4;
-  --dv-danger: #c42b1c;
-  --dv-danger-hover: #ad2416;
-  --dv-danger-text: #b52819;
-  --dv-warn: #d97706;
-  --dv-warn-text: #8a5200;
-  --dv-folder: #e0a526;
-  --dv-grow: #a8430b;
-  --dv-shrink: #1f5ea8;
-  --dv-control-border: #858585;
+  --dv-accent-text: #0062cc;
+  --dv-select: rgb(0 122 255 / 0.1);
+  --dv-select-focus: rgb(0 122 255 / 0.16);
+  --dv-track: rgb(0 0 0 / 0.075);
+  --dv-bar: #007aff;
+  --dv-danger: #ff3b30;
+  --dv-danger-hover: #e02e24;
+  --dv-danger-text: #c41e14;
+  --dv-warn: #ff9f0a;
+  --dv-warn-text: #8a4f00;
+  --dv-folder: #36a2f5;
+  --dv-grow: #b34409;
+  --dv-shrink: #185fb0;
+  --dv-control-border: #86868b;
   --dv-safe: #035f45;
   --dv-safe-bg: rgb(16 185 129 / 0.14);
   --dv-rebuild: #7f4b00;
@@ -117,40 +117,61 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --dv-canvas: #202020;
-  --dv-surface: #1a1a1a;
-  --dv-raised: #2c2c2c;
-  --dv-sunken: #262626;
-  --dv-line: #313131;
-  --dv-line-strong: #474747;
-  --dv-fg: #ececec;
-  --dv-fg-muted: #b8b8b8;
-  --dv-fg-subtle: #a6a6a6;
+  --dv-canvas: #1c1c1f;
+  --dv-surface: #141416;
+  --dv-raised: #26262a;
+  --dv-sunken: #212125;
+  --dv-line: #2c2c32;
+  --dv-line-strong: #3e3e46;
+  --dv-fg: #f5f5f7;
+  --dv-fg-muted: #b4b4be;
+  --dv-fg-subtle: #9e9ea8;
   --dv-hover: rgb(255 255 255 / 0.055);
-  --dv-pressed: rgb(255 255 255 / 0.085);
-  --dv-accent: #60cdff;
-  --dv-accent-hover: #56b9e6;
-  --dv-on-accent: #000000;
-  --dv-accent-text: #6cceff;
-  --dv-select: rgb(96 205 255 / 0.11);
-  --dv-select-focus: rgb(96 205 255 / 0.19);
-  --dv-track: rgb(255 255 255 / 0.08);
-  --dv-bar: #4aa8e0;
-  --dv-danger: #c42b1c;
-  --dv-danger-hover: #d13a2a;
-  --dv-danger-text: #ff9a8f;
-  --dv-warn: #f2b33d;
-  --dv-warn-text: #f5c25c;
-  --dv-folder: #e8b53a;
+  --dv-pressed: rgb(255 255 255 / 0.09);
+  --dv-accent: #0a84ff;
+  --dv-accent-hover: #2b95ff;
+  --dv-on-accent: #ffffff;
+  --dv-accent-text: #64b0ff;
+  --dv-select: rgb(10 132 255 / 0.16);
+  --dv-select-focus: rgb(10 132 255 / 0.24);
+  --dv-track: rgb(255 255 255 / 0.085);
+  --dv-bar: #0a84ff;
+  --dv-danger: #ff453a;
+  --dv-danger-hover: #ff6259;
+  --dv-danger-text: #ff8e87;
+  --dv-warn: #ff9f0a;
+  --dv-warn-text: #ffb84d;
+  --dv-folder: #4eb3ff;
   --dv-grow: #ffa463;
   --dv-shrink: #7cb8ff;
-  --dv-control-border: #757575;
+  --dv-control-border: #72727b;
   --dv-safe: #6ee7b7;
   --dv-safe-bg: rgb(52 211 153 / 0.15);
   --dv-rebuild: #fcd34d;
   --dv-rebuild-bg: rgb(251 191 36 / 0.15);
   --dv-review: #fda4af;
   --dv-review-bg: rgb(251 113 133 / 0.15);
+}
+
+/* Tactile Apple HIG surface elevation (soft shadow in light, crisp top specular highlight in dark). */
+@utility hig-card {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.055),
+      0 1px 2px rgb(0 0 0 / 0.28);
+  }
+}
+
+@utility hig-pill {
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.12),
+    0 0 0 0.5px rgb(0 0 0 / 0.06);
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.12),
+      0 1px 2px rgb(0 0 0 / 0.35);
+  }
 }
 
 /* A keyboard focus ring that fits both themes. */
@@ -204,10 +225,10 @@ body {
  * out from the others, as in a browser.
  */
 :root {
-  --dv-titlebar: #e3e3e3;
+  --dv-titlebar: #ececef;
 }
 :root[data-theme="dark"] {
-  --dv-titlebar: #151515;
+  --dv-titlebar: #17171a;
 }
 .titlebar {
   background: var(--dv-titlebar);

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { motion } from "motion/react";
 import {
   ChevronDown,
   FolderSearch,
@@ -19,6 +20,7 @@ import { LiveIndicator } from "./LiveIndicator";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
 import { baseName, isSnapshotPath } from "../lib/snapshots";
+import { PANEL_TRANSITION, POPOVER_TRANSITION } from "../lib/motion";
 
 /**
  * A toolbar button: an icon and a label; `compact` shows only the icon, with
@@ -53,12 +55,12 @@ export function Button({
       aria-haspopup={expanded === undefined ? undefined : "menu"}
       aria-expanded={expanded}
       onClick={onClick}
-      className={`no-drag inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md font-medium whitespace-nowrap focus-ring transition-colors ${
-        compact ? "px-1.5" : "px-2.5"
+      className={`no-drag inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg text-[12px] font-medium whitespace-nowrap focus-ring transition-colors ${
+        compact ? "px-2" : "px-2.5"
       } ${
         primary
-          ? "bg-accent text-on-accent shadow-sm hover:bg-accent-hover"
-          : "border border-line-strong bg-raised text-fg shadow-xs hover:bg-hover active:bg-pressed"
+          ? "bg-accent text-on-accent hig-pill hover:bg-accent-hover"
+          : "text-fg-muted hover:bg-hover hover:text-fg active:bg-pressed"
       }`}
     >
       {icon}
@@ -70,11 +72,11 @@ export function Button({
 
 function UsageBar({ total, free, className = "" }: { total: number; free: number; className?: string }) {
   const used = total > 0 ? (total - free) / total : 0;
-  // Like Explorer: the accent color, red once the drive is nearly full.
+  // Accent blue, shifting to system red once the drive is nearly full.
   const color = used > 0.9 ? "bg-danger" : "bg-accent";
   return (
-    <div className={`h-1.5 overflow-hidden rounded-full bg-track ${className}`}>
-      <div className={`h-full rounded-full ${color}`} style={{ width: `${used * 100}%` }} />
+    <div className={`h-2 overflow-hidden rounded-full bg-track ${className}`}>
+      <div className={`h-full rounded-full transition-[width] ${color}`} style={{ width: `${used * 100}%` }} />
     </div>
   );
 }
@@ -188,10 +190,13 @@ function VolumeMenu({
         }}
       />
       {open && (
-        <div
+        <motion.div
           ref={listRef}
           role="menu"
-          className="no-drag absolute top-8 right-0 z-20 max-h-[min(28rem,calc(100vh-4rem))] w-80 overflow-y-auto rounded-lg border border-line bg-raised p-1 shadow-xl"
+          initial={{ opacity: 0, y: -4, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={POPOVER_TRANSITION}
+          className="no-drag absolute top-8 right-0 z-20 max-h-[min(28rem,calc(100vh-4rem))] w-80 origin-top-right overflow-y-auto rounded-xl border border-line bg-raised p-1 shadow-xl"
         >
           {volumes.length === 0 && <div className="px-2.5 py-2 text-fg-muted">No drives found.</div>}
           {volumes.map((v) => (
@@ -248,7 +253,7 @@ function VolumeMenu({
               </button>
             </>
           )}
-        </div>
+        </motion.div>
       )}
     </div>
   );
@@ -445,7 +450,7 @@ export function StatusBar({
     );
   }
   return (
-    <footer className="flex h-7 shrink-0 items-center overflow-hidden border-t border-line bg-canvas px-3 text-[12px] text-fg-muted">
+    <footer className="flex h-6 shrink-0 items-center overflow-hidden border-t border-line/70 bg-canvas px-3 text-[11px] text-fg-subtle">
       {content}
       <span className="ml-auto flex shrink-0 items-center gap-2 pl-3">
         {progress?.done && (
@@ -458,7 +463,7 @@ export function StatusBar({
         )}
         {badge && (
           <span
-            className="shrink-0 rounded bg-amber-100 px-1.5 py-px text-[11px] font-semibold text-amber-800 dark:bg-amber-900/60 dark:text-amber-200"
+            className="shrink-0 rounded-md bg-rebuild-bg px-1.5 py-px text-[11px] font-semibold text-rebuild"
             title="DiskVis runs with elevated rights"
           >
             {badge}
@@ -494,64 +499,106 @@ export function Welcome({
   /** Shown beside the drives heading (a link to the history). */
   drivesAction?: ReactNode;
 }) {
+  const local = volumes.filter((v) => !v.network);
+  const network = volumes.filter((v) => v.network);
+  const renderDrive = (v: Volume, index: number) => {
+    const used = v.available && v.total > 0 ? (v.total - v.free) / v.total : 0;
+    const nearlyFull = used > 0.9;
+    return (
+      <motion.button
+        key={v.path}
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ ...PANEL_TRANSITION, delay: Math.min(index * 0.03, 0.18) }}
+        whileHover={{ y: -1 }}
+        whileTap={{ scale: 0.99 }}
+        title={volumeHint(v)}
+        onClick={() => {
+          if (v.available) {
+            onScan(v.path);
+          } else {
+            onRefresh();
+          }
+        }}
+        className={`flex items-center gap-3.5 rounded-xl border px-4 py-3.5 text-left focus-ring transition-colors ${
+          v.network
+            ? "border-line/55 bg-raised/60 hover:border-line-strong hover:bg-raised"
+            : "border-line/80 bg-raised hig-card hover:border-line-strong"
+        }`}
+      >
+        <div
+          className={`flex size-10 shrink-0 items-center justify-center rounded-lg bg-sunken ${
+            nearlyFull ? "text-danger-text" : v.available ? "text-accent-text" : "text-fg-subtle"
+          }`}
+        >
+          <VolumeIcon volume={v} className="size-5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <div className={`min-w-0 flex-1 truncate font-semibold ${v.available ? "" : "text-fg-muted"}`}>
+              <Name text={volumeName(v)} />
+            </div>
+            {nearlyFull && (
+              <span className="shrink-0 rounded-full bg-danger/12 px-2 py-0.5 text-[11px] font-medium text-danger-text">
+                {Math.round(used * 100)}% full
+              </span>
+            )}
+            {v.available && volumeExtra?.(v)}
+          </div>
+          {v.available ? <UsageBar total={v.total} free={v.free} className="my-2" /> : <div className="my-2 h-2" />}
+          <div className={`tabular truncate text-[12px] ${v.available ? "text-fg-subtle" : "text-warn-text"}`}>
+            {volumeDetail(v)}
+            {v.fs && ` · ${v.fs}`}
+            {v.network && " · Network"}
+          </div>
+        </div>
+      </motion.button>
+    );
+  };
   return (
     <div className="flex h-full overflow-auto bg-canvas">
       <div className="m-auto w-full max-w-3xl px-8 py-10">
-        <h1 className="text-[28px] leading-tight font-semibold tracking-tight">What's taking up space?</h1>
-        <p className="mt-1.5 text-[14px] text-fg-muted">
-          Pick a drive or a folder to scan, or drop a folder or a saved scan (.diskvis) onto the window.
-        </p>
-        <div className="mt-8 mb-2 flex items-center gap-2">
-          <h2 className="text-[12px] font-semibold text-fg-muted">Devices and drives</h2>
+        <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={PANEL_TRANSITION}>
+          <h1 className="text-[28px] leading-tight font-semibold tracking-[-0.025em]">What&apos;s taking up space?</h1>
+          <p className="mt-1.5 text-[14px] text-fg-muted">
+            Pick a drive or folder to scan, or drop a folder or saved scan (.diskvis) onto the window.
+          </p>
+        </motion.div>
+        <div className="mt-8 mb-2.5 flex items-center gap-2">
+          <h2 className="text-[12px] font-semibold text-fg-muted">
+            {network.length > 0 ? "Local drives" : "Devices and drives"}
+          </h2>
           <div className="flex-1" />
           {drivesAction}
         </div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {volumes.map((v) => (
-            <button
-              key={v.path}
-              title={volumeHint(v)}
-              onClick={() => {
-                if (v.available) {
-                  onScan(v.path);
-                } else {
-                  onRefresh();
-                }
-              }}
-              className="flex items-center gap-3.5 rounded-lg border border-line bg-raised px-4 py-3.5 text-left focus-ring transition-colors hover:border-line-strong hover:bg-sunken active:bg-pressed"
-            >
-              <VolumeIcon
-                volume={v}
-                className={`size-8 shrink-0 ${v.available ? "text-fg-muted" : "text-fg-subtle"}`}
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <div className={`min-w-0 flex-1 truncate font-semibold ${v.available ? "" : "text-fg-muted"}`}>
-                    <Name text={volumeName(v)} />
-                  </div>
-                  {v.available && volumeExtra?.(v)}
-                </div>
-                {v.available ? (
-                  <UsageBar total={v.total} free={v.free} className="my-1.5" />
-                ) : (
-                  <div className="my-1.5 h-1.5" />
-                )}
-                <div className={`tabular truncate text-[12px] ${v.available ? "text-fg-subtle" : "text-warn-text"}`}>
-                  {volumeDetail(v)}
-                  {v.fs && ` · ${v.fs}`}
-                  {v.network && " · network, slower to scan"}
-                </div>
-              </div>
-            </button>
-          ))}
-          <button
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          {local.map((v, i) => renderDrive(v, i))}
+          <motion.button
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ ...PANEL_TRANSITION, delay: Math.min(local.length * 0.03, 0.18) }}
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.99 }}
             onClick={onPickFolder}
-            className="flex min-h-[74px] items-center gap-3.5 rounded-lg border border-dashed border-line-strong px-4 py-3.5 text-left text-fg-muted focus-ring transition-colors hover:border-accent hover:bg-hover hover:text-accent-text active:bg-pressed"
+            className="flex min-h-[78px] items-center gap-3.5 rounded-xl border border-dashed border-line-strong/70 px-4 py-3.5 text-left text-fg-muted focus-ring transition-colors hover:border-accent hover:bg-hover hover:text-accent-text active:bg-pressed"
           >
-            <FolderSearch className="size-8 shrink-0" strokeWidth={1.5} />
-            <span className="font-semibold">Choose a folder…</span>
-          </button>
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-sunken/70">
+              <FolderSearch className="size-5" strokeWidth={1.5} />
+            </div>
+            <div>
+              <div className="font-semibold">Choose a folder…</div>
+              <div className="text-[12px] text-fg-subtle">Scan any directory on disk</div>
+            </div>
+          </motion.button>
         </div>
+        {network.length > 0 && (
+          <>
+            <h2 className="mt-6 mb-2.5 text-[12px] font-semibold text-fg-muted">Network drives</h2>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {network.map((v, i) => renderDrive(v, local.length + 1 + i))}
+            </div>
+          </>
+        )}
         {recent}
       </div>
     </div>

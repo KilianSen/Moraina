@@ -195,7 +195,7 @@ export function UpdateBadge({ status }: { status: UpdateInfo | null }) {
       aria-hidden
       data-testid="update-badge"
       title={notice.text}
-      className={`pointer-events-none absolute top-0.5 right-0.5 size-2 rounded-full ring-2 ring-surface ${
+      className={`pointer-events-none absolute top-0.5 right-0.5 size-2 rounded-full ring-2 ring-(--dv-titlebar) ${
         notice.ready ? "bg-accent" : "bg-accent/70"
       }`}
     />

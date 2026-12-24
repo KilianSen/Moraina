@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
+import { motion } from "motion/react";
 import {
   ArrowUp,
   CalendarClock,
@@ -76,6 +77,7 @@ import { Name } from "./Name";
 import { Toast } from "./Toast";
 import type { SectionId } from "./Settings";
 import { isMenuKey, openMenuAtRow } from "../lib/keyboardMenu";
+import { PANEL_TRANSITION } from "../lib/motion";
 
 type Tab = "map" | "files" | "types" | "age" | "cleanup" | "patterns" | "dupes" | "diskmap" | "search" | "grew";
 
@@ -1269,34 +1271,96 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   return (
     <>
       {(scan ?? starting) && (
-        // The tab's own toolbar: what acts on this tab's scan.
-        <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line bg-canvas px-2">
-          {scanControls}
-          <div
-            className="min-w-0 flex-1 truncate px-1.5 text-[12px] text-fg-muted"
-            title={displayName(scan?.rootPath ?? starting ?? "")}
-          >
-            {scan ? (
-              <Name text={scan.rootPath} />
-            ) : (
-              <>
-                Opening <Name text={starting ?? ""} />…
-              </>
+        // Unified workspace bar: navigation breadcrumbs + focus size on the left,
+        // scan actions and quick search on the right.
+        <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line/80 bg-canvas px-2.5">
+          {scan ? (
+            <>
+              <button
+                className="flex size-7 shrink-0 items-center justify-center rounded-lg text-fg-muted focus-ring enabled:hover:bg-hover enabled:hover:text-fg enabled:active:bg-pressed disabled:cursor-not-allowed disabled:opacity-35"
+                disabled={!parentCrumb}
+                title={parentCrumb ? "Up one level" : "Up one level (this is the scanned folder)"}
+                aria-label="Up one level"
+                onClick={() => {
+                  if (parentCrumb) {
+                    openDir(parentCrumb.id);
+                  }
+                }}
+              >
+                <ArrowUp className="size-4" />
+              </button>
+              <Breadcrumbs
+                key={focusId}
+                crumbs={crumbs ?? []}
+                onOpen={openDir}
+                scope={scopeSwitch ? (scopeSwitch.inFolder ? "folder" : "scan") : undefined}
+              />
+              {scopeSwitch &&
+                (focusId === scan.rootId ? (
+                  <span
+                    className="shrink-0 rounded-md bg-sunken px-2 py-0.5 text-[11px] font-medium text-fg-muted"
+                    title={`${scopeSwitch.verb} the whole scan`}
+                  >
+                    Whole scan
+                  </span>
+                ) : (
+                  <Segmented
+                    label={scopeSwitch.label}
+                    size="sm"
+                    disabled={scopeSwitch.disabled}
+                    value={scopeSwitch.inFolder ? "folder" : "scan"}
+                    options={[
+                      ["scan", "Whole scan", `${scopeSwitch.verb} the whole scan`],
+                      [
+                        "folder",
+                        <span key="f" className="inline-block max-w-36 truncate align-bottom">
+                          In <Name text={crumbs?.[crumbs.length - 1]?.name ?? ""} />
+                        </span>,
+                        `${scopeSwitch.verb} only the folder the breadcrumbs show`,
+                      ],
+                    ]}
+                    onChange={(v) => {
+                      scopeSwitch.set(v === "folder");
+                    }}
+                  />
+                ))}
+              {focus && (
+                <div className="tabular hidden shrink-0 pr-1 text-right text-[12px] whitespace-nowrap text-fg-subtle lg:block">
+                  <span className="font-semibold text-fg">{formatBytes(sizeOf(focus, mode))}</span>
+                  <span className="hidden xl:inline">
+                    {" · "}
+                    {formatCount(focus.files)} files · {formatCount(focus.dirs)} folders
+                  </span>
+                </div>
+              )}
+              <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
+            </>
+          ) : (
+            <div
+              className="min-w-0 flex-1 truncate px-1.5 text-[12px] text-fg-subtle"
+              title={displayName(starting ?? "")}
+            >
+              Opening <Name text={starting ?? ""} />…
+            </div>
+          )}
+          <div className="flex shrink-0 items-center gap-1">
+            {scanControls}
+            {scan && tab !== "search" && (
+              <button
+                className="flex h-7 w-40 shrink-0 items-center gap-1.5 rounded-lg border border-line/80 bg-sunken/80 px-2 text-left text-[12px] text-fg-subtle focus-ring transition-colors hover:border-line-strong hover:text-fg-muted"
+                title={`Search this scan (${isMac ? "⌘F" : "Ctrl+F"})`}
+                onClick={() => {
+                  goSearch();
+                }}
+              >
+                <SearchIcon className="size-3.5 shrink-0" />
+                <span className="flex-1">Search</span>
+                <kbd className="rounded bg-raised/80 px-1 py-px font-sans text-[10px] text-fg-muted">
+                  {isMac ? "⌘F" : "Ctrl+F"}
+                </kbd>
+              </button>
             )}
           </div>
-          {scan && tab !== "search" && (
-            <button
-              className="flex h-7 w-44 shrink-0 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2 text-left text-[12px] text-fg-subtle focus-ring hover:border-accent/60 hover:text-fg-muted"
-              title={`Search this scan (${isMac ? "⌘F" : "Ctrl+F"})`}
-              onClick={() => {
-                goSearch();
-              }}
-            >
-              <SearchIcon className="size-3.5 shrink-0" />
-              <span className="flex-1">Search</span>
-              <kbd className="font-sans text-[11px]">{isMac ? "⌘F" : "Ctrl+F"}</kbd>
-            </button>
-          )}
         </div>
       )}
       <ProgressLine active={scanning || !!starting || comparing} />
@@ -1428,71 +1492,15 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
             onKeyDown={resizeByKey}
           />
           <section aria-label="Details" className="@container flex min-w-80 flex-1 flex-col bg-surface">
-            {/* Where the panel is, and how big it is. */}
-            <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1.5 px-2 py-1 @3xl:flex-nowrap">
-              <button
-                className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring enabled:hover:bg-hover enabled:hover:text-fg enabled:active:bg-pressed disabled:cursor-not-allowed disabled:opacity-35"
-                disabled={!parentCrumb}
-                title={parentCrumb ? "Up one level" : "Up one level (this is the scanned folder)"}
-                aria-label="Up one level"
-                onClick={() => {
-                  if (parentCrumb) {
-                    openDir(parentCrumb.id);
-                  }
-                }}
-              >
-                <ArrowUp className="size-4" />
-              </button>
-              <Breadcrumbs
-                key={focusId}
-                crumbs={crumbs ?? []}
-                onOpen={openDir}
-                scope={scopeSwitch ? (scopeSwitch.inFolder ? "folder" : "scan") : undefined}
-              />
-              {scopeSwitch &&
-                (focusId === scan.rootId ? (
-                  <span
-                    className="shrink-0 rounded-md border border-line px-2 py-0.5 text-[12px] text-fg-muted"
-                    title={`${scopeSwitch.verb} the whole scan`}
-                  >
-                    Whole scan
-                  </span>
-                ) : (
-                  <Segmented
-                    label={scopeSwitch.label}
-                    size="sm"
-                    disabled={scopeSwitch.disabled}
-                    value={scopeSwitch.inFolder ? "folder" : "scan"}
-                    options={[
-                      ["scan", "Whole scan", `${scopeSwitch.verb} the whole scan`],
-                      [
-                        "folder",
-                        <span key="f" className="inline-block max-w-36 truncate align-bottom">
-                          In <Name text={crumbs?.[crumbs.length - 1]?.name ?? ""} />
-                        </span>,
-                        `${scopeSwitch.verb} only the folder the breadcrumbs show`,
-                      ],
-                    ]}
-                    onChange={(v) => {
-                      scopeSwitch.set(v === "folder");
-                    }}
-                  />
-                ))}
-              {focus && (
-                <div className="tabular shrink-0 pr-1 text-right text-[12px] whitespace-nowrap text-fg-muted">
-                  <span className="font-semibold text-fg">{formatBytes(sizeOf(focus, mode))}</span>
-                  <span className="hidden @3xl:inline">
-                    {" · "}
-                    {formatCount(focus.files)} files · {formatCount(focus.dirs)} folders
-                  </span>
-                </div>
-              )}
-            </div>
             <ViewTabs tabs={tabs} active={tab} onChoose={chooseView} idPrefix={idPrefix} />
-            <div
+            <motion.div
+              key={tab}
               id={`${idPrefix}tabpanel`}
               role="tabpanel"
               aria-labelledby={`${idPrefix}tab-${tab}`}
+              initial={{ opacity: 0.72, y: 3 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={PANEL_TRANSITION}
               className="min-h-0 flex-1"
             >
               {tab === "map" && (
@@ -1650,7 +1658,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   staleMonths={settings?.cleanup.staleMonths ?? 6}
                 />
               )}
-            </div>
+            </motion.div>
           </section>
         </div>
       )}

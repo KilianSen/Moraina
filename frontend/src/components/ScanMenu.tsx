@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { motion } from "motion/react";
 import { ChevronDown, FileClock, FileDown, FolderOpen, GitCompareArrows, Globe, PanelTop, Save, X } from "lucide-react";
+import { POPOVER_TRANSITION } from "../lib/motion";
 import { Disk, type RecentScan } from "../lib/api";
 import { formatBytes } from "../lib/format";
 import { formatTaken } from "../lib/snapshots";
@@ -144,10 +146,13 @@ export function ScanMenu(p: Props) {
         title="Open, save and compare scans"
       />
       {open && (
-        <div
+        <motion.div
           ref={listRef}
           role="menu"
-          className="no-drag absolute top-8 left-0 z-20 max-h-[min(30rem,calc(100vh-4rem))] w-96 overflow-y-auto rounded-lg border border-line bg-raised p-1 shadow-xl"
+          initial={{ opacity: 0, y: -4, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={POPOVER_TRANSITION}
+          className="no-drag absolute top-8 right-0 z-20 max-h-[min(30rem,calc(100vh-4rem))] w-96 origin-top-right overflow-y-auto rounded-xl border border-line bg-raised p-1 shadow-xl"
         >
           <Item icon={FolderOpen} label="Open saved scan…" onClick={run(p.onOpenFile)} />
           {p.recentScans && p.recentScans.length > 0 && p.onOpenRecent && (
@@ -247,7 +252,7 @@ export function ScanMenu(p: Props) {
             hint={compareHint}
             onClick={run(p.onCompareFile)}
           />
-        </div>
+        </motion.div>
       )}
     </div>
   );

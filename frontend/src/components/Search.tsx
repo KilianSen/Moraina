@@ -68,7 +68,7 @@ export function SearchBox({
             onFocusResults();
           }
         }}
-        className="h-7 w-full rounded-md border border-control bg-surface pr-7 pl-7 text-[12px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent focus:shadow-[0_0_0_1px_var(--color-accent)] [&::-webkit-search-cancel-button]:hidden"
+        className="h-7 w-full rounded-lg border border-line bg-sunken/80 pr-7 pl-7 text-[12px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent focus:bg-surface focus:shadow-[0_0_0_1px_var(--color-accent)] [&::-webkit-search-cancel-button]:hidden"
       />
       {query && (
         <button
@@ -328,7 +328,7 @@ export function Search(p: Props) {
         <FilterSelect
           label="Cleanup"
           options={[
-            { label: "Any or no rule", term: "" },
+            { label: "Any rule", term: "" },
             { label: "Any cleanup rule", term: "is:tagged" },
             { label: "Safe to delete", term: "safety:safe" },
             { label: "Rebuildable", term: "safety:rebuildable" },
@@ -550,7 +550,7 @@ function SyntaxHelp({ onQuery }: { onQuery: (q: string) => void }) {
       }}
     >
       <button
-        className="flex size-7 items-center justify-center rounded-md border border-control bg-surface text-fg-muted focus-ring hover:bg-hover hover:text-fg"
+        className="flex size-7 items-center justify-center rounded-lg border border-line bg-sunken/80 text-fg-muted focus-ring hover:bg-hover hover:text-fg"
         title="Search syntax"
         aria-label="Search syntax"
         aria-expanded={open}
@@ -602,8 +602,10 @@ function FilterSelect({
       onChange={(e) => {
         onChange(e.target.value);
       }}
-      className={`h-7 max-w-44 truncate rounded-md border px-1.5 text-[12px] focus-ring ${
-        active ? "border-accent/50 bg-select text-accent-text" : "border-control bg-surface text-fg"
+      className={`h-7 max-w-44 truncate rounded-lg border px-2 text-[12px] focus-ring transition-colors ${
+        active
+          ? "border-accent/50 bg-select text-accent-text"
+          : "border-line bg-raised text-fg hover:border-line-strong"
       }`}
     >
       {options.map((o) => (
@@ -748,7 +750,7 @@ function Results({
               id={`${uid}search-${f.id}`}
               role="option"
               aria-selected={selected}
-              className={`absolute left-0 flex w-full cursor-default items-center gap-3 border-b border-line/60 px-3 ${
+              className={`absolute inset-x-1.5 flex cursor-default items-center gap-3 rounded-md px-2.5 ${
                 selected ? "bg-select group-focus:bg-select-focus" : "hover:bg-hover"
               } ${isCursor ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""}`}
               style={{ top: v.start, height: ROW_HEIGHT }}
@@ -769,9 +771,6 @@ function Results({
                 onContextMenu(e, f.id);
               }}
             >
-              {isCursor && selected && (
-                <span aria-hidden className="absolute top-2 bottom-2 left-0.5 w-[3px] rounded-full bg-accent" />
-              )}
               <Icon
                 className={`size-4 shrink-0 ${f.isDir ? "fill-folder/25 text-folder" : "text-fg-subtle"}`}
                 strokeWidth={1.75}

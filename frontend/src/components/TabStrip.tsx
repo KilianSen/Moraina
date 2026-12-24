@@ -83,11 +83,11 @@ export function TabStrip({
   };
 
   return (
-    <div data-tab-strip className="flex min-w-0 flex-1 items-end gap-1 self-stretch">
+    <div data-tab-strip className="flex min-w-0 flex-1 items-center gap-1 self-stretch">
       <div
         role="tablist"
         aria-label="Open scans"
-        className="relative flex min-w-0 [scrollbar-width:none] items-end gap-0.5 overflow-x-auto overflow-y-hidden [&::-webkit-scrollbar]:hidden"
+        className="relative flex min-w-0 [scrollbar-width:none] items-center gap-1 overflow-x-auto overflow-y-hidden py-1 [&::-webkit-scrollbar]:hidden"
         onKeyDown={onKeyDown}
       >
         {tabs.map((t) => {
@@ -96,9 +96,9 @@ export function TabStrip({
           return (
             <div
               key={t.key}
-              className={`group no-drag relative flex h-8 max-w-56 min-w-24 shrink items-center rounded-t-md border border-b-0 transition-colors ${
+              className={`group no-drag relative flex h-7 max-w-56 min-w-24 shrink items-center rounded-lg border transition-all ${
                 active
-                  ? "border-line bg-canvas text-fg"
+                  ? "border-line/80 bg-raised text-fg hig-pill"
                   : "border-transparent text-fg-muted hover:bg-hover hover:text-fg"
               }`}
               onAuxClick={(e) => {
@@ -123,16 +123,18 @@ export function TabStrip({
                 onClick={() => {
                   onSelect(t.key);
                 }}
-                className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-t-md pr-1 pl-2.5 text-left text-[12px] font-medium outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]"
+                className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pr-1 pl-2.5 text-left text-[12px] font-medium outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]"
               >
                 {t.busy ? (
                   <LoaderCircle className="size-3.5 shrink-0 animate-spin text-accent" aria-label="Scanning" />
                 ) : (
-                  <Icon
-                    className={`size-3.5 shrink-0 ${active ? "text-fg-muted" : "text-fg-subtle"}`}
-                    strokeWidth={1.75}
-                    aria-hidden
-                  />
+                  t.kind !== "new" && (
+                    <Icon
+                      className={`size-3.5 shrink-0 ${active ? "text-accent-text" : "text-fg-subtle"}`}
+                      strokeWidth={1.75}
+                      aria-hidden
+                    />
+                  )
                 )}
                 <span className="min-w-0 flex-1 truncate">
                   <Name text={t.label} />
@@ -150,13 +152,14 @@ export function TabStrip({
                 onClick={() => {
                   onClose(t.key);
                 }}
-                className={`mr-1 flex size-5 shrink-0 items-center justify-center rounded text-fg-subtle hover:bg-pressed hover:text-fg ${
-                  active ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                className={`mr-1 flex size-4.5 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-pressed hover:text-fg ${
+                  active
+                    ? "opacity-75 hover:opacity-100"
+                    : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                 }`}
               >
-                <X className="size-3.5" />
+                <X className="size-3" />
               </button>
-              {active && <span aria-hidden className="absolute inset-x-2 top-0 h-0.5 rounded-b bg-accent" />}
             </div>
           );
         })}
@@ -165,7 +168,7 @@ export function TabStrip({
         title={`New tab (${mod}T)`}
         aria-label="New tab"
         onClick={onNew}
-        className="no-drag mb-1 flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
+        className="no-drag flex size-7 shrink-0 items-center justify-center rounded-lg text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
       >
         <Plus className="size-4" />
       </button>
@@ -174,7 +177,7 @@ export function TabStrip({
       {memory >= MEMORY_WARNING && (
         <span
           role="status"
-          className="no-drag mb-2 flex shrink-0 items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/50 dark:text-amber-200"
+          className="no-drag flex shrink-0 items-center gap-1 rounded-md bg-rebuild-bg px-2 py-0.5 text-[11px] font-medium text-rebuild"
           title="The open scans take this much memory. Close tabs you no longer need to free it."
         >
           <MemoryStick className="size-3.5" /> {formatBytes(memory)} in memory

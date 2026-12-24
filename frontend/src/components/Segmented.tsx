@@ -1,12 +1,14 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
+import { motion } from "motion/react";
 import { onRadioGroupKey } from "../lib/radiogroup";
+import { SPRING_PILL } from "../lib/motion";
 
 const SIZES = {
   /** In a dense strip (the treemap's legend). */
-  xs: { group: "p-px", radio: "h-[20px] rounded-[5px] px-2 text-[12px]" },
+  xs: { group: "p-0.5 rounded-md", radio: "h-[20px] rounded-[5px] px-2 text-[11px]" },
   /** In a toolbar of filters. */
-  sm: { group: "p-0.5", radio: "h-[22px] rounded px-2 text-[12px]" },
-  md: { group: "p-0.5", radio: "rounded px-2.5 py-0.5" },
+  sm: { group: "p-0.5 rounded-lg", radio: "h-[22px] rounded-[6px] px-2.5 text-[12px]" },
+  md: { group: "p-0.5 rounded-lg", radio: "h-[24px] rounded-[6px] px-2.5 text-[12px]" },
 };
 
 /**
@@ -33,6 +35,7 @@ export function Segmented<T extends string | number>({
   disabled?: boolean;
 }) {
   const s = SIZES[size];
+  const pillId = useId();
   const values = options.map(([v]) => v);
   // None chosen (a value no option has): the first is the Tab stop.
   const stop = values.includes(value) ? value : values[0];
@@ -41,7 +44,7 @@ export function Segmented<T extends string | number>({
       role="radiogroup"
       aria-label={label}
       aria-disabled={disabled || undefined}
-      className={`flex shrink-0 rounded-md border border-control bg-sunken ${s.group} ${disabled ? "opacity-60" : ""} ${className}`}
+      className={`flex shrink-0 bg-sunken ring-1 ring-line/70 ${s.group} ${disabled ? "opacity-60" : ""} ${className}`}
       onKeyDown={(e) => {
         if (!disabled) {
           onRadioGroupKey(e, values, value, (v) => void onChange(v));
@@ -64,11 +67,19 @@ export function Segmented<T extends string | number>({
                 void onChange(v);
               }
             }}
-            className={`${s.radio} font-medium whitespace-nowrap focus-ring transition-colors ${
-              on ? "bg-surface text-fg shadow-sm" : "text-fg-muted enabled:hover:text-fg disabled:cursor-not-allowed"
+            className={`relative ${s.radio} font-medium whitespace-nowrap focus-ring transition-colors ${
+              on ? "text-fg" : "text-fg-muted enabled:hover:text-fg disabled:cursor-not-allowed"
             }`}
           >
-            {text}
+            {on && (
+              <motion.span
+                layoutId={pillId}
+                aria-hidden
+                transition={SPRING_PILL}
+                className="absolute inset-0 rounded-[inherit] bg-raised hig-pill"
+              />
+            )}
+            <span className="relative z-10">{text}</span>
           </button>
         );
       })}

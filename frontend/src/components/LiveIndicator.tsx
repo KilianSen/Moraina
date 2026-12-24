@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { motion } from "motion/react";
 import { ChevronUp, EyeOff, type LucideIcon, RefreshCw, Settings } from "lucide-react";
 import { LiveState, type LiveStatus } from "../lib/api";
+import { POPOVER_TRANSITION } from "../lib/motion";
 
 interface Action {
   icon: LucideIcon;
@@ -170,15 +172,22 @@ export function LiveIndicator({
         <ChevronUp aria-hidden className={`size-3 transition-transform ${open ? "" : "rotate-180"}`} />
       </button>
       {open && (
-        <div
+        <motion.div
           role="menu"
           aria-label="Live refresh"
-          className="fixed z-30 w-72 rounded-lg border border-line bg-raised p-1 text-[12px] shadow-xl"
+          initial={{ opacity: 0, y: 4, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={POPOVER_TRANSITION}
+          className="fixed z-30 w-72 origin-bottom-right rounded-xl border border-line bg-raised p-1 text-[12px] shadow-xl"
           style={open}
           onKeyDown={(e) => {
-            if (e.key === "Escape" || e.key === "Tab") {
+            if (e.key === "Escape") {
               e.preventDefault();
               closeMenu();
+              return;
+            }
+            if (e.key === "Tab") {
+              setOpen(null);
               return;
             }
             const items = [...(ref.current?.querySelectorAll<HTMLButtonElement>("[role='menuitem']") ?? [])];
@@ -201,7 +210,7 @@ export function LiveIndicator({
               <button
                 key={a.label}
                 role="menuitem"
-                className="flex w-full items-start gap-2 rounded-md px-2.5 py-1.5 text-left outline-none hover:bg-hover focus-visible:bg-hover"
+                className="flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]"
                 onClick={() => {
                   setOpen(null);
                   a.run();
@@ -215,7 +224,7 @@ export function LiveIndicator({
               </button>
             );
           })}
-        </div>
+        </motion.div>
       )}
     </div>
   );

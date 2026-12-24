@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { motion } from "motion/react";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
+import { PANEL_TRANSITION, SPRING_PILL, SPRING_SHEET } from "../lib/motion";
 import {
   BellRing,
   Brush,
@@ -146,10 +148,13 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
       }}
       onKeyDown={onModalKey}
     >
-      <div
+      <motion.div
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        initial={{ opacity: 0, x: 32 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={SPRING_SHEET}
         className="flex h-full w-[min(760px,100%)] flex-col border-l border-line bg-canvas shadow-[0_0_48px_rgb(0_0_0/0.22)]"
       >
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-4">
@@ -177,47 +182,64 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
             role="tablist"
             aria-orientation="vertical"
             aria-label="Settings sections"
-            className="flex w-44 shrink-0 flex-col gap-0.5 border-r border-line p-2"
+            className="flex w-48 shrink-0 flex-col gap-0.5 border-r border-line bg-canvas p-2.5"
             onKeyDown={onNavKey}
           >
-            {SECTIONS.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                id={`settings-tab-${id}`}
-                role="tab"
-                aria-selected={section === id}
-                aria-controls="settings-panel"
-                tabIndex={section === id ? 0 : -1}
-                onClick={() => {
-                  setSection(id);
-                }}
-                className={`relative flex h-8 items-center gap-2 rounded-md px-2.5 text-left font-medium focus-ring transition-colors ${
-                  section === id
-                    ? "bg-select text-fg before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent"
-                    : "text-fg-muted hover:bg-hover hover:text-fg"
-                }`}
-              >
-                <Icon className="size-4 shrink-0" strokeWidth={1.75} /> {label}
-              </button>
-            ))}
+            {SECTIONS.map(({ id, label, icon: Icon }) => {
+              const active = section === id;
+              return (
+                <button
+                  key={id}
+                  id={`settings-tab-${id}`}
+                  role="tab"
+                  aria-selected={active}
+                  aria-controls="settings-panel"
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => {
+                    setSection(id);
+                  }}
+                  className={`relative flex h-8 items-center gap-2 rounded-lg px-2.5 text-left font-medium focus-ring transition-colors ${
+                    active ? "text-on-accent" : "text-fg-muted hover:bg-hover hover:text-fg"
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="settings-nav-pill"
+                      aria-hidden
+                      transition={SPRING_PILL}
+                      className="absolute inset-0 rounded-lg bg-accent hig-pill"
+                    />
+                  )}
+                  <Icon className="relative z-10 size-4 shrink-0" strokeWidth={1.75} />
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
           </nav>
           <div
             id="settings-panel"
             role="tabpanel"
             aria-labelledby={`settings-tab-${section}`}
-            className="min-w-0 flex-1 overflow-y-auto px-6 py-5"
+            className="min-w-0 flex-1 overflow-y-auto bg-surface px-6 py-5"
           >
-            <h3 className="mb-4 text-[20px] font-semibold tracking-tight">{label}</h3>
-            {section === "scan" && <ScanSection s={s} update={update} onRescan={onRescan} />}
-            {section === "snapshots" && <SnapshotsSection s={s} update={update} />}
-            {section === "display" && <DisplaySection s={s} update={update} />}
-            {section === "cleanup" && <CleanupSection s={s} update={update} />}
-            {section === "duplicates" && <DuplicatesSection s={s} update={update} />}
-            {section === "files" && <FilesSection s={s} update={update} />}
-            {section === "elevation" && <ElevationSection s={s} update={update} platform={platform} />}
-            {section === "history" && <HistorySection s={s} update={update} platform={platform} />}
-            {section === "integration" && <IntegrationSection s={s} update={update} platform={platform} />}
-            {section === "updates" && <UpdatesSection s={s} update={update} activeGeneration={activeGeneration} />}
+            <motion.div
+              key={section}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={PANEL_TRANSITION}
+            >
+              <h3 className="mb-4 text-[20px] font-semibold tracking-tight">{label}</h3>
+              {section === "scan" && <ScanSection s={s} update={update} onRescan={onRescan} />}
+              {section === "snapshots" && <SnapshotsSection s={s} update={update} />}
+              {section === "display" && <DisplaySection s={s} update={update} />}
+              {section === "cleanup" && <CleanupSection s={s} update={update} />}
+              {section === "duplicates" && <DuplicatesSection s={s} update={update} />}
+              {section === "files" && <FilesSection s={s} update={update} />}
+              {section === "elevation" && <ElevationSection s={s} update={update} platform={platform} />}
+              {section === "history" && <HistorySection s={s} update={update} platform={platform} />}
+              {section === "integration" && <IntegrationSection s={s} update={update} platform={platform} />}
+              {section === "updates" && <UpdatesSection s={s} update={update} activeGeneration={activeGeneration} />}
+            </motion.div>
           </div>
         </div>
         {/* Far from Close, and confirmed: it undoes every choice at once. */}
@@ -240,7 +262,7 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
             <Keyboard className="size-3.5" /> Keyboard shortcuts
           </SmallButton>
         </footer>
-      </div>
+      </motion.div>
       {shortcuts && (
         <ShortcutsDialog
           onClose={() => {

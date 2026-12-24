@@ -83,7 +83,8 @@ export function Breadcrumbs({
 
 /** The "…" of a deep path: a menu of the folders it stands for. */
 function HiddenCrumbs({ crumbs, onOpen }: { crumbs: Crumb[]; onOpen: (id: number) => void }) {
-  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const open = pos !== null;
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!open) {
@@ -91,7 +92,7 @@ function HiddenCrumbs({ crumbs, onOpen }: { crumbs: Crumb[]; onOpen: (id: number
     }
     const close = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) {
-        setOpen(false);
+        setPos(null);
       }
     };
     window.addEventListener("mousedown", close);
@@ -109,10 +110,10 @@ function HiddenCrumbs({ crumbs, onOpen }: { crumbs: Crumb[]; onOpen: (id: number
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      setOpen(false);
+      setPos(null);
       ref.current?.querySelector("button")?.focus();
     } else if (e.key === "Tab") {
-      setOpen(false);
+      setPos(null);
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
@@ -126,25 +127,33 @@ function HiddenCrumbs({ crumbs, onOpen }: { crumbs: Crumb[]; onOpen: (id: number
         aria-label={`${crumbs.length} more folders`}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => {
-          setOpen(!open);
+        onClick={(e) => {
+          if (open) {
+            setPos(null);
+            return;
+          }
+          const r = e.currentTarget.getBoundingClientRect();
+          const menuWidth = 288;
+          const left = Math.max(8, Math.min(r.left, window.innerWidth - menuWidth - 8));
+          setPos({ top: r.bottom + 4, left });
         }}
       >
         …
       </button>
-      {open && (
+      {pos && (
         <span
           role="menu"
-          className="fixed z-30 mt-8 flex max-h-80 w-72 -translate-x-2 flex-col overflow-y-auto rounded-lg border border-line bg-raised p-1 shadow-xl"
+          style={pos}
+          className="fixed z-30 flex max-h-80 w-72 flex-col overflow-y-auto rounded-xl border border-line bg-raised p-1 shadow-xl"
         >
           {crumbs.map((c, i) => (
             <button
               key={c.id}
               role="menuitem"
-              className="flex h-8 items-center gap-2 rounded-md pr-2.5 text-left outline-none hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]"
+              className="flex h-8 items-center gap-2 rounded-lg pr-2.5 text-left outline-none hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]"
               style={{ paddingLeft: 10 + Math.min(i, 6) * 10 }}
               onClick={() => {
-                setOpen(false);
+                setPos(null);
                 onOpen(c.id);
               }}
             >

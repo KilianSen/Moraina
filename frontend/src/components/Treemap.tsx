@@ -32,7 +32,7 @@ import { isMenuKey } from "../lib/keyboardMenu";
 type Rect = HierarchyRectangularNode<TMNode>;
 
 const HEADER = 16; // height of a directory's label band
-const FAMILY = `"Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif`;
+const FAMILY = `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI Variable Text", system-ui, sans-serif`;
 const FONT = `11px ${FAMILY}`;
 const FONT_BOLD = `600 11px ${FAMILY}`;
 const TOOLTIP_WIDTH = 260;
@@ -54,11 +54,22 @@ const LIGHT = {
   folderEdge: FOLDER_TYPE_EDGE.light,
 };
 const DARK: typeof LIGHT = {
-  gap: "#1a1a1a",
+  gap: "#141416",
   hatch: "rgba(255,255,255,0.07)",
   hatchStrong: "rgba(255,255,255,0.3)",
   folderEdge: FOLDER_TYPE_EDGE.dark,
 };
+
+/** Fills a tile with subtly rounded corners when large enough to show them. */
+function fillTile(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, radius = 3) {
+  if (w > 8 && h > 8 && typeof ctx.roundRect === "function") {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, Math.min(radius, w / 4, h / 4));
+    ctx.fill();
+  } else {
+    ctx.fillRect(x, y, w, h);
+  }
+}
 
 /** Diagonal stripes for the "small items" tiles. */
 function hatchPattern(ctx: CanvasRenderingContext2D, color: string): CanvasPattern | null {
@@ -286,10 +297,10 @@ export const Treemap = memo(function Treemap({
         // Many items too small to draw: a hatched, muted tile in the branch's hue.
         const fill = folderFill(hue, "other", depth, dark);
         ctx.fillStyle = fill;
-        ctx.fillRect(node.x0, node.y0, w, h);
+        fillTile(ctx, node.x0, node.y0, w, h, 2.5);
         if (hatch && w > 3 && h > 3) {
           ctx.fillStyle = hatch;
-          ctx.fillRect(node.x0, node.y0, w, h);
+          fillTile(ctx, node.x0, node.y0, w, h, 2.5);
         }
         if (w > 70 && h > 18) {
           ctx.font = FONT;
@@ -301,7 +312,7 @@ export const Treemap = memo(function Treemap({
         // A directory frame; its children are drawn on top.
         const fill = folderFill(hue, "frame", depth, dark);
         ctx.fillStyle = fill;
-        ctx.fillRect(node.x0, node.y0, w, h);
+        fillTile(ctx, node.x0, node.y0, w, h, 4);
         if (h > HEADER + 12 && w > 48) {
           drawPair(
             ctx,
@@ -342,7 +353,7 @@ export const Treemap = memo(function Treemap({
         grad.addColorStop(1, folderFill(hue, kind, depth, dark, -1));
         ctx.fillStyle = grad;
       }
-      ctx.fillRect(node.x0, node.y0, w, h);
+      fillTile(ctx, node.x0, node.y0, w, h, 3);
       if (typeFolder && w > 4 && h > 4) {
         // Unexpanded folders, apart from "other files": a dashed inner edge.
         ctx.save();
@@ -441,13 +452,13 @@ export const Treemap = memo(function Treemap({
       for (const id of selection) {
         const n = id !== selectedId ? byId.get(id) : undefined;
         if (n && n !== root) {
-          outline(ctx, n, dark ? "#60cdff" : "#0067c0", 1.5);
+          outline(ctx, n, dark ? "#0a84ff" : "#007aff", 1.5);
         }
       }
     }
     if (selected) {
       outline(ctx, selected, dark ? "#ffffff" : "#000000", 3);
-      outline(ctx, selected, dark ? "#60cdff" : "#0067c0", 2);
+      outline(ctx, selected, dark ? "#0a84ff" : "#007aff", 2);
     }
     if (hoverNode) {
       outline(ctx, hoverNode, dark ? "rgba(255,255,255,0.9)" : "rgba(0,0,0,0.75)", 1);

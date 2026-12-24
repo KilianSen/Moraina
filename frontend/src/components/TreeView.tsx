@@ -10,9 +10,9 @@ import { Name } from "./Name";
 import { displayName } from "../lib/display";
 
 /** Row heights for the comfortable and compact densities (Settings > Display). */
-const ROW_HEIGHT = 26;
-const ROW_HEIGHT_COMPACT = 22;
-const HEADER_HEIGHT = 30;
+const ROW_HEIGHT = 28;
+const ROW_HEIGHT_COMPACT = 23;
+const HEADER_HEIGHT = 40;
 const COLUMNS = "grid-cols-[minmax(180px,1fr)_84px_132px_76px_96px]";
 /** The columns' minimum widths plus padding: narrower panes scroll sideways. */
 const MIN_WIDTH = 180 + 84 + 132 + 76 + 96 + 16;
@@ -198,7 +198,7 @@ export const TreeView = memo(function TreeView({
             and leaves the same room for the scrollbar. */}
         <div
           aria-hidden={!comparing}
-          className={`sticky top-0 z-10 grid ${columns} items-center border-b border-line bg-surface px-2 text-[12px] text-fg-muted group-has-[[role=tree]:focus-visible]/scroll:border-accent`}
+          className={`sticky top-0 z-10 grid ${columns} items-center border-b border-line/70 bg-surface px-2 text-[11px] font-medium text-fg-subtle group-has-[[role=tree]:focus-visible]/scroll:border-accent`}
           style={{ height: HEADER_HEIGHT }}
         >
           <div className="pl-[26px]">Name</div>
@@ -327,7 +327,7 @@ function Row({
         aria-level={row.depth + 1}
         aria-disabled
         aria-selected={false}
-        className={`absolute left-0 grid w-full ${columns} items-center px-2 text-fg-subtle`}
+        className={`absolute inset-x-1.5 grid ${columns} items-center rounded-md px-1.5 text-fg-subtle`}
         style={{ top, height }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -366,7 +366,7 @@ function Row({
       aria-level={row.depth + 1}
       aria-selected={selected}
       aria-expanded={row.hasChildren ? row.expanded : undefined}
-      className={`absolute left-0 grid w-full ${columns} cursor-default items-center px-2 ${
+      className={`group/row absolute inset-x-1.5 grid ${columns} cursor-default items-center rounded-md px-1.5 transition-colors ${
         selected ? "bg-select group-focus:bg-select-focus" : "hover:bg-hover"
       } ${cursor ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""} ${flash ? "live-flash" : ""}`}
       style={{ top, height }}
@@ -382,9 +382,6 @@ function Row({
         onContextMenu(e, row);
       }}
     >
-      {selected && cursor && (
-        <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0.5 w-[3px] rounded-full bg-accent" />
-      )}
       <div className="flex min-w-0 items-center gap-1.5" style={{ paddingLeft: indent }}>
         <button
           aria-hidden
@@ -403,7 +400,7 @@ function Row({
         </button>
         <Icon className={`size-4 shrink-0 ${iconColor} ${row.hidden ? "opacity-55" : ""}`} strokeWidth={1.75} />
         <span
-          className={`min-w-12 truncate ${(row.link && !row.followed) || row.mount || row.excluded || removed || row.hidden ? "text-fg-subtle" : ""} ${
+          className={`min-w-12 truncate ${row.isDir ? "font-medium" : ""} ${(row.link && !row.followed) || row.mount || row.excluded || removed || row.hidden ? "text-fg-subtle" : ""} ${
             removed ? "line-through decoration-fg-subtle/60" : ""
           }`}
           title={displayName(row.linkTarget ? `${row.name} → ${row.linkTarget}` : row.name)}
@@ -444,8 +441,12 @@ function Row({
       </div>
       {comparing && <ChangeCell change={row.change} mode={mode} />}
       {sizeless ? <div /> : <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} />}
-      <div className="tabular text-right text-fg-muted">{row.isDir ? formatCount(row.files) : ""}</div>
-      <div className="tabular pr-1 text-right text-fg-muted">{formatDate(row.mtime)}</div>
+      <div className="tabular text-right text-fg-subtle opacity-65 transition-opacity group-hover/row:opacity-100">
+        {row.isDir ? formatCount(row.files) : ""}
+      </div>
+      <div className="tabular pr-1 text-right text-fg-subtle opacity-55 transition-opacity group-hover/row:opacity-100">
+        {formatDate(row.mtime)}
+      </div>
     </div>
   );
 }
