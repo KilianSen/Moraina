@@ -79,8 +79,11 @@ jobs:
     name: Build and publish
     needs: tag
     if: needs.tag.outputs.version != ''
+    # A called workflow gets at most what its caller grants: the upload job
+    # deletes its handover caches (actions: write).
     permissions:
       contents: write
+      actions: write
     uses: ./.github/workflows/release.yml
     with:
       version: ${{ needs.tag.outputs.version }}
