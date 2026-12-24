@@ -484,10 +484,7 @@ export function useFileActions({
             </div>
           )}
           {(unscanned || unreadable) && (
-            <div
-              role="alert"
-              className="mt-3 flex gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn-text"
-            >
+            <div className="mt-3 flex gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn-text">
               <TriangleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
               <span>
                 <strong className="font-semibold">Size unknown</strong> —{" "}
