@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -605,4 +606,51 @@ func TestCloudFolder(t *testing.T) {
 			t.Errorf("attrs %#x tag %#x: %v, want %v", c.attrs, c.tag, got, c.want)
 		}
 	}
+}
+
+// A live refresh of the root of an MFT scan keeps the NTFS metafiles,
+// which a folder listing never shows, and lists nothing below them.
+func TestRefreshKeepsMFTMetafiles(t *testing.T) {
+	s := scanImage(t, "c4k")
+	tr := s.Tree
+	root := tr.RootPath
+	tr.mu.RLock()
+	kids := slices.Clone(tr.Root.children)
+	tr.mu.RUnlock()
+	// Mirror every other root entry on disk, as a real volume root has them.
+	meta := map[string]int64{}
+	for _, c := range kids {
+		if c.has(flagMeta) {
+			meta[c.Name] = c.Size()
+			continue
+		}
+		p := filepath.Join(root, c.Name)
+		if c.IsDir() && !c.has(flagLink) {
+			mkdir(t, p)
+		} else if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"$MFT", "$LogFile", "$Bitmap", "$Extend"} {
+		if _, ok := meta[name]; !ok {
+			t.Fatalf("%s is not marked as a metafile", name)
+		}
+	}
+	write(t, filepath.Join(root, "new.txt"), 1)
+	if _, err := s.Refresh([]Dirty{{Path: root, Subtree: true}, {Path: filepath.Join(root, "$Extend", "$UsnJrnl")}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, size := range meta {
+		c := childNamed(tr.Root, name)
+		switch {
+		case c == nil:
+			t.Errorf("%s dropped by the refresh", name)
+		case c.Size() != size:
+			t.Errorf("%s: size %d after the refresh, %d before", name, c.Size(), size)
+		}
+	}
+	if childNamed(tr.Root, "new.txt") == nil {
+		t.Error("new.txt not added")
+	}
+	checkTotals(t, tr.Root)
 }

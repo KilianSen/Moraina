@@ -36,6 +36,10 @@ const (
 	// elsewhere: its data is inline in its metadata (ext4 inline data) or
 	// all holes. The disk map has nothing to ask about it.
 	flagNoData
+	// flagMeta marks an NTFS metafile ($MFT, $LogFile, $Extend and what is
+	// in it) that an MFT scan found: a folder listing never shows them, so
+	// a live refresh keeps them and lists nothing below them.
+	flagMeta
 )
 
 // tagShift is where a node's patterns.Tag lives in its flags, so that the

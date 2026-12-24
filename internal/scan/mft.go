@@ -452,6 +452,9 @@ func (b *mftBuilder) expand(it mftItem) {
 func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]int64) {
 	f := &b.tab.Files[rec]
 	meta := it.meta || rec < ntfs.FirstUserRecord
+	if meta {
+		n.setFlag(flagMeta)
+	}
 	switch {
 	case f.IsLink():
 		n.setFlag(flagLink)

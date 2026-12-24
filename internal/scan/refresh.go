@@ -271,8 +271,8 @@ func (t *Tree) liveDir(path string) (n *Node, exact, ok bool) {
 		switch {
 		case c == nil:
 			return n, false, true // new: the listing of n shows it
-		case c.has(flagLink | flagMount | flagExcluded | flagCloud | flagFollowed):
-			return nil, false, false // not read by the scan
+		case c.has(flagLink | flagMount | flagExcluded | flagCloud | flagFollowed | flagMeta):
+			return nil, false, false // not read by the scan, or not listed again
 		case !c.IsDir():
 			return n, false, true // a file that became a folder
 		}
@@ -440,7 +440,8 @@ type listing struct {
 
 // apply patches the children of n to match the listing entries of it.
 // listErr is the listing's error: after one, children missing from the
-// listing are kept, as it may be incomplete. It returns the new folders
+// listing are kept, as it may be incomplete. NTFS metafiles, which no
+// listing shows, are always kept. It returns the new folders
 // to scan and the existing folders it kept. Caller holds t.mu for writing.
 func (r *refresher) apply(n *Node, it item, entries []entry, listErr error, tags []patterns.Tag, follows map[string]followed) (subs []item, kept []*Node) {
 	l := &listing{it: it, tags: tags, byName: make(map[string]*Node, len(n.children)), kids: make([]*Node, 0, len(entries))}
@@ -455,7 +456,8 @@ func (r *refresher) apply(n *Node, it item, entries []entry, listErr error, tags
 		r.entry(l, i, &entries[i])
 	}
 	for _, c := range l.byName {
-		if listErr == nil {
+		// A listing never shows NTFS metafiles: they stay.
+		if listErr == nil && !c.has(flagMeta) {
 			r.drop(&l.p, c)
 		} else {
 			l.kids = append(l.kids, c)
@@ -481,6 +483,10 @@ func (r *refresher) entry(l *listing, i int, e *entry) {
 	}
 	if c := l.byName[e.name]; c != nil {
 		delete(l.byName, e.name)
+		if c.has(flagMeta) {
+			l.kids = append(l.kids, c) // what the MFT says stands
+			return
+		}
 		if r.update(&l.p, c, e, l.it, excluded) {
 			l.kids = append(l.kids, c)
 			if c.flags.Load()&(flagDir|flagLink|flagMount|flagExcluded|flagCloud|flagFollowed) == flagDir {
