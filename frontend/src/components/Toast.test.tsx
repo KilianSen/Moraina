@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { NoteAnnouncer } from "./NoteAnnouncer";
 import { Toast } from "./Toast";
 
 beforeEach(() => {
@@ -33,7 +34,7 @@ describe("Toast", () => {
     render(<Toast message="Hidden" onDone={onDone} action={{ label: "Undo", onClick: vi.fn() }} />);
     wait(5000);
     expect(onDone).not.toHaveBeenCalled();
-    const toast = screen.getByRole("status");
+    const toast = screen.getByRole("group", { name: "Note" });
     fireEvent.mouseEnter(toast);
     wait(60_000);
     expect(onDone).not.toHaveBeenCalled();
@@ -71,5 +72,32 @@ describe("Toast", () => {
     );
     fireEvent.keyDown(screen.getByRole("textbox", { name: "field" }), { key: "z", ctrlKey: true });
     expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("is read from a live region that was there before it, again for the same text", () => {
+    const { rerender } = render(<NoteAnnouncer />);
+    const region = screen.getByRole("status");
+    expect(region.getAttribute("aria-live")).toBe("polite");
+    expect(region.textContent).toBe("");
+    rerender(
+      <>
+        <NoteAnnouncer />
+        <Toast key={1} message="Moved" onDone={vi.fn()} />
+      </>,
+    );
+    // The note itself is no live region: only the one mounted before it.
+    expect(screen.getAllByRole("status")).toEqual([region]);
+    wait(150);
+    expect(region.textContent).toBe("Moved");
+    // The same text again, as a new note: emptied, then read once more.
+    rerender(
+      <>
+        <NoteAnnouncer />
+        <Toast key={2} message="Moved" onDone={vi.fn()} />
+      </>,
+    );
+    expect(region.textContent).toBe("");
+    wait(150);
+    expect(region.textContent).toBe("Moved");
   });
 });
