@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"diskvis/internal/appenv"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
@@ -169,7 +171,9 @@ func fallbackNotify(title, body string) error {
 		return exec.CommandContext(ctx, "/usr/bin/osascript", "-e", script).Run()
 	case "linux", "freebsd", "openbsd", "netbsd":
 		//nolint:gosec // a fixed program; title and body are arguments, not a shell line
-		return exec.CommandContext(ctx, "notify-send", "--app-name=DiskVis", "--icon=diskvis", title, body).Run()
+		cmd := exec.CommandContext(ctx, "notify-send", "--app-name=DiskVis", "--icon=diskvis", title, body)
+		cmd.Env = appenv.ForChild() // not an AppImage's library paths
+		return cmd.Run()
 	}
 	return errors.ErrUnsupported
 }
