@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -195,25 +196,74 @@ func checkSavedFolder(sc *scan.Scan, id uint32, path string) error {
 }
 
 // The elevated instance learns from its command line which user launched
-// it, and uses that user's config folder (settings, protected paths, saved
-// scans). Only an elevated instance honours them: a normal one always is
-// the launching user.
+// it (--for-user), to tell whether it runs as that user. Only an elevated
+// instance honours it: a normal one always is the launching user.
+//
+// Its config folder is in the user's profile, which programs that do not
+// run as administrator may change: they could replace it with a link so
+// that the administrator's process writes and deletes elsewhere, or (when
+// it runs as another account) feed it settings and saved scans. So it
+// never takes the folder from its command line (an older --config-dir is
+// ignored), and uses:
+//   - its own user's folder (the same as the launching instance's when it
+//     runs as that user), if no folder on the way is a link; it is then
+//     kept open, so that none can be swapped while it runs
+//     (configdir.Guard);
+//   - otherwise, and always when it runs as another account (an
+//     administrator's credentials typed for a standard user), a new
+//     private folder that is deleted when it quits: settings start from
+//     the defaults, nothing is written into anyone's profile, and the
+//     user's saved scans, opened from there, are not trusted (they are
+//     not sealed with this folder's key).
 func init() {
 	if !elevate.IsElevated() {
 		return
 	}
-	user, dir := elevate.ParseHandoff(os.Args[1:])
+	user, _ := elevate.ParseHandoff(os.Args[1:])
 	elevate.SetLaunchingUser(user)
-	if dir != "" && filepath.IsAbs(dir) && os.Getenv(configdir.EnvOverride) == "" {
-		if fi, err := os.Stat(dir); err == nil && fi.IsDir() { //nolint:gosec // G703: the launching instance's own config folder, honoured only when elevated
-			_ = os.Setenv(configdir.EnvOverride, dir)
+	if os.Getenv(configdir.EnvOverride) != "" {
+		return // set for this process itself (a test run)
+	}
+	useElevatedConfig(elevate.ForeignUser())
+}
+
+// privateConfig is the private config folder of an elevated instance, ""
+// if it uses its user's own.
+var privateConfig string
+
+// useElevatedConfig chooses the config folder of an elevated instance (see
+// init); foreign: it runs as another account than the launching user.
+func useElevatedConfig(foreign bool) {
+	if !foreign {
+		dir, err := configdir.Dir()
+		if err == nil {
+			err = configdir.Guard(dir, autosaveSubdir)
 		}
+		if err == nil {
+			return
+		}
+		log.Printf("config folder not used as administrator: %v", err)
+	}
+	dir, err := os.MkdirTemp("", "DiskVis-admin-")
+	if err != nil {
+		// Nowhere safe to keep anything: trust no saved scan at least.
+		snapshot.DisableSeal()
+		return
+	}
+	privateConfig = dir
+	_ = os.Setenv(configdir.EnvOverride, dir)
+}
+
+// removePrivateConfig deletes the private config folder when DiskVis quits.
+func removePrivateConfig() {
+	if privateConfig != "" {
+		_ = os.RemoveAll(privateConfig)
 	}
 }
 
 // elevationHandoff are the arguments RescanElevated passes to the elevated
-// instance about this user.
+// instance about this user: who it is. The config folder is not passed
+// (see init).
 func elevationHandoff() []string {
-	dir, _ := configdir.Dir()
-	return elevate.HandoffArgs(dir)
+	return elevate.HandoffArgs("")
 }

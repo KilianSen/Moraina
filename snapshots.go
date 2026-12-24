@@ -48,13 +48,16 @@ func init() {
 // snapshotExt is the extension of saved scans.
 const snapshotExt = snapshot.Ext
 
+// autosaveSubdir is the folder in the config folder that autosaveDir is.
+const autosaveSubdir = "scans"
+
 // autosaveDir is where finished scans are saved automatically.
 func autosaveDir() (string, error) {
 	dir, err := configdir.Dir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "scans"), nil
+	return filepath.Join(dir, autosaveSubdir), nil
 }
 
 // snapshots is the DiskService's state for saved scans.

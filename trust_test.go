@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -361,4 +363,56 @@ func TestDuplicatesStale(t *testing.T) {
 	if why := takesAll(sc.Tree, dupes.Group{}, map[uint32]bool{b: true}); why != "" {
 		t.Errorf("empty group: %q", why)
 	}
+}
+
+// An elevated instance keeps its config in its user's folder only if no
+// folder there is a link, and never in another account's: then in a
+// private folder deleted when it quits.
+func TestElevatedConfig(t *testing.T) {
+	t.Cleanup(func() { privateConfig = "" })
+	t.Cleanup(configdir.Release)
+	use := func(dir string, foreign bool) string {
+		t.Helper()
+		t.Setenv(configdir.EnvOverride, dir)
+		privateConfig = ""
+		useElevatedConfig(foreign)
+		got, _ := configdir.Dir()
+		return got
+	}
+	own := filepath.Join(t.TempDir(), "DiskVis")
+	if got := use(own, false); got != own || privateConfig != "" {
+		t.Errorf("own folder: config in %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(own, autosaveSubdir)); err != nil {
+		t.Errorf("autosave folder not prepared: %v", err)
+	}
+	configdir.Release() // kept open; the test deletes it
+	// Another account: a private folder.
+	got := use(own, true)
+	if got == own || privateConfig == "" || got != privateConfig {
+		t.Errorf("another account: config in %q", got)
+	}
+	removePrivateConfig()
+	if _, err := os.Stat(got); err == nil {
+		t.Error("the private folder is left behind")
+	}
+	// The user's folder a link: a private folder too.
+	base := t.TempDir()
+	linked := filepath.Join(base, "DiskVis")
+	if out, err := linkDir(t, t.TempDir(), linked); err != nil {
+		t.Skipf("cannot make a link: %v: %s", err, out)
+	}
+	if got := use(linked, false); got == linked || privateConfig == "" {
+		t.Errorf("linked folder: config in %q", got)
+	}
+	removePrivateConfig()
+}
+
+// linkDir makes link point to the folder target: a junction on Windows,
+// as any program of the user could make, a symbolic link elsewhere.
+func linkDir(t *testing.T, target, link string) ([]byte, error) {
+	if runtime.GOOS == "windows" {
+		return exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
+	}
+	return nil, os.Symlink(target, link)
 }

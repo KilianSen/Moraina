@@ -88,7 +88,10 @@ func main() {
 		Hidden: hidden, Minimised: minimised, Created: integration.attachWindow,
 	})
 
-	if err := app.Run(); err != nil {
+	err := app.Run()
+	// An elevated instance's private config folder: trust.go.
+	removePrivateConfig()
+	if err != nil {
 		log.Fatal(err)
 	}
 }

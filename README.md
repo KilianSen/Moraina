@@ -61,7 +61,10 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   Recycle Bin / Trash (always checked against the disk and confirmed).
 - Export as HTML (with treemap), Excel, CSV or text.
 - "Rescan as administrator" when folders were denied (Full Disk Access hint
-  on macOS, `sudo` command on Linux).
+  on macOS, `sudo` command on Linux). The administrator instance uses your
+  config folder only if nothing in it is a link, and holds it open; run with
+  another account's credentials, it starts from default settings in a
+  private folder it deletes on exit and writes nothing into your profile.
 - Settings: excludes, following links, crossing mounts, hidden files, units,
   theme, cleanup rules (including your own), protected paths, and more.
 - Optional tray icon, free-space history, low-space alerts, start with the
