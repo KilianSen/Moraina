@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -164,7 +165,7 @@ func volumeDevice(root string) (*uint16, error) {
 
 // openVolume opens a local NTFS volume raw for reading its MFT (mft.go),
 // which takes administrator rights, like the MFT scan does.
-func openVolume(geo geometry) (io.ReaderAt, func(), error) {
+func openVolume(ctx context.Context, geo geometry) (io.ReaderAt, func(), error) {
 	p, err := windows.UTF16PtrFromString(geo.root)
 	if err != nil {
 		return nil, nil, err
@@ -178,7 +179,10 @@ func openVolume(geo geometry) (io.ReaderAt, func(), error) {
 	if err != nil {
 		return nil, nil, &os.PathError{Op: "open", Path: geo.root, Err: err}
 	}
-	flushVolume(geo.root)
+	if err := flushVolume(ctx, geo.root); err != nil {
+		_ = windows.CloseHandle(h)
+		return nil, nil, err
+	}
 	f := os.NewFile(uintptr(h), geo.root)
 	return f, func() { _ = f.Close() }, nil
 }
@@ -188,19 +192,48 @@ func openVolume(geo geometry) (io.ReaderAt, func(), error) {
 // only (files written seconds ago) would be out of date. Flushing takes a
 // handle with write access, which administrators get; nothing is written
 // through it. Best effort, as in the MFT scan.
-func flushVolume(root string) {
+//
+// With much unwritten data the flush can take long, and it cannot be
+// cancelled: it runs on its own, and flushVolume stops waiting for it when
+// ctx is done (returning ctx's error) or after flushWait (going on with
+// what is on disk).
+func flushVolume(ctx context.Context, root string) error {
 	dev, err := volumeDevice(root)
 	if err != nil {
-		return
+		return nil //nolint:nilerr // best effort
 	}
 	h, err := windows.CreateFile(dev, windows.GENERIC_READ|windows.GENERIC_WRITE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		nil, windows.OPEN_EXISTING, 0, 0)
 	if err != nil {
-		return
+		return nil //nolint:nilerr // best effort
 	}
-	_ = windows.FlushFileBuffers(h)
-	_ = windows.CloseHandle(h)
+	return waitFlush(ctx, flushWait, func() {
+		_ = windows.FlushFileBuffers(h)
+		_ = windows.CloseHandle(h)
+	})
+}
+
+// flushWait is how long the map waits for the volume's cache to be written.
+const flushWait = 15 * time.Second
+
+// waitFlush runs flush on its own goroutine and waits for it at most
+// limit, or until ctx is done, which it returns the error of.
+func waitFlush(ctx context.Context, limit time.Duration, flush func()) error {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		flush()
+	}()
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
 }
 
 // volumeBitmap reads which clusters are in use, counting them per fine
@@ -330,7 +363,7 @@ func streamExtents(path string, geo geometry) ([]Extent, error) {
 }
 
 func openForExtents(path string) (windows.Handle, error) {
-	p, err := windows.UTF16PtrFromString(path)
+	p, err := windows.UTF16PtrFromString(longPath(path))
 	if err != nil {
 		return 0, err
 	}
@@ -416,3 +449,18 @@ func extraMeta(geo geometry) (File, bool) {
 }
 
 func samePath(a, b string) bool { return strings.EqualFold(a, b) }
+
+// longPath adds the \\?\ prefix so paths of MAX_PATH or more open, and
+// names ending in a dot or space are not trimmed by Win32 (the scanner
+// lists them through \\?\ too). Paths that already name a device are
+// left alone.
+func longPath(path string) string {
+	switch {
+	case strings.HasPrefix(path, `\\?\`), strings.HasPrefix(path, `\\.\`):
+		return path
+	case strings.HasPrefix(path, `\\`):
+		return `\\?\UNC\` + path[2:]
+	default:
+		return `\\?\` + path
+	}
+}

@@ -43,6 +43,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"math"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -550,7 +551,7 @@ func noData(f File, geo geometry) bool {
 func merge(ext []Extent) []Extent {
 	out := ext[:0]
 	for _, e := range ext {
-		if e.Length <= 0 {
+		if !validExtent(e) {
 			continue
 		}
 		if k := len(out) - 1; k >= 0 && out[k].Offset+out[k].Length == e.Offset && out[k].Shared == e.Shared {
@@ -631,8 +632,19 @@ func build(geo geometry, bm *bitmap, recs []fileRec, extents []Extent, aliases [
 	return m
 }
 
+// validExtent reports whether e is a range of a volume: a damaged runlist
+// or a filesystem answering FIEMAP with a physical position of 2^63 or
+// more would give a negative offset, which would index the buckets
+// below 0.
+func validExtent(e Extent) bool {
+	return e.Offset >= 0 && e.Length > 0 && e.Offset <= math.MaxInt64-e.Length
+}
+
 // spread adds the bytes of [off, off+n) to the fine buckets they fall in.
 func (m *Map) spread(dst []int64, off, n int64) {
+	if !validExtent(Extent{Offset: off, Length: n}) {
+		return
+	}
 	end := off + n
 	for off < end {
 		b := off / m.bucket
@@ -816,9 +828,10 @@ func (m *Map) Highlight(ids []uint32, n int) []byte {
 
 // markCells sets the cells (of len(out)) that [lo, hi) touches.
 func (m *Map) markCells(out []byte, lo, hi int64) {
-	if lo >= int64(m.n)*m.bucket || hi <= lo {
-		return // past the end of the map
+	if lo >= int64(m.n)*m.bucket || hi <= lo || hi <= 0 {
+		return // past the end of the map, or before its start
 	}
+	lo = max(lo, 0)
 	n := len(out)
 	bLo := int(min(lo/m.bucket, int64(m.n-1)))
 	bHi := int(min((hi-1)/m.bucket, int64(m.n-1)))

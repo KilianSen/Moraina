@@ -60,6 +60,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -90,7 +91,7 @@ func readMFT(ctx context.Context, files []File, geo geometry, in Input, report f
 	if err != nil {
 		return nil, nil, err
 	}
-	r, closeVol, err := openVolumeHook(geo)
+	r, closeVol, err := openVolumeHook(ctx, geo)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", errNoMFT, err)
 	}
@@ -265,11 +266,11 @@ func mftExtents(tab *ntfs.Table, dirs *ntfs.Dirs, files []File, recs []uint32, g
 		}
 		ext := make([]Extent, len(runs))
 		for k, r := range runs {
-			ext[k] = Extent{Offset: r.LCN * cs, Length: r.Length * cs}
-			if geo.total > 0 && ext[k].Offset+ext[k].Length > geo.total {
-				// Past the end of the volume: damaged.
-				return readResult{}
+			e, ok := runExtent(r, cs, geo.total)
+			if !ok {
+				return readResult{} // damaged
 			}
+			ext[k] = e
 		}
 		return readResult{ext: merge(ext), read: true}
 	}
@@ -355,3 +356,19 @@ func metafiles(tab *ntfs.Table, dirs *ntfs.Dirs, volRoot string) []metafile {
 // Filter (CompactOS, compact /exe), whose data is in the named stream
 // WofCompressedData while the unnamed one is empty and sparse.
 const wofTag = 0x80000017
+
+// runExtent turns a run of clusters into an extent of bytes, ok false
+// when it cannot be on the volume: LCNs and lengths are bounded at 2^48
+// clusters, which times a cluster of 64 KiB or more no longer fits an
+// int64, so the products are checked before they are taken rather than
+// after (a wrapped one could pass the past-the-end check).
+func runExtent(r ntfs.Run, cs, total int64) (Extent, bool) {
+	if cs <= 0 || r.LCN < 0 || r.Length <= 0 || r.LCN > math.MaxInt64/cs || r.Length > math.MaxInt64/cs {
+		return Extent{}, false
+	}
+	e := Extent{Offset: r.LCN * cs, Length: r.Length * cs}
+	if !validExtent(e) || (total > 0 && e.Offset > total-e.Length) {
+		return Extent{}, false // past the end of the volume
+	}
+	return e, true
+}

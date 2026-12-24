@@ -220,4 +220,4 @@ func fsLabel(fs string) string {
 
 // openVolume: NTFS volumes on Linux (ntfs3, ntfs-3g) are mapped through
 // FIEMAP like any other; reading the MFT raw would need root.
-func openVolume(geometry) (io.ReaderAt, func(), error) { return nil, nil, errNoMFT }
+func openVolume(context.Context, geometry) (io.ReaderAt, func(), error) { return nil, nil, errNoMFT }

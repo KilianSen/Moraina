@@ -3,8 +3,11 @@ package diskmap
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"testing"
+
+	"diskvis/internal/ntfs"
 )
 
 func TestMerge(t *testing.T) {
@@ -249,6 +252,50 @@ func TestBucketsMatchCellBytes(t *testing.T) {
 			if lo != wantLo || hi != wantHi {
 				t.Errorf("cell %d of %d: [%d,%d), from Buckets [%d,%d)", i, n, lo, hi, wantLo, wantHi)
 			}
+		}
+	}
+}
+
+// TestNegativeExtents: an extent with a negative offset (a FIEMAP physical
+// position of 2^63 or more, a wrapped LCN product) is dropped, and the
+// bucket and cell code does not index below 0 if one gets through.
+func TestNegativeExtents(t *testing.T) {
+	got := merge([]Extent{{Offset: -4096, Length: 4096}, {Offset: 0, Length: 10}, {Offset: math.MaxInt64 - 5, Length: 10}})
+	if want := []Extent{{Offset: 0, Length: 10}}; !slices.Equal(got, want) {
+		t.Errorf("merge kept %v", got)
+	}
+	recs := []fileRec{{id: 1, frags: 1, first: 0, count: 1, bytes: 100}}
+	extents := []Extent{{Offset: -50, Length: 100}}
+	m := build(geometry{total: 1000, clusterSize: 10}, nil, recs, extents, nil)
+	_ = m.Cells(10)
+	hl := m.Highlight([]uint32{1}, 10)
+	if hl[0] != 1 || slices.Contains(hl[1:], 1) {
+		t.Errorf("highlight of an extent starting before 0: %v", hl)
+	}
+	m.markCells(hl, -200, -100) // wholly before the map: nothing, no panic
+}
+
+// TestRunExtent: runs whose byte offset or length does not fit an int64
+// (LCNs are bounded at 2^48 clusters; with 64 KiB clusters the product
+// wraps) are refused before the past-the-end check could be fooled.
+func TestRunExtent(t *testing.T) {
+	const cs = 64 << 10
+	for _, c := range []struct {
+		r     ntfs.Run
+		total int64
+		ok    bool
+	}{
+		{ntfs.Run{LCN: 10, Length: 2}, 1 << 30, true},
+		{ntfs.Run{LCN: 1 << 47, Length: 16}, 1 << 30, false}, // 2^47 * 2^16 = 2^63 wraps negative
+		{ntfs.Run{LCN: 1 << 48, Length: 16}, 0, false},
+		{ntfs.Run{LCN: 0, Length: 1 << 48}, 0, false},
+		{ntfs.Run{LCN: -1, Length: 1}, 0, false},
+		{ntfs.Run{LCN: 16383, Length: 2}, 1 << 30, false}, // past the end
+		{ntfs.Run{LCN: 16383, Length: 1}, 1 << 30, true},
+	} {
+		e, ok := runExtent(c.r, cs, c.total)
+		if ok != c.ok || (ok && (e.Offset != c.r.LCN*cs || e.Length != c.r.Length*cs)) {
+			t.Errorf("runExtent(%+v) = %+v, %v; want ok %v", c.r, e, ok, c.ok)
 		}
 	}
 }

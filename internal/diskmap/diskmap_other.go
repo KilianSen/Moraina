@@ -31,4 +31,4 @@ func extraMeta(geometry) (File, bool) { return File{}, false }
 
 func samePath(a, b string) bool { return a == b }
 
-func openVolume(geometry) (io.ReaderAt, func(), error) { return nil, nil, errNoMFT }
+func openVolume(context.Context, geometry) (io.ReaderAt, func(), error) { return nil, nil, errNoMFT }
