@@ -660,3 +660,45 @@ func TestRefreshHardLinks(t *testing.T) {
 	refresh(j("store"))
 	check("new linked file")
 }
+
+// A refresh of a whole subtree (a watcher overflow) lists folders several
+// at a time, as the scan does, and ends up where a rescan does.
+func TestRefreshSubtreeParallel(t *testing.T) {
+	root := t.TempDir()
+	for i := range 4 {
+		for k := range 6 {
+			write(t, filepath.Join(root, fmt.Sprintf("d%d", i), fmt.Sprintf("s%d", k), "f.bin"), 100)
+		}
+	}
+	var busy, most atomic.Int32
+	var slow atomic.Bool
+	list := func(path string, v *volInfo) ([]entry, error) {
+		if slow.Load() {
+			n := busy.Add(1)
+			defer busy.Add(-1)
+			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return listDir(path, v)
+	}
+	opts := Options{Workers: 4, list: list}
+	s := scanDone(t, root, opts)
+	for i := range 4 {
+		write(t, filepath.Join(root, fmt.Sprintf("d%d", i), "s0", "f.bin"), 5000)
+		write(t, filepath.Join(root, fmt.Sprintf("d%d", i), "s5", "new.bin"), 7)
+	}
+	slow.Store(true)
+	res, err := s.Refresh([]Dirty{{Path: root, Subtree: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow.Store(false)
+	if res.Listed != 1+4+24 {
+		t.Errorf("listed %d folders, want 29", res.Listed)
+	}
+	if most.Load() < 2 {
+		t.Errorf("at most %d folder listed at a time", most.Load())
+	}
+	sameAsRescan(t, s, Options{Workers: 4})
+}

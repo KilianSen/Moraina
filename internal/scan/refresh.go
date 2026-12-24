@@ -117,10 +117,10 @@ type refresher struct {
 	changed map[uint32]bool
 	removed []uint32
 	listed  atomic.Int64
-	more    []target // parents of folders that turned out to be gone
 	// nlinks holds the link counts of changed files in the folder being
 	// patched that need one, asked before the tree is locked (prepare);
-	// for new files countLinks puts it in the listing's entries.
+	// for new files countLinks puts it in the listing's entries. Set and
+	// read only under the tree's write lock (apply).
 	nlinks map[string]uint32
 }
 
@@ -150,27 +150,7 @@ func (s *Scan) Refresh(dirty []Dirty) (RefreshResult, error) {
 	if r.list == nil {
 		r.list = listDir
 	}
-	queue := s.Tree.targets(dirty)
-	for len(queue) > 0 && s.ctx.Err() == nil {
-		t := queue[0]
-		queue = queue[1:]
-		if r.skip(t.n) {
-			continue
-		}
-		kept := r.dir(t.n)
-		if t.deep {
-			// Depth first, so that the queue stays small.
-			sub := make([]target, 0, len(kept))
-			for _, c := range kept {
-				sub = append(sub, target{c, true, t.depth + 1})
-			}
-			queue = append(sub, queue...)
-		}
-		if len(r.more) > 0 {
-			queue = append(queue, r.more...)
-			r.more = r.more[:0]
-		}
-	}
+	r.run(s.Tree.targets(dirty))
 	res := RefreshResult{Listed: int(r.listed.Load()), Removed: r.removed, Version: s.refresh.version.Load()}
 	for id := range r.changed {
 		res.Changed = append(res.Changed, id)
@@ -194,6 +174,92 @@ func (s *Scan) syncTotals() {
 	s.dirs.Store(root.dirs.Load())
 	s.bytes.Store(root.size.Load())
 	s.alloc.Store(root.alloc.Load())
+}
+
+// run lists the target folders again, several at a time as the scan does
+// (a watcher overflow lists the whole tree again), and the folders below
+// the deep ones. Each folder is patched under the tree's write lock on its
+// own, so the order does not matter: apply checks every node it patches
+// again under the lock.
+func (r *refresher) run(targets []target) {
+	s := r.s
+	q := &targetQueue{}
+	q.cond = sync.NewCond(&q.mu)
+	q.push(targets)
+	var wg sync.WaitGroup
+	for range min(max(s.opts.Workers, 1), 8) {
+		wg.Go(func() {
+			for {
+				t, ok := q.pop()
+				if !ok {
+					return
+				}
+				if s.ctx.Err() == nil && !r.skip(t.n) {
+					kept, parent := r.dir(t.n)
+					if t.deep {
+						sub := make([]target, 0, len(kept))
+						for _, c := range kept {
+							sub = append(sub, target{c, true, t.depth + 1})
+						}
+						q.push(sub)
+					}
+					if parent != nil {
+						// It is gone: its folder's listing shows that.
+						q.push([]target{{n: parent}})
+					}
+				}
+				q.finish()
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// targetQueue is the work queue of run: last in, first out (depth first
+// keeps it small), and finished when empty with no worker busy.
+type targetQueue struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	items  []target
+	active int
+}
+
+// push adds targets, the first to be taken first.
+func (q *targetQueue) push(ts []target) {
+	if len(ts) == 0 {
+		return
+	}
+	q.mu.Lock()
+	for _, t := range slices.Backward(ts) {
+		q.items = append(q.items, t)
+	}
+	q.mu.Unlock()
+	q.cond.Broadcast()
+}
+
+func (q *targetQueue) pop() (target, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for len(q.items) == 0 && q.active > 0 {
+		q.cond.Wait()
+	}
+	if len(q.items) == 0 {
+		q.cond.Broadcast()
+		return target{}, false
+	}
+	t := q.items[len(q.items)-1]
+	q.items = q.items[:len(q.items)-1]
+	q.active++
+	return t, true
+}
+
+func (q *targetQueue) finish() {
+	q.mu.Lock()
+	q.active--
+	if q.active == 0 && len(q.items) == 0 {
+		q.cond.Broadcast()
+	}
+	q.mu.Unlock()
 }
 
 // skip reports whether n needs no listing: removed meanwhile, or inside a
@@ -295,8 +361,9 @@ func coveredAbove(n *Node) bool {
 
 // dir lists the folder n again and patches its children. New folders are
 // scanned in full. It returns the folders among the children that it
-// kept, for a refresh of the whole subtree.
-func (r *refresher) dir(n *Node) []*Node {
+// kept, for a refresh of the whole subtree, and n's parent if n turned out
+// to be gone (or no folder any more), which must be listed again then.
+func (r *refresher) dir(n *Node) (kept []*Node, parent *Node) {
 	s, t := r.s, r.s.Tree
 	path := t.path(n)
 	dev := s.rootDev
@@ -307,34 +374,30 @@ func (r *refresher) dir(n *Node) []*Node {
 		}
 		if err != nil {
 			if gone(err) {
-				r.more = append(r.more, target{n: n.Parent})
+				return nil, n.Parent
 			}
-			return nil
+			return nil, nil
 		}
 		dev = devOf(fi)
 	}
 	var subs []item
-	var kept []*Node
 	for attempt := 0; ; attempt++ {
 		seq := t.removals.Load()
 		entries, err := r.list(path, r.vol)
 		r.listed.Add(1)
 		if err != nil && gone(err) {
-			if n.Parent != nil {
-				r.more = append(r.more, target{n: n.Parent})
-			}
-			return nil
+			return nil, n.Parent
 		}
 		t.mu.RLock()
 		covered := coveredAbove(n)
 		t.mu.RUnlock()
 		tags, cov := s.match(item{node: n, path: path, dev: dev, covered: covered}, entries)
-		follows := r.prepare(n, item{node: n, path: path, dev: dev, covered: cov}, entries)
+		follows, nlinks := r.prepare(n, item{node: n, path: path, dev: dev, covered: cov}, entries)
 
 		t.lockW()
 		if t.lookup(n.ID) == nil {
 			t.unlockW()
-			return nil
+			return nil, nil
 		}
 		// Remove ran since the listing: what it removed may still be in
 		// the listing (moved to the trash a moment later) and would come
@@ -343,24 +406,26 @@ func (r *refresher) dir(n *Node) []*Node {
 			t.unlockW()
 			continue
 		}
+		r.nlinks = nlinks
 		subs, kept = r.apply(n, item{node: n, path: path, dev: dev, covered: cov}, entries, err, tags, follows)
+		r.nlinks = nil
 		t.unlockW()
 		break
 	}
 	r.scanNew(subs)
-	return kept
+	return kept, nil
 }
 
 // prepare makes the system calls that patching the folder n with its
 // listing entries may need, before the tree is locked for writing (a slow
 // file system would stall every view meanwhile): the link counts of
-// changed files (r.nlinks) and where new links lead with FollowLinks
-// (returned, by name). Nothing is claimed here: apply claims a target for
+// changed files that need one (returned for r.nlinks) and where new links
+// lead with FollowLinks (returned, by name). Nothing is claimed here: apply claims a target for
 // the followed link it really adds (the folder may be gone by then, or be
 // listed again), so every attempt asks afresh. What it finds out is a
 // hint for apply: if the folder changed meanwhile, apply asks again for
 // what it lacks.
-func (r *refresher) prepare(n *Node, it item, entries []entry) map[string]followed {
+func (r *refresher) prepare(n *Node, it item, entries []entry) (follows map[string]followed, nlinks map[string]uint32) {
 	s, t := r.s, r.s.Tree
 	type old struct {
 		size, mtime int64
@@ -383,18 +448,16 @@ func (r *refresher) prepare(n *Node, it item, entries []entry) map[string]follow
 	if s.opts.Exclude != nil {
 		exHere = s.opts.Exclude.inDir(it.path)
 	}
-	r.nlinks = nil
-	var follows map[string]followed
 	for i := range entries {
 		e := &entries[i]
 		o, had := olds[e.name]
 		switch {
 		case !e.dir && !e.link && had && o.flags&(flagDir|flagLink|flagFollowed) == 0 &&
 			e.nlink == 0 && !e.cloud && (e.size != o.size || e.mtime != o.mtime || o.flags&flagCloud != 0):
-			if r.nlinks == nil {
-				r.nlinks = map[string]uint32{}
+			if nlinks == nil {
+				nlinks = map[string]uint32{}
 			}
-			r.nlinks[e.name] = linkCount(filepath.Join(it.path, e.name))
+			nlinks[e.name] = linkCount(filepath.Join(it.path, e.name))
 		case e.link && s.opts.FollowLinks && (!had || o.flags&flagFollowed != 0 && o.target != e.target) &&
 			(s.opts.Exclude == nil || !s.opts.Exclude.match(exHere, e.name)):
 			if follows == nil {
@@ -404,7 +467,7 @@ func (r *refresher) prepare(n *Node, it item, entries []entry) map[string]follow
 		}
 	}
 	r.newLinks(n, it.path, entries, exHere)
-	return follows
+	return follows, nlinks
 }
 
 // newLinks works out which new files among the listing entries of the
