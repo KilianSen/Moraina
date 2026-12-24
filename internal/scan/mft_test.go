@@ -698,3 +698,47 @@ func TestMFTHardLinkCarrier(t *testing.T) {
 	}
 	checkTotals(t, tr.Root)
 }
+
+// Writing out the volume's cache before the MFT is read can take long: it
+// runs on the scan's goroutine, so Start returns at once and Cancel works
+// meanwhile.
+func TestMFTFlushInBackground(t *testing.T) {
+	release := make(chan struct{})
+	flushing := make(chan struct{})
+	old, oldRoot := openMFTHook, autoMFTRoot
+	openMFTHook = func(string) (*mftSource, error) {
+		return &mftSource{
+			r: bytes.NewReader(mftImage(t, "c4k")), close: func() {}, device: "image",
+			flush: func() { close(flushing); <-release },
+		}, nil
+	}
+	autoMFTRoot = func(string) bool { return true }
+	t.Cleanup(func() { openMFTHook, autoMFTRoot = old, oldRoot })
+	started := make(chan *Scan)
+	go func() {
+		s, err := Start(t.TempDir(), 1, Options{})
+		if err != nil {
+			t.Error(err)
+		}
+		started <- s
+	}()
+	var s *Scan
+	select {
+	case s = <-started:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("Start waits for the flush")
+	}
+	<-flushing
+	s.Cancel()
+	select {
+	case <-s.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("Cancel waits for the flush")
+	}
+	close(release)
+	<-s.Idle()
+	if p := s.Progress(); !p.Cancelled {
+		t.Errorf("after cancel: %+v", p)
+	}
+}

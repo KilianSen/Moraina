@@ -55,13 +55,12 @@ func openMFT(abs string) (*mftSource, error) {
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: volRoot, Err: err}
 	}
-	flushVolume(dp)
 	f := os.NewFile(uintptr(h), device)
 	var rel []string
 	if rest := strings.Trim(abs[len(volRoot)-1:], `\`); rest != "" {
 		rel = strings.Split(rest, `\`)
 	}
-	return &mftSource{r: f, close: func() { _ = f.Close() }, device: volRoot, rel: rel}, nil
+	return &mftSource{r: f, close: func() { _ = f.Close() }, device: volRoot, rel: rel, flush: func() { flushVolume(dp) }}, nil
 }
 
 // flushVolume writes out what the volume device has in the cache only.

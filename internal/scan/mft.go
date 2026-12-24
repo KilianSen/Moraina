@@ -140,6 +140,10 @@ type mftSource struct {
 	close  func()
 	device string   // for messages
 	rel    []string // the scan root's path below the volume root
+	// flush, if set, writes out what the volume has in the cache only,
+	// before the table is read. It can take long (much unwritten data),
+	// so it runs on the scan's goroutine, not in Start.
+	flush func()
 }
 
 // autoMFTRoot reports whether MethodAuto reads root from the MFT: only a
@@ -193,6 +197,11 @@ func (s *Scan) setFallback(err error) {
 // runMFT reads the MFT and builds the tree; on an error it falls back to
 // listing.
 func (s *Scan) runMFT(src *mftSource) {
+	if src.flush != nil {
+		flushing := "Writing out the volume's cache"
+		s.current.Store(&flushing)
+		src.flush()
+	}
 	err := s.readMFT(src)
 	src.close()
 	switch {
