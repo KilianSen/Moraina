@@ -125,8 +125,9 @@ export function useFileActions({
   const [preparing, setPreparing] = useState(false);
   // What could not be moved, after a move: listed in full, to copy.
   const [failures, setFailures] = useState<Failures | null>(null);
-  // What was moved: a short note that goes by itself.
-  const [moved, setMoved] = useState<string | null>(null);
+  // What was moved: a short note that goes by itself; seq tells two notes
+  // of the same text apart, so the second stays as long.
+  const [moved, setMoved] = useState<{ text: string; seq: number } | null>(null);
   // What the answers of the backend are checked against when they arrive:
   // the generation and whether the view is still in the front by then.
   const now = useRef({ generation, active });
@@ -187,7 +188,7 @@ export function useFileActions({
           const gone = chosen.filter((i) => ok.has(i.id));
           if (gone.length > 0) {
             onTrashed(gone);
-            setMoved(movedText(gone, mode));
+            setMoved((prev) => ({ text: movedText(gone, mode), seq: (prev?.seq ?? 0) + 1 }));
           }
           if (failed.length > 0) {
             const paths = new Map(confirm.candidates.map((c) => [c.item.id, c.path]));
@@ -556,7 +557,8 @@ export function useFileActions({
       )}
       {moved && (
         <Toast
-          message={moved}
+          key={moved.seq}
+          message={moved.text}
           onDone={() => {
             setMoved(null);
           }}
