@@ -58,7 +58,9 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   sealing, apart from its autosaves) opens for viewing only until rescanned.
 - **Live refresh** after a scan from file-system notifications.
 - File actions: show in Explorer/Finder/Files, open, copy paths, move to the
-  Recycle Bin / Trash (always checked against the disk and confirmed).
+  Recycle Bin / Trash (always checked against the disk and confirmed). Run
+  as administrator (or root), nothing inside Windows, Program Files or
+  another user's profile is moved; the contents of `C:\Windows\Temp` are.
 - Export as HTML (with treemap), Excel, CSV or text.
 - "Rescan as administrator" when folders were denied (Full Disk Access hint
   on macOS, `sudo` command on Linux). The administrator instance uses your
@@ -214,7 +216,7 @@ paths), `--follow-links`, `--read-cloud`, `--quiet`. Run
   app's code signature. The release .app is signed ad hoc, which identifies
   only the exact binary, so after every update macOS treats DiskVis as a new
   app and the user has to grant both again (the old entry in System
-  Settings › Privacy & Security stays switched on but no longer matches).
+  Settings â€º Privacy & Security stays switched on but no longer matches).
   Signing with a stable identity fixes that: a Developer ID Application
   certificate (also needed for notarization, so Gatekeeper does not warn),
   or at least the same self-signed code-signing certificate for every
