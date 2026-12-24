@@ -389,7 +389,7 @@ func (r *refresher) prepare(n *Node, it item, entries []entry) map[string]follow
 		o, had := olds[e.name]
 		switch {
 		case !e.dir && !e.link && had && o.flags&(flagDir|flagLink|flagFollowed) == 0 &&
-			e.nlink == 0 && !e.cloud && (e.size != o.size || e.mtime != o.mtime):
+			e.nlink == 0 && !e.cloud && (e.size != o.size || e.mtime != o.mtime || o.flags&flagCloud != 0):
 			if r.nlinks == nil {
 				r.nlinks = map[string]uint32{}
 			}
@@ -664,19 +664,23 @@ func (r *refresher) updateFile(p *patch, c *Node, e *entry, dir string) {
 	switch {
 	case size == oldSize && e.mtime == c.MTime():
 		// Unchanged: keep what the scan counted, which knows about hard
-		// links (counted once) and may come from the MFT.
+		// links (counted once) and may come from the MFT, unless only the
+		// allocation changed: a cloud file freed or downloaded, a file
+		// compressed or made sparse. A node allocating nothing may be a
+		// further hard link, which stays at nothing.
 		alloc = oldAlloc
-	case oldAlloc == 0 && (e.nlink > 1 || e.nlink == 0 && !e.cloud && r.linkCount(dir, e.name) > 1):
+		if oldAlloc != 0 && e.alloc != oldAlloc ||
+			e.cloud != c.has(flagCloud) && (oldAlloc != 0 || e.cloud || !r.isLink(e, dir)) {
+			alloc = e.alloc
+			setNoData(c, e)
+		}
+	case oldAlloc == 0 && r.isLink(e, dir):
 		// A hard link whose data is counted elsewhere. The Windows
 		// listing has no link count: the file is asked, only for files
 		// that were counted as such a link (or as allocating nothing).
 		alloc = 0
 	default:
-		if e.alloc == 0 && size > 0 && !e.cloud && !e.linked {
-			c.setFlag(flagNoData)
-		} else {
-			c.flags.And(^flagNoData)
-		}
+		setNoData(c, e)
 	}
 	if cloud := e.cloud; cloud != c.has(flagCloud) {
 		if cloud {
@@ -695,6 +699,20 @@ func (r *refresher) updateFile(p *patch, c *Node, e *entry, dir string) {
 	p.size += size - oldSize
 	p.alloc += alloc - oldAlloc
 	r.mark(c)
+}
+
+// setNoData sets flagNoData on the file c as its listing entry e says.
+func setNoData(c *Node, e *entry) {
+	if e.alloc == 0 && e.size > 0 && !e.cloud && !e.linked {
+		c.setFlag(flagNoData)
+	} else {
+		c.flags.And(^flagNoData)
+	}
+}
+
+// isLink reports whether the file entry e in dir has more than one link.
+func (r *refresher) isLink(e *entry, dir string) bool {
+	return e.nlink > 1 || e.nlink == 0 && !e.cloud && r.linkCount(dir, e.name) > 1
 }
 
 // linkCount returns the link count of the file name in dir, as prepare

@@ -503,3 +503,50 @@ func TestRefreshFollowedRetarget(t *testing.T) {
 		t.Error("the replaced link's target is still recorded")
 	}
 }
+
+// A file whose allocation changes while its size and time stay (a cloud
+// file freed or downloaded, a file compressed) gets the new allocation.
+func TestRefreshAllocOnlyChange(t *testing.T) {
+	root := t.TempDir()
+	var mu sync.Mutex
+	ents := []entry{
+		{name: "local.bin", size: 1 << 20, alloc: 1 << 20, mtime: 1000},
+		{name: "online.bin", size: 1 << 20, alloc: 0, mtime: 1000, cloud: true},
+		{name: "plain.bin", size: 1 << 20, alloc: 1 << 20, mtime: 1000},
+		{name: "link.bin", size: 1 << 20, alloc: 0, mtime: 1000, nlink: 2, linked: true},
+	}
+	list := func(string, *volInfo) ([]entry, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(ents), nil
+	}
+	s, err := Start(root, 1, Options{Workers: 1, list: list})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-s.Idle()
+	if got := s.Tree.Root.Alloc(); got != 2<<20 {
+		t.Fatalf("alloc after scan %d", got)
+	}
+	mu.Lock()
+	ents[0].alloc, ents[0].cloud = 0, true      // freed: now online-only
+	ents[1].alloc, ents[1].cloud = 1<<20, false // downloaded
+	ents[2].alloc = 4096                        // compressed
+	ents[3].alloc = 1 << 20                     // a further link: still counted elsewhere
+	mu.Unlock()
+	if _, err := s.Refresh([]Dirty{{Path: root}}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int64{"local.bin": 0, "online.bin": 1 << 20, "plain.bin": 4096, "link.bin": 0}
+	for _, c := range s.Tree.Root.children {
+		if c.Alloc() != want[c.Name] {
+			t.Errorf("%s: alloc %d, want %d", c.Name, c.Alloc(), want[c.Name])
+		}
+	}
+	if got, want := s.Tree.Root.Alloc(), int64(1<<20+4096); got != want {
+		t.Errorf("root alloc %d after refresh, want %d", got, want)
+	}
+	if got := s.Progress().Alloc; got != 1<<20+4096 {
+		t.Errorf("progress alloc %d", got)
+	}
+}
