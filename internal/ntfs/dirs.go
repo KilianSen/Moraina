@@ -78,6 +78,9 @@ func (d *Dirs) Each(dir uint32, fn func(name string, rec uint32)) {
 // in a case-sensitive folder "a" and "A" are two files. ok is false if
 // there is no such entry, or more than one (a damaged index).
 func (d *Dirs) Lookup(dir uint32, name string) (rec uint32, ok bool) {
+	if int(dir) >= len(d.t.Files) {
+		return 0, false
+	}
 	ents := d.of(dir)
 	if word, bit := dir/64, uint64(1)<<(dir%64); d.sorted[word]&bit == 0 {
 		slices.SortFunc(ents, func(a, b dirEnt) int { return strings.Compare(d.name(a), d.name(b)) })
