@@ -50,6 +50,11 @@ func main() {
 		// single instance lock until it has quit.
 		update.WaitForExit(launch.waitPID, updateWait)
 	}
+	// DiskVis runs as administrator for this user: it shows what this
+	// launch asked for (handover_windows.go).
+	if handOverToElevated() {
+		return
+	}
 	prefs := openSettings()
 	// The tray icon, disk history, alerts and second launches: integration.go.
 	integration := newIntegrationService(prefs, launch)

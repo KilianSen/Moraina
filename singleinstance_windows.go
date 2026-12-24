@@ -80,6 +80,20 @@ func ownProgram(hwnd windows.HWND) bool {
 		// benefit of the doubt, as before.
 		return errors.Is(err, windows.ERROR_ACCESS_DENIED)
 	}
+	_ = windows.CloseHandle(p)
+	return ownProcess(pid)
+}
+
+// ownProcess reports whether the process pid runs this executable; false
+// if it cannot be asked.
+func ownProcess(pid uint32) bool {
+	if pid == 0 {
+		return false
+	}
+	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return false
+	}
 	defer func() { _ = windows.CloseHandle(p) }()
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	size := uint32(len(buf))

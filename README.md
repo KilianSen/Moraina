@@ -67,6 +67,8 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   config folder only if nothing in it is a link, and holds it open; run with
   another account's credentials, it starts from default settings in a
   private folder it deletes on exit and writes nothing into your profile.
+  While it runs as you, launching DiskVis again (or "Scan with DiskVis")
+  hands the folder to it instead of starting a second instance.
 - Settings: excludes, following links, crossing mounts, hidden files, units,
   theme, cleanup rules (including your own), protected paths, and more.
 - Optional tray icon, free-space history, low-space alerts, start with the
@@ -105,6 +107,7 @@ are up to date.
 | `internal/drive` | Drive type (SSD/HDD), bus, model and TRIM per OS |
 | `internal/health` | Drive health per OS (NVMe log page, ATA SMART, smartctl JSON), its advice, history (`health.jsonl`) and alerts |
 | `internal/fileops` | Reveal, open and move to trash, per OS |
+| `internal/handover` | Hands a normal launch to a DiskVis running as administrator (sealed requests over a named pipe) |
 | `internal/volumes` | Lists drives / mount points per OS, with timeouts |
 | `service.go` | The API the frontend calls, and the `scan:progress` event |
 | `frontend/src` | React UI |

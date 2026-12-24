@@ -117,12 +117,19 @@ func (s *IntegrationService) integrator() *integrate.Integrator {
 // singleInstanceID is the lock a second DiskVis finds the first one by. An
 // elevated instance has a lock of its own: it starts while the instance
 // that relaunched it is still running (see RescanElevated), and Windows
-// would not let a normal instance pass it arguments anyway. A test run
-// with its own config folder does not talk to the user's DiskVis; its
-// element starts with a letter, as D-Bus requires on Linux.
+// would not let a normal instance pass it arguments anyway (a normal
+// launch reaches it through the hand-over pipe instead: handover_windows.go).
+// A test run with its own config folder does not talk to the user's
+// DiskVis; its element starts with a letter, as D-Bus requires on Linux.
 func singleInstanceID() string {
+	return instanceID(elevate.IsElevated())
+}
+
+// instanceID is singleInstanceID of a normal (elevated: false) or an
+// elevated instance.
+func instanceID(elevated bool) string {
 	id := appID
-	if elevate.IsElevated() {
+	if elevated {
 		id += ".admin"
 	}
 	if d := os.Getenv(configdir.EnvOverride); d != "" {
@@ -284,6 +291,8 @@ func (s *IntegrationService) ServiceStartup(ctx context.Context, _ application.S
 		s.startToastActivator()
 	})
 	go s.sampler(ctx)
+	// Running as administrator, take normal launches' hand-overs.
+	s.startHandover()
 	return nil
 }
 
@@ -297,6 +306,7 @@ func (s *IntegrationService) ServiceStartup(ctx context.Context, _ application.S
 //nolint:unparam // the signature is fixed by application.ServiceShutdown
 func (s *IntegrationService) ServiceShutdown() error {
 	s.quitting.Store(true)
+	s.stopHandover()
 	s.mu.Lock()
 	s.tray = nil
 	s.mu.Unlock()
