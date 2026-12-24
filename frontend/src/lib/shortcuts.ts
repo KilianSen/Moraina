@@ -66,6 +66,7 @@ export function shortcutGroups(mac = isMac): { title: string; items: Shortcut[] 
         { keys: [`${mod}C`], does: "Copy its path" },
         { keys: ["Menu", "Shift+F10"], does: "Its menu (open, show, copy, export…)" },
         { keys: [mac ? "⌘⌫" : "Delete"], does: `Move to the ${trashName}` },
+        { keys: [`${mod}Z`], does: "Undo, while its note is shown (e.g. after hiding an item)" },
       ],
     },
   ];
