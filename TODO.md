@@ -18,7 +18,8 @@ mocked UI so far:
 - [ ] **Drive health on Linux hardware**: hwmon temperature (NVMe, drivetemp), the `/dev/disk/by-id` serial fallback and `vpd_pg80`; WSL 2 has virtual disks only.
 - [ ] **MFT fast scan on a real volume**: run elevated in the repo:
   `go run ./cmd/diskvis-cli bench --compare-mft C:\Users` (tested on ntfs-3g images only).
-- [ ] **Rescan as administrator**: the UAC prompt and the elevated relaunch.
+- [ ] **Rescan as administrator**: the UAC prompt and the elevated relaunch. Also the config folder guard (`configdir.Guard`: the elevated instance keeps `%APPDATA%\DiskVis` and `scans` open and falls back to a private temp folder if either, or a folder above, is a junction) and the other-account case (private folder, default settings, the user's tabs reopened view-only); tested with junctions in temp folders only, never elevated.
+- [ ] **Single instance**: the encrypted hand-over (macOS distributed notification, Windows WM_COPYDATA, Linux D-Bus) between two real launches, and on Windows that a squatted lock mutex makes DiskVis start without the lock (tested with a mutex made in the test) while a real first instance still gets the second launch's folder.
 - [ ] **macOS**: the app bundle, scanning `/` (data volume and firmlinks), Reveal/Open, the Trash (osascript), FSEvents live refresh (purego, never run), tray, notifications, the Finder Quick Action, LaunchAgent, Full Disk Access banner.
 - [ ] **Linux desktop**: AppImage/deb/rpm, freedesktop trash on a second disk, tray, notify-send, file manager actions, inotify limits on big trees.
 - [ ] **Network shares**: UNC paths and mapped drives, NFS/CIFS, a share that stops responding, duplicate hashing over the network.
@@ -28,6 +29,8 @@ mocked UI so far:
 - [ ] Performance of Age, TreemapAges and Insights on a 4M-file scan while it is still running.
 
 ## Known issues
+
+- [ ] An elevated and a normal DiskVis at the same time (a "Scan with DiskVis" while the elevated one runs) are two instances: their settings, session, history and alerts files are merged under a lock now, but each shows its own tray icon, and a normal launch does not hand over to the elevated window (UIPI blocks it).
 
 - [ ] "Rescan as administrator" relaunches with only the current tab's path; the other tabs close.
 - [ ] Each cancelled scan of a stuck share can leave up to `Workers` threads blocked in the OS; repeated rescans pile them up (cap them, or `CancelSynchronousIo`).
