@@ -53,6 +53,18 @@ describe("App focus on tab changes", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it("moves the focus into a new tab when it was in the tab that goes inert", async () => {
+    render(<App />);
+    await settle();
+    const first = screen.getAllByRole("tabpanel", { hidden: true })[0];
+    first?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+    expect(first?.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    await settle();
+    const second = screen.getAllByRole("tabpanel", { hidden: true })[1];
+    expect(second?.contains(document.activeElement)).toBe(true);
+  });
+
   it("moves the focus into the tab switched to when it was in the tab left behind", async () => {
     render(<App />);
     await settle();

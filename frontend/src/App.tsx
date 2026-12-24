@@ -181,18 +181,24 @@ export default function App() {
     });
   }, []);
 
+  // Where focus goes once the tab shown changes by closing, switching or
+  // opening tabs (see the effect below); null: it stays where it is.
+  const focusAfterClose = useRef<"strip" | "panel" | null>(null);
+
   /** Opens a tab, empty (the welcome screen) or for a request, and shows it. */
   const newTab = useCallback((request: ScanRequest | null) => {
+    // Focus in the tab shown would be lost (it goes inert): into the new tab
+    // instead. Focus anywhere else (the strip, nowhere) is left alone.
+    const panel = document.getElementById(`scan-panel-${current.current.activeKey}`);
+    if (panel?.contains(document.activeElement)) {
+      focusAfterClose.current = "panel";
+    }
     const key = nextKey.current++;
     const next = [...current.current.tabs, { key, request }];
     current.current = { ...current.current, tabs: next, activeKey: key };
     setTabs(next);
     setActiveKey(key);
   }, []);
-
-  // Where focus goes once the tab shown changes by closing or switching tabs
-  // (see the effect below); null: it stays where it is.
-  const focusAfterClose = useRef<"strip" | "panel" | null>(null);
 
   const selectTab = useCallback((key: number) => {
     if (key !== current.current.activeKey) {
@@ -246,9 +252,10 @@ export default function App() {
     [sameRoot, selectTab, showHere, newTab],
   );
 
-  // Where focus goes once a tab is closed or switched to (and only then, not
-  // when a scan starts or a drop opens a tab): the strip, if it was there,
-  // else the content of the tab shown next.
+  // Where focus goes once a tab is closed, switched to or opened while focus
+  // was in the tab left behind (and only then, not when a scan starts or a
+  // drop opens a tab with focus elsewhere): the strip, if it was there, else
+  // the content of the tab shown next.
   useEffect(() => {
     const where = focusAfterClose.current;
     focusAfterClose.current = null;
