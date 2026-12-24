@@ -562,14 +562,36 @@ func (r *refresher) apply(n *Node, it item, entries []entry, listErr error, tags
 			l.kids = append(l.kids, c)
 		}
 	}
-	if listErr != nil {
-		n.setFlag(flagErr)
-	} else if n.has(flagErr) {
-		n.flags.And(^flagErr)
-		l.p.changed = true
-	}
+	r.listError(n, it.path, listErr, &l.p)
 	r.commit(n, l)
 	return l.d.sub, l.kept
+}
+
+// listError keeps the flags of the folder n, at path, and the scan's counts
+// of folders that could not be read up to date with the error its listing
+// gave (nil if none). Caller holds t.mu for writing.
+func (r *refresher) listError(n *Node, path string, err error, p *patch) {
+	s := r.s
+	denied := err != nil && IsPermission(err)
+	switch {
+	case err == nil:
+		if n.has(flagErr) {
+			s.readable(n, path)
+			p.changed = true
+		}
+		return
+	case n.has(flagDenied) && !denied:
+		s.readable(n, path) // another error now: counted again below
+	}
+	if !n.has(flagErr) {
+		n.setFlag(flagErr)
+		s.errs.Add(1)
+		p.changed = true
+	}
+	if denied && !n.has(flagDenied) {
+		n.setFlag(flagDenied)
+		s.addDenied(path)
+	}
 }
 
 // entry matches the listing entry i with the child of the same name: it is

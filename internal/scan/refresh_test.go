@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -701,4 +702,50 @@ func TestRefreshSubtreeParallel(t *testing.T) {
 		t.Errorf("at most %d folder listed at a time", most.Load())
 	}
 	sameAsRescan(t, s, Options{Workers: 4})
+}
+
+// The counts of folders that could not be read (Progress.Errors, Denied,
+// DeniedPaths) follow a live refresh: a folder readable again or gone is
+// taken off, a folder newly unreadable is added.
+func TestRefreshErrorCounts(t *testing.T) {
+	root := t.TempDir()
+	j := func(p ...string) string { return filepath.Join(append([]string{root}, p...)...) }
+	write(t, j("locked", "f.bin"), 10)
+	write(t, j("gone", "inner", "f.bin"), 10)
+	write(t, j("later", "f.bin"), 10)
+	var mu sync.Mutex
+	failing := map[string]error{j("locked"): fs.ErrPermission, j("gone", "inner"): fs.ErrPermission}
+	list := func(path string, v *volInfo) ([]entry, error) {
+		mu.Lock()
+		err := failing[path]
+		mu.Unlock()
+		if err != nil {
+			return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+		}
+		return listDir(path, v)
+	}
+	s := scanDone(t, root, Options{Workers: 2, list: list})
+	counts := func() (int64, int64, int) {
+		p := s.Progress()
+		return p.Errors, p.Denied, len(s.DeniedPaths(100))
+	}
+	if e, d, n := counts(); e != 2 || d != 2 || n != 2 {
+		t.Fatalf("after the scan: %d errors, %d denied, %d paths; want 2, 2, 2", e, d, n)
+	}
+	mu.Lock()
+	delete(failing, j("locked"))
+	failing[j("later")] = fs.ErrPermission
+	mu.Unlock()
+	if err := os.RemoveAll(j("gone")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Refresh([]Dirty{{Path: root, Subtree: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if e, d, n := counts(); e != 1 || d != 1 || n != 1 {
+		t.Errorf("after the refresh: %d errors, %d denied, %d paths; want 1, 1, 1", e, d, n)
+	}
+	if got := s.DeniedPaths(10); len(got) != 1 || got[0] != j("later") {
+		t.Errorf("denied paths %v, want %s", got, j("later"))
+	}
 }

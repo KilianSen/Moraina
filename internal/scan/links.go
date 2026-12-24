@@ -169,6 +169,9 @@ func (s *Scan) forgotten(n *Node) *Node {
 	if f&flagFollowed != 0 {
 		s.release(n)
 	}
+	if f&flagErr != 0 {
+		s.readable(n, s.Tree.path(n))
+	}
 	if f&flagDir == 0 {
 		return s.hard.drop(n)
 	}

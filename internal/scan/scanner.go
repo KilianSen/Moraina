@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -379,6 +380,7 @@ func (s *Scan) readDir(it item, l *listerHandle) []item {
 		dir.setFlag(flagErr)
 		s.errs.Add(1)
 		if IsPermission(err) {
+			dir.setFlag(flagDenied)
 			s.addDenied(it.path)
 		}
 	}
@@ -467,6 +469,29 @@ func (s *Scan) addDenied(path string) {
 	s.deniedMu.Lock()
 	s.deniedPaths = append(s.deniedPaths, path)
 	s.deniedMu.Unlock()
+}
+
+// readable tells the counts of folders that could not be read that the
+// folder n at path, which could not be read, is readable now or gone.
+func (s *Scan) readable(n *Node, path string) {
+	if n.has(flagErr) {
+		decrement(&s.errs)
+	}
+	if n.has(flagDenied) {
+		decrement(&s.denied)
+		s.deniedMu.Lock()
+		if i := slices.Index(s.deniedPaths, path); i >= 0 {
+			s.deniedPaths = slices.Delete(s.deniedPaths, i, i+1)
+		}
+		s.deniedMu.Unlock()
+	}
+	n.flags.And(^(flagErr | flagDenied))
+}
+
+// decrement takes one from a, not below 0.
+func decrement(a *atomic.Int64) {
+	for v := a.Load(); v > 0 && !a.CompareAndSwap(v, v-1); v = a.Load() {
+	}
 }
 
 // DeniedPaths returns up to limit of the first folders that could not be

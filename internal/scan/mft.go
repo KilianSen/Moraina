@@ -207,6 +207,7 @@ func (s *Scan) runMFT(src *mftSource) {
 		s.mft.active.Store(false)
 		s.files.Store(0)
 		s.dirs.Store(0)
+		s.errs.Store(0)
 		s.bytes.Store(0)
 		s.alloc.Store(0)
 		s.startListing()
@@ -469,6 +470,7 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 		// Already read under another name: damaged. Shown as a folder
 		// that could not be read, not read again.
 		n.setFlag(flagDir | flagErr | flagListed)
+		b.s.errs.Add(1)
 		t[3]++
 	case f.IsDir():
 		n.setFlag(flagDir)

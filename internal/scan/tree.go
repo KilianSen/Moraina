@@ -44,6 +44,9 @@ const (
 	// on another node, its carrier (see hardLinks): it allocates nothing
 	// here, and removing it alone frees nothing.
 	flagLinked
+	// flagDenied marks a folder of flagErr that could not be read for lack
+	// of permission (it counts in Progress.Denied).
+	flagDenied
 )
 
 // tagShift is where a node's patterns.Tag lives in its flags, so that the
