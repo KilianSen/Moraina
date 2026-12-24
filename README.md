@@ -202,6 +202,18 @@ paths), `--follow-links`, `--read-cloud`, `--quiet`. Run
 - Locally: `build/set-version.sh 2026.12.0`, then
   `VERSION=2026.12.0 UPDATE_REPO=owner/name wails3 package`. Nothing is
   code-signed yet; the `release.yml` header lists the secrets needed.
+- **macOS signing and permissions**: macOS ties Full Disk Access and the
+  Automation permission for Finder (Move to Trash with "Put Back") to the
+  app's code signature. The release .app is signed ad hoc, which identifies
+  only the exact binary, so after every update macOS treats DiskVis as a new
+  app and the user has to grant both again (the old entry in System
+  Settings › Privacy & Security stays switched on but no longer matches).
+  Signing with a stable identity fixes that: a Developer ID Application
+  certificate (also needed for notarization, so Gatekeeper does not warn),
+  or at least the same self-signed code-signing certificate for every
+  release. `build/darwin/Taskfile.yml` signs with the keychain identity in
+  `MACOS_SIGN_IDENTITY` when it is set (with the hardened runtime and
+  `build/darwin/DiskVis.entitlements`), and ad hoc otherwise.
 
 ## Known issues and plans
 
