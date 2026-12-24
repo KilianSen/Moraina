@@ -1697,6 +1697,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   onTrash={trash}
                   onError={setError}
                   onIgnore={ignoreMatch}
+                  sel={sel}
+                  onOpen={openDir}
                 />
               )}
               {tab === "cleanup" && (

@@ -58,6 +58,32 @@ export function Age({
     return <EmptyState icon={CalendarClock} title="No files in this folder" />;
   }
   const oldest = report.oldest ?? [];
+  // One Tab stop for the list: the selected folder, else the first. Focus
+  // alone never selects; the arrow keys move and select, as in the other lists.
+  const stop = oldest.some((f) => f.id === selectedId) ? selectedId : oldest[0]?.id;
+  const onListKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="option"]')];
+    const at = rows.findIndex((r) => r === document.activeElement);
+    const to =
+      e.key === "ArrowDown"
+        ? at + 1
+        : e.key === "ArrowUp"
+          ? at - 1
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? rows.length - 1
+              : null;
+    if (to === null || e.altKey || e.ctrlKey || e.metaKey) {
+      return;
+    }
+    e.preventDefault();
+    const row = rows[Math.max(0, Math.min(rows.length - 1, to))];
+    if (row) {
+      row.focus();
+      onSelect(Number(row.dataset.id));
+    }
+  };
   // Every bucket keeps its own segment (merging neighbours would blur the
   // ages); thin ones get a minimum width instead, so they can be hovered.
   const segments = stackSegments(
@@ -170,7 +196,7 @@ export function Age({
       {oldest.length === 0 ? (
         <div className="px-4 py-3 text-fg-muted">No folder here is that old.</div>
       ) : (
-        <div role="listbox" aria-label="Oldest large folders" className="shrink-0 pb-2">
+        <div role="listbox" aria-label="Oldest large folders" className="shrink-0 pb-2" onKeyDown={onListKey}>
           {oldest.map((f) => {
             const rel = f.path.startsWith(rootPath) ? f.path.slice(rootPath.length).replace(/^[\\/]/, "") : f.path;
             const cut = Math.max(rel.lastIndexOf("\\"), rel.lastIndexOf("/"));
@@ -181,8 +207,9 @@ export function Age({
               <div
                 key={f.id}
                 role="option"
+                data-id={f.id}
                 aria-selected={on}
-                tabIndex={0}
+                tabIndex={f.id === stop ? 0 : -1}
                 title={`${displayName(f.path)}\nClick to show it in the tree`}
                 className={`relative flex h-[40px] cursor-default items-center gap-3 px-4 focus-ring ${
                   on ? "bg-select" : "hover:bg-hover"
