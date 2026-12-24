@@ -178,7 +178,7 @@ export function LiveIndicator({
           initial={{ opacity: 0, y: 4, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={POPOVER_TRANSITION}
-          className="fixed z-30 w-72 origin-bottom-right rounded-xl border border-line bg-raised p-1 text-[12px] shadow-xl"
+          className="fixed z-30 w-72 origin-bottom-right rounded-xl border border-line/80 bg-raised/88 p-1 text-[12px] shadow-xl backdrop-blur-xl"
           style={open}
           onKeyDown={(e) => {
             if (e.key === "Escape") {

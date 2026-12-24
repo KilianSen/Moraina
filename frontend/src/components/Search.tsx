@@ -73,7 +73,7 @@ export function SearchBox({
       {query && (
         <button
           className="absolute right-1 flex size-5 items-center justify-center rounded text-fg-subtle hover:bg-hover hover:text-fg"
-          title="Clear the search"
+          title="Clear the search and return"
           aria-label="Clear the search"
           tabIndex={-1}
           onClick={onLeave}
@@ -476,7 +476,7 @@ function Syntax({ onQuery }: { onQuery: (q: string) => void }) {
     <>
       <ul className="space-y-1">
         {EXAMPLES.map((ex) => (
-          <li key={ex.query} className="flex items-baseline gap-3">
+          <li key={ex.query} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <button
               className="shrink-0 rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-[12px] text-fg focus-ring hover:border-accent hover:text-accent-text"
               onClick={() => {
@@ -602,10 +602,10 @@ function FilterSelect({
       onChange={(e) => {
         onChange(e.target.value);
       }}
-      className={`h-7 max-w-44 truncate rounded-lg border px-2 text-[12px] focus-ring transition-colors ${
+      className={`h-7 max-w-28 truncate rounded-lg border px-2 text-[12px] focus-ring transition-colors ${
         active
           ? "border-accent/50 bg-select text-accent-text"
-          : "border-line bg-raised text-fg hover:border-line-strong"
+          : "border-control bg-raised text-fg hover:border-line-strong"
       }`}
     >
       {options.map((o) => (
@@ -715,7 +715,7 @@ function Results({
       aria-multiselectable="true"
       aria-activedescendant={cursor ? `${uid}search-${cursor.id}` : undefined}
       onKeyDown={onKeyDown}
-      className="group h-full overflow-auto outline-none"
+      className="group @container h-full overflow-auto outline-none"
     >
       <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((v) => {
@@ -794,7 +794,7 @@ function Results({
                 </div>
               </div>
               <span className="tabular w-20 shrink-0 text-right font-medium">{formatBytes(sizeOf(f, mode))}</span>
-              <span className="tabular hidden w-24 shrink-0 text-right text-fg-muted sm:block">
+              <span className="tabular hidden w-24 shrink-0 text-right text-fg-muted @[480px]:block">
                 {formatDate(f.mtime)}
               </span>
             </div>

@@ -1,9 +1,11 @@
+import { motion } from "motion/react";
 import { Clipboard, FolderSearch, LoaderCircle, Trash2, X } from "lucide-react";
 import { type Mode } from "../lib/api";
 import type { SelectionInfo } from "../../bindings/diskvis/internal/scan/models";
 import { formatBytes, formatCount } from "../lib/format";
 import { trashName, revealLabel } from "../lib/platform";
 import { REMOTE } from "../lib/fileActions";
+import { SPRING_SHEET } from "../lib/motion";
 
 interface Props {
   count: number;
@@ -40,59 +42,66 @@ export function SelectionBar({
   const size = info ? (mode === "alloc" ? info.alloc : info.size) : undefined;
   const nested = info && info.top < info.count ? info.count - info.top : 0;
   return (
-    <div
-      role="region"
-      aria-label="Selection"
-      className="flex h-9 shrink-0 items-center gap-1 border-t border-line bg-raised px-2 text-[12px]"
-    >
-      <span className="tabular truncate px-1.5 text-fg-muted" aria-live="polite">
-        <span className="font-semibold text-fg">{formatCount(count)} items</span>
-        {size !== undefined && (
-          <>
-            {" · "}
-            <span className="font-semibold text-fg">{formatBytes(size)}</span> selected
-          </>
-        )}
-        {nested > 0 && (
-          <span className="text-fg-subtle" title="Items inside other selected folders are counted once">
-            {" "}
-            ({formatCount(nested)} inside other selected folders)
-          </span>
-        )}
-      </span>
-      <div className="ml-auto flex shrink-0 items-center gap-1">
-        {!trashOff && (
-          <BarButton
-            danger
-            disabled={scanning || remote || preparing}
-            busy={preparing}
-            title={
-              remote
-                ? REMOTE
-                : scanning
-                  ? `Wait for the scan to finish before moving items to the ${trashName}.`
-                  : "Asks first"
-            }
-            onClick={onTrash}
-          >
-            {preparing ? <LoaderCircle className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />} Move to{" "}
-            {trashName}…
+    <div className="pointer-events-none fixed inset-x-0 bottom-9 z-30 flex justify-center px-4">
+      <motion.div
+        role="region"
+        aria-label="Selection"
+        initial={{ opacity: 0, y: 14, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 10, scale: 0.97 }}
+        transition={SPRING_SHEET}
+        className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-xl border border-line/80 bg-raised/88 px-2.5 py-1.5 text-[12px] shadow-[0_12px_40px_rgb(0_0_0/0.24)] backdrop-blur-xl dark:shadow-[0_12px_40px_rgb(0_0_0/0.55)]"
+      >
+        <span className="tabular truncate px-1.5 text-fg-muted" aria-live="polite">
+          <span className="font-semibold text-fg">{formatCount(count)} items</span>
+          {size !== undefined && (
+            <>
+              {" · "}
+              <span className="font-semibold text-fg">{formatBytes(size)}</span> selected
+            </>
+          )}
+          {nested > 0 && (
+            <span className="text-fg-subtle" title="Items inside other selected folders are counted once">
+              {" "}
+              ({formatCount(nested)} inside other selected folders)
+            </span>
+          )}
+        </span>
+        <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
+        <div className="flex shrink-0 items-center gap-0.5">
+          {!trashOff && (
+            <BarButton
+              danger
+              disabled={scanning || remote || preparing}
+              busy={preparing}
+              title={
+                remote
+                  ? REMOTE
+                  : scanning
+                    ? `Wait for the scan to finish before moving items to the ${trashName}.`
+                    : "Asks first"
+              }
+              onClick={onTrash}
+            >
+              {preparing ? <LoaderCircle className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />} Move to{" "}
+              {trashName}…
+            </BarButton>
+          )}
+          <BarButton onClick={onCopyPaths} title="One path per line">
+            <Clipboard className="size-3.5" /> Copy paths
           </BarButton>
-        )}
-        <BarButton onClick={onCopyPaths} title="One path per line">
-          <Clipboard className="size-3.5" /> Copy paths
-        </BarButton>
-        <BarButton
-          onClick={onReveal}
-          disabled={remote}
-          title={remote ? REMOTE : `${revealLabel}: the item the keyboard is on`}
-        >
-          <FolderSearch className="size-3.5" /> {revealLabel}
-        </BarButton>
-        <BarButton onClick={onClear} title="Clear the selection (Esc)">
-          <X className="size-3.5" /> Clear
-        </BarButton>
-      </div>
+          <BarButton
+            onClick={onReveal}
+            disabled={remote}
+            title={remote ? REMOTE : `${revealLabel}: the item the keyboard is on`}
+          >
+            <FolderSearch className="size-3.5" /> {revealLabel}
+          </BarButton>
+          <BarButton onClick={onClear} title="Clear the selection (Esc)">
+            <X className="size-3.5" /> Clear
+          </BarButton>
+        </div>
+      </motion.div>
     </div>
   );
 }
@@ -118,7 +127,7 @@ function BarButton({
       disabled={disabled}
       aria-busy={busy}
       onClick={onClick}
-      className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 font-medium whitespace-nowrap focus-ring enabled:hover:bg-hover enabled:active:bg-pressed disabled:cursor-not-allowed disabled:opacity-45 ${
+      className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2 font-medium whitespace-nowrap focus-ring enabled:hover:bg-hover enabled:active:bg-pressed disabled:cursor-not-allowed disabled:opacity-45 ${
         danger ? "text-danger-text enabled:hover:bg-danger/10" : "text-fg"
       }`}
     >

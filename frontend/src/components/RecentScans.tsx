@@ -48,7 +48,7 @@ export function RecentScansSection({
           compared with a new scan to see what changed.
         </p>
       ) : (
-        <ul className="divide-y divide-line/80 overflow-hidden rounded-xl border border-line/80 bg-raised hig-card">
+        <ul className="divide-y divide-line/70 overflow-hidden rounded-xl border border-line bg-raised/70">
           {scans.map((s) => (
             <li key={s.path}>
               <button
@@ -58,18 +58,14 @@ export function RecentScansSection({
                 }}
                 className="flex w-full items-center gap-3 px-4 py-2.5 text-left focus-ring transition-colors hover:bg-hover active:bg-pressed"
               >
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sunken text-fg-muted">
-                  <SavedIcon scan={s} className="size-4" />
-                </span>
+                <SavedIcon scan={s} className="size-4 shrink-0 text-fg-subtle" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">
                     <Name text={s.rootPath} />
                   </span>
                   <span className="tabular block truncate text-[12px] text-fg-subtle">{savedDetail(s)}</span>
                 </span>
-                <span className="tabular shrink-0 rounded-full bg-sunken px-2.5 py-0.5 text-[11px] text-fg-muted">
-                  Saved {formatTaken(s.takenAt)}
-                </span>
+                <span className="tabular shrink-0 text-[11px] text-fg-subtle">{formatTaken(s.takenAt)}</span>
               </button>
             </li>
           ))}

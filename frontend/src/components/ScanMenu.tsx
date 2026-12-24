@@ -152,7 +152,7 @@ export function ScanMenu(p: Props) {
           initial={{ opacity: 0, y: -4, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={POPOVER_TRANSITION}
-          className="no-drag absolute top-8 right-0 z-20 max-h-[min(30rem,calc(100vh-4rem))] w-96 origin-top-right overflow-y-auto rounded-xl border border-line bg-raised p-1 shadow-xl"
+          className="no-drag absolute top-8 right-0 z-20 max-h-[min(30rem,calc(100vh-4rem))] w-96 origin-top-right overflow-y-auto rounded-xl border border-line/80 bg-raised/88 p-1 shadow-xl backdrop-blur-xl"
         >
           <Item icon={FolderOpen} label="Open saved scan…" onClick={run(p.onOpenFile)} />
           {p.recentScans && p.recentScans.length > 0 && p.onOpenRecent && (

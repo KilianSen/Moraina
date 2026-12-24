@@ -14,8 +14,8 @@ export const COLORINGS: { id: Coloring; label: string }[] = [
 
 /** Label inks on a light tile and on a dark one. Muted is the size line: at least 4.5:1 too. */
 export const INKS = {
-  onLight: { text: "rgba(0,0,0,0.88)", muted: "rgba(0,0,0,0.8)" },
-  onDark: { text: "rgba(255,255,255,0.96)", muted: "rgba(255,255,255,0.86)" },
+  onLight: { text: "rgba(0,0,0,0.88)", muted: "rgba(0,0,0,0.74)" },
+  onDark: { text: "rgba(255,255,255,0.96)", muted: "rgba(255,255,255,0.80)" },
 };
 
 /** Label inks for text on a tile of the given fill (hex): whichever of dark and light contrasts more. */

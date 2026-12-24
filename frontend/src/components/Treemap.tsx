@@ -34,7 +34,7 @@ type Rect = HierarchyRectangularNode<TMNode>;
 const HEADER = 16; // height of a directory's label band
 const FAMILY = `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI Variable Text", system-ui, sans-serif`;
 const FONT = `11px ${FAMILY}`;
-const FONT_BOLD = `600 11px ${FAMILY}`;
+const FONT_BOLD = `500 11px ${FAMILY}`;
 const TOOLTIP_WIDTH = 260;
 /** A tooltip's height before it is measured: about a name, a path, the size and one more line. */
 const TOOLTIP_HEIGHT = 110;
@@ -54,15 +54,15 @@ const LIGHT = {
   folderEdge: FOLDER_TYPE_EDGE.light,
 };
 const DARK: typeof LIGHT = {
-  gap: "#141416",
-  hatch: "rgba(255,255,255,0.07)",
-  hatchStrong: "rgba(255,255,255,0.3)",
+  gap: "#0c0c0e",
+  hatch: "rgba(255,255,255,0.06)",
+  hatchStrong: "rgba(255,255,255,0.28)",
   folderEdge: FOLDER_TYPE_EDGE.dark,
 };
 
-/** Fills a tile with subtly rounded corners when large enough to show them. */
-function fillTile(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, radius = 3) {
-  if (w > 8 && h > 8 && typeof ctx.roundRect === "function") {
+/** Fills a tile with subtly rounded corners when large enough to avoid aliasing. */
+function fillTile(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, radius = 1.5) {
+  if (w > 14 && h > 14 && typeof ctx.roundRect === "function") {
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, Math.min(radius, w / 4, h / 4));
     ctx.fill();
@@ -132,6 +132,9 @@ interface Props {
   selectedId: number;
   /** The whole selection (selectedId is its cursor): outlined too, and kept by a right-click on it. */
   selection?: ReadonlySet<number>;
+  /** Item hovered in the tree: spotlighted on the map. */
+  hoveredId?: number | null;
+  onHover?: (id: number | null) => void;
   onSelect: (id: number) => void;
   onOpen: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, id: number) => void;
@@ -150,6 +153,8 @@ export const Treemap = memo(function Treemap({
   data,
   selectedId,
   selection,
+  hoveredId,
+  onHover,
   onSelect,
   onOpen,
   onContextMenu,
@@ -181,14 +186,22 @@ export const Treemap = memo(function Treemap({
     if (!data || width < 10 || height < 10 || data.v <= 0) {
       return null;
     }
-    const h = hierarchy<TMNode>(data, (d) => (d.c ?? []).filter((c): c is TMNode => c !== null))
+    const collapsed = collapseChains(data, true);
+    const h = hierarchy<TMNode>(collapsed, (d) => (d.c ?? []).filter((c): c is TMNode => c !== null))
       .sum((d) => (d.c?.length ? 0 : Math.max(d.v, 0)))
       .sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
     return treemap<TMNode>()
       .tile(treemapSquarify.ratio(1.2))
       .size([width, height])
       .paddingInner(1)
-      .paddingTop((n) => (n.depth > 0 && n.x1 - n.x0 > 48 && n.y1 - n.y0 > HEADER + 12 ? HEADER : n.depth > 0 ? 1 : 0))
+      .paddingTop((n) => {
+        if (n.depth <= 0) {
+          return 0;
+        }
+        const minW = n.depth > 2 ? 84 : 64;
+        const minH = n.depth > 2 ? HEADER + 28 : HEADER + 14;
+        return n.x1 - n.x0 > minW && n.y1 - n.y0 > minH ? HEADER : 1;
+      })
       .paddingRight((n) => (n.depth > 0 ? 1 : 0))
       .paddingBottom((n) => (n.depth > 0 ? 1 : 0))
       .paddingLeft((n) => (n.depth > 0 ? 1 : 0))
@@ -215,13 +228,19 @@ export const Treemap = memo(function Treemap({
     };
   }, [root]);
 
-  // Node by id, for the selection outline (12k nodes: no linear search on
-  // every render). "Small items" tiles share their folder's id.
+  // Node by id, for the selection outline and cross-pane spotlight (12k nodes:
+  // no linear search on every render). Collapsed chains register every ancestor id.
   const byId = useMemo(() => {
     const map = new Map<number, Rect>();
     root?.each((n) => {
       if (!n.data.other) {
         map.set(n.data.id, n);
+        const collapsed = (n.data as CollapsedNode).collapsedIds;
+        if (collapsed) {
+          for (const cid of collapsed) {
+            map.set(cid, n);
+          }
+        }
       }
     });
     return map;
@@ -297,10 +316,10 @@ export const Treemap = memo(function Treemap({
         // Many items too small to draw: a hatched, muted tile in the branch's hue.
         const fill = folderFill(hue, "other", depth, dark);
         ctx.fillStyle = fill;
-        fillTile(ctx, node.x0, node.y0, w, h, 2.5);
+        fillTile(ctx, node.x0, node.y0, w, h, 1.5);
         if (hatch && w > 3 && h > 3) {
           ctx.fillStyle = hatch;
-          fillTile(ctx, node.x0, node.y0, w, h, 2.5);
+          fillTile(ctx, node.x0, node.y0, w, h, 1.5);
         }
         if (w > 70 && h > 18) {
           ctx.font = FONT;
@@ -312,8 +331,10 @@ export const Treemap = memo(function Treemap({
         // A directory frame; its children are drawn on top.
         const fill = folderFill(hue, "frame", depth, dark);
         ctx.fillStyle = fill;
-        fillTile(ctx, node.x0, node.y0, w, h, 4);
-        if (h > HEADER + 12 && w > 48) {
+        fillTile(ctx, node.x0, node.y0, w, h, 2);
+        const minW = node.depth > 2 ? 84 : 64;
+        const minH = node.depth > 2 ? HEADER + 28 : HEADER + 14;
+        if (h > minH && w > minW) {
           drawPair(
             ctx,
             displayName(d.name),
@@ -322,6 +343,7 @@ export const Treemap = memo(function Treemap({
             node.y0 + HEADER / 2 + 0.5,
             w - 10,
             inkFor(fill),
+            node.depth > 2 ? FONT : FONT_BOLD,
           );
         }
         continue;
@@ -353,7 +375,7 @@ export const Treemap = memo(function Treemap({
         grad.addColorStop(1, folderFill(hue, kind, depth, dark, -1));
         ctx.fillStyle = grad;
       }
-      fillTile(ctx, node.x0, node.y0, w, h, 3);
+      fillTile(ctx, node.x0, node.y0, w, h, 1.5);
       if (typeFolder && w > 4 && h > 4) {
         // Unexpanded folders, apart from "other files": a dashed inner edge.
         ctx.save();
@@ -363,7 +385,7 @@ export const Treemap = memo(function Treemap({
         ctx.strokeRect(node.x0 + 1.5, node.y0 + 1.5, w - 3, h - 3);
         ctx.restore();
       }
-      if (w > 56 && h > 34) {
+      if (w > 72 && h > 36) {
         ctx.font = FONT_BOLD;
         drawLabel(ctx, displayName(d.name), node.x0 + 5, node.y0 + 11, w - 10, ink.text);
         const delta = change ? sizeOf(change, mode) : 0;
@@ -374,7 +396,7 @@ export const Treemap = memo(function Treemap({
           ctx.font = FONT;
           drawLabel(ctx, formatBytes(d.v), node.x0 + 5, node.y0 + 25, w - 10, ink.muted);
         }
-      } else if (w > 52 && h > 16) {
+      } else if (w > 64 && h > 18) {
         ctx.font = FONT;
         drawLabel(ctx, displayName(d.name), node.x0 + 4, node.y0 + h / 2 + 0.5, w - 8, ink.text);
       }
@@ -447,6 +469,15 @@ export const Treemap = memo(function Treemap({
     if (!ctx || !root) {
       return;
     }
+    // Cross-pane spotlight: dim the rest of the map only when hovering a row in TreeView
+    // (local treemap hover stays crisp without full-canvas flashing).
+    const crossHover = !hoverNode && hoveredId ? byId.get(hoveredId) : undefined;
+    if (crossHover && crossHover.depth > 0) {
+      ctx.fillStyle = dark ? "rgba(0, 0, 0, 0.34)" : "rgba(255, 255, 255, 0.36)";
+      ctx.fillRect(0, 0, width, height);
+      ctx.clearRect(crossHover.x0, crossHover.y0, crossHover.x1 - crossHover.x0, crossHover.y1 - crossHover.y0);
+    }
+    const spotlight = hoverNode ?? crossHover;
     // The rest of a multi-selection: a thinner outline than the cursor's.
     if (selection && selection.size > 1) {
       for (const id of selection) {
@@ -460,10 +491,10 @@ export const Treemap = memo(function Treemap({
       outline(ctx, selected, dark ? "#ffffff" : "#000000", 3);
       outline(ctx, selected, dark ? "#0a84ff" : "#007aff", 2);
     }
-    if (hoverNode) {
-      outline(ctx, hoverNode, dark ? "rgba(255,255,255,0.9)" : "rgba(0,0,0,0.75)", 1);
+    if (spotlight && spotlight.depth > 0) {
+      outline(ctx, spotlight, dark ? "rgba(255,255,255,0.9)" : "rgba(0,0,0,0.75)", 1.5);
     }
-  }, [root, byId, hoverNode, selected, selectedId, selection, width, height, dark, dpr]);
+  }, [root, byId, hoverNode, hoveredId, selected, selectedId, selection, width, height, dark, dpr]);
 
   const hit = (e: React.MouseEvent): Rect | null => {
     if (!root) {
@@ -510,10 +541,12 @@ export const Treemap = memo(function Treemap({
             }
             setCursor(e.currentTarget, node);
             setHovered(node && root ? { root, node, x, y } : null);
+            onHover?.(node && !node.data.other ? node.data.id : null);
           }}
           onMouseLeave={() => {
             pointer.current = null;
             setHovered(null);
+            onHover?.(null);
           }}
           onClick={(e) => {
             const node = hit(e);
@@ -631,17 +664,25 @@ function Legend({
   onColoring?: (c: Coloring) => void;
 }) {
   const theme = dark ? DARK : LIGHT;
-  // By type, only the groups this map shows, in their fixed order.
-  const present = useMemo(() => {
-    const seen = new Set<number>();
+  // By type, sort groups descending by bytes in this view so dominant colors show first.
+  const typeBytes = useMemo(() => {
+    const totals = new Map<number, number>();
+    let folderBytes = 0;
     if (coloring === "type" && root) {
       for (const n of root.leaves()) {
-        if (!n.data.dir && !n.data.other) {
-          seen.add(typeOf(n.data.name, groups));
+        const bytes = n.value ?? 0;
+        if (n.data.other) {
+          continue;
+        }
+        if (n.data.dir) {
+          folderBytes += bytes;
+        } else {
+          const g = typeOf(n.data.name, groups);
+          totals.set(g, (totals.get(g) ?? 0) + bytes);
         }
       }
     }
-    return seen;
+    return { totals, folderBytes };
   }, [coloring, root, groups]);
   const swatch = (color: string, edge?: string) => (
     <span
@@ -679,15 +720,30 @@ function Legend({
       ),
     });
   } else if (coloring === "type") {
+    const ranked: { key: string; label: string; color: string; edge?: string; bytes: number }[] = [];
     TYPE_GROUPS.forEach((g, i) => {
-      if (present.has(i)) {
-        item(g.id, g.label, typeColor(i, dark));
+      const b = typeBytes.totals.get(i) ?? 0;
+      if (b > 0) {
+        ranked.push({ key: g.id, label: g.label, color: typeColor(i, dark), bytes: b });
       }
     });
-    if (present.has(OTHER_TYPE)) {
-      item("other", "Other files", typeColor(OTHER_TYPE, dark));
+    const otherBytes = typeBytes.totals.get(OTHER_TYPE) ?? 0;
+    if (otherBytes > 0) {
+      ranked.push({ key: "other", label: "Other files", color: typeColor(OTHER_TYPE, dark), bytes: otherBytes });
     }
-    item("folders", "Folders", folderTypeFill(dark), theme.folderEdge);
+    if (typeBytes.folderBytes > 0) {
+      ranked.push({
+        key: "folders",
+        label: "Folders",
+        color: folderTypeFill(dark),
+        edge: theme.folderEdge,
+        bytes: typeBytes.folderBytes,
+      });
+    }
+    ranked.sort((a, b) => b.bytes - a.bytes);
+    for (const r of ranked) {
+      item(r.key, r.label, r.color, r.edge);
+    }
   } else {
     AGE_BUCKETS.forEach((b, i) => {
       item(b.key, b.short, ageColor(i, dark));
@@ -853,10 +909,11 @@ function Tooltip({
       el.style.top = `${pos.top}px`;
     }
   }, [ref, node, change, x, y, width, height]);
+  const share = total > 0 ? Math.min(100, ((node.value ?? 0) / total) * 100) : 0;
   return (
     <div
       ref={ref}
-      className="pointer-events-none absolute z-10 rounded-lg border border-line bg-raised px-3 py-2 shadow-[0_8px_24px_rgb(0_0_0/0.14)]"
+      className="pointer-events-none absolute z-10 rounded-xl border border-line/80 bg-raised/85 px-3 py-2.5 shadow-[0_12px_36px_rgb(0_0_0/0.24)] backdrop-blur-xl"
       style={{ ...placeTooltip(null, x, y, width, height), width: TOOLTIP_WIDTH }}
     >
       <div className="truncate font-semibold">
@@ -872,9 +929,12 @@ function Tooltip({
           ))}
         </div>
       )}
-      <div className="tabular mt-1.5 flex items-baseline justify-between border-t border-line pt-1.5">
+      <div className="tabular mt-2 flex items-baseline justify-between border-t border-line/70 pt-1.5">
         <span className="font-semibold">{formatBytes(node.data.v)}</span>
         <span className="text-[12px] text-fg-muted">{formatPercent(node.value ?? 0, total)} of this view</span>
+      </div>
+      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-track">
+        <div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(share, 1.5)}%` }} />
       </div>
       {change && <TooltipChange change={change} mode={mode} />}
       {paint === "type" && !node.data.dir && !node.data.other && (
@@ -893,6 +953,28 @@ function Tooltip({
       )}
     </div>
   );
+}
+
+type CollapsedNode = TMNode & { collapsedIds?: number[] };
+
+/** Collapses single-child folder chains (e.g. `.claude/worktrees`) while preserving all ancestor IDs. */
+function collapseChains(node: TMNode, isRoot = false): CollapsedNode {
+  const children = (node.c ?? []).filter((c): c is TMNode => c !== null);
+  if (children.length === 0) {
+    return node;
+  }
+  const mapped = children.map((c) => collapseChains(c, false));
+  if (!isRoot && mapped.length === 1) {
+    const only = mapped[0];
+    if (only && only.dir && !only.other && (only.c?.length ?? 0) > 0) {
+      return {
+        ...only,
+        name: `${node.name}/${only.name}`,
+        collapsedIds: [node.id, ...(only.collapsedIds ?? [])],
+      };
+    }
+  }
+  return { ...node, c: mapped };
 }
 
 /** A pointer cursor over tiles a click selects (not the "small items" ones). */

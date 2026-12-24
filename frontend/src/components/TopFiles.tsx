@@ -100,78 +100,88 @@ export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, 
   const selected = list[selectedIndex];
 
   return (
-    <div
-      ref={scrollRef}
-      tabIndex={0}
-      role="listbox"
-      aria-label="Largest files"
-      aria-multiselectable="true"
-      aria-activedescendant={selected ? `${uid}file-${selected.id}` : undefined}
-      onKeyDown={onKeyDown}
-      className="group h-full overflow-auto outline-none"
-    >
-      <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
-        {virtualizer.getVirtualItems().map((v) => {
-          const f = list[v.index];
-          if (!f) {
-            return null;
-          }
-          const size = sizeOf(f, mode);
-          const dir = f.dir.startsWith(rootPath) ? f.dir.slice(rootPath.length).replace(/^[\\/]/, "") : f.dir;
-          const selected = sel.ids.has(f.id);
-          return (
-            <div
-              key={f.id}
-              id={`${uid}file-${f.id}`}
-              role="option"
-              aria-selected={selected}
-              className={`absolute left-0 flex w-full cursor-default items-center gap-3 border-b border-line/60 px-3 ${
-                selected ? "bg-select group-focus:bg-select-focus" : "hover:bg-hover"
-              } ${f.id === selectedId ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""}`}
-              style={{ top: v.start, height: rowHeight }}
-              onMouseDown={(e) => {
-                if (e.button === 2 && selected) {
-                  return; // right-click on the selection: the menu acts on all of it
-                }
-                const mods = modsOf(e);
-                if (mods.toggle || mods.range) {
-                  e.preventDefault();
-                  scrollRef.current?.focus();
-                  sel.click(order, f.id, mods);
-                } else {
-                  onSelect(f.id);
-                }
-              }}
-              onContextMenu={(e) => {
-                onContextMenu(e, f.id);
-              }}
-            >
-              {f.id === selectedId && selected && (
-                <span aria-hidden className="absolute top-2 bottom-2 left-0.5 w-[3px] rounded-full bg-accent" />
-              )}
-              <span className="tabular w-7 shrink-0 text-right text-[12px] text-fg-subtle">{v.index + 1}</span>
-              <File className="size-4 shrink-0 text-fg-subtle" strokeWidth={1.75} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate" title={displayName(f.name)}>
-                  <Name text={f.name} />
+    <div className="flex h-full flex-col">
+      <div className="flex h-7 shrink-0 items-center gap-3 border-b border-line/60 px-3 text-[11px] font-medium text-fg-subtle">
+        <span className="w-7 shrink-0 text-right">#</span>
+        <span className="min-w-0 flex-1 pl-7">File</span>
+        <span className="hidden w-28 shrink-0 text-right lg:block">Relative</span>
+        <span className="w-20 shrink-0 text-right">{mode === "alloc" ? "On disk" : "Size"}</span>
+        <span className="w-24 shrink-0 text-right">Modified</span>
+      </div>
+      <div
+        ref={scrollRef}
+        tabIndex={0}
+        role="listbox"
+        aria-label="Largest files"
+        aria-multiselectable="true"
+        aria-activedescendant={selected ? `${uid}file-${selected.id}` : undefined}
+        onKeyDown={onKeyDown}
+        className="group min-h-0 flex-1 overflow-auto outline-none"
+      >
+        <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+          {virtualizer.getVirtualItems().map((v) => {
+            const f = list[v.index];
+            if (!f) {
+              return null;
+            }
+            const size = sizeOf(f, mode);
+            const dir = f.dir.startsWith(rootPath) ? f.dir.slice(rootPath.length).replace(/^[\\/]/, "") : f.dir;
+            const selected = sel.ids.has(f.id);
+            const relPct = largest ? Math.round((size / largest) * 100) : 0;
+            return (
+              <div
+                key={f.id}
+                id={`${uid}file-${f.id}`}
+                role="option"
+                aria-selected={selected}
+                className={`absolute inset-x-1.5 flex cursor-default items-center gap-3 rounded-md border-b border-line/30 px-2.5 transition-colors ${
+                  selected ? "bg-select group-focus:bg-select-focus" : "hover:bg-hover"
+                } ${f.id === selectedId ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""}`}
+                style={{ top: v.start, height: rowHeight }}
+                onMouseDown={(e) => {
+                  if (e.button === 2 && selected) {
+                    return; // right-click on the selection: the menu acts on all of it
+                  }
+                  const mods = modsOf(e);
+                  if (mods.toggle || mods.range) {
+                    e.preventDefault();
+                    scrollRef.current?.focus();
+                    sel.click(order, f.id, mods);
+                  } else {
+                    onSelect(f.id);
+                  }
+                }}
+                onContextMenu={(e) => {
+                  onContextMenu(e, f.id);
+                }}
+              >
+                <span className="tabular w-7 shrink-0 text-right text-[12px] text-fg-subtle">{v.index + 1}</span>
+                <File className="size-4 shrink-0 text-fg-subtle" strokeWidth={1.75} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate" title={displayName(f.name)}>
+                    <Name text={f.name} />
+                  </div>
+                  <div className="truncate text-[12px] text-fg-subtle" title={displayName(f.dir)}>
+                    <Name text={middleEllipsis(dir || ".", 72)} />
+                  </div>
                 </div>
-                <div className="truncate text-[12px] text-fg-subtle" title={displayName(f.dir)}>
-                  <Name text={middleEllipsis(dir || ".", 72)} />
+                <div
+                  className="hidden w-28 shrink-0 lg:block"
+                  title={`${formatBytes(size)} — ${relPct}% of largest file`}
+                >
+                  <div className="h-1 overflow-hidden rounded-full bg-track">
+                    <div
+                      className="h-full rounded-full bg-bar"
+                      style={{ width: `${largest ? (size / largest) * 100 : 0}%` }}
+                    />
+                  </div>
                 </div>
+                <span className="tabular w-20 shrink-0 text-right font-medium">{formatBytes(size)}</span>
+                <span className="tabular w-24 shrink-0 text-right text-fg-subtle">{formatDate(f.mtime)}</span>
               </div>
-              <div className="hidden w-28 shrink-0 lg:block">
-                <div className="h-1.5 overflow-hidden rounded-full bg-track">
-                  <div
-                    className="h-full rounded-full bg-bar"
-                    style={{ width: `${largest ? (size / largest) * 100 : 0}%` }}
-                  />
-                </div>
-              </div>
-              <span className="tabular w-20 shrink-0 text-right font-medium">{formatBytes(size)}</span>
-              <span className="tabular w-24 shrink-0 text-right text-fg-muted">{formatDate(f.mtime)}</span>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
     </div>
   );

@@ -138,9 +138,13 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
   const label = SECTIONS.find((x) => x.id === section)?.label ?? "";
 
   return createPortal(
-    <div
+    <motion.div
       ref={modalRef}
-      className={`${MODAL_OVERLAY} flex justify-end bg-black/25 dark:bg-black/45`}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+      className={`${MODAL_OVERLAY} flex justify-end bg-black/25 backdrop-blur-[2px] dark:bg-black/45`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -154,6 +158,7 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
         aria-labelledby={titleId}
         initial={{ opacity: 0, x: 32 }}
         animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0, x: 24, transition: { duration: 0.14, ease: [0.2, 0, 0, 1] } }}
         transition={SPRING_SHEET}
         className="flex h-full w-[min(760px,100%)] flex-col border-l border-line bg-canvas shadow-[0_0_48px_rgb(0_0_0/0.22)]"
       >
@@ -199,7 +204,7 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
                     setSection(id);
                   }}
                   className={`relative flex h-8 items-center gap-2 rounded-lg px-2.5 text-left font-medium focus-ring transition-colors ${
-                    active ? "text-on-accent" : "text-fg-muted hover:bg-hover hover:text-fg"
+                    active ? "text-fg" : "text-fg-muted hover:bg-hover hover:text-fg"
                   }`}
                 >
                   {active && (
@@ -207,10 +212,13 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
                       layoutId="settings-nav-pill"
                       aria-hidden
                       transition={SPRING_PILL}
-                      className="absolute inset-0 rounded-lg bg-accent hig-pill"
+                      className="absolute inset-0 rounded-lg bg-raised ring-1 ring-line"
                     />
                   )}
-                  <Icon className="relative z-10 size-4 shrink-0" strokeWidth={1.75} />
+                  <Icon
+                    className={`relative z-10 size-4 shrink-0 ${active ? "text-accent-text" : ""}`}
+                    strokeWidth={1.75}
+                  />
                   <span className="relative z-10">{label}</span>
                 </button>
               );
@@ -290,7 +298,7 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
           the defaults. This cannot be undone.
         </ConfirmDialog>
       )}
-    </div>,
+    </motion.div>,
     document.body,
   );
 }

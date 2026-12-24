@@ -14,6 +14,7 @@ export function shortcutGroups(mac = isMac): { title: string; items: Shortcut[] 
     {
       title: "Window and tabs",
       items: [
+        { keys: [`${mod}K`], does: "Command palette" },
         { keys: [`${mod}T`], does: "New tab" },
         { keys: [`${mod}W`], does: "Close the tab" },
         // Ctrl on macOS too, as in browsers.

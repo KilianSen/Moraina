@@ -1,4 +1,4 @@
-import { Fragment, useId } from "react";
+import { useId } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { Keyboard, X } from "lucide-react";
@@ -16,9 +16,13 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   const groups = shortcutGroups();
 
   return createPortal(
-    <div
+    <motion.div
       ref={modalRef}
-      className={`${MODAL_OVERLAY} flex items-center justify-center bg-black/30 p-6 dark:bg-black/50`}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.14 }}
+      className={`${MODAL_OVERLAY} flex items-center justify-center bg-black/25 p-6 backdrop-blur-[2px] dark:bg-black/45`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -32,8 +36,9 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
         aria-labelledby={titleId}
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.97, y: 4 }}
         transition={SPRING_SHEET}
-        className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-raised shadow-[0_24px_64px_rgb(0_0_0/0.28)]"
+        className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line/80 bg-raised/92 shadow-[0_24px_64px_rgb(0_0_0/0.3)] backdrop-blur-2xl"
       >
         <header className="flex shrink-0 items-center gap-2 border-b border-line px-5 py-3">
           <Keyboard className="size-4 text-fg-muted" aria-hidden />
@@ -49,7 +54,12 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
             <X className="size-4" />
           </button>
         </header>
-        <div className="min-h-0 overflow-y-auto px-5 py-4">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Shortcuts list"
+          className="min-h-0 overflow-y-auto px-5 py-4 focus-ring"
+        >
           <div className="grid gap-x-8 gap-y-5 md:grid-cols-2">
             {groups.map((g) => (
               <section key={g.title} aria-label={g.title}>
@@ -60,12 +70,12 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
                       <dt className="min-w-28 flex-1 text-[12px] text-fg">{it.does}</dt>
                       <dd className="flex max-w-[60%] flex-wrap justify-end gap-1">
                         {it.keys.map((k, i) => (
-                          <Fragment key={k}>
+                          <span key={k} className="inline-flex items-center gap-1 whitespace-nowrap">
                             {i > 0 && <span className="text-[11px] text-fg-subtle">or</span>}
                             <kbd className="rounded-md border border-line-strong/80 bg-sunken px-1.5 font-mono text-[11px] leading-5 text-fg">
                               {k}
                             </kbd>
-                          </Fragment>
+                          </span>
                         ))}
                       </dd>
                     </div>
@@ -76,7 +86,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
           </div>
         </div>
       </motion.div>
-    </div>,
+    </motion.div>,
     document.body,
   );
 }

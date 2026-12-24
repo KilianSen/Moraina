@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
+import { AnimatePresence } from "motion/react";
 import { FolderDown } from "lucide-react";
 import {
   AppLaunch,
@@ -20,7 +21,8 @@ import { SettingsSheet, type SectionId } from "./components/Settings";
 import { UpdateBadge, UpdateBanner } from "./components/UpdateBanner";
 import { updateNotice, useUpdateStatus } from "./lib/updates";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
-import { ElevationOffer, SizeMode, modeOf, useSettingsState } from "./lib/settings";
+import { CommandPalette } from "./components/CommandPalette";
+import { ElevationOffer, SizeMode, Theme, modeOf, useSettingsState } from "./lib/settings";
 import { baseName, formatTaken, isSnapshotPath, useRecentScans } from "./lib/snapshots";
 import { HistorySheet } from "./components/History";
 import { type ElevateOffer, HealthSheet } from "./components/DriveHealth";
@@ -110,6 +112,7 @@ export default function App() {
   // A new version: a badge on the Settings button instead of a banner.
   const notice = updateNotice(updateStatus);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const onOpenSettings = useCallback((section: SectionId) => {
     setSettingsSection(section);
     setSettingsOpen(true);
@@ -234,14 +237,13 @@ export default function App() {
     [sameRoot, selectTab, showHere, newTab],
   );
 
-  // Where focus goes once a closed tab is gone: the strip, if it was there,
-  // else the content of the tab shown next.
+  // Keep focus inside the newly active tab when switching tabs or closing one.
   const focusAfterClose = useRef<"strip" | "panel" | null>(null);
   useEffect(() => {
     const where = focusAfterClose.current;
     focusAfterClose.current = null;
     const focused = document.activeElement;
-    if (!where || (focused && focused !== document.body && focused.isConnected && !focused.closest("[inert]"))) {
+    if (focused && focused !== document.body && focused.isConnected && !focused.closest("[inert]")) {
       return; // focus is still somewhere useful
     }
     const tab = document.getElementById(`scan-tab-${activeKey}`);
@@ -438,11 +440,33 @@ export default function App() {
     void Disk.SetTabOrder(order ? order.split(",").map(Number) : []);
   }, [order]);
 
-  // Window-wide shortcuts: settings, and the tabs.
-  const modalOpen = settingsOpen || shortcutsOpen || historyFor !== null || healthFor !== null;
+  // Window-wide shortcuts: settings, command palette, and the tabs.
+  const modalOpen = settingsOpen || shortcutsOpen || paletteOpen || historyFor !== null || healthFor !== null;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const ctrl = isMac ? e.metaKey : e.ctrlKey;
+      // Ctrl+K / Cmd+K (or Ctrl+Shift+P / Cmd+Shift+P): command palette.
+      if (
+        ((e.key.toLowerCase() === "k" && ctrl && !e.altKey && !e.shiftKey) ||
+          (e.key.toLowerCase() === "p" && ctrl && e.shiftKey && !e.altKey)) &&
+        !document.querySelector('[aria-modal="true"]:not([data-palette])')
+      ) {
+        e.preventDefault();
+        if (paletteOpen) {
+          setPaletteOpen(false);
+        } else if (!modalOpen) {
+          setPaletteOpen(true);
+        }
+        return;
+      }
+      // Prevent WebView2 F5 / Ctrl+R full-page reload (which wipes all open tabs); rescan instead.
+      if (e.key === "F5" || (e.key.toLowerCase() === "r" && ctrl && !e.altKey && !e.shiftKey)) {
+        e.preventDefault();
+        if (!modalOpen && !document.querySelector('[aria-modal="true"]')) {
+          window.dispatchEvent(new CustomEvent("diskvis:cmd", { detail: "rescan" }));
+        }
+        return;
+      }
       // Ctrl+, (Cmd+, on macOS) opens the settings, as in most desktop apps.
       if (e.key === "," && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
         e.preventDefault();
@@ -492,7 +516,7 @@ export default function App() {
     return () => {
       window.removeEventListener("keydown", onKey);
     };
-  }, [modalOpen, cycleTab, newTab, closeTab, selectTab]);
+  }, [modalOpen, paletteOpen, cycleTab, newTab, closeTab, selectTab]);
 
   const pickFolder = useCallback(
     (inNewTab: boolean) => {
@@ -631,6 +655,9 @@ export default function App() {
         onHistory={() => {
           setHistoryFor(volumes.find((v) => v.available)?.path ?? "");
         }}
+        onPalette={() => {
+          setPaletteOpen(true);
+        }}
         onSettings={() => {
           if (notice) {
             setSettingsSection("updates");
@@ -653,13 +680,62 @@ export default function App() {
         }
       />
       <UpdateBanner status={updateStatus} activeGeneration={activeState?.generation ?? 0} badged />
-      {shortcutsOpen && (
-        <ShortcutsDialog
-          onClose={() => {
-            setShortcutsOpen(false);
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {shortcutsOpen && (
+          <ShortcutsDialog
+            key="shortcuts"
+            onClose={() => {
+              setShortcutsOpen(false);
+            }}
+          />
+        )}
+        {paletteOpen && (
+          <CommandPalette
+            key="palette"
+            volumes={volumes}
+            recentScans={recentScans}
+            hasScan={!!activeState?.generation}
+            canRescan={!!activeState?.generation && !activeState.scanning && !activeState.snapshot?.remote}
+            mode={mode}
+            theme={settings?.display.theme ?? Theme.ThemeSystem}
+            onScan={(path, inNewTab) => {
+              const request = makeRequest("scan", path);
+              if (inNewTab) {
+                newTab(request);
+              } else {
+                showHere(request);
+              }
+            }}
+            onPickFolder={pickFolder}
+            onOpenRecent={onOpenInNewTab}
+            onNewTab={() => {
+              newTab(null);
+            }}
+            onScanCommand={(cmd) => {
+              window.dispatchEvent(new CustomEvent("diskvis:cmd", { detail: cmd }));
+            }}
+            onMode={setMode}
+            onTheme={(theme) => {
+              void updateSettings((s) => ({ ...s, display: { ...s.display, theme } }));
+            }}
+            onHistory={() => {
+              setHistoryFor(volumes.find((v) => v.available)?.path ?? "");
+            }}
+            onHealth={() => {
+              setHealthFor("");
+            }}
+            onSettings={() => {
+              setSettingsOpen(true);
+            }}
+            onShortcuts={() => {
+              setShortcutsOpen(true);
+            }}
+            onClose={() => {
+              setPaletteOpen(false);
+            }}
+          />
+        )}
+      </AnimatePresence>
       {dropError && (
         <div
           role="alert"
@@ -772,27 +848,30 @@ export default function App() {
           <p className="[overflow-wrap:anywhere] select-text">{settingsError ?? "Loading…"}</p>
         </NoticeDialog>
       )}
-      {settingsOpen && settings && (
-        <SettingsSheet
-          initialSection={settingsSection}
-          activeGeneration={activeState?.generation ?? 0}
-          state={{ ...prefs, settings }}
-          platform={startup?.platform ?? ""}
-          onRescan={
-            // A saved scan from another computer cannot be scanned here.
-            activeState?.generation && !activeState.scanning && !activeState.snapshot?.remote
-              ? () => {
-                  setSettingsOpen(false);
-                  showHere(makeRequest("scan", activeState.rootPath));
-                }
-              : undefined
-          }
-          onClose={() => {
-            setSettingsOpen(false);
-            setSettingsSection(undefined);
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {settingsOpen && settings && (
+          <SettingsSheet
+            key="settings"
+            initialSection={settingsSection}
+            activeGeneration={activeState?.generation ?? 0}
+            state={{ ...prefs, settings }}
+            platform={startup?.platform ?? ""}
+            onRescan={
+              // A saved scan from another computer cannot be scanned here.
+              activeState?.generation && !activeState.scanning && !activeState.snapshot?.remote
+                ? () => {
+                    setSettingsOpen(false);
+                    showHere(makeRequest("scan", activeState.rootPath));
+                  }
+                : undefined
+            }
+            onClose={() => {
+              setSettingsOpen(false);
+              setSettingsSection(undefined);
+            }}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

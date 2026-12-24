@@ -45,9 +45,9 @@ function toOkHue(hslHue: number): number {
  * labels, dark tiles light ones: both stay clear of the mid-tones where
  * neither black nor white text reaches 4.5:1.
  */
-const CATEGORY = { light: { L: 0.77, C: 0.145 }, dark: { L: 0.5, C: 0.14 } };
+const CATEGORY = { light: { L: 0.78, C: 0.11 }, dark: { L: 0.48, C: 0.095 } };
 /** The gray past the palette (the File types tab's "Other", other files in the treemap). */
-const CATEGORY_GRAY = { light: 0.81, dark: 0.42 };
+const CATEGORY_GRAY = { light: 0.82, dark: 0.42 };
 
 /** Swatch color for a ranked category (file types), gray past the palette. */
 export function categoryColor(i: number, dark: boolean): string {
@@ -71,11 +71,11 @@ const FOLDER = {
     shade: 0.025,
   },
   dark: {
-    frame: { L: (d: number) => 0.25 + d * 0.02, C: 0.03 },
-    file: { L: (d: number) => 0.4 + d * 0.01, C: 0.08 },
-    dir: { L: (d: number) => 0.4 + d * 0.01, C: 0.05 },
-    other: { L: () => 0.31, C: 0.02 },
-    shade: 0.02,
+    frame: { L: (d: number) => 0.19 + d * 0.012, C: 0.024 },
+    file: { L: (d: number) => 0.4 + d * 0.01, C: 0.075 },
+    dir: { L: (d: number) => 0.39 + d * 0.01, C: 0.045 },
+    other: { L: () => 0.28, C: 0.018 },
+    shade: 0.018,
   },
 };
 

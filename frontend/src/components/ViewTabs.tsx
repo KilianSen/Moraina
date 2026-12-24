@@ -75,8 +75,8 @@ export function ViewTabs<T extends string>({
   };
 
   return (
-    <div ref={boxRef} className="flex min-w-0 shrink-0 items-center border-b border-line/70 bg-surface px-2.5 py-1.5">
-      <div role="tablist" aria-label="Views" className="flex min-w-0 gap-0.5" onKeyDown={onKeyDown}>
+    <div ref={boxRef} className="flex h-10 min-w-0 shrink-0 items-stretch border-b border-line/70 bg-surface px-2.5">
+      <div role="tablist" aria-label="Views" className="flex min-w-0 gap-1" onKeyDown={onKeyDown}>
         {shown.map(({ id, label, icon: Icon, badge }) => {
           const isActive = active === id;
           return (
@@ -90,21 +90,21 @@ export function ViewTabs<T extends string>({
               onClick={() => {
                 choose(id, false);
               }}
-              className={`relative flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium whitespace-nowrap focus-ring transition-colors ${
-                isActive ? "text-fg" : "text-fg-muted hover:bg-hover/70 hover:text-fg"
+              className={`relative flex h-full shrink-0 items-center gap-1.5 px-2.5 text-[12px] font-medium whitespace-nowrap focus-ring transition-colors ${
+                isActive ? "text-fg" : "text-fg-muted hover:text-fg"
               }`}
             >
+              <Icon className={`size-3.5 shrink-0 ${isActive ? "text-fg" : "text-fg-subtle"}`} aria-hidden />
+              <span>{label}</span>
+              {badge}
               {isActive && (
                 <motion.span
-                  layoutId={`${idPrefix}view-pill`}
+                  layoutId={`${idPrefix}view-underline`}
                   aria-hidden
                   transition={SPRING_PILL}
-                  className="absolute inset-0 rounded-lg bg-raised hig-pill"
+                  className="absolute inset-x-1.5 bottom-0 h-[1.5px] rounded-full bg-fg"
                 />
               )}
-              <Icon className={`relative z-10 size-3.5 shrink-0 ${isActive ? "text-accent-text" : ""}`} aria-hidden />
-              <span className="relative z-10">{label}</span>
-              {badge && <span className="relative z-10">{badge}</span>}
             </button>
           );
         })}
@@ -160,7 +160,7 @@ function MoreMenu<T extends string>({ tabs, onChoose }: { tabs: ViewTab<T>[]; on
   return (
     <div ref={ref} className="relative shrink-0" onKeyDown={onKeyDown}>
       <button
-        className="ml-1 flex h-7 items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium whitespace-nowrap text-fg-muted focus-ring hover:bg-hover hover:text-fg"
+        className="ml-1 flex h-full items-center gap-1 px-2 text-[12px] font-medium whitespace-nowrap text-fg-muted focus-ring hover:text-fg"
         aria-haspopup="menu"
         aria-expanded={open}
         title={tabs.map((t) => t.label).join(", ")}
@@ -177,7 +177,7 @@ function MoreMenu<T extends string>({ tabs, onChoose }: { tabs: ViewTab<T>[]; on
           initial={{ opacity: 0, y: -4, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={POPOVER_TRANSITION}
-          className="absolute top-9 right-0 z-20 w-52 origin-top-right rounded-xl border border-line bg-raised p-1 shadow-xl"
+          className="absolute top-9 right-0 z-20 w-52 origin-top-right rounded-xl border border-line/80 bg-raised/88 p-1 shadow-xl backdrop-blur-xl"
         >
           {tabs.map(({ id, label, icon: Icon, badge }) => (
             <button

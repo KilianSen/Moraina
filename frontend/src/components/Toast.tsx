@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
+import { motion } from "motion/react";
 import { CircleCheck } from "lucide-react";
+import { SPRING_SHEET } from "../lib/motion";
 
 /** How long a note stays, in ms. */
 const SHOWN = 4000;
@@ -32,9 +34,13 @@ export function Toast({
   }, [message]);
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-12 z-40 flex justify-center px-4">
-      <div
+      <motion.div
         role="status"
-        className="pointer-events-auto flex max-w-xl items-center gap-2 rounded-lg border border-line bg-raised px-3.5 py-2 text-[13px] text-fg shadow-[0_8px_28px_rgb(0_0_0/0.16)] dark:shadow-[0_8px_28px_rgb(0_0_0/0.5)]"
+        initial={{ opacity: 0, y: 12, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 8, scale: 0.97 }}
+        transition={SPRING_SHEET}
+        className="pointer-events-auto flex max-w-xl items-center gap-2 rounded-2xl border border-line/80 bg-raised/88 px-4 py-2 text-[13px] text-fg shadow-[0_12px_36px_rgb(0_0_0/0.2)] backdrop-blur-xl dark:shadow-[0_12px_36px_rgb(0_0_0/0.55)]"
         onClick={() => {
           done.current();
         }}
@@ -53,7 +59,7 @@ export function Toast({
             {action.label}
           </button>
         )}
-      </div>
+      </motion.div>
     </div>
   );
 }

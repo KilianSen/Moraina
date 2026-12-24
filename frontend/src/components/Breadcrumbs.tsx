@@ -48,7 +48,12 @@ export function Breadcrumbs({
         }
         const last = i === shown.length - 1;
         return (
-          <span key={c.id} className={`flex min-w-0 items-center ${last ? "max-w-[75%] shrink-0" : "shrink"}`}>
+          <span
+            key={c.id}
+            className={`flex min-w-0 items-center ${
+              last ? (shown.length > 1 ? "max-w-[75%] min-w-24 shrink" : "max-w-full shrink") : "shrink"
+            }`}
+          >
             {i > 0 && <ChevronRight className="size-3.5 shrink-0 text-fg-subtle" />}
             {collapse && i === 1 && (
               <>
@@ -95,10 +100,15 @@ function HiddenCrumbs({ crumbs, onOpen }: { crumbs: Crumb[]; onOpen: (id: number
         setPos(null);
       }
     };
+    const onResize = () => {
+      setPos(null);
+    };
     window.addEventListener("mousedown", close);
+    window.addEventListener("resize", onResize);
     ref.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
     return () => {
       window.removeEventListener("mousedown", close);
+      window.removeEventListener("resize", onResize);
     };
   }, [open]);
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -117,6 +127,12 @@ function HiddenCrumbs({ crumbs, onOpen }: { crumbs: Crumb[]; onOpen: (id: number
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
     }
   };
   return (
@@ -144,7 +160,7 @@ function HiddenCrumbs({ crumbs, onOpen }: { crumbs: Crumb[]; onOpen: (id: number
         <span
           role="menu"
           style={pos}
-          className="fixed z-30 flex max-h-80 w-72 flex-col overflow-y-auto rounded-xl border border-line bg-raised p-1 shadow-xl"
+          className="fixed z-30 flex max-h-80 w-72 flex-col overflow-y-auto rounded-xl border border-line/80 bg-raised/88 p-1 shadow-xl backdrop-blur-xl"
         >
           {crumbs.map((c, i) => (
             <button

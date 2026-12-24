@@ -96,9 +96,9 @@ export function TabStrip({
           return (
             <div
               key={t.key}
-              className={`group no-drag relative flex h-7 max-w-56 min-w-24 shrink items-center rounded-lg border transition-all ${
+              className={`group no-drag relative flex h-7 max-w-56 min-w-24 shrink items-center rounded-lg border transition-colors ${
                 active
-                  ? "border-line/80 bg-raised text-fg hig-pill"
+                  ? "border-line/80 bg-surface text-fg"
                   : "border-transparent text-fg-muted hover:bg-hover hover:text-fg"
               }`}
               onAuxClick={(e) => {
@@ -130,7 +130,7 @@ export function TabStrip({
                 ) : (
                   t.kind !== "new" && (
                     <Icon
-                      className={`size-3.5 shrink-0 ${active ? "text-accent-text" : "text-fg-subtle"}`}
+                      className={`size-3.5 shrink-0 ${active ? "text-fg" : "text-fg-subtle"}`}
                       strokeWidth={1.75}
                       aria-hidden
                     />

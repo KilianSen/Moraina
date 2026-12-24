@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowUp,
   CalendarClock,
@@ -259,6 +259,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const sel = useSelection(scan?.generation ?? 0, scan?.rootId ?? 0);
   const { only: selectOnly } = sel;
   const selectedId = sel.cursor;
+  const [hoveredId, setHoveredId] = useState<number | null>(null);
   const [focusId, setFocusId] = useState(0);
   const [query, setQuery] = useState("");
   const [foreignDismissed, setForeignDismissed] = useState(() => sessionStorage.getItem(FOREIGN_DISMISSED) === "1");
@@ -990,13 +991,31 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           e.preventDefault();
           up(parent);
         }
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
+        const target = TABS[Number(e.key) - 1];
+        if (target) {
+          e.preventDefault();
+          setTab(target.id);
+        }
+      } else if (e.key === "F6" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const panel = document.getElementById(`scan-panel-${tabKey}`);
+        const tree = panel?.querySelector<HTMLElement>("[role='tree']");
+        const right = document.getElementById(`v${tabKey}-tabpanel`);
+        const rightTarget =
+          right?.querySelector<HTMLElement>("[data-treemap], [role='listbox'], input, button:not(:disabled)") ?? right;
+        if (tree?.contains(document.activeElement)) {
+          rightTarget?.focus();
+        } else {
+          tree?.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
     };
-  }, [active, hasScan, tabKey]);
+  }, [active, hasScan, tabKey, setTab]);
 
   const selectionInfo = useLive(
     () => (scan && sel.multi ? Disk.Selection(gen, sel.list()) : null),
@@ -1036,6 +1055,37 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
       input.select();
     }
   }, [focusSearch, searchInputId]);
+
+  // Commands dispatched from the Command Palette or global F5/Ctrl+R.
+  useEffect(() => {
+    if (!active || !scan) {
+      return;
+    }
+    const onCmd = (ev: Event) => {
+      const cmd = (ev as CustomEvent<string>).detail;
+      if (cmd === "rescan") {
+        if (!scanning && !origin?.remote) {
+          startScan(scan.rootPath);
+        }
+      } else if (cmd === "up") {
+        const { parent, openDir: up } = keyActions.current;
+        if (parent) {
+          up(parent);
+        }
+      } else if (cmd === "view:search") {
+        goSearch();
+      } else if (cmd.startsWith("view:")) {
+        const id = cmd.slice(5) as Tab;
+        if (TAB_IDS.includes(id)) {
+          setTab(id);
+        }
+      }
+    };
+    window.addEventListener("diskvis:cmd", onCmd);
+    return () => {
+      window.removeEventListener("diskvis:cmd", onCmd);
+    };
+  }, [active, scan, scanning, origin, startScan, goSearch, setTab]);
   /** Clearing the search: back to the view it was started from, if any. */
   const leaveSearch = () => {
     setQuery("");
@@ -1345,19 +1395,22 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           )}
           <div className="flex shrink-0 items-center gap-1">
             {scanControls}
-            {scan && tab !== "search" && (
+            {scan && (
               <button
-                className="flex h-7 w-40 shrink-0 items-center gap-1.5 rounded-lg border border-line/80 bg-sunken/80 px-2 text-left text-[12px] text-fg-subtle focus-ring transition-colors hover:border-line-strong hover:text-fg-muted"
+                aria-pressed={tab === "search"}
+                className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium focus-ring transition-colors ${
+                  tab === "search"
+                    ? "bg-select text-accent-text"
+                    : "text-fg-muted hover:bg-hover hover:text-fg active:bg-pressed"
+                }`}
                 title={`Search this scan (${isMac ? "⌘F" : "Ctrl+F"})`}
                 onClick={() => {
                   goSearch();
                 }}
               >
                 <SearchIcon className="size-3.5 shrink-0" />
-                <span className="flex-1">Search</span>
-                <kbd className="rounded bg-raised/80 px-1 py-px font-sans text-[10px] text-fg-muted">
-                  {isMac ? "⌘F" : "Ctrl+F"}
-                </kbd>
+                <span>Search</span>
+                <kbd className="font-sans text-[10px] text-fg-subtle">{isMac ? "⌘F" : "Ctrl+F"}</kbd>
               </button>
             )}
           </div>
@@ -1458,6 +1511,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
               rules={rules}
               mode={mode}
               selectedId={selectedId}
+              hoveredId={hoveredId}
+              onHover={setHoveredId}
               sel={sel}
               scrollRequest={scrollRequest}
               onSelect={selectRow}
@@ -1508,6 +1563,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   data={treemapData}
                   selectedId={selectedId}
                   selection={sel.ids}
+                  hoveredId={hoveredId}
+                  onHover={setHoveredId}
                   onSelect={reveal}
                   onOpen={openDir}
                   onContextMenu={openMenu}
@@ -1662,31 +1719,34 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           </section>
         </div>
       )}
-      {scan && sel.multi && (
-        <SelectionBar
-          count={sel.ids.size}
-          info={selectionInfo ?? undefined}
-          mode={mode}
-          scanning={scanning}
-          remote={!!origin?.remote}
-          preparing={fileActions.preparing}
-          trashOff={trashOff}
-          onTrash={() => {
-            trash(sel.list());
-          }}
-          onCopyPaths={() => {
-            fileActions.copyPaths(sel.list());
-          }}
-          onReveal={() => {
-            // The item the keyboard is on, else the first selected.
-            const target = sel.ids.has(sel.cursor) ? sel.cursor : sel.list()[0];
-            if (target !== undefined) {
-              fileActions.reveal(target);
-            }
-          }}
-          onClear={sel.clear}
-        />
-      )}
+      <AnimatePresence>
+        {scan && sel.multi && (
+          <SelectionBar
+            key="selection-bar"
+            count={sel.ids.size}
+            info={selectionInfo ?? undefined}
+            mode={mode}
+            scanning={scanning}
+            remote={!!origin?.remote}
+            preparing={fileActions.preparing}
+            trashOff={trashOff}
+            onTrash={() => {
+              trash(sel.list());
+            }}
+            onCopyPaths={() => {
+              fileActions.copyPaths(sel.list());
+            }}
+            onReveal={() => {
+              // The item the keyboard is on, else the first selected.
+              const target = sel.ids.has(sel.cursor) ? sel.cursor : sel.list()[0];
+              if (target !== undefined) {
+                fileActions.reveal(target);
+              }
+            }}
+            onClear={sel.clear}
+          />
+        )}
+      </AnimatePresence>
       <StatusBar
         progress={scan ? progress : null}
         mode={mode}
@@ -1724,25 +1784,27 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         }
       />
       {fileActions.element}
-      {ignoredNote && active && (
-        <Toast
-          key={ignoredNote.seq}
-          message={
-            ignoredNote.paths.length === 1
-              ? "Hidden from Cleanup and Patterns (Settings › Cleanup lists it)."
-              : `${formatCount(ignoredNote.paths.length)} items hidden from Cleanup and Patterns.`
-          }
-          action={{
-            label: "Undo",
-            onClick: () => {
-              unignore(ignoredNote.paths);
-            },
-          }}
-          onDone={() => {
-            setIgnoredNote(null);
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {ignoredNote && active && (
+          <Toast
+            key={ignoredNote.seq}
+            message={
+              ignoredNote.paths.length === 1
+                ? "Hidden from Cleanup and Patterns (Settings › Cleanup lists it)."
+                : `${formatCount(ignoredNote.paths.length)} items hidden from Cleanup and Patterns.`
+            }
+            action={{
+              label: "Undo",
+              onClick: () => {
+                unignore(ignoredNote.paths);
+              },
+            }}
+            onDone={() => {
+              setIgnoredNote(null);
+            }}
+          />
+        )}
+      </AnimatePresence>
       <div role="status" className="sr-only">
         {active && scan && progress?.done
           ? `${progress.cancelled ? "Scan stopped" : "Scan finished"}: ${formatCount(progress.files)} files, ${formatBytes(mode === "alloc" ? progress.alloc : progress.bytes)}.`

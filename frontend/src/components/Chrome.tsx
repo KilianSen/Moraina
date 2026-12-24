@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import {
   ChevronDown,
+  Command,
   FolderSearch,
   X,
   HardDrive,
@@ -72,10 +73,10 @@ export function Button({
 
 function UsageBar({ total, free, className = "" }: { total: number; free: number; className?: string }) {
   const used = total > 0 ? (total - free) / total : 0;
-  // Accent blue, shifting to system red once the drive is nearly full.
-  const color = used > 0.9 ? "bg-danger" : "bg-accent";
+  // Muted precision bar, shifting to refined crimson once the drive is nearly full.
+  const color = used > 0.9 ? "bg-danger" : "bg-bar";
   return (
-    <div className={`h-2 overflow-hidden rounded-full bg-track ${className}`}>
+    <div className={`h-1.5 overflow-hidden rounded-full bg-track ${className}`}>
       <div className={`h-full rounded-full transition-[width] ${color}`} style={{ width: `${used * 100}%` }} />
     </div>
   );
@@ -196,14 +197,18 @@ function VolumeMenu({
           initial={{ opacity: 0, y: -4, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={POPOVER_TRANSITION}
-          className="no-drag absolute top-8 right-0 z-20 max-h-[min(28rem,calc(100vh-4rem))] w-80 origin-top-right overflow-y-auto rounded-xl border border-line bg-raised p-1 shadow-xl"
+          className="no-drag absolute top-8 right-0 z-20 max-h-[min(28rem,calc(100vh-4rem))] w-80 origin-top-right overflow-y-auto rounded-xl border border-line/80 bg-raised/88 p-1 shadow-xl backdrop-blur-xl"
         >
           {volumes.length === 0 && <div className="px-2.5 py-2 text-fg-muted">No drives found.</div>}
           {volumes.map((v) => (
             <button
               key={v.path}
               role="menuitem"
-              title={v.available ? `${volumeHint(v) ?? `Scan ${v.path}`} · Ctrl+click: in a new tab` : volumeHint(v)}
+              title={
+                v.available
+                  ? `${volumeHint(v) ?? `Scan ${v.path}`} · ${isMac ? "⌘" : "Ctrl"}+click: in a new tab`
+                  : volumeHint(v)
+              }
               className={`flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left outline-none hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)] ${
                 v.available ? "" : "opacity-60"
               }`}
@@ -271,6 +276,8 @@ interface ToolbarProps {
   onPickFolder: (newTab: boolean) => void;
   /** Opens "Free space over time" (History.tsx). */
   onHistory?: () => void;
+  /** Opens the Command Palette (⌘K / Ctrl+K). */
+  onPalette?: () => void;
   onSettings: () => void;
   /** Shown on the settings button: an update is ready (UpdateBanner.tsx). */
   settingsBadge?: ReactNode;
@@ -320,8 +327,9 @@ export function Toolbar({ tabs, ...p }: ToolbarProps) {
             onClick={(e) => {
               p.onPickFolder(e.ctrlKey || e.metaKey);
             }}
-            title="Choose a folder to scan · Ctrl+click: in a new tab"
+            title={`Choose a folder to scan · ${isMac ? "⌘" : "Ctrl"}+click: in a new tab`}
           />
+          <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
           <Segmented
             label="Sizes"
             className="no-drag"
@@ -332,8 +340,20 @@ export function Toolbar({ tabs, ...p }: ToolbarProps) {
             ]}
             onChange={p.onMode}
           />
+          <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
+          {p.onPalette && (
+            <button
+              className="no-drag flex size-7 shrink-0 items-center justify-center rounded-lg text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
+              title={`Command palette (${isMac ? "⌘K" : "Ctrl+K"})`}
+              aria-label="Command palette"
+              aria-haspopup="dialog"
+              onClick={p.onPalette}
+            >
+              <Command className="size-3.5" />
+            </button>
+          )}
           <button
-            className="no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
+            className="no-drag relative flex size-7 shrink-0 items-center justify-center rounded-lg text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
             title={`Settings (${isMac ? "⌘" : "Ctrl+"},)${p.settingsNotice ? ` · ${p.settingsNotice}` : ""}`}
             aria-label={p.settingsNotice ? `Settings — ${p.settingsNotice}` : "Settings"}
             aria-haspopup="dialog"
@@ -501,17 +521,54 @@ export function Welcome({
 }) {
   const local = volumes.filter((v) => !v.network);
   const network = volumes.filter((v) => v.network);
-  const renderDrive = (v: Volume, index: number) => {
+  const renderDrive = (v: Volume, hero = false) => {
     const used = v.available && v.total > 0 ? (v.total - v.free) / v.total : 0;
     const nearlyFull = used > 0.9;
+    if (hero) {
+      return (
+        <button
+          key={v.path}
+          title={volumeHint(v)}
+          onClick={() => {
+            if (v.available) {
+              onScan(v.path);
+            } else {
+              onRefresh();
+            }
+          }}
+          className="flex flex-col gap-2.5 rounded-xl border border-line bg-raised p-4 text-left focus-ring transition-colors hover:border-line-strong active:bg-pressed sm:col-span-2"
+        >
+          <div className="flex items-center gap-3.5">
+            <VolumeIcon volume={v} className={`size-5 shrink-0 ${v.available ? "text-fg-muted" : "text-fg-subtle"}`} />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-[14px] font-semibold">
+                  <Name text={volumeName(v)} />
+                </span>
+                {nearlyFull && (
+                  <span className="text-[11px] font-medium text-danger-text">· {Math.round(used * 100)}% full</span>
+                )}
+              </div>
+              <div className="tabular mt-0.5 text-[12px] text-fg-subtle">
+                {v.available ? `${formatBytes(v.total - v.free)} used of ${formatBytes(v.total)}` : volumeDetail(v)}
+                {v.fs && ` · ${v.fs}`}
+              </div>
+            </div>
+            {v.available && (
+              <div className="tabular shrink-0 text-right">
+                <div className="text-[16px] leading-tight font-semibold text-fg">{formatBytes(v.free)}</div>
+                <div className="text-[11px] text-fg-subtle">available</div>
+              </div>
+            )}
+            {v.available && volumeExtra?.(v)}
+          </div>
+          {v.available && <UsageBar total={v.total} free={v.free} />}
+        </button>
+      );
+    }
     return (
-      <motion.button
+      <button
         key={v.path}
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ ...PANEL_TRANSITION, delay: Math.min(index * 0.03, 0.18) }}
-        whileHover={{ y: -1 }}
-        whileTap={{ scale: 0.99 }}
         title={volumeHint(v)}
         onClick={() => {
           if (v.available) {
@@ -520,83 +577,75 @@ export function Welcome({
             onRefresh();
           }
         }}
-        className={`flex items-center gap-3.5 rounded-xl border px-4 py-3.5 text-left focus-ring transition-colors ${
+        className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-left focus-ring transition-colors active:bg-pressed ${
           v.network
-            ? "border-line/55 bg-raised/60 hover:border-line-strong hover:bg-raised"
-            : "border-line/80 bg-raised hig-card hover:border-line-strong"
+            ? "border-line/60 bg-raised/50 hover:border-line-strong hover:bg-raised"
+            : "border-line bg-raised hover:border-line-strong"
         }`}
       >
-        <div
-          className={`flex size-10 shrink-0 items-center justify-center rounded-lg bg-sunken ${
-            nearlyFull ? "text-danger-text" : v.available ? "text-accent-text" : "text-fg-subtle"
-          }`}
-        >
-          <VolumeIcon volume={v} className="size-5" />
-        </div>
+        <VolumeIcon volume={v} className={`size-4.5 shrink-0 ${v.available ? "text-fg-muted" : "text-fg-subtle"}`} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <div className={`min-w-0 flex-1 truncate font-semibold ${v.available ? "" : "text-fg-muted"}`}>
+            <div className={`min-w-0 flex-1 truncate font-medium ${v.available ? "text-fg" : "text-fg-muted"}`}>
               <Name text={volumeName(v)} />
             </div>
             {nearlyFull && (
-              <span className="shrink-0 rounded-full bg-danger/12 px-2 py-0.5 text-[11px] font-medium text-danger-text">
-                {Math.round(used * 100)}% full
-              </span>
+              <span className="shrink-0 text-[11px] font-medium text-danger-text">{Math.round(used * 100)}%</span>
             )}
             {v.available && volumeExtra?.(v)}
           </div>
-          {v.available ? <UsageBar total={v.total} free={v.free} className="my-2" /> : <div className="my-2 h-2" />}
+          {v.available ? (
+            <UsageBar total={v.total} free={v.free} className="my-1.5" />
+          ) : (
+            <div className="my-1.5 h-1.5" />
+          )}
           <div className={`tabular truncate text-[12px] ${v.available ? "text-fg-subtle" : "text-warn-text"}`}>
             {volumeDetail(v)}
             {v.fs && ` · ${v.fs}`}
             {v.network && " · Network"}
           </div>
         </div>
-      </motion.button>
+      </button>
     );
   };
   return (
     <div className="flex h-full overflow-auto bg-canvas">
-      <div className="m-auto w-full max-w-3xl px-8 py-10">
-        <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={PANEL_TRANSITION}>
-          <h1 className="text-[28px] leading-tight font-semibold tracking-[-0.025em]">What&apos;s taking up space?</h1>
-          <p className="mt-1.5 text-[14px] text-fg-muted">
-            Pick a drive or folder to scan, or drop a folder or saved scan (.diskvis) onto the window.
-          </p>
+      <div className="m-auto w-full max-w-3xl px-8 py-6">
+        <motion.div
+          initial={{ opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={PANEL_TRANSITION}
+          className="flex flex-wrap items-baseline justify-between gap-2"
+        >
+          <div>
+            <h1 className="text-[18px] leading-tight font-semibold tracking-[-0.015em]">Select a drive or folder</h1>
+            <p className="mt-1 text-[12px] text-fg-subtle">
+              Drop a folder or saved scan (.diskvis) onto the window, or press{" "}
+              <kbd className="rounded border border-line bg-sunken px-1 py-px font-sans text-[11px] text-fg-muted">
+                {isMac ? "⌘K" : "Ctrl+K"}
+              </kbd>{" "}
+              for commands.
+            </p>
+          </div>
+          <button
+            onClick={onPickFolder}
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 text-[12px] font-medium text-fg focus-ring transition-colors hover:border-line-strong hover:bg-hover active:bg-pressed"
+          >
+            <FolderSearch className="size-3.5 text-fg-muted" strokeWidth={1.75} /> Choose a folder…
+          </button>
         </motion.div>
-        <div className="mt-8 mb-2.5 flex items-center gap-2">
+        <div className="mt-5 mb-2 flex items-center gap-2">
           <h2 className="text-[12px] font-semibold text-fg-muted">
             {network.length > 0 ? "Local drives" : "Devices and drives"}
           </h2>
           <div className="flex-1" />
           {drivesAction}
         </div>
-        <div className="grid gap-2.5 sm:grid-cols-2">
-          {local.map((v, i) => renderDrive(v, i))}
-          <motion.button
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ ...PANEL_TRANSITION, delay: Math.min(local.length * 0.03, 0.18) }}
-            whileHover={{ y: -1 }}
-            whileTap={{ scale: 0.99 }}
-            onClick={onPickFolder}
-            className="flex min-h-[78px] items-center gap-3.5 rounded-xl border border-dashed border-line-strong/70 px-4 py-3.5 text-left text-fg-muted focus-ring transition-colors hover:border-accent hover:bg-hover hover:text-accent-text active:bg-pressed"
-          >
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-sunken/70">
-              <FolderSearch className="size-5" strokeWidth={1.5} />
-            </div>
-            <div>
-              <div className="font-semibold">Choose a folder…</div>
-              <div className="text-[12px] text-fg-subtle">Scan any directory on disk</div>
-            </div>
-          </motion.button>
-        </div>
+        <div className="grid gap-2.5 sm:grid-cols-2">{local.map((v) => renderDrive(v, local.length === 1))}</div>
         {network.length > 0 && (
           <>
-            <h2 className="mt-6 mb-2.5 text-[12px] font-semibold text-fg-muted">Network drives</h2>
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {network.map((v, i) => renderDrive(v, local.length + 1 + i))}
-            </div>
+            <h2 className="mt-5 mb-2 text-[12px] font-semibold text-fg-muted">Network drives</h2>
+            <div className="grid gap-2.5 sm:grid-cols-2">{network.map((v) => renderDrive(v))}</div>
           </>
         )}
         {recent}
