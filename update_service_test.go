@@ -56,6 +56,7 @@ func setElevated(t *testing.T, elevated bool) {
 }
 
 func TestUpdatesDisabled(t *testing.T) {
+	skipInServerMode(t)
 	if updatesDisabled("o/r", "dev", nil) == "" || updatesDisabled("o/r", "dev-1a2b3c4", nil) == "" {
 		t.Error("a development build updates")
 	}
@@ -118,6 +119,7 @@ func TestUpdateTabArgs(t *testing.T) {
 // downloads, verifies and stages a portable exe (a temporary copy), then
 // installs it as "Restart to update" does.
 func TestUpdateServiceEndToEnd(t *testing.T) {
+	skipInServerMode(t)
 	cfgDir := t.TempDir()
 	t.Setenv(configdir.EnvOverride, cfgDir)
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

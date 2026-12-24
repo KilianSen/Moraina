@@ -9,6 +9,28 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
 
 Moraina was developed under the working name DiskVis.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <img alt="Moraina showing a home folder as a tree with size bars beside a treemap" src="docs/screenshots/overview-light.png">
+</picture>
+
+<table>
+  <tr>
+    <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/largest-files-dark.png"><img alt="Largest files" src="docs/screenshots/largest-files-light.png"></picture><br><sub>Largest files</sub></td>
+    <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/file-types-dark.png"><img alt="File types" src="docs/screenshots/file-types-light.png"></picture><br><sub>File types</sub></td>
+    <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/age-dark.png"><img alt="Age of the files" src="docs/screenshots/age-light.png"></picture><br><sub>Age</sub></td>
+  </tr>
+  <tr>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/duplicates-dark.png"><img alt="Duplicate files" src="docs/screenshots/duplicates-light.png"></picture><br><sub>Duplicates</sub></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/cleanup-dark.png"><img alt="Cleanup insights" src="docs/screenshots/cleanup-light.png"></picture><br><sub>Cleanup insights</sub></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/command-palette-dark.png"><img alt="Command palette" src="docs/screenshots/command-palette-light.png"></picture><br><sub>Command palette</sub></td>
+  </tr>
+</table>
+
+<sub>The screenshots show a generated demo folder (`tools/demofs`). CI takes
+them from a server build of the app (`.github/workflows/screenshots.yml`);
+to take them yourself on Linux or WSL: `wails3 task screenshots`.</sub>
+
 ## Features
 
 - Parallel scanner with live results; on Windows, run as administrator, it
@@ -180,6 +202,17 @@ paths), `--follow-links`, `--read-cloud`, `--quiet`. Run
   build, `go test` on Linux. The release PR into master adds `go test` on
   Windows and macOS (with `-race`), a CLI smoke test and `wails3 build` per
   OS, failing if `frontend/bindings` or `go.mod`/`go.sum` are out of date.
+- **Screenshots** (`.github/workflows/screenshots.yml`), by hand or after
+  each release (called from `auto-release.yml`): builds the app in Wails'
+  server mode (`go build -tags server`: no window, the interface and the Go
+  services over HTTP; no updates, single instance lock, notifications,
+  elevation or autostart changes), generates a demo home folder of sparse
+  files (`tools/demofs`), and has Playwright take each view in light and
+  dark (`tools/screenshots/run.mjs`). Changed PNGs come as a pull request
+  from `bot/screenshots` into staging; opened with `GITHUB_TOKEN`, it starts
+  no CI (it only touches `docs/screenshots`), and it needs "Allow GitHub
+  Actions to create and approve pull requests" in the repository's Actions
+  settings (without it the branch is pushed and the job links to it).
 - Actions are pinned by commit SHA; Dependabot updates actions, Go modules
   and npm weekly.
 

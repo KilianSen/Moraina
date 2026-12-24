@@ -128,6 +128,9 @@ func (n *notifier) startService() (*notifications.NotificationService, error) {
 // send shows a notification. path is the drive it is about: clicking the
 // notification scans it.
 func (n *notifier) send(id, title, body, path string) error {
+	if serverMode {
+		return errServerMode
+	}
 	ns, err := n.start()
 	if errors.Is(err, errQuitting) {
 		return err // no osascript or notify-send while the app quits
