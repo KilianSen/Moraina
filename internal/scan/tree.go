@@ -279,8 +279,10 @@ func (t *Tree) Get(id uint32) *Node {
 // forget lets go of the nodes below the node n, which was just removed
 // (Remove, a live refresh), so that their memory can be freed: their IDs
 // now lead to n, which keeps them unknown (lookup finds n removed) and
-// leads Nearest to the folder above n. Caller holds t.mu for writing.
-func (t *Tree) forget(n *Node) {
+// leads Nearest to the folder above n. release, if not nil, is called for
+// n and each node below it that is a followed link, so that its target can
+// be followed again. Caller holds t.mu for writing.
+func (t *Tree) forget(n *Node, release func(*Node)) {
 	stack := slices.Clone(n.children)
 	n.children = nil
 	for len(stack) > 0 {
@@ -292,10 +294,16 @@ func (t *Tree) forget(n *Node) {
 		if c.has(flagLink | flagFollowed) {
 			delete(t.linkTargets, c.ID)
 		}
+		if c.has(flagFollowed) && release != nil {
+			release(c)
+		}
 		stack = append(stack, c.children...)
 	}
 	if n.has(flagLink | flagFollowed) {
 		delete(t.linkTargets, n.ID)
+	}
+	if n.has(flagFollowed) && release != nil {
+		release(n)
 	}
 }
 

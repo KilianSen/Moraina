@@ -155,7 +155,7 @@ func TestAddUpSkipsRemoved(t *testing.T) {
 	tr.addUp(tr.Root, 0, 0, 0, 1)
 	tr.attach(dir, []*Node{sub})
 	tr.addUp(dir, 10, 10, 1, 1)
-	if err := tr.remove(dir.ID); err != nil {
+	if err := tr.remove(dir.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	tr.addUp(sub, 1000, 1000, 3, 0) // a straggler worker
@@ -253,7 +253,7 @@ func TestRemoveFreesSubtree(t *testing.T) {
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	if err := tr.remove(top.ID); err != nil {
+	if err := tr.remove(top.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	runtime.GC()
