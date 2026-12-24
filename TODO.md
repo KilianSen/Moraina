@@ -39,7 +39,6 @@ mocked UI so far:
 - [ ] Hard links are only deduplicated on local NTFS and Unix filesystems.
 - [ ] Cleanup: a monorepo package without its own lockfile or `.git` gets "review"; subst and mapped drives are not recognized as aliases of rule paths.
 - [ ] The confirm dialog calls folders skipped to avoid a cloud download "not scanned (the scan was stopped)"; it should name the real reason.
-- [ ] The status bar total is always the logical size, even in "On disk" mode.
 - [ ] The duplicates hash cache is not kept between sessions; reader count doesn't adapt to HDD vs SSD.
 - [ ] Windows 11: "Scan with DiskVis" only appears under "Show more options" (the modern menu needs an IExplorerCommand in a sparse package).
 - [ ] Drive health, unelevated on Windows: a hard disk that went to standby by its own timer (APM/EPC, not Windows' power plan) still looks powered on to `GetDevicePowerState`, so the Device Statistics and temperature queries can wake it; only an elevated read (CHECK POWER MODE) or smartctl's `-n standby` sees it.
