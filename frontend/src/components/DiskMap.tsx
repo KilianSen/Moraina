@@ -53,6 +53,8 @@ import { AdviceList, Chip } from "./Advice";
 import { DriveHealthBadge } from "./DriveHealth";
 import { EmptyState } from "./EmptyState";
 import { Name } from "./Name";
+import { ProgressAnnouncer } from "./ProgressAnnouncer";
+import { Segmented } from "./Segmented";
 
 const isWindows = navigator.userAgent.includes("Windows");
 
@@ -279,6 +281,12 @@ export function DiskMap(props: Props) {
           )}
         </div>
         {running && <ProgressLine progress={progress} />}
+        <ProgressAnnouncer
+          running={running}
+          label={progressLabel(progress)}
+          frac={progressFraction(progress)}
+          done={summary?.cancelled ? "Disk map stopped early." : "Disk map finished."}
+        />
         {!running && showMap && status?.stale && (
           <div
             role="status"
@@ -451,13 +459,33 @@ function DriveBadges({ drive, error }: { drive: DriveInfo; error: string }) {
   );
 }
 
+/** How far the analysis is (0–1), or null while there is no count to go by. */
+function progressFraction(p: DiskMapProgress["progress"] | null): number | null {
+  const counted = p?.phase === "files" || p?.phase === "done" || p?.phase === "mft";
+  return p && counted && p.filesTotal > 0 ? p.filesDone / p.filesTotal : null;
+}
+
+/** What the progress milestones announce for each phase. */
+function progressLabel(p: DiskMapProgress["progress"] | null): string {
+  const phase = p?.phase;
+  if (phase === "files" || phase === "done") {
+    return "Mapping files";
+  }
+  if (phase === "mft") {
+    return "Reading the master file table";
+  }
+  return phase === "bitmap" ? "Reading the volume bitmap" : "Mapping the disk";
+}
+
+/** The visible progress. Not a live region: ProgressAnnouncer reads milestones. */
 function ProgressLine({ progress: p }: { progress: DiskMapProgress["progress"] | null }) {
   const files = p?.phase === "files" || p?.phase === "done";
   const mft = p?.phase === "mft";
-  const counted = files || (mft && p.filesTotal > 0);
-  const frac = p && counted && p.filesTotal > 0 ? p.filesDone / p.filesTotal : 0;
+  const fraction = progressFraction(p);
+  const counted = fraction !== null;
+  const frac = fraction ?? 0;
   return (
-    <div aria-live="polite">
+    <div>
       <div
         className="h-1 overflow-hidden rounded-full bg-track"
         role="progressbar"
@@ -496,37 +524,19 @@ function PaneSwitch({
   fragmentedCount: number | null;
   hasCell: boolean;
 }) {
-  const panes: { id: Pane; label: string; disabled?: boolean }[] = [
-    { id: "overview", label: "Overview" },
-    {
-      id: "fragmented",
-      label: fragmentedCount ? `Most fragmented (${formatCount(fragmentedCount)})` : "Most fragmented",
-    },
-    { id: "cell", label: "Cell", disabled: !hasCell },
-  ];
   return (
     <div className="flex h-9 shrink-0 items-center border-b border-line px-3">
-      <div role="radiogroup" aria-label="Details" className="flex rounded-md border border-line-strong bg-sunken p-px">
-        {panes.map((p) => {
-          const on = p.id === pane;
-          return (
-            <button
-              key={p.id}
-              role="radio"
-              aria-checked={on}
-              disabled={p.disabled}
-              onClick={() => {
-                onPane(p.id);
-              }}
-              className={`h-[22px] rounded-[5px] px-2.5 text-[12px] font-medium whitespace-nowrap focus-ring disabled:opacity-40 ${
-                on ? "bg-surface text-fg shadow-sm" : "text-fg-muted enabled:hover:text-fg"
-              }`}
-            >
-              {p.label}
-            </button>
-          );
-        })}
-      </div>
+      <Segmented
+        label="Details"
+        size="sm"
+        value={pane}
+        onChange={onPane}
+        options={[
+          ["overview", "Overview"],
+          ["fragmented", fragmentedCount ? `Most fragmented (${formatCount(fragmentedCount)})` : "Most fragmented"],
+          ["cell", "Cell", hasCell ? undefined : "Click a cell of the map to see what is in it", !hasCell],
+        ]}
+      />
     </div>
   );
 }
@@ -877,11 +887,9 @@ function MapCanvas({
           tabIndex={0}
           role="application"
           aria-roledescription="disk map"
-          aria-label={
-            cursorRef
-              ? `Disk map. ${describe(cursorRef)}. Arrow keys move between cells, Enter lists the files of the cell.`
-              : "Disk map: where the files lie on the volume"
-          }
+          // A fixed name: the live region below reads the cell, so a move is not read twice.
+          aria-label="Disk map: where the files lie on the volume"
+          aria-description="Arrow keys move between cells, Enter lists the files of the cell."
           onFocus={() => {
             setFocused(true);
           }}

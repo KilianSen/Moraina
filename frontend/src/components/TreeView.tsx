@@ -413,6 +413,7 @@ function Row({
           }`}
           onMouseDown={(e) => {
             e.stopPropagation();
+            e.preventDefault(); // never focused: it is hidden from assistive tech
           }}
           onClick={() => {
             onToggle(row);
@@ -454,8 +455,12 @@ function Row({
           </span>
         )}
         {row.error && (
-          <span title="Some contents could not be read (access denied)">
-            <TriangleAlert className="size-3.5 shrink-0 text-warn" />
+          <span
+            role="img"
+            aria-label="Some contents could not be read"
+            title="Some contents could not be read (access denied)"
+          >
+            <TriangleAlert className="size-3.5 shrink-0 text-warn" aria-hidden />
           </span>
         )}
         <button

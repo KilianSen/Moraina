@@ -213,7 +213,7 @@ export function ConfirmDialog({
             Cancel
           </button>
           <button
-            className="flex h-8 items-center justify-center gap-1.5 rounded-md bg-danger px-3 font-medium text-white hover:bg-danger-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger disabled:opacity-60"
+            className="flex h-8 items-center justify-center gap-1.5 rounded-md bg-danger px-3 font-medium text-on-danger hover:bg-danger-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger disabled:opacity-60"
             disabled={busy}
             onClick={onConfirm}
           >

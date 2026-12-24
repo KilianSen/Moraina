@@ -31,6 +31,7 @@ import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
 import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
+import { ProgressAnnouncer } from "./ProgressAnnouncer";
 import { displayName } from "../lib/display";
 import { isWindows, trashName } from "../lib/platform";
 import { errorText } from "../lib/errors";
@@ -367,6 +368,16 @@ export function Duplicates(props: Props) {
           </p>
         )}
         {running && <ProgressLine progress={progress} />}
+        <ProgressAnnouncer
+          running={running}
+          label={progress ? "Comparing files" : "Collecting files of equal size"}
+          frac={progressFraction(progress)}
+          done={
+            page && summary
+              ? `${summary.cancelled ? "Stopped early" : "Done"}: ${formatCount(page.total)} ${page.total === 1 ? "group" : "groups"} of duplicates.`
+              : "Search for duplicates ended."
+          }
+        />
       </div>
 
       {!loaded ? null : !page && !running ? (
@@ -548,10 +559,16 @@ function HelperButton({ children, onClick }: { children: React.ReactNode; onClic
   );
 }
 
+/** How far the comparison is (0–1), or null while files are still being collected. */
+function progressFraction(p: DupProgress | null): number | null {
+  return p && p.filesQueued > 0 ? p.filesHashed / p.filesQueued : null;
+}
+
+/** The visible progress. Not a live region: ProgressAnnouncer reads milestones. */
 function ProgressLine({ progress: p }: { progress: DupProgress | null }) {
-  const frac = p && p.filesQueued > 0 ? p.filesHashed / p.filesQueued : 0;
+  const frac = progressFraction(p) ?? 0;
   return (
-    <div aria-live="polite">
+    <div>
       <div
         className="h-1 overflow-hidden rounded-full bg-track"
         role="progressbar"

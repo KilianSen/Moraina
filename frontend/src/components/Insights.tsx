@@ -20,6 +20,7 @@ import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
 import { trashName } from "../lib/platform";
+import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
 
 export interface InsightActions {
   scanning: boolean;
@@ -30,6 +31,10 @@ export interface InsightActions {
   onTrash: (ids: number[]) => void;
   onError: (message: string) => void;
   onIgnore: (paths: string[]) => void;
+  /** The shared multi-selection, as in Cleanup. */
+  sel: Selection;
+  /** Double-click on a folder: shows it in the right-hand panel. */
+  onOpen?: (id: number) => void;
 }
 
 interface Props extends InsightActions {
@@ -96,6 +101,7 @@ export function InsightGroups({ info, mode, rootPath, ...actions }: Props) {
   if (groups.length === 0) {
     return null;
   }
+  const trashable = trashableOf(groups);
   const toggle = (kind: string) => {
     setOpen((prev) => {
       const next = new Set(prev);
@@ -134,6 +140,7 @@ export function InsightGroups({ info, mode, rootPath, ...actions }: Props) {
             onToggle={() => {
               toggle(g.kind);
             }}
+            trashable={trashable}
             {...actions}
           />
         ))}
@@ -142,12 +149,45 @@ export function InsightGroups({ info, mode, rootPath, ...actions }: Props) {
   );
 }
 
+/** Of the selected IDs, those Delete may move to the trash (trashableOf). */
+type Trashable = (ids: readonly number[]) => number[];
+
+/**
+ * What Delete may move to the trash of a selection: items in a removable
+ * role, never the last copies of something. When every copy of a finding is
+ * selected and none is marked "keep", its copies are left out: moving them
+ * all would lose the data.
+ */
+function trashableOf(groups: readonly InsightGroup[]): Trashable {
+  return (ids) => {
+    const chosen = new Set(ids);
+    const out = new Set<number>();
+    for (const g of groups) {
+      if (g.info) {
+        continue;
+      }
+      for (const f of g.findings ?? []) {
+        const items = f.items ?? [];
+        const copies = items.filter((it) => it.role === "copy");
+        const keepsOne = items.some((it) => it.role === "keep") || copies.some((it) => !chosen.has(it.id));
+        for (const it of items) {
+          if (chosen.has(it.id) && REMOVABLE.has(it.role) && (it.role !== "copy" || keepsOne)) {
+            out.add(it.id);
+          }
+        }
+      }
+    }
+    return ids.filter((id) => out.has(id));
+  };
+}
+
 interface GroupProps extends InsightActions {
   group: InsightGroup;
   mode: Mode;
   rootPath: string;
   open: boolean;
   onToggle: () => void;
+  trashable: Trashable;
 }
 
 function Group({ group: g, mode, rootPath, open, onToggle, ...actions }: GroupProps) {
@@ -215,6 +255,7 @@ interface FindingProps extends InsightActions {
   info: boolean;
   mode: Mode;
   rootPath: string;
+  trashable: Trashable;
 }
 
 function Finding({ finding: f, info, mode, rootPath, ...actions }: FindingProps) {
@@ -247,13 +288,7 @@ function Finding({ finding: f, info, mode, rootPath, ...actions }: FindingProps)
       </button>
       {open && (
         <div className="space-y-2 pr-3 pb-2 pl-14">
-          {items.length > 0 && (
-            <div role="list" aria-label={f.title}>
-              {items.map((it) => (
-                <ItemRow key={it.id} item={it} mode={mode} rootPath={rootPath} {...actions} />
-              ))}
-            </div>
-          )}
+          {items.length > 0 && <ItemList items={items} label={f.title} mode={mode} rootPath={rootPath} {...actions} />}
           {(f.commands ?? []).map((c, i) => (
             <div key={c.label} className="text-[12px] text-fg-muted">
               <div className="mb-1">
@@ -285,39 +320,142 @@ function Finding({ finding: f, info, mode, rootPath, ...actions }: FindingProps)
   );
 }
 
+/** The previous or next item row, if there is one. */
+function sibling(el: HTMLElement, forward: boolean): HTMLElement | null {
+  const next = forward ? el.nextElementSibling : el.previousElementSibling;
+  return next instanceof HTMLElement && next.dataset.item !== undefined ? next : null;
+}
+
+type ItemListProps = InsightActions & {
+  items: InsightItem[];
+  label: string;
+  mode: Mode;
+  rootPath: string;
+  trashable: Trashable;
+};
+
+/**
+ * A finding's items, with the list contract of Cleanup: one Tab stop (the
+ * cursor's item, else the first); arrows move and select, Shift extends,
+ * Ctrl (⌘) moves only the cursor; Space toggles, Ctrl+A selects all,
+ * Escape clears; Ctrl/Shift+click select several; Enter shows the item,
+ * double-click opens a folder; Delete moves the selection to the trash.
+ */
+function ItemList({ items, label, ...rest }: ItemListProps) {
+  const order = items.map((it) => it.id);
+  const stop = order.includes(rest.sel.cursor) ? rest.sel.cursor : order[0];
+  return (
+    <div role="listbox" aria-multiselectable="true" aria-label={label}>
+      {items.map((it) => (
+        <ItemRow key={it.id} item={it} order={order} tab={it.id === stop ? 0 : -1} {...rest} />
+      ))}
+    </div>
+  );
+}
+
 function ItemRow({
   item: it,
+  order,
+  tab,
+  trashable,
   mode,
   rootPath,
   scanning,
   trashOff,
+  sel,
   onSelect,
+  onOpen,
   onContextMenu,
   onTrash,
   onIgnore,
-}: InsightActions & { item: InsightItem; mode: Mode; rootPath: string }) {
+}: InsightActions & {
+  item: InsightItem;
+  order: readonly number[];
+  tab: number;
+  trashable: Trashable;
+  mode: Mode;
+  rootPath: string;
+}) {
   const Icon = it.isDir ? Folder : File;
   const rel = it.path.startsWith(rootPath) ? it.path.slice(rootPath.length).replace(/^[\\/]/, "") : it.path;
   const removable = REMOVABLE.has(it.role);
   const role = ROLE_LABEL[it.role] ?? "";
   const grew = it.growth ?? null;
+  const selected = sel.ids.has(it.id);
+  /** Delete on an item: what may go of the whole selection if the item is part of it. */
+  const removeFrom = () => {
+    const ids = trashable(sel.multi && selected ? sel.list() : [it.id]);
+    if (ids.length > 0) {
+      onTrash(ids);
+    }
+  };
   return (
     <div
-      role="listitem"
-      tabIndex={0}
-      className="group flex h-8 cursor-default items-center gap-2 rounded-md px-2 outline-none hover:bg-hover focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]"
-      onClick={() => {
-        onSelect(it.id);
+      role="option"
+      aria-selected={selected}
+      data-id={it.id}
+      data-item=""
+      tabIndex={tab}
+      className={`group flex h-8 cursor-default items-center gap-2 rounded-md px-2 outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)] ${
+        selected ? "bg-select" : "hover:bg-hover"
+      }`}
+      onMouseDown={(e) => {
+        if (e.button === 2 && selected) {
+          e.preventDefault(); // right-click on the selection: the menu acts on all of it
+          return;
+        }
+        if (e.button !== 0) {
+          return;
+        }
+        const mods = modsOf(e);
+        if (mods.toggle || mods.range) {
+          e.preventDefault();
+          e.currentTarget.focus();
+          sel.click(order, it.id, mods);
+        } else {
+          onSelect(it.id); // a plain click selects the item alone
+        }
+      }}
+      onDoubleClick={() => {
+        if (it.isDir) {
+          onOpen?.(it.id);
+        }
       }}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) {
           return; // a key on one of the row's buttons
         }
-        if (e.key === "Enter") {
-          onSelect(it.id);
-        } else if ((e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) && removable && !trashOff) {
+        if (handleSelectionKey(e, sel, order, it.id)) {
+          return;
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
           e.preventDefault();
-          onTrash([it.id]);
+          const list = e.currentTarget.parentElement;
+          const next =
+            e.key === "Home"
+              ? list?.firstElementChild
+              : e.key === "End"
+                ? list?.lastElementChild
+                : sibling(e.currentTarget, e.key === "ArrowDown");
+          if (!(next instanceof HTMLElement)) {
+            return;
+          }
+          const id = Number(next.dataset.id);
+          const mods = modsOf(e);
+          next.focus();
+          if (mods.range) {
+            sel.extend(order, id);
+          } else if (mods.toggle) {
+            sel.moveCursor(id);
+          } else {
+            onSelect(id);
+          }
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          onSelect(it.id);
+        } else if ((e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) && !trashOff) {
+          e.preventDefault();
+          removeFrom();
         }
       }}
       onContextMenu={(e) => {
@@ -360,9 +498,13 @@ function ItemRow({
       {removable && (
         <>
           <button
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
+            tabIndex={tab}
             title="Don't show again (Settings > Cleanup lists hidden matches)"
             aria-label={`Don't show ${displayName(it.path)} again`}
+            onMouseDown={(e) => {
+              e.stopPropagation(); // the selection stays as it is
+            }}
             onClick={(e) => {
               e.stopPropagation();
               onIgnore([it.path]);
@@ -372,10 +514,14 @@ function ItemRow({
           </button>
           {!trashOff && (
             <button
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent"
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent"
+              tabIndex={tab}
               disabled={scanning}
               title={`Move to the ${trashName}…`}
               aria-label={`Move ${displayName(it.path)} to the ${trashName}`}
+              onMouseDown={(e) => {
+                e.stopPropagation(); // the selection stays as it is
+              }}
               onClick={(e) => {
                 e.stopPropagation();
                 onTrash([it.id]);

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import { Clipboard, FolderSearch, LoaderCircle, Trash2, X } from "lucide-react";
 import { type Mode } from "../lib/api";
@@ -25,6 +26,23 @@ interface Props {
   onClear: () => void;
 }
 
+/** How long the selection must stay the same before it is announced, in ms. */
+export const ANNOUNCE_DELAY = 600;
+
+/** `value` once it has not changed for `ms`: what a live region should read. */
+function useSettled(value: string, ms: number): string {
+  const [settled, setSettled] = useState("");
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setSettled(value);
+    }, ms);
+    return () => {
+      window.clearTimeout(t);
+    };
+  }, [value, ms]);
+  return settled;
+}
+
 /** Shown while several items are selected: their total and what can be done with all of them. */
 export function SelectionBar({
   count,
@@ -41,6 +59,12 @@ export function SelectionBar({
 }: Props) {
   const size = info ? (mode === "alloc" ? info.alloc : info.size) : undefined;
   const nested = info && info.top < info.count ? info.count - info.top : 0;
+  // Read once the selection settles (Shift+arrow changes it with every key,
+  // and the size arrives a moment after the count), not at every step.
+  const spoken = useSettled(
+    `${formatCount(count)} items${size !== undefined ? `, ${formatBytes(size)} selected` : ""}`,
+    ANNOUNCE_DELAY,
+  );
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-9 z-30 flex justify-center px-4">
       <motion.div
@@ -52,7 +76,10 @@ export function SelectionBar({
         transition={SPRING_SHEET}
         className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-xl border border-line/80 bg-raised/88 px-2.5 py-1.5 text-[12px] shadow-[0_12px_40px_rgb(0_0_0/0.24)] backdrop-blur-xl dark:shadow-[0_12px_40px_rgb(0_0_0/0.55)]"
       >
-        <span className="tabular truncate px-1.5 text-fg-muted" aria-live="polite">
+        <span className="sr-only" role="status">
+          {spoken}
+        </span>
+        <span className="tabular truncate px-1.5 text-fg-muted">
           <span className="font-semibold text-fg">{formatCount(count)} items</span>
           {size !== undefined && (
             <>
