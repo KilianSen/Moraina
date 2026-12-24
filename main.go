@@ -52,7 +52,7 @@ func main() {
 	}
 	// Moraina runs as administrator for this user: it shows what this
 	// launch asked for (handover_windows.go).
-	if handOverToElevated() {
+	if !serverMode && handOverToElevated() {
 		return
 	}
 	prefs := openSettings()

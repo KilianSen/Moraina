@@ -113,6 +113,9 @@ func (s *DiskService) RescanElevated(path string) error {
 // relaunchElevated starts Moraina again as administrator with args, and
 // quits this instance once the new one has started.
 func (s *DiskService) relaunchElevated(args []string) error {
+	if serverMode {
+		return errServerMode
+	}
 	if elevate.Offered() != elevate.KindAdmin {
 		return errors.New("rescanning as administrator is only available on Windows")
 	}

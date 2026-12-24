@@ -156,6 +156,8 @@ func newUpdateService(prefs *settings.Store, disk *DiskService, integ *Integrati
 func updatesDisabled(repo, version string, dirErr error) string {
 	_, verr := update.ParseVersion(version)
 	switch {
+	case serverMode:
+		return "This is a server build: it does not look for updates."
 	case verr != nil:
 		return "This is a development build: it does not look for updates."
 	case repo == "":
