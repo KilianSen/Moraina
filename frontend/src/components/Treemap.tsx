@@ -28,6 +28,7 @@ import { Name } from "./Name";
 import { displayName } from "../lib/display";
 import { Segmented } from "./Segmented";
 import { isMenuKey } from "../lib/keyboardMenu";
+import { isMac, trashName } from "../lib/platform";
 
 type Rect = HierarchyRectangularNode<TMNode>;
 
@@ -138,6 +139,8 @@ interface Props {
   onSelect: (id: number) => void;
   onOpen: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, id: number) => void;
+  /** Delete (Cmd+Backspace on macOS) on the selected tile. */
+  onTrash?: (id: number) => void;
   /** While comparing: color tiles by how much they grew or shrank instead of by folder. */
   changes?: Map<number, Change> | null;
   mode?: Mode;
@@ -160,6 +163,7 @@ export const Treemap = memo(function Treemap({
   onSelect,
   onOpen,
   onContextMenu,
+  onTrash,
   changes,
   mode = "size",
   units,
@@ -223,11 +227,13 @@ export const Treemap = memo(function Treemap({
       const node = found && found.depth > 0 ? found : null;
       setHovered(node ? { root, node, x: at.x, y: at.y } : null);
       setCursor(overlayRef.current, node);
+      // The tree's cross-highlight follows the tile now under the mouse.
+      onHover?.(node && !node.data.other ? node.data.id : null);
     });
     return () => {
       cancelAnimationFrame(id);
     };
-  }, [root]);
+  }, [root, onHover]);
 
   // Node by id, for the selection outline and cross-pane spotlight (12k nodes:
   // no linear search on every render). Collapsed chains register every ancestor id.
@@ -515,11 +521,12 @@ export const Treemap = memo(function Treemap({
           ref={overlayRef}
           data-treemap=""
           tabIndex={0}
-          role="img"
+          // Interactive (keys act on the selected tile), so not an image.
+          role="application"
           aria-roledescription="treemap"
           aria-label={
             selected
-              ? `Treemap. Selected: ${displayName(selected.data.name)}, ${formatBytes(selected.data.v)}. Enter opens a folder, Shift+F10 the item menu.`
+              ? `Treemap. Selected: ${displayName(selected.data.name)}, ${formatBytes(selected.data.v)}. Enter opens a folder, Shift+F10 the item menu, ${isMac ? "Command+Backspace" : "Delete"} moves it to the ${trashName}.`
               : "Treemap of the folder shown. Select an item in the tree to act on it here."
           }
           className="absolute inset-0 focus-ring"
@@ -605,6 +612,11 @@ export const Treemap = memo(function Treemap({
             } else if (e.key === "Enter" && selected.data.dir) {
               e.preventDefault();
               onOpen(selected.data.id);
+            } else if (onTrash && (e.key === "Delete" || (e.key === "Backspace" && e.metaKey))) {
+              // As in the tree (Backspace alone is too easy to hit); the
+              // trash itself asks first and refuses what it must.
+              e.preventDefault();
+              onTrash(selected.data.id);
             }
           }}
         />

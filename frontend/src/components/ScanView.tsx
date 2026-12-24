@@ -957,6 +957,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
       handlers.current.trashFrom(item.id);
     }
   }, []);
+  const onMapTrash = useCallback((id: number) => {
+    handlers.current.trashFrom(id);
+  }, []);
   // Keyboard use of the items of every view (tree, lists, results, treemap):
   // the ContextMenu key or Shift+F10 opens the item menu at the item, Ctrl+C
   // copies the selection's paths, Ctrl+O opens the item, Alt+Up (Cmd+Up)
@@ -1598,6 +1601,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   onSelect={reveal}
                   onOpen={openDir}
                   onContextMenu={openMenu}
+                  onTrash={onMapTrash}
                   changes={activeCompare && treemapByChange ? treemapChanges : null}
                   mode={mode}
                   units={units}
