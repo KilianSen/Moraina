@@ -49,29 +49,8 @@ type elevatedRules struct {
 	others []string
 }
 
-// normalized returns the rules with every folder in its long form
-// (longForm), the form check compares paths in.
-func (r elevatedRules) normalized() elevatedRules {
-	long := func(dirs []string) []string {
-		out := make([]string, 0, len(dirs))
-		for _, d := range dirs {
-			if d != "" && filepath.IsAbs(d) {
-				out = append(out, longForm(d))
-			}
-		}
-		return out
-	}
-	return elevatedRules{
-		system:         long(r.system),
-		cleanable:      long(r.cleanable),
-		profileParents: long(r.profileParents),
-		own:            long(r.own),
-		others:         long(r.others),
-	}
-}
-
-// check refuses path if the rules forbid moving it to the trash. path is
-// compared in its long form, like the folders of normalized rules: an 8.3
+// check refuses path if the rules forbid moving it to the trash. path and
+// the rules' folders are compared in their long form (longForm): an 8.3
 // short name (C:\Users\RUNNER~1) is the folder it names, not another one.
 func (r elevatedRules) check(path string) error {
 	clean := longForm(path)
@@ -80,7 +59,7 @@ func (r elevatedRules) check(path string) error {
 			if d == "" || !filepath.IsAbs(d) {
 				continue
 			}
-			if d = filepath.Clean(d); within(clean, d) {
+			if d = longForm(d); within(clean, d) {
 				return fmt.Errorf("it is in %s, which %w", d, ErrInsideSystem)
 			}
 		}
@@ -97,7 +76,7 @@ func (r elevatedRules) isCleanable(clean string) bool {
 		if d == "" || !filepath.IsAbs(d) {
 			continue
 		}
-		if d = filepath.Clean(d); within(clean, d) && !sameName(clean, d) {
+		if d = longForm(d); within(clean, d) && !sameName(clean, d) {
 			return true
 		}
 	}
@@ -109,7 +88,7 @@ func (r elevatedRules) isCleanable(clean string) bool {
 func (r elevatedRules) otherProfile(clean string) string {
 	isOwn := func(p string) bool {
 		for _, o := range r.own {
-			if o != "" && filepath.IsAbs(o) && sameName(p, filepath.Clean(o)) {
+			if o != "" && filepath.IsAbs(o) && sameName(p, longForm(o)) {
 				return true
 			}
 		}
@@ -119,7 +98,7 @@ func (r elevatedRules) otherProfile(clean string) string {
 		if parent == "" || !filepath.IsAbs(parent) {
 			continue
 		}
-		parent = filepath.Clean(parent)
+		parent = longForm(parent)
 		if !within(clean, parent) || sameName(clean, parent) {
 			continue
 		}
@@ -133,7 +112,7 @@ func (r elevatedRules) otherProfile(clean string) string {
 		if o == "" || !filepath.IsAbs(o) {
 			continue
 		}
-		if o = filepath.Clean(o); within(clean, o) && !isOwn(o) {
+		if o = longForm(o); within(clean, o) && !isOwn(o) {
 			return o
 		}
 	}

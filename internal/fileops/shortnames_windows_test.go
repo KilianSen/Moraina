@@ -43,7 +43,7 @@ func TestLongForm(t *testing.T) {
 		{short, long},
 		{short + `\`, long},
 		{filepath.Join(short, "not there", "x~1.txt"), filepath.Join(long, "not there", "x~1.txt")},
-		{dir, dir},
+		{long, long},
 		{`Z:\NOSUCH~1\x`, `Z:\NOSUCH~1\x`},
 	} {
 		if got := longForm(c.in); !strings.EqualFold(got, c.want) {
@@ -80,7 +80,6 @@ func TestElevatedRulesShortNames(t *testing.T) {
 		{profileParents: []string{users}, own: []string{mine}},
 		{profileParents: []string{shortForm(t, users)}, own: []string{shortForm(t, mine)}},
 	} {
-		r = r.normalized()
 		for _, p := range []string{myFile, shortMine, strings.ToUpper(shortMine)} {
 			if err := r.check(p); err != nil {
 				t.Errorf("rules %v: check(%q) = %v, want nil", r, p, err)

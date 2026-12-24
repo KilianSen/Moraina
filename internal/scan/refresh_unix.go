@@ -14,8 +14,8 @@ func refreshVolOf(v *volInfo, _ *Scan) *volInfo { return v }
 // longNames returns dirty: short names are a Windows thing.
 func longNames(dirty []Dirty) []Dirty { return dirty }
 
-// longRootPath returns root: short names are a Windows thing.
-func longRootPath(root string) string { return root }
+// longForm returns path: short names are a Windows thing.
+func longForm(path string) string { return path }
 
 // isNotDir reports whether err says a path is not a folder.
 func isNotDir(err error) bool { return errors.Is(err, syscall.ENOTDIR) }

@@ -165,18 +165,27 @@ type Tree struct {
 }
 
 // relPath returns path relative to the root ("." for the root itself),
-// ok false if it lies outside. A root given with 8.3 short names
-// (C:\Users\RUNNER~1\...) is matched in its long form too: change
-// notifications, short names made long and other hard links' names come
-// spelled long, while the tree keeps the root as the user gave it.
+// ok false if it lies outside. 8.3 short names do not matter: a root given
+// with them (C:\Users\RUNNER~1\...) is matched in its long form too, as
+// change notifications, short names made long and other hard links' names
+// come spelled long while the tree keeps the root as the user gave it; and
+// a path with short names that matches neither is matched made long.
 func (t *Tree) relPath(path string) (string, bool) {
 	clean := filepath.Clean(path)
 	if rel, ok := relIn(t.RootPath, clean); ok {
 		return rel, true
 	}
-	t.longRoot.once.Do(func() { t.longRoot.path = longRootPath(t.RootPath) })
-	if alt := t.longRoot.path; alt != t.RootPath {
-		return relIn(alt, clean)
+	t.longRoot.once.Do(func() { t.longRoot.path = longForm(t.RootPath) })
+	alt := t.longRoot.path
+	if alt != t.RootPath {
+		if rel, ok := relIn(alt, clean); ok {
+			return rel, true
+		}
+	}
+	if strings.Contains(clean, "~") {
+		if long := longForm(clean); long != clean {
+			return relIn(alt, long)
+		}
 	}
 	return "", false
 }

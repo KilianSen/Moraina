@@ -120,13 +120,13 @@ func longNames(dirty []Dirty) []Dirty {
 	return out
 }
 
-// longRootPath returns root with its short names made long, root itself
-// if it has none (or no longer exists).
-func longRootPath(root string) string {
-	if !strings.Contains(root, "~") {
-		return root
+// longForm returns path with its short names made long as far as it
+// exists, path itself if it has none.
+func longForm(path string) string {
+	if !strings.Contains(path, "~") {
+		return path
 	}
-	return longName(filepath.Clean(root))
+	return longName(filepath.Clean(path))
 }
 
 // longName returns path with its short names made long, as far as it
