@@ -99,3 +99,54 @@ func TestSystemFoldersWindows(t *testing.T) {
 		t.Errorf("message: %v", CheckSystem(profile))
 	}
 }
+
+// Where the item really is decides too: a share is refused, a temporary
+// folder reached directly or through a junction is not. Nothing is moved.
+func TestRecyclableRealLocation(t *testing.T) {
+	if err := recyclableDrive(`\\server\share\file.txt`); !errors.Is(err, errNotRecyclable) {
+		t.Errorf("recyclableDrive(share) = %v", err)
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "target", "f.txt")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := recyclableVolume(file); err != nil {
+		t.Errorf("recyclableVolume(temp file) = %v", err)
+	}
+	link := filepath.Join(dir, "link")
+	junction(t, link, filepath.Dir(file))
+	via := filepath.Join(link, "f.txt")
+	if err := canTrash(via, Expect{Kind: KindFile}); err != nil {
+		t.Errorf("canTrash through a junction to a fixed drive = %v", err)
+	}
+}
+
+// Through a junction on C: to a removable drive, an item is refused,
+// though its path starts with C:. Skipped without a removable drive with
+// something on it. Only checks: nothing is moved.
+func TestCanTrashThroughJunctionToRemovable(t *testing.T) {
+	var entry string
+	for c := 'D'; c <= 'Z' && entry == ""; c++ {
+		root := string(c) + `:\`
+		p, _ := windows.UTF16PtrFromString(root)
+		if windows.GetDriveType(p) != windows.DRIVE_REMOVABLE {
+			continue
+		}
+		if ents, err := os.ReadDir(root); err == nil && len(ents) > 0 {
+			entry = filepath.Join(root, ents[0].Name())
+		}
+	}
+	if entry == "" {
+		t.Skip("no removable drive with an entry")
+	}
+	link := filepath.Join(t.TempDir(), "removable")
+	junction(t, link, filepath.VolumeName(entry)+`\`)
+	via := filepath.Join(link, filepath.Base(entry))
+	if err := canTrash(via, Expect{}); !errors.Is(err, errNotRecyclable) {
+		t.Errorf("canTrash(%q) = %v, want errNotRecyclable", via, err)
+	}
+}

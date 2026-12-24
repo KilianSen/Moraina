@@ -151,10 +151,39 @@ func trash(path string, owner uintptr) error {
 	return nil
 }
 
-// canTrash refuses what the Recycle Bin call would mishandle (see recyclable).
+// canTrash refuses what the Recycle Bin call would mishandle (see
+// recyclable), on the drive of the path as given and on the volume the
+// item really is on: through a junction or a mounted folder, C:\link\file
+// can lie on a network share or a removable drive, which has no Recycle
+// Bin.
 func canTrash(path string, want Expect) error {
 	if err := recyclable(path, want.Longest); err != nil {
 		return &fs.PathError{Op: opTrash, Path: path, Err: err}
+	}
+	if rp := realPath(path); !sameName(filepath.Clean(path), rp) {
+		if err := recyclableDrive(rp); err != nil {
+			return &fs.PathError{Op: opTrash, Path: path, Err: fmt.Errorf("it is really at %s: %w", rp, err)}
+		}
+	}
+	if err := recyclableVolume(path); err != nil {
+		return &fs.PathError{Op: opTrash, Path: path, Err: err}
+	}
+	return nil
+}
+
+// recyclableVolume refuses path if the volume its folder lies on, mount
+// points and junctions followed, is not a fixed drive.
+func recyclableVolume(path string) error {
+	dir, err := windows.UTF16PtrFromString(filepath.Dir(filepath.Clean(path)))
+	if err != nil {
+		return err
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	if err := windows.GetVolumePathName(dir, &buf[0], uint32(len(buf))); err != nil {
+		return fmt.Errorf("cannot tell which drive it is on (%w): %w", err, errNotRecyclable)
+	}
+	if t := windows.GetDriveType(&buf[0]); t != windows.DRIVE_FIXED {
+		return fmt.Errorf("it is on %s, not a local fixed drive (type %d): %w", windows.UTF16ToString(buf), t, errNotRecyclable)
 	}
 	return nil
 }
@@ -315,6 +344,12 @@ func recyclable(path string, longest int) error {
 			return fmt.Errorf("name %q ends in a dot or space: %w", part, errNotRecyclable)
 		}
 	}
+	return recyclableDrive(path)
+}
+
+// recyclableDrive refuses path unless its drive letter is a local fixed
+// drive that is not a subst drive.
+func recyclableDrive(path string) error {
 	vol := filepath.VolumeName(path)
 	if len(vol) != 2 || vol[1] != ':' {
 		return fmt.Errorf("not on a local drive: %w", errNotRecyclable)
