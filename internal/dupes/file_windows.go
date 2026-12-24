@@ -4,26 +4,76 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-// openFile opens path for reading, sharing it fully so that other programs
-// can go on writing, renaming or deleting it meanwhile, and hinting that it
-// is read from start to end.
+// share lets other programs go on writing, renaming or deleting a file
+// while it is read.
+const share = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
+
+// openFile opens the regular file path for reading, hinting that it is
+// read from start to end.
+//
+// It looks at the file first without asking for its data, and without
+// following a reparse point: opening a placeholder whose data is
+// elsewhere (cloud, tape) for reading may fetch it (RECALL_ON_OPEN), and
+// a link or junction would lead elsewhere. A hydrated cloud file, a
+// reparse point that is no link, is read as any file.
 func openFile(path string) (*os.File, error) {
 	p, err := windows.UTF16PtrFromString(longPath(path))
 	if err != nil {
 		return nil, err
 	}
-	h, err := windows.CreateFile(p, windows.GENERIC_READ,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_SEQUENTIAL_SCAN, 0)
+	h, err := windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES, share, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	return os.NewFile(uintptr(h), path), nil
+	var look windows.ByHandleFileInformation
+	var tag fileAttributeTagInfo
+	err = windows.GetFileInformationByHandle(h, &look)
+	if err == nil && look.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		err = windows.GetFileInformationByHandleEx(h, windows.FileAttributeTagInfo, (*byte)(unsafe.Pointer(&tag)), uint32(unsafe.Sizeof(tag)))
+	}
+	_ = windows.CloseHandle(h)
+	switch {
+	case err != nil:
+		return nil, &os.PathError{Op: "stat", Path: path, Err: err}
+	case look.FileAttributes&offlineAttrs != 0:
+		return nil, errOffline
+	case look.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0,
+		look.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && tag.ReparseTag&reparseTagNameSurrogate != 0:
+		return nil, errChanged // a folder, link or junction now: the scan saw a file
+	}
+	h, err = windows.CreateFile(p, windows.GENERIC_READ, share, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_SEQUENTIAL_SCAN, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(h), path)
+	// The same file as looked at, not one put in its place meanwhile.
+	var got windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &got); err != nil {
+		_ = f.Close()
+		return nil, &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	if got.VolumeSerialNumber != look.VolumeSerialNumber || got.FileIndexHigh != look.FileIndexHigh || got.FileIndexLow != look.FileIndexLow {
+		_ = f.Close()
+		return nil, errChanged
+	}
+	return f, nil
 }
+
+// fileAttributeTagInfo is FILE_ATTRIBUTE_TAG_INFO.
+type fileAttributeTagInfo struct {
+	FileAttributes uint32
+	ReparseTag     uint32
+}
+
+// reparseTagNameSurrogate marks reparse points that stand for another
+// file or folder: symlinks, junctions (IsReparseTagNameSurrogate).
+const reparseTagNameSurrogate = 0x20000000
 
 type fileInfo struct {
 	id      identity

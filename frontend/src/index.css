@@ -10,9 +10,9 @@
 
 @theme {
   --font-sans:
-    "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, "Inter", "Cantarell", "Ubuntu",
-    sans-serif;
-  --font-mono: "Cascadia Mono", "SF Mono", ui-monospace, Menlo, "DejaVu Sans Mono", monospace;
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui,
+    "Cantarell", "Ubuntu", sans-serif;
+  --font-mono: "SF Mono", "Cascadia Mono", ui-monospace, Menlo, "DejaVu Sans Mono", monospace;
   --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
 
   @keyframes indeterminate {
@@ -63,71 +63,111 @@
   --color-warn: var(--dv-warn);
   --color-warn-text: var(--dv-warn-text);
   --color-folder: var(--dv-folder);
-  /* Comparing scans: what grew, what shrank or went. */
+  /* Comparing scans: what grew, what shrank or went (orange and blue: apart for every color vision). */
   --color-grow: var(--dv-grow);
   --color-shrink: var(--dv-shrink);
+  /* The edge of controls (selects, segmented controls): at least 3:1 on canvas and surface. */
+  --color-control: var(--dv-control-border);
+  /* Cleanup rule chips by safety (lib/safety.ts): text at least 4.5:1 on its chip, also in a selected row. */
+  --color-safe: var(--dv-safe);
+  --color-safe-bg: var(--dv-safe-bg);
+  --color-rebuild: var(--dv-rebuild);
+  --color-rebuild-bg: var(--dv-rebuild-bg);
+  --color-review: var(--dv-review);
+  --color-review-bg: var(--dv-review-bg);
 }
 
 :root {
   color-scheme: light;
-  --dv-canvas: #f3f3f3;
+  --dv-canvas: #f6f6f7;
   --dv-surface: #ffffff;
   --dv-raised: #ffffff;
-  --dv-sunken: #f5f5f5;
-  --dv-line: #e5e5e5;
-  --dv-line-strong: #cfcfcf;
-  --dv-fg: #1b1b1b;
-  --dv-fg-muted: #555555;
-  --dv-fg-subtle: #6b6b6b;
-  --dv-hover: rgb(0 0 0 / 0.045);
+  --dv-sunken: #ededf0;
+  --dv-line: #e4e4e8;
+  --dv-line-strong: #d1d1d7;
+  --dv-fg: #18181b;
+  --dv-fg-muted: #52525b;
+  --dv-fg-subtle: #66666e;
+  --dv-hover: rgb(0 0 0 / 0.04);
   --dv-pressed: rgb(0 0 0 / 0.075);
-  --dv-accent: #0067c0;
-  --dv-accent-hover: #1a75c4;
+  --dv-accent: #2563eb;
+  --dv-accent-hover: #1d4ed8;
   --dv-on-accent: #ffffff;
-  --dv-accent-text: #005fb8;
-  --dv-select: rgb(0 103 192 / 0.1);
-  --dv-select-focus: rgb(0 103 192 / 0.17);
+  --dv-accent-text: #1d58d8;
+  --dv-select: rgb(37 99 235 / 0.09);
+  --dv-select-focus: rgb(37 99 235 / 0.14);
   --dv-track: rgb(0 0 0 / 0.07);
-  --dv-bar: #3b8ad4;
-  --dv-danger: #c42b1c;
-  --dv-danger-hover: #ad2416;
-  --dv-danger-text: #b52819;
-  --dv-warn: #d97706;
-  --dv-warn-text: #8a5200;
-  --dv-folder: #e0a526;
-  --dv-grow: #b42318;
-  --dv-shrink: #167a3e;
+  --dv-bar: #4a78c2;
+  --dv-danger: #d93830;
+  --dv-danger-hover: #c02d26;
+  --dv-danger-text: #b8251e;
+  --dv-warn: #d98218;
+  --dv-warn-text: #8a4f00;
+  --dv-folder: #5b82b8;
+  --dv-grow: #b34409;
+  --dv-shrink: #185fb0;
+  --dv-control-border: #86868e;
+  --dv-safe: #035f45;
+  --dv-safe-bg: rgb(16 185 129 / 0.12);
+  --dv-rebuild: #7f4b00;
+  --dv-rebuild-bg: rgb(245 158 11 / 0.14);
+  --dv-review: #a51b36;
+  --dv-review-bg: rgb(244 63 94 / 0.12);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --dv-canvas: #202020;
-  --dv-surface: #1a1a1a;
-  --dv-raised: #2c2c2c;
-  --dv-sunken: #262626;
-  --dv-line: #313131;
-  --dv-line-strong: #474747;
-  --dv-fg: #ececec;
-  --dv-fg-muted: #b8b8b8;
-  --dv-fg-subtle: #9c9c9c;
-  --dv-hover: rgb(255 255 255 / 0.055);
-  --dv-pressed: rgb(255 255 255 / 0.085);
-  --dv-accent: #60cdff;
-  --dv-accent-hover: #56b9e6;
-  --dv-on-accent: #000000;
-  --dv-accent-text: #6cceff;
-  --dv-select: rgb(96 205 255 / 0.11);
-  --dv-select-focus: rgb(96 205 255 / 0.19);
-  --dv-track: rgb(255 255 255 / 0.08);
-  --dv-bar: #4aa8e0;
-  --dv-danger: #c42b1c;
-  --dv-danger-hover: #d13a2a;
-  --dv-danger-text: #ff9a8f;
-  --dv-warn: #f2b33d;
-  --dv-warn-text: #f5c25c;
-  --dv-folder: #e8b53a;
-  --dv-grow: #ff8f80;
-  --dv-shrink: #6fd398;
+  --dv-canvas: #161618;
+  --dv-surface: #111113;
+  --dv-raised: #1e1e22;
+  --dv-sunken: #1a1a1e;
+  --dv-line: #26262b;
+  --dv-line-strong: #36363d;
+  --dv-fg: #ededf0;
+  --dv-fg-muted: #a1a1aa;
+  --dv-fg-subtle: #8f8f99;
+  --dv-hover: rgb(255 255 255 / 0.048);
+  --dv-pressed: rgb(255 255 255 / 0.08);
+  --dv-accent: #3b82f6;
+  --dv-accent-hover: #4f90f8;
+  --dv-on-accent: #ffffff;
+  --dv-accent-text: #7cb0ff;
+  --dv-select: rgb(59 130 246 / 0.14);
+  --dv-select-focus: rgb(59 130 246 / 0.21);
+  --dv-track: rgb(255 255 255 / 0.075);
+  --dv-bar: #5479b5;
+  --dv-danger: #d9534f;
+  --dv-danger-hover: #e26460;
+  --dv-danger-text: #f08a86;
+  --dv-warn: #e0962c;
+  --dv-warn-text: #edb35c;
+  --dv-folder: #7b9bc4;
+  --dv-grow: #f09c5e;
+  --dv-shrink: #7cb4f5;
+  --dv-control-border: #6b6b74;
+  --dv-safe: #6ee7b7;
+  --dv-safe-bg: rgb(52 211 153 / 0.13);
+  --dv-rebuild: #fcd34d;
+  --dv-rebuild-bg: rgb(251 191 36 / 0.13);
+  --dv-review: #fda4af;
+  --dv-review-bg: rgb(251 113 133 / 0.13);
+}
+
+/* Matte, understated surface elevation — no glossy bevels. */
+@utility hig-card {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.03);
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  }
+}
+
+@utility hig-pill {
+  box-shadow:
+    0 1px 1.5px rgb(0 0 0 / 0.08),
+    0 0 0 0.5px rgb(0 0 0 / 0.05);
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.08);
+  }
 }
 
 /* A keyboard focus ring that fits both themes. */
@@ -175,9 +215,19 @@ body {
   opacity: 0.45;
 }
 
-/* The toolbar's own background, unless Mica shows through it (Windows 11). */
+/*
+ * The title bar's own background, unless Mica shows through it (Windows 11):
+ * a shade off the canvas, so the tab shown (canvas, like its toolbar) stands
+ * out from the others, as in a browser.
+ */
+:root {
+  --dv-titlebar: #f6f6f7;
+}
+:root[data-theme="dark"] {
+  --dv-titlebar: #161618;
+}
 .titlebar {
-  @apply bg-surface;
+  background: var(--dv-titlebar);
 }
 [data-backdrop="mica"] {
   & body {
@@ -202,21 +252,58 @@ body {
   scrollbar-color: rgb(128 128 128 / 0.45) transparent;
 }
 
-/* A tree row a live refresh just changed (TreeView's flash): a short tint. */
+/*
+ * A tree row a live refresh just changed (TreeView's flash): a short tint,
+ * on an overlay so the row's own background (the selection) stays. The row
+ * must be positioned (TreeView's rows are absolute).
+ */
 @keyframes live-flash {
   from {
-    background-color: color-mix(in srgb, var(--color-accent) 24%, transparent);
+    opacity: 1;
   }
   to {
-    background-color: transparent;
+    opacity: 0;
   }
 }
-.live-flash {
+.live-flash::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-color: color-mix(in srgb, var(--color-accent) 24%, transparent);
+  opacity: 0;
   animation: live-flash 1.6s ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
-  .live-flash {
+  .live-flash::after {
     animation: none;
+    opacity: 1;
+    background-color: transparent;
     box-shadow: inset 2px 0 0 var(--color-accent);
+  }
+}
+
+/*
+ * Reduced motion (the system setting): no spinning, sliding or zooming
+ * anywhere. Spinners stand still, the indeterminate progress line becomes
+ * a steady full-width line, transitions are instant.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-spin {
+    animation: none !important;
+  }
+  .animate-indeterminate {
+    animation: none !important;
+    transform: none !important;
+    width: 100% !important;
+    opacity: 0.6;
   }
 }

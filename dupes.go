@@ -257,8 +257,8 @@ func (s *DiskService) DuplicateGroups(generation, offset, limit int, mode string
 	return page, nil
 }
 
-// liveGroups describes the groups as they are now in the tree. A copy that
-// was removed, or changed since the search (live refresh keeps its node
+// liveGroups describes the groups as they are now in the tree. A copy whose
+// every name was removed, or that changed since the search (live refresh keeps its node
 // but updates its size or time), is left out: it may no longer be a copy.
 // So is a group left with fewer than two.
 func liveGroups(t *scan.Tree, groups []dupes.Group, m scan.Mode) []DupGroup {
@@ -267,16 +267,24 @@ func liveGroups(t *scan.Tree, groups []dupes.Group, m scan.Mode) []DupGroup {
 		dg := DupGroup{Key: key, Size: g.Size}
 		var allocs, largest int64
 		for _, mem := range g.Files {
-			if !unchanged(t, mem.File) {
-				continue
-			}
-			f := DupFile{ID: mem.File.ID, Path: mem.File.Path, MTime: mem.File.MTime, Alloc: mem.File.Alloc}
-			for _, l := range mem.Links {
-				if unchanged(t, l) {
+			// The copy is shown under its first name still there: one of
+			// its hard links if the name found first was removed.
+			var f DupFile
+			found := false
+			for _, n := range append([]scan.DupFile{mem.File}, mem.Links...) {
+				switch {
+				case !unchanged(t, n):
+				case !found:
+					f = DupFile{ID: n.ID, Path: n.Path, MTime: n.MTime, Alloc: n.Alloc}
+					found = true
+				default:
 					f.Links++
 					// The scanner counts a file's allocation at one of its names.
-					f.Alloc = max(f.Alloc, l.Alloc)
+					f.Alloc = max(f.Alloc, n.Alloc)
 				}
+			}
+			if !found {
+				continue
 			}
 			allocs += f.Alloc
 			largest = max(largest, f.Alloc)

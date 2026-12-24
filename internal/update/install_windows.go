@@ -52,6 +52,12 @@ func installedBy(dir string, registered []string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
+// installDirOK reports whether the installer helper may install into
+// dir: the folder DetectInstall would take for an installer's.
+func installDirOK(dir string) bool {
+	return installedBy(dir, registeredDirs())
+}
+
 // registeredDirs returns the install folders of the installer's uninstall
 // entries, per machine and per user.
 func registeredDirs() []string {

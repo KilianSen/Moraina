@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -35,9 +37,12 @@ func fetch(ctx context.Context, c *http.Client, userAgent, url, dest string, siz
 	if err != nil {
 		return err
 	}
+	if !allowedURL(req.URL) {
+		return fmt.Errorf("%w: %s", errUntrustedHost, req.URL.Redacted())
+	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/octet-stream")
-	resp, err := c.Do(req)
+	resp, err := githubOnly(c).Do(req)
 	if err != nil {
 		return err
 	}
@@ -77,6 +82,48 @@ func fetch(ctx context.Context, c *http.Client, userAgent, url, dest string, siz
 	}
 	ok = true
 	return nil
+}
+
+// errUntrustedHost refuses a download from anywhere but GitHub.
+var errUntrustedHost = errors.New("updates are only downloaded from GitHub over HTTPS")
+
+// maxRedirects bounds the redirects of one download.
+const maxRedirects = 10
+
+// allowedURL reports whether updates may be downloaded from u: GitHub
+// over HTTPS (release downloads redirect to *.githubusercontent.com), or
+// a loopback address (tests and a local fake release server, see
+// EnvURL). The files are verified against the signed checksums anyway;
+// this keeps a redirect from sending DiskVis elsewhere, or over plain
+// HTTP.
+func allowedURL(u *neturl.URL) bool {
+	if isLoopbackURL(u.String()) {
+		return true
+	}
+	if u.Scheme != "https" {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "github.com" || h == "api.github.com" || strings.HasSuffix(h, ".githubusercontent.com")
+}
+
+// githubOnly returns c refusing redirects that allowedURL refuses.
+func githubOnly(c *http.Client) *http.Client {
+	cc := *c
+	prev := c.CheckRedirect
+	cc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !allowedURL(req.URL) {
+			return fmt.Errorf("%w: redirected to %s", errUntrustedHost, req.URL.Redacted())
+		}
+		if prev != nil {
+			return prev(req, via)
+		}
+		if len(via) >= maxRedirects {
+			return errors.New("too many redirects")
+		}
+		return nil
+	}
+	return &cc
 }
 
 // countingReader reports the bytes read through it.

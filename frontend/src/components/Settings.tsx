@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { motion } from "motion/react";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
+import { PANEL_TRANSITION, SPRING_PILL, SPRING_SHEET } from "../lib/motion";
 import {
+  BellRing,
   Brush,
   CircleArrowUp,
   CopyCheck,
   ExternalLink,
   FileCog,
   History,
+  Keyboard,
+  FolderOpen,
   FolderSearch,
   LoaderCircle,
   Plug,
@@ -41,12 +46,25 @@ import { formatBytes } from "../lib/format";
 import { MIN_SIZE_PRESETS } from "../lib/duplicates";
 import { UpdateMode } from "../../bindings/diskvis/internal/settings/models";
 import { kindLabel, percent, UpdateState, useUpdateStatus, whenText } from "../lib/updates";
-
-const isWindows = navigator.userAgent.includes("Windows");
-const trashName = isWindows ? "Recycle Bin" : "Trash";
+import { fileManagerName, isWindows, modKey, trashName } from "../lib/platform";
+import { errorText } from "../lib/errors";
+import { Name } from "./Name";
+import { displayName } from "../lib/display";
+import { Segmented } from "./Segmented";
+import { ConfirmDialog } from "./ContextMenu";
+import { ShortcutsDialog } from "./ShortcutsDialog";
 
 export type SectionId =
-  "scan" | "snapshots" | "display" | "cleanup" | "duplicates" | "files" | "elevation" | "integration" | "updates";
+  | "scan"
+  | "snapshots"
+  | "display"
+  | "cleanup"
+  | "duplicates"
+  | "files"
+  | "elevation"
+  | "history"
+  | "integration"
+  | "updates";
 
 /**
  * The sections, in order. To add one:
@@ -65,13 +83,10 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: "duplicates", label: "Duplicates", icon: CopyCheck },
   { id: "files", label: "File actions", icon: Trash2 },
   { id: "elevation", label: "Permissions", icon: ShieldAlert },
+  { id: "history", label: "Disk history & alerts", icon: BellRing },
   { id: "integration", label: "Integration", icon: Plug },
   { id: "updates", label: "Updates", icon: CircleArrowUp },
 ];
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 interface Props {
   state: SettingsState & { settings: Settings };
@@ -93,6 +108,9 @@ interface Props {
  */
 export function SettingsSheet({ state, platform, onRescan, onClose, initialSection, activeGeneration = 0 }: Props) {
   const [section, setSection] = useState<SectionId>(initialSection ?? "scan");
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
   const titleId = useId();
   const { ref: modalRef, onKeyDown: onModalKey } = useModal({ onClose });
 
@@ -120,9 +138,13 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
   const label = SECTIONS.find((x) => x.id === section)?.label ?? "";
 
   return createPortal(
-    <div
+    <motion.div
       ref={modalRef}
-      className={`${MODAL_OVERLAY} flex justify-end bg-black/25 dark:bg-black/45`}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+      className={`${MODAL_OVERLAY} flex justify-end bg-black/25 backdrop-blur-[2px] dark:bg-black/45`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -130,10 +152,14 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
       }}
       onKeyDown={onModalKey}
     >
-      <div
+      <motion.div
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        initial={{ opacity: 0, x: 32 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0, x: 24, transition: { duration: 0.14, ease: [0.2, 0, 0, 1] } }}
+        transition={SPRING_SHEET}
         className="flex h-full w-[min(760px,100%)] flex-col border-l border-line bg-canvas shadow-[0_0_48px_rgb(0_0_0/0.22)]"
       >
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-4">
@@ -147,14 +173,6 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
             </span>
           )}
           <div className="flex-1" />
-          <SmallButton
-            onClick={() => {
-              void state.reset();
-            }}
-            title="Restore every setting to its default"
-          >
-            <RotateCcw className="size-3.5" /> Reset to defaults
-          </SmallButton>
           <button
             className="flex size-8 items-center justify-center rounded-md text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
             title="Close (Esc)"
@@ -169,50 +187,118 @@ export function SettingsSheet({ state, platform, onRescan, onClose, initialSecti
             role="tablist"
             aria-orientation="vertical"
             aria-label="Settings sections"
-            className="flex w-44 shrink-0 flex-col gap-0.5 border-r border-line p-2"
+            className="flex w-48 shrink-0 flex-col gap-0.5 border-r border-line bg-canvas p-2.5"
             onKeyDown={onNavKey}
           >
-            {SECTIONS.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                id={`settings-tab-${id}`}
-                role="tab"
-                aria-selected={section === id}
-                aria-controls="settings-panel"
-                tabIndex={section === id ? 0 : -1}
-                onClick={() => {
-                  setSection(id);
-                }}
-                className={`relative flex h-8 items-center gap-2 rounded-md px-2.5 text-left font-medium focus-ring transition-colors ${
-                  section === id
-                    ? "bg-select text-fg before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent"
-                    : "text-fg-muted hover:bg-hover hover:text-fg"
-                }`}
-              >
-                <Icon className="size-4 shrink-0" strokeWidth={1.75} /> {label}
-              </button>
-            ))}
+            {SECTIONS.map(({ id, label, icon: Icon }) => {
+              const active = section === id;
+              return (
+                <button
+                  key={id}
+                  id={`settings-tab-${id}`}
+                  role="tab"
+                  aria-selected={active}
+                  aria-controls="settings-panel"
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => {
+                    setSection(id);
+                  }}
+                  className={`relative flex h-8 items-center gap-2 rounded-lg px-2.5 text-left font-medium focus-ring transition-colors ${
+                    active ? "text-fg" : "text-fg-muted hover:bg-hover hover:text-fg"
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="settings-nav-pill"
+                      aria-hidden
+                      transition={SPRING_PILL}
+                      className="absolute inset-0 rounded-lg bg-raised ring-1 ring-line"
+                    />
+                  )}
+                  <Icon
+                    className={`relative z-10 size-4 shrink-0 ${active ? "text-accent-text" : ""}`}
+                    strokeWidth={1.75}
+                  />
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
           </nav>
           <div
             id="settings-panel"
             role="tabpanel"
             aria-labelledby={`settings-tab-${section}`}
-            className="min-w-0 flex-1 overflow-y-auto px-6 py-5"
+            className="min-w-0 flex-1 overflow-y-auto bg-surface px-6 py-5"
           >
-            <h3 className="mb-4 text-[20px] font-semibold tracking-tight">{label}</h3>
-            {section === "scan" && <ScanSection s={s} update={update} onRescan={onRescan} />}
-            {section === "snapshots" && <SnapshotsSection s={s} update={update} />}
-            {section === "display" && <DisplaySection s={s} update={update} />}
-            {section === "cleanup" && <CleanupSection s={s} update={update} />}
-            {section === "duplicates" && <DuplicatesSection s={s} update={update} />}
-            {section === "files" && <FilesSection s={s} update={update} />}
-            {section === "elevation" && <ElevationSection s={s} update={update} platform={platform} />}
-            {section === "integration" && <IntegrationSection s={s} update={update} platform={platform} />}
-            {section === "updates" && <UpdatesSection s={s} update={update} activeGeneration={activeGeneration} />}
+            <motion.div
+              key={section}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={PANEL_TRANSITION}
+            >
+              <h3 className="mb-4 text-[20px] font-semibold tracking-tight">{label}</h3>
+              {section === "scan" && <ScanSection s={s} update={update} onRescan={onRescan} />}
+              {section === "snapshots" && <SnapshotsSection s={s} update={update} />}
+              {section === "display" && <DisplaySection s={s} update={update} />}
+              {section === "cleanup" && <CleanupSection s={s} update={update} />}
+              {section === "duplicates" && <DuplicatesSection s={s} update={update} />}
+              {section === "files" && <FilesSection s={s} update={update} />}
+              {section === "elevation" && <ElevationSection s={s} update={update} platform={platform} />}
+              {section === "history" && <HistorySection s={s} update={update} platform={platform} />}
+              {section === "integration" && <IntegrationSection s={s} update={update} platform={platform} />}
+              {section === "updates" && <UpdatesSection s={s} update={update} activeGeneration={activeGeneration} />}
+            </motion.div>
           </div>
         </div>
-      </div>
-    </div>,
+        {/* Far from Close, and confirmed: it undoes every choice at once. */}
+        <footer className="flex h-12 shrink-0 items-center gap-2 border-t border-line bg-surface px-4">
+          <SmallButton
+            onClick={() => {
+              setConfirmReset(true);
+            }}
+            title="Restore every setting to its default"
+          >
+            <RotateCcw className="size-3.5" /> Reset to defaults…
+          </SmallButton>
+          <div className="flex-1" />
+          <SmallButton
+            onClick={() => {
+              setShortcuts(true);
+            }}
+            title={`All keyboard shortcuts (? or ${modKey}/)`}
+          >
+            <Keyboard className="size-3.5" /> Keyboard shortcuts
+          </SmallButton>
+        </footer>
+      </motion.div>
+      {shortcuts && (
+        <ShortcutsDialog
+          onClose={() => {
+            setShortcuts(false);
+          }}
+        />
+      )}
+      {confirmReset && (
+        <ConfirmDialog
+          title="Reset every setting to its default?"
+          confirmLabel="Reset"
+          busy={resetting}
+          onCancel={() => {
+            setConfirmReset(false);
+          }}
+          onConfirm={() => {
+            setResetting(true);
+            void state.reset().finally(() => {
+              setResetting(false);
+              setConfirmReset(false);
+            });
+          }}
+        >
+          Your exclusions, protected paths, hidden matches, alert thresholds and every other choice here are replaced by
+          the defaults. This cannot be undone.
+        </ConfirmDialog>
+      )}
+    </motion.div>,
     document.body,
   );
 }
@@ -250,6 +336,7 @@ function ScanSection({ s, update, onRescan }: SectionProps & { onRescan?: () => 
           onChange={(exclude) => set({ exclude })}
           pick={(v) => v.scan.exclude}
           invalid="Not added: a path must be absolute."
+          browse
         />
       </Group>
       <Group title="Reading">
@@ -496,8 +583,11 @@ function CleanupSection({ s, update }: SectionProps) {
             <RefreshCw className="size-3.5" /> Reload
           </SmallButton>
           {info && (
-            <span className="min-w-0 truncate font-mono text-[11px] text-fg-subtle select-text" title={info.path}>
-              {info.path}
+            <span
+              className="min-w-0 truncate font-mono text-[11px] text-fg-subtle select-text"
+              title={displayName(info.path)}
+            >
+              <Name text={info.path} />
             </span>
           )}
         </div>
@@ -570,8 +660,8 @@ function CleanupSection({ s, update }: SectionProps) {
           <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
             {(c.ignored ?? []).map((p) => (
               <li key={p} className="flex h-9 items-center gap-2 pr-1.5 pl-3">
-                <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={p}>
-                  {p}
+                <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={displayName(p)}>
+                  <Name text={p} />
                 </span>
                 <SmallButton
                   onClick={() => {
@@ -605,7 +695,7 @@ function DuplicatesSection({ s, update }: SectionProps) {
             const v = Number(e.target.value);
             void update((cur) => ({ ...cur, duplicates: { ...cur.duplicates, minSize: v } }));
           }}
-          className="h-7 rounded-md border border-line-strong bg-surface px-2 focus-ring"
+          className="h-7 rounded-md border border-control bg-surface px-2 focus-ring"
         >
           {sizes.map((n) => (
             <option key={n} value={n}>
@@ -643,6 +733,7 @@ function FilesSection({ s, update }: SectionProps) {
           onChange={(list) => set({ protected: list })}
           pick={(v) => v.fileActions.protected}
           invalid="Not added: use an absolute path."
+          browse
         />
       </Group>
     </>
@@ -873,27 +964,17 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
   const set = (patch: Partial<Settings["integration"]>) =>
     update((cur) => ({ ...cur, integration: { ...cur.integration, ...patch } }));
   const [status, setStatus] = useState<IntegrationStatus | null>(null);
-  const [busy, setBusy] = useState<"autostart" | "menu" | "test" | null>(null);
+  const [busy, setBusy] = useState<"autostart" | "menu" | null>(null);
   // The outcome of the last action, shown under its row.
-  const [result, setResult] = useState<{ what: "autostart" | "menu" | "test"; ok: boolean; text: string } | null>(null);
-  const [drives, setDrives] = useState<Volume[]>([]);
+  const [result, setResult] = useState<{ what: "autostart" | "menu"; ok: boolean; text: string } | null>(null);
   useEffect(() => {
     Integration.Status().then(setStatus, (e: unknown) => {
       console.error(e);
     });
-    Disk.Volumes().then(
-      (list) => {
-        setDrives((list ?? []).filter((d) => d.available));
-      },
-      (e: unknown) => {
-        console.error(e);
-      },
-    );
   }, []);
 
   const trayName = platform === "darwin" ? "menu bar" : "notification area";
   const tray = platform === "darwin" ? "menu bar" : "tray";
-  const fileManager = platform === "windows" ? "Explorer" : platform === "darwin" ? "Finder" : "the file manager";
 
   const act = (what: "autostart" | "menu", call: () => Promise<IntegrationStatus>, done: string) => {
     setBusy(what);
@@ -915,7 +996,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
   const autostart = status?.autostart;
   const menu = status?.contextMenu;
   const readOnly = !!status?.elevated && platform === "windows";
-  const resultFor = (what: "autostart" | "menu" | "test") =>
+  const resultFor = (what: "autostart" | "menu") =>
     result?.what === what && (
       <p role="status" className={`mt-1.5 text-[12px] ${result.ok ? "text-fg-muted" : "text-danger-text"}`}>
         {result.text}
@@ -980,7 +1061,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
       </Group>
       <Group title="Context menu">
         <Row
-          label={`“Scan with DiskVis” in ${fileManager}`}
+          label={`“Scan with DiskVis” in ${fileManagerName}`}
           description={
             menu?.supported
               ? `${menu.installed ? (menu.current ? "Installed." : "Installed for another copy of DiskVis: install again to use this one.") : "Not installed."} ${menu.note ?? ""}`
@@ -1021,10 +1102,40 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
         )}
         {resultFor("menu")}
       </Group>
+    </>
+  );
+}
+
+/** Recording free space and drive health, and the notifications about them. */
+function HistorySection({ s, update, platform }: SectionProps & { platform: string }) {
+  const v = s.integration;
+  const set = (patch: Partial<Settings["integration"]>) =>
+    update((cur) => ({ ...cur, integration: { ...cur.integration, ...patch } }));
+  const [status, setStatus] = useState<IntegrationStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [drives, setDrives] = useState<Volume[]>([]);
+  useEffect(() => {
+    Integration.Status().then(setStatus, (e: unknown) => {
+      console.error(e);
+    });
+    Disk.Volumes().then(
+      (list) => {
+        setDrives((list ?? []).filter((d) => d.available));
+      },
+      (e: unknown) => {
+        console.error(e);
+      },
+    );
+  }, []);
+  const tray = platform === "darwin" ? "menu bar" : "tray";
+
+  return (
+    <>
       <Group title="Disk history">
         <Row
           label="Record the free space of every drive"
-          description={`While DiskVis runs${v.tray ? ` (also in the ${tray})` : ""}, for the “Free space over time” chart on the start screen. Kept for a year, thinned out to hourly after a week and daily after 90 days${status?.historyPath ? `, in ${status.historyPath}` : ""}.`}
+          description={`While DiskVis runs${v.tray ? ` (also in the ${tray})` : ""}, for the “Free space over time” chart on the start screen. Drive health (wear, data written, temperature) is recorded with it every 6 hours and kept for five years. Free space is kept for a year, thinned out to hourly after a week and daily after 90 days${status?.historyPath ? `, in ${status.historyPath}` : ""}.`}
         >
           <Segmented
             label="Record the free space"
@@ -1038,7 +1149,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
           />
         </Row>
       </Group>
-      <Group title="Low-space alerts">
+      <Group title="Alerts">
         <SwitchRow
           label="Notify me when a drive runs low on space"
           description={`Checked every 15 minutes while DiskVis runs. Once a day per drive, and again if it drops further. Clicking the notification scans the drive.`}
@@ -1071,32 +1182,41 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
           </span>
         </Row>
         {v.alerts && drives.length > 0 && <DriveThresholds drives={drives} s={s} set={set} />}
+        <SwitchRow
+          label="Notify when a drive’s health gets worse"
+          description="Checked every 6 hours while DiskVis runs: when a drive reports that it is failing, runs out of spare blocks, finds more bad sectors, or passes 80, 90 or 100% of its rated endurance. Each change is told once. Clicking “Drive health” on the start screen shows the details."
+          checked={v.healthAlerts}
+          onChange={(healthAlerts) => set({ healthAlerts })}
+        />
         <div className="mt-3 flex items-center gap-3">
           <SmallButton
-            disabled={busy === "test"}
+            disabled={busy}
             onClick={() => {
-              setBusy("test");
+              setBusy(true);
               setResult(null);
               Integration.TestAlert()
                 .then(() => {
                   setResult({
-                    what: "test",
                     ok: true,
                     text: "Sent. If nothing appeared, check the system’s notification settings.",
                   });
                 })
                 .catch((e: unknown) => {
-                  setResult({ what: "test", ok: false, text: errorText(e) });
+                  setResult({ ok: false, text: errorText(e) });
                 })
                 .finally(() => {
-                  setBusy(null);
+                  setBusy(false);
                 });
             }}
           >
             Send a test notification
           </SmallButton>
         </div>
-        {resultFor("test")}
+        {result && (
+          <p role="status" className={`mt-1.5 text-[12px] ${result.ok ? "text-fg-muted" : "text-danger-text"}`}>
+            {result.text}
+          </p>
+        )}
       </Group>
     </>
   );
@@ -1129,7 +1249,7 @@ function DriveThresholds({
         return (
           <div key={d.path} className="flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0">
             <span className="min-w-0 flex-1 truncate" title={`${formatBytes(d.free)} free of ${formatBytes(d.total)}`}>
-              {name}
+              <Name text={name} />
             </span>
             {own && mode === "custom" && (
               <span className="flex items-center gap-2">
@@ -1206,12 +1326,29 @@ function Code({ children }: { children: ReactNode }) {
   return <code className="rounded bg-sunken px-1 font-mono text-[11px] text-fg">{children}</code>;
 }
 
+/**
+ * A setting with its controls at the right. The row is a group named by its
+ * label and described by its description, so a screen reader reads both when
+ * focus enters one of the controls.
+ */
 function Row({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
+  const id = useId();
   return (
-    <div className="flex items-start gap-4 border-b border-line py-3 last:border-b-0">
+    <div
+      role="group"
+      aria-labelledby={`${id}-label`}
+      aria-describedby={description ? `${id}-desc` : undefined}
+      className="flex items-start gap-4 border-b border-line py-3 last:border-b-0"
+    >
       <div className="min-w-0 flex-1">
-        <div className="font-medium">{label}</div>
-        {description && <div className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">{description}</div>}
+        <div id={`${id}-label`} className="font-medium">
+          {label}
+        </div>
+        {description && (
+          <div id={`${id}-desc`} className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">
+            {description}
+          </div>
+        )}
       </div>
       <div className="shrink-0">{children}</div>
     </div>
@@ -1238,12 +1375,17 @@ function SwitchRow({
         <label htmlFor={id} className="font-medium">
           {label}
         </label>
-        {description && <div className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">{description}</div>}
+        {description && (
+          <div id={`${id}-desc`} className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">
+            {description}
+          </div>
+        )}
       </div>
       <button
         id={id}
         role="switch"
         aria-checked={checked}
+        aria-describedby={description ? `${id}-desc` : undefined}
         disabled={disabled}
         onClick={() => {
           void onChange(!checked);
@@ -1263,57 +1405,11 @@ function SwitchRow({
   );
 }
 
-function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: [T, string][];
-  onChange: (v: T) => unknown;
-}) {
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    const i = options.findIndex(([v]) => v === value);
-    const step =
-      e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    const next = options[(i + step + options.length) % options.length];
-    if (step && next) {
-      e.preventDefault();
-      void onChange(next[0]);
-      const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>("button");
-      buttons[(i + step + options.length) % options.length]?.focus();
-    }
-  };
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className="flex rounded-md border border-line-strong bg-sunken p-0.5"
-      onKeyDown={onKeyDown}
-    >
-      {options.map(([v, text]) => (
-        <button
-          key={v}
-          role="radio"
-          aria-checked={value === v}
-          tabIndex={value === v ? 0 : -1}
-          onClick={() => {
-            void onChange(v);
-          }}
-          className={`rounded px-2.5 py-0.5 font-medium whitespace-nowrap focus-ring transition-colors ${
-            value === v ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg"
-          }`}
-        >
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** A whole number between min and max, saved whenever it is valid. */
+/**
+ * A whole number between min and max, saved whenever it is valid. A number
+ * out of range is not corrected behind the user's back: it stays as typed,
+ * marked invalid, with the range and the value still in use below it.
+ */
 function NumberInput({
   label,
   value,
@@ -1333,40 +1429,45 @@ function NumberInput({
 }) {
   const [text, setText] = useState(String(value));
   const [shown, setShown] = useState(value);
+  const errorId = useId();
   if (shown !== value) {
     setShown(value);
     setText(String(value));
   }
   const n = Number(text);
-  const valid = text.trim() !== "" && Number.isInteger(n) && n >= min && n <= max;
+  // A disabled field shows the value in use: there is nothing to correct.
+  const valid = !!disabled || (text.trim() !== "" && Number.isInteger(n) && n >= min && n <= max);
   return (
-    <span className="flex items-center gap-2">
-      <input
-        type="number"
-        inputMode="numeric"
-        aria-label={label}
-        aria-invalid={!valid}
-        min={min}
-        max={max}
-        disabled={disabled}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          const v = Number(e.target.value);
-          if (e.target.value.trim() !== "" && Number.isInteger(v) && v >= min && v <= max) {
-            void onChange(v);
-          }
-        }}
-        onBlur={() => {
-          if (!valid) {
-            setText(String(value));
-          }
-        }}
-        className={`tabular h-7 w-16 rounded-md border bg-surface px-2 text-right focus-ring disabled:opacity-50 ${
-          valid ? "border-line-strong" : "border-danger"
-        }`}
-      />
-      {suffix && <span className="text-fg-muted">{suffix}</span>}
+    <span className="inline-flex flex-col items-end">
+      <span className="flex items-center gap-2">
+        <input
+          type="number"
+          inputMode="numeric"
+          aria-label={label}
+          aria-invalid={!valid}
+          aria-describedby={valid ? undefined : errorId}
+          min={min}
+          max={max}
+          disabled={disabled}
+          value={disabled ? String(value) : text}
+          onChange={(e) => {
+            setText(e.target.value);
+            const v = Number(e.target.value);
+            if (e.target.value.trim() !== "" && Number.isInteger(v) && v >= min && v <= max) {
+              void onChange(v);
+            }
+          }}
+          className={`tabular h-7 w-16 rounded-md border bg-surface px-2 text-right focus-ring disabled:opacity-50 ${
+            valid ? "border-line-strong" : "border-danger"
+          }`}
+        />
+        {suffix && <span className="text-fg-muted">{suffix}</span>}
+      </span>
+      {!valid && (
+        <span id={errorId} className="mt-1 max-w-56 text-right text-[11px] text-danger-text">
+          {`A whole number from ${min} to ${max}; ${value} is used meanwhile.`}
+        </span>
+      )}
     </span>
   );
 }
@@ -1411,6 +1512,7 @@ function StringList({
   onChange,
   pick,
   invalid,
+  browse = false,
 }: {
   label: string;
   placeholder: string;
@@ -1419,16 +1521,21 @@ function StringList({
   /** Finds the list in the stored settings. */
   pick: (s: Settings) => string[] | null;
   invalid: string;
+  /** Offers "Browse…" to add a folder chosen in the system's folder picker. */
+  browse?: boolean;
 }) {
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
-  const add = () => {
-    const entry = text.trim();
+  const add = (entry = text.trim()) => {
     if (!entry) {
       return;
     }
+    // A folder from Browse… leaves what is typed alone.
+    const typed = entry === text.trim();
     if (values.includes(entry)) {
-      setText("");
+      if (typed) {
+        setText("");
+      }
       return;
     }
     setProblem(null);
@@ -1440,7 +1547,7 @@ function StringList({
       // the entry was refused if the list did not grow.
       if ((pick(stored) ?? []).length < values.length + 1) {
         setProblem(invalid);
-      } else {
+      } else if (typed) {
         setText("");
       }
     });
@@ -1451,13 +1558,13 @@ function StringList({
         <ul className="mb-2 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
           {values.map((v) => (
             <li key={v} className="flex h-8 items-center gap-2 pr-1 pl-3">
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={v}>
-                {v}
+              <span className="min-w-0 flex-1 truncate font-mono text-[12px] select-text" title={displayName(v)}>
+                <Name text={v} />
               </span>
               <button
                 className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle focus-ring hover:bg-hover hover:text-danger-text"
                 title="Remove"
-                aria-label={`Remove ${v}`}
+                aria-label={`Remove ${displayName(v)}`}
                 onClick={() => {
                   void onChange(values.filter((x) => x !== v));
                 }}
@@ -1487,9 +1594,32 @@ function StringList({
           }}
           className="h-7 min-w-0 flex-1 rounded-md border border-line-strong bg-surface px-2 font-mono text-[12px] focus-ring select-text placeholder:text-fg-subtle"
         />
-        <SmallButton onClick={add} disabled={!text.trim()}>
+        <SmallButton
+          onClick={() => {
+            add();
+          }}
+          disabled={!text.trim()}
+        >
           <Plus className="size-3.5" /> Add
         </SmallButton>
+        {browse && (
+          <SmallButton
+            title="Choose a folder to add"
+            onClick={() => {
+              setProblem(null);
+              Disk.PickFolder().then(
+                (path) => {
+                  add(path);
+                },
+                (e: unknown) => {
+                  setProblem(errorText(e));
+                },
+              );
+            }}
+          >
+            <FolderOpen className="size-3.5" /> Browse…
+          </SmallButton>
+        )}
       </div>
       {problem && <p className="mt-1.5 text-[12px] text-danger-text">{problem}</p>}
     </div>

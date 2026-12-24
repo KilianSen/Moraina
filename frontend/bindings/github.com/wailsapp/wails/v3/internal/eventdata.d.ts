@@ -22,6 +22,7 @@ declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "app:launch": main$0.LaunchRequest;
+            "diskmap:progress": main$0.DiskMapProgress;
             "dupes:progress": main$0.DupProgress;
             "scan:changed": main$0.LiveChange;
             "scan:insights": number;

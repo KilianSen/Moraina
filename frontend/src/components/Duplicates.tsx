@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { Events } from "@wailsio/runtime";
 import {
   ChevronRight,
@@ -31,9 +32,9 @@ import { EmptyState } from "./EmptyState";
 import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
+import { isWindows, trashName } from "../lib/platform";
+import { errorText } from "../lib/errors";
 
-const isWindows = navigator.userAgent.includes("Windows");
-const trashName = isWindows ? "Recycle Bin" : "Trash";
 /** Paths are compared ignoring case where the file systems do. */
 const ignoreCase = isWindows || navigator.userAgent.includes("Mac");
 
@@ -42,9 +43,16 @@ const PAGE = 100;
 /** Groups shown open when a result arrives. */
 const OPEN_FIRST = 3;
 
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
+/** Height of a closed group (and its gap), before it is measured. */
+const GROUP_HEIGHT = 48;
+
+/**
+ * Searches still running, by generation. The view is unmounted while
+ * another tab of the right panel is shown, and the search goes on in the
+ * backend: shown again, it picks up the search it started instead of
+ * offering to start one, and shows its result once it is done.
+ */
+const searches = new Map<number, { done: Promise<unknown>; progress: DupProgress | null }>();
 
 const sizeLabel = (n: number) => (n <= 1 ? "Any size" : `${formatBytes(n)} or more`);
 
@@ -55,6 +63,10 @@ interface Props {
   /** The folder the right panel shows, and its name. */
   focusId: number;
   focusName: string;
+  /** Look only in focusId ("In <folder>", the switch beside the breadcrumbs), else in the whole scan. */
+  inFolder: boolean;
+  /** Told whether a search runs (the scope switch is off meanwhile). */
+  onRunning?: (running: boolean) => void;
   mode: Mode;
   /** True while a scan runs: duplicates are looked for in a finished scan. */
   scanning: boolean;
@@ -80,10 +92,9 @@ interface Props {
  */
 export function Duplicates(props: Props) {
   const { generation, rootId, focusId, mode, tick, sel, onError } = props;
-  const [scopeFolder, setScopeFolder] = useState(false);
   const [minSize, setMinSize] = useState<number | null>(null);
-  const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState<DupProgress | null>(null);
+  const [running, setRunning] = useState(() => searches.has(generation));
+  const [progress, setProgress] = useState<DupProgress | null>(() => searches.get(generation)?.progress ?? null);
   const [page, setPage] = useState<DupPage | null>(null);
   const [groups, setGroups] = useState<DupGroup[]>([]);
   const [open, setOpen] = useState<Set<number>>(() => new Set());
@@ -100,7 +111,17 @@ export function Duplicates(props: Props) {
   }, []);
 
   const effectiveMin = minSize ?? props.defaultMinSize;
-  const scopeId = scopeFolder && focusId !== rootId ? focusId : rootId;
+  const scopeId = props.inFolder ? focusId : rootId;
+  const { onRunning } = props;
+  useEffect(() => {
+    onRunning?.(running);
+  }, [running, onRunning]);
+  useEffect(
+    () => () => {
+      onRunning?.(false);
+    },
+    [onRunning],
+  );
 
   // Counts group fetches: only the newest one is shown.
   const fetchSeq = useRef(0);
@@ -152,29 +173,60 @@ export function Duplicates(props: Props) {
       if (p.generation !== generation) {
         return;
       }
+      const s = searches.get(generation);
+      if (s) {
+        s.progress = p;
+      }
       setProgress(p);
       setRunning(!p.done);
     });
   }, [generation]);
 
+  /** Shows the result of the search once it is done (also if it was started before a remount). */
+  const follow = useCallback(
+    (done: Promise<unknown>) => {
+      done
+        .then(() => {
+          if (!alive.current) {
+            return null;
+          }
+          shown.current = PAGE;
+          return fetchGroups(PAGE, true);
+        })
+        .catch((e: unknown) => {
+          if (alive.current) {
+            onError(errorText(e));
+          }
+        })
+        .finally(() => {
+          if (searches.get(generation)?.done === done) {
+            searches.delete(generation);
+          }
+          if (alive.current) {
+            setRunning(false);
+          }
+        });
+    },
+    [generation, fetchGroups, onError],
+  );
+
+  // A search started before the view was last shown: wait for it again.
+  const resumed = useRef(false);
+  useEffect(() => {
+    const s = searches.get(generation);
+    if (s && !resumed.current) {
+      resumed.current = true;
+      follow(s.done);
+    }
+  }, [generation, follow]);
+
   const start = () => {
     setRunning(true);
     setProgress(null);
-    Disk.FindDuplicates(generation, scopeId, { minSize: effectiveMin })
-      .then(() => {
-        shown.current = PAGE;
-        return fetchGroups(PAGE, true);
-      })
-      .catch((e: unknown) => {
-        if (alive.current) {
-          onError(errorText(e));
-        }
-      })
-      .finally(() => {
-        if (alive.current) {
-          setRunning(false);
-        }
-      });
+    const done = Disk.FindDuplicates(generation, scopeId, { minSize: effectiveMin });
+    searches.set(generation, { done, progress: null });
+    resumed.current = true;
+    follow(done);
   };
   const stop = () => {
     void Disk.CancelDuplicates(generation);
@@ -186,18 +238,25 @@ export function Duplicates(props: Props) {
       sel.selectAll(ids);
     }
   };
-  /** Runs a helper over every group, fetching those not shown yet. */
+  /**
+   * Runs a helper over every group. Those not shown yet are fetched for it,
+   * but not shown: a result can have many thousands of groups.
+   */
   const chooseAll = (pick: (gs: DupGroup[]) => number[]) => {
     const total = page?.total ?? 0;
-    if (groups.length < total) {
-      shown.current = total;
-    }
-    const ready = groups.length >= total ? Promise.resolve(groups) : fetchGroups(total, false);
-    void ready.then((all) => {
-      if (all) {
-        choose(pick(all));
-      }
-    });
+    const ready = groups.length >= total ? Promise.resolve(groups) : allGroups(generation, mode);
+    ready.then(
+      (all) => {
+        if (alive.current) {
+          choose(pick(all));
+        }
+      },
+      (e: unknown) => {
+        if (alive.current) {
+          onError(errorText(e));
+        }
+      },
+    );
   };
 
   const toggle = (key: number) => {
@@ -217,6 +276,37 @@ export function Duplicates(props: Props) {
       : undefined;
   const summary = page?.summary;
   const everyCopy = groups.filter((g) => allChosen(g, sel.ids)).length;
+  // The folder the shown result was searched in, by name.
+  const resultRoot = summary?.rootId ?? rootId;
+  const [rootNames, setRootNames] = useState<ReadonlyMap<number, string>>(() => new Map());
+  useEffect(() => {
+    if (resultRoot === rootId || rootNames.has(resultRoot)) {
+      return;
+    }
+    let live = true;
+    Disk.Node(generation, resultRoot)
+      .then((n) => {
+        if (live) {
+          setRootNames((prev) => new Map(prev).set(resultRoot, n.name));
+        }
+      })
+      .catch(() => {
+        // Gone since (moved to the trash): the summary says "a folder".
+      });
+    return () => {
+      live = false;
+    };
+  }, [generation, resultRoot, rootId, rootNames]);
+  const resultScope =
+    resultRoot === rootId
+      ? "the whole scan"
+      : rootNames.has(resultRoot)
+        ? `“${displayName(rootNames.get(resultRoot) ?? "")}”`
+        : resultRoot === focusId
+          ? `“${props.focusName}”`
+          : "a folder";
+  // The scope or the smallest size were changed since: the result shown is for others.
+  const outdated = !!summary && !running && (summary.rootId !== scopeId || summary.minSize !== effectiveMin);
 
   return (
     <div className="flex h-full flex-col bg-canvas">
@@ -229,37 +319,31 @@ export function Duplicates(props: Props) {
             >
               <Square className="size-3.5" /> Stop
             </button>
+          ) : page && !outdated ? (
+            <button
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 font-medium text-fg focus-ring enabled:hover:bg-sunken enabled:active:bg-pressed disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={!!blocked}
+              title={blocked ?? "Compare the files again (they may have changed)"}
+              onClick={start}
+            >
+              <RefreshCw className="size-3.5" /> Search again
+            </button>
           ) : (
             <button
-              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 font-medium text-on-accent focus-ring hover:bg-accent-hover disabled:opacity-45"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 font-medium text-on-accent focus-ring enabled:hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
               disabled={!!blocked}
               title={blocked}
               onClick={start}
             >
               {page ? <RefreshCw className="size-3.5" /> : <Play className="size-3.5" />}
-              {page ? "Search again" : "Find duplicates"}
+              {page ? "Update results" : "Find duplicates"}
             </button>
           )}
-          <label className="flex items-center gap-1.5 text-fg-muted">
-            <span>In</span>
-            <select
-              aria-label="Where to look"
-              className="h-7 max-w-48 rounded-md border border-line-strong bg-surface px-1.5 text-fg focus-ring disabled:opacity-50"
-              value={scopeFolder && focusId !== rootId ? "folder" : "scan"}
-              disabled={running}
-              onChange={(e) => {
-                setScopeFolder(e.target.value === "folder");
-              }}
-            >
-              <option value="scan">the whole scan</option>
-              {focusId !== rootId && <option value="folder">{props.focusName || "this folder"}</option>}
-            </select>
-          </label>
           <label className="flex items-center gap-1.5 text-fg-muted">
             <span>Files</span>
             <select
               aria-label="Smallest file compared"
-              className="h-7 rounded-md border border-line-strong bg-surface px-1.5 text-fg focus-ring disabled:opacity-50"
+              className="h-7 rounded-md border border-control bg-surface px-1.5 text-fg focus-ring disabled:opacity-50"
               value={effectiveMin}
               disabled={running}
               onChange={(e) => {
@@ -276,6 +360,12 @@ export function Duplicates(props: Props) {
             </select>
           </label>
         </div>
+        {outdated && (
+          <p role="status" className="text-[12px] text-warn-text">
+            The results below are for {resultScope} ({sizeLabel(summary.minSize)}). Update results to search with the
+            new choice.
+          </p>
+        )}
         {running && <ProgressLine progress={progress} />}
       </div>
 
@@ -287,98 +377,162 @@ export function Duplicates(props: Props) {
         />
       ) : (
         page && (
-          <div className="min-h-0 flex-1 overflow-auto">
-            <div className="px-4 pt-3.5 pb-2">
-              {page.total === 0 ? (
-                <div className="text-[15px] font-medium text-fg-muted">
-                  {summary?.cancelled ? "No duplicates found before stopping" : "No duplicates found"}
+          <GroupList
+            header={
+              <>
+                <div className="px-4 pt-3.5 pb-2">
+                  {page.total === 0 ? (
+                    <div className="text-[15px] font-medium text-fg-muted">
+                      {summary?.cancelled ? "No duplicates found before stopping" : "No duplicates found"}
+                    </div>
+                  ) : (
+                    <div className="tabular text-[15px] text-fg">
+                      <span className="font-semibold">{formatBytes(page.wasted)}</span>
+                      <span className="text-fg-muted">
+                        {" "}
+                        in extra copies · {formatCount(page.total)} {page.total === 1 ? "group" : "groups"},{" "}
+                        {formatCount(page.files)} files
+                      </span>
+                    </div>
+                  )}
+                  {summary && <SummaryLine summary={summary} scope={resultScope} />}
                 </div>
-              ) : (
-                <div className="tabular text-[15px] text-fg">
-                  <span className="font-semibold">{formatBytes(page.wasted)}</span>
-                  <span className="text-fg-muted">
-                    {" "}
-                    in extra copies · {formatCount(page.total)} {page.total === 1 ? "group" : "groups"},{" "}
-                    {formatCount(page.files)} files
-                  </span>
-                </div>
-              )}
-              {summary && (
-                <SummaryLine
-                  summary={summary}
-                  scope={
-                    summary.rootId === rootId
-                      ? "the whole scan"
-                      : summary.rootId === focusId
-                        ? `“${props.focusName}”`
-                        : "a folder"
-                  }
-                />
-              )}
-            </div>
-            {page.total > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3">
-                <span className="mr-1 text-[12px] text-fg-subtle">Select all copies but</span>
-                <HelperButton
-                  onClick={() => {
-                    chooseAll((gs) => othersOfAll(gs, "newest"));
-                  }}
-                >
-                  the newest
-                </HelperButton>
-                <HelperButton
-                  onClick={() => {
-                    chooseAll((gs) => othersOfAll(gs, "oldest"));
-                  }}
-                >
-                  the oldest
-                </HelperButton>
-                <span className="basis-full text-[12px] text-fg-subtle">
-                  Or right-click a copy to keep the copies in its folder.
-                </span>
-              </div>
-            )}
-            {everyCopy > 0 && (
-              <div
-                role="alert"
-                className="mx-3 mb-2 flex gap-2 rounded-md border border-danger/40 bg-danger/8 px-3 py-2 text-[12px] text-danger-text"
-              >
-                <TriangleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
-                <span>
-                  Every copy of {everyCopy === 1 ? "a file" : `${formatCount(everyCopy)} files`} is selected. Moving
-                  them would leave no copy; those are refused. Deselect at least one copy of each.
-                </span>
-              </div>
-            )}
-            <div className="space-y-2 px-3 pb-3">
-              {groups.map((g) => (
+                {page.total > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3">
+                    <span className="mr-1 text-[12px] text-fg-subtle">Select all copies but</span>
+                    <HelperButton
+                      onClick={() => {
+                        chooseAll((gs) => othersOfAll(gs, "newest"));
+                      }}
+                    >
+                      the newest
+                    </HelperButton>
+                    <HelperButton
+                      onClick={() => {
+                        chooseAll((gs) => othersOfAll(gs, "oldest"));
+                      }}
+                    >
+                      the oldest
+                    </HelperButton>
+                    <span className="basis-full text-[12px] text-fg-subtle">
+                      Or use Keep folder on a copy to keep the copies in its folder.
+                    </span>
+                  </div>
+                )}
+                {everyCopy > 0 && (
+                  <div
+                    role="alert"
+                    className="mx-3 mb-2 flex gap-2 rounded-md border border-danger/40 bg-danger/8 px-3 py-2 text-[12px] text-danger-text"
+                  >
+                    <TriangleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
+                    <span>
+                      Every copy of {everyCopy === 1 ? "a file" : `${formatCount(everyCopy)} files`} is selected. Moving
+                      them would leave no copy; those are refused. Deselect at least one copy of each.
+                    </span>
+                  </div>
+                )}
+              </>
+            }
+            groups={groups}
+            total={page.total}
+            open={open}
+            onToggle={toggle}
+            onMore={() => {
+              shown.current = groups.length + PAGE;
+              void fetchGroups(shown.current, false);
+            }}
+            groupProps={props}
+            chooseAll={chooseAll}
+          />
+        )
+      )}
+    </div>
+  );
+}
+
+/** Pages through all the groups of the stored result, without showing them. */
+async function allGroups(generation: number, mode: Mode): Promise<DupGroup[]> {
+  const all: DupGroup[] = [];
+  for (;;) {
+    const p = await Disk.DuplicateGroups(generation, all.length, 1000, mode);
+    const got = p.groups ?? [];
+    all.push(...got);
+    if (all.length >= p.total || got.length === 0) {
+      return all;
+    }
+  }
+}
+
+/**
+ * The summary and the groups, virtualized: only the groups in view are
+ * drawn, however many were fetched. The summary scrolls with them, as the
+ * first item.
+ */
+function GroupList({
+  header,
+  groups,
+  total,
+  open,
+  onToggle,
+  onMore,
+  groupProps,
+  chooseAll,
+}: {
+  header: React.ReactNode;
+  groups: DupGroup[];
+  total: number;
+  open: ReadonlySet<number>;
+  onToggle: (key: number) => void;
+  onMore: () => void;
+  groupProps: Props;
+  chooseAll: (pick: (gs: DupGroup[]) => number[]) => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const more = groups.length < total ? 1 : 0;
+  const virtualizer = useVirtualizer({
+    count: 1 + groups.length + more,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (i) => (i === 0 ? 120 : GROUP_HEIGHT),
+    getItemKey: (i) => (i === 0 ? "header" : (groups[i - 1]?.key ?? "more")),
+    overscan: 6,
+  });
+  return (
+    <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
+      <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+        {virtualizer.getVirtualItems().map((v) => {
+          const g = v.index > 0 ? groups[v.index - 1] : undefined;
+          return (
+            <div
+              key={v.key}
+              data-index={v.index}
+              ref={virtualizer.measureElement}
+              className={`absolute inset-x-0 top-0 ${v.index === 0 ? "" : "px-3 pb-2"}`}
+              style={{ transform: `translateY(${v.start}px)` }}
+            >
+              {v.index === 0 ? (
+                header
+              ) : g ? (
                 <Group
-                  key={g.key}
                   group={g}
                   open={open.has(g.key)}
                   onToggle={() => {
-                    toggle(g.key);
+                    onToggle(g.key);
                   }}
                   chooseAll={chooseAll}
-                  {...props}
+                  {...groupProps}
                 />
-              ))}
-              {groups.length < page.total && (
+              ) : (
                 <button
                   className="mx-auto flex h-8 items-center rounded-md px-3 text-[12px] font-medium text-accent-text focus-ring hover:bg-hover"
-                  onClick={() => {
-                    shown.current = groups.length + PAGE;
-                    void fetchGroups(shown.current, false);
-                  }}
+                  onClick={onMore}
                 >
-                  Show {formatCount(Math.min(PAGE, page.total - groups.length))} more of{" "}
-                  {formatCount(page.total - groups.length)}
+                  Show {formatCount(Math.min(PAGE, total - groups.length))} more of {formatCount(total - groups.length)}
                 </button>
               )}
             </div>
-          </div>
-        )
-      )}
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -462,12 +616,9 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
   const every = allChosen(g, sel.ids);
   const chosen = files.filter((f) => sel.ids.has(f.id)).length;
   const name = files[0]?.path.split(/[\\/]/).pop() ?? "";
-  const quietFocus = useRef(false);
-  const focusQuietly = (el: HTMLElement) => {
-    quietFocus.current = true;
-    el.focus();
-    quietFocus.current = false;
-  };
+  // One Tab stop per group: the cursor's copy, else the first. Focus alone
+  // never selects (Tab passes through without changing the selection).
+  const stop = files.some((f) => f.id === sel.cursor) ? sel.cursor : files[0]?.id;
   const keepIn = (keep: Keep) => {
     sel.selectAll(chooseInGroup(sel.ids, files, keep));
   };
@@ -527,31 +678,28 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
               const selected = sel.ids.has(f.id);
               const dir = dirOf(f.path);
               const rel = dir.startsWith(rootPath) ? dir.slice(rootPath.length).replace(/^[\\/]/, "") : dir;
+              const keepFolder = () => {
+                chooseAll((gs) => othersOutside(gs, dir, ignoreCase));
+              };
               const keepHere: MenuItem = {
                 label: "Keep the copies in this folder",
-                hint: "Selects, in every group with a copy here, the copies elsewhere",
+                hint: KEEP_HINT,
                 icon: FolderCheck,
                 separatorBefore: true,
-                onSelect: () => {
-                  chooseAll((gs) => othersOutside(gs, dir, ignoreCase));
-                },
+                onSelect: keepFolder,
               };
+              const tab = f.id === stop ? 0 : -1;
               return (
                 <div
                   key={f.id}
                   data-id={f.id}
                   data-item=""
-                  tabIndex={0}
+                  tabIndex={tab}
                   role="option"
                   aria-selected={selected}
                   className={`group flex h-11 cursor-default items-center gap-2 pr-3 pl-9 outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)] ${
                     selected ? (every ? "bg-danger/10" : "bg-select") : "hover:bg-hover"
                   }`}
-                  onFocus={() => {
-                    if (!quietFocus.current && !(sel.multi && selected)) {
-                      onSelect(f.id);
-                    }
-                  }}
                   onMouseDown={(e) => {
                     if (e.button === 2 && selected) {
                       e.preventDefault(); // right-click on the selection: the menu acts on all of it
@@ -560,9 +708,9 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
                     const mods = modsOf(e);
                     if (mods.toggle || mods.range) {
                       e.preventDefault();
-                      focusQuietly(e.currentTarget);
+                      e.currentTarget.focus();
                       sel.click(order, f.id, mods);
-                    } else if (sel.multi && selected) {
+                    } else {
                       onSelect(f.id);
                     }
                   }}
@@ -581,14 +729,13 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
                       }
                       const id = Number(next.dataset.id);
                       const mods = modsOf(e);
+                      next.focus();
                       if (mods.range) {
-                        focusQuietly(next);
                         sel.extend(order, id);
                       } else if (mods.toggle) {
-                        focusQuietly(next);
                         sel.moveCursor(id);
                       } else {
-                        next.focus();
+                        onSelect(id);
                       }
                     } else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) {
                       e.preventDefault();
@@ -615,6 +762,19 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
                   ) : null}
                   {mark.newest === f.id && <Chip>newest</Chip>}
                   {mark.oldest === f.id && <Chip>oldest</Chip>}
+                  {chosen > 0 && !selected && <Chip keep>keep</Chip>}
+                  <button
+                    tabIndex={tab}
+                    className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-fg-muted opacity-0 focus-ring group-focus-within:opacity-100 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
+                    title={KEEP_HINT}
+                    aria-label={`Keep the copies in ${displayName(rel || dir)}`}
+                    onMouseDown={(e) => {
+                      e.stopPropagation(); // the selection stays as it is
+                    }}
+                    onClick={keepFolder}
+                  >
+                    <FolderCheck className="size-3.5" /> Keep folder
+                  </button>
                   <span className="tabular w-24 shrink-0 text-right text-[12px] text-fg-muted">
                     {formatDate(f.mtime)}
                   </span>
@@ -628,10 +788,17 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
   );
 }
 
-function Chip({ children }: { children: React.ReactNode }) {
+function Chip({ children, keep }: { children: React.ReactNode; keep?: boolean }) {
   return (
-    <span className="shrink-0 rounded-full border border-line-strong px-1.5 text-[11px] leading-4 text-fg-muted">
+    <span
+      className={`shrink-0 rounded-full border px-1.5 text-[11px] leading-4 ${
+        keep ? "border-accent/50 text-accent-text" : "border-line-strong text-fg-muted"
+      }`}
+      title={keep ? "Not selected: this copy stays" : undefined}
+    >
       {children}
     </span>
   );
 }
+
+const KEEP_HINT = "Selects, in every group with a copy in this folder, the copies elsewhere";

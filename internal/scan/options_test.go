@@ -287,3 +287,24 @@ func TestFollowLinksNested(t *testing.T) {
 		t.Errorf("after a refresh: %d bytes, want 3000", p)
 	}
 }
+
+// A link is not followed where the scan would not descend: into a kernel
+// filesystem, a bind mount, or a folder inside one.
+func TestFollowOffLimits(t *testing.T) {
+	sep := string(filepath.Separator)
+	proc, bind := sep+"proc", filepath.Join(sep+"srv", "bind")
+	s := &Scan{pseudo: map[string]bool{proc: true, sep + "mnt": false}, binds: map[string]bool{bind: true}}
+	for path, want := range map[string]bool{
+		proc:                                 true,
+		filepath.Join(proc, "self", "fd"):    true,
+		bind:                                 true,
+		filepath.Join(bind, "x"):             true,
+		filepath.Join(sep+"mnt", "data"):     false,
+		filepath.Join(sep+"srv", "bindings"): false,
+		sep:                                  false,
+	} {
+		if got := s.offLimits(path); got != want {
+			t.Errorf("offLimits(%s) = %v, want %v", path, got, want)
+		}
+	}
+}

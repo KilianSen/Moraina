@@ -150,7 +150,7 @@ func (t *Tree) Age(id uint32, m Mode, now time.Time, opts AgeOptions) AgeReport 
 	// A post-order walk: a directory's newest time is known when it is
 	// left. A stale directory replaces the stale ones found inside it.
 	var cands []ranked
-	stack := []ageFrame{{n: start, newest: start.MTime}}
+	stack := []ageFrame{{n: start, newest: start.MTime()}}
 	for len(stack) > 0 {
 		f := &stack[len(stack)-1]
 		if f.i == 0 {
@@ -162,11 +162,11 @@ func (t *Tree) Age(id uint32, m Mode, now time.Time, opts AgeOptions) AgeReport 
 			switch {
 			case hide && c.has(flagHidden):
 			case c.IsDir():
-				stack = append(stack, ageFrame{n: c, newest: c.MTime, mark: len(cands)})
+				stack = append(stack, ageFrame{n: c, newest: c.MTime(), mark: len(cands)})
 			default:
-				f.newest = max(f.newest, c.MTime)
+				f.newest = max(f.newest, c.MTime())
 				if !c.has(flagLink) {
-					b := &rep.Buckets[bucketOf(rep.Buckets, c.MTime)]
+					b := &rep.Buckets[bucketOf(rep.Buckets, c.MTime())]
 					b.Size += c.Size()
 					b.Alloc += c.Alloc()
 					b.Files++
@@ -209,7 +209,7 @@ func latest(r *reader, n *Node) int64 {
 	if !r.t.hideHidden.Load() {
 		return newest(r, n)
 	}
-	out := n.MTime
+	out := n.MTime()
 	stack := []*Node{n}
 	for len(stack) > 0 {
 		d := stack[len(stack)-1]
@@ -219,7 +219,7 @@ func latest(r *reader, n *Node) int64 {
 			if c.has(flagHidden) {
 				continue
 			}
-			out = max(out, c.MTime)
+			out = max(out, c.MTime())
 			if len(c.children) > 0 {
 				stack = append(stack, c)
 			}
@@ -255,7 +255,7 @@ func (t *Tree) TreemapAges(id uint32, m Mode) *TMNode {
 		switch {
 		case n == nil:
 		case !n.IsDir():
-			tm.T = n.MTime
+			tm.T = n.MTime()
 		default:
 			tm.T = latest(r, n)
 		}

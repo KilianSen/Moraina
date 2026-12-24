@@ -5,10 +5,7 @@ import { Disk, type DeniedInfo, Elevation, type Progress, type StartupInfo } fro
 import { formatCount } from "../lib/format";
 import { displayName } from "../lib/display";
 import { Name } from "./Name";
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
+import { errorText } from "../lib/errors";
 
 const folders = (n: number) => `${formatCount(n)} ${n === 1 ? "folder" : "folders"}`;
 
@@ -158,7 +155,6 @@ export function ElevationBanner({
         <button
           className="flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 focus-ring hover:bg-hover"
           aria-expanded={open}
-          title={paths.map(displayName).join("\n")}
           onClick={() => {
             setOpen((o) => !o);
           }}

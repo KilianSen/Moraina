@@ -14,7 +14,7 @@ import (
 // the largest entries; useful for profiling the scanner and the queries
 // the GUI runs.
 func runBench(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	cmd := newCommand("bench", "bench [flags] [path]", stderr)
+	cmd := newCommand("bench", "bench [flags] [path]", stdout)
 	var opts scan.Options
 	addScanOptionFlags(cmd.fs, &opts)
 	var compare bool
@@ -25,8 +25,8 @@ func runBench(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	if err != nil {
 		return err
 	}
-	if opts.Workers < 0 {
-		return &usageError{msg: "-workers cannot be negative", cmd: "bench"}
+	if opts.Workers < 0 || limit < 0 {
+		return &usageError{msg: "-workers and -diffs cannot be negative", cmd: "bench"}
 	}
 	if compare {
 		return runCompare(ctx, root, opts, limit, stdout, stderr)
@@ -50,7 +50,7 @@ func runBench(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	}
 	w := &errWriter{w: stdout}
 	w.printf("%s: %s files, %s dirs, %s (on disk %s), %d errors in %v (%.0f entries/s, %s), heap %s\n",
-		p.RootPath, thousands(p.Files), thousands(p.Dirs), humanSize(p.Bytes), humanSize(s.Tree.Root.Alloc()), p.Errors,
+		escapeControl(p.RootPath), thousands(p.Files), thousands(p.Dirs), humanSize(p.Bytes), humanSize(s.Tree.Root.Alloc()), p.Errors,
 		secs, float64(p.Files+p.Dirs)/max(secs.Seconds(), 1e-3), lister, humanSize(int64(ms.HeapAlloc)))
 	if why := s.MFTFallback(); why != "" {
 		w.printf("master file table not used: %s\n", why)
@@ -72,15 +72,15 @@ func runBench(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 
 	w.printf("\nLargest children:\n")
 	for i := 1; i < min(len(rows), 11); i++ {
-		w.printf("  %10s  %s\n", humanSize(rows[i].Size), rows[i].Name)
+		w.printf("  %10s  %s\n", humanSize(rows[i].Size), escapeControl(rows[i].Name))
 	}
 	w.printf("\nLargest files:\n")
 	for _, f := range top {
-		w.printf("  %10s  %s\n", humanSize(f.Size), f.Name)
+		w.printf("  %10s  %s\n", humanSize(f.Size), escapeControl(f.Name))
 	}
 	w.printf("\nLargest types:\n")
 	for _, e := range exts[:min(len(exts), 8)] {
-		w.printf("  %10s  %-8s %s files\n", humanSize(e.Size), e.Ext, thousands(e.Count))
+		w.printf("  %10s  %-8s %s files\n", humanSize(e.Size), escapeControl(e.Ext), thousands(e.Count))
 	}
 	return w.err
 }

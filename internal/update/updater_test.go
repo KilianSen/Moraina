@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -211,11 +212,12 @@ func TestPortableEndToEnd(t *testing.T) {
 	if err := u2.Apply([]string{"--scan", "/x"}); err != nil {
 		t.Fatal(err)
 	}
-	if readFile(t, exe) != newExe || readFile(t, exe+".old") != "the old exe" {
+	olds := siblings(t, exe, ".diskvis.exe.old-*")
+	if readFile(t, exe) != newExe || len(olds) != 1 || readFile(t, olds[0]) != "the old exe" {
 		t.Error("the exe was not replaced")
 	}
-	if _, err := os.Stat(exe + ".new"); !errors.Is(err, os.ErrNotExist) {
-		t.Error(".new left behind")
+	if news := siblings(t, exe, ".diskvis.exe.new-*"); len(news) != 0 {
+		t.Errorf(".new left behind: %v", news)
 	}
 	want := []string{exe, "--scan", "/x", fmt.Sprintf("%s=%d", WaitFlag, os.Getpid())}
 	if len(st.calls) != 1 || !slices.Equal(st.calls[0], want) {
@@ -226,7 +228,7 @@ func TestPortableEndToEnd(t *testing.T) {
 	cfg := u.cfg
 	cfg.Current = "2026.12.3"
 	u3 := New(cfg)
-	if _, err := os.Stat(exe + ".old"); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(olds[0]); !errors.Is(err, os.ErrNotExist) {
 		t.Error("the old exe was not removed")
 	}
 	if _, err := os.Stat(filepath.Dir(staged)); !errors.Is(err, os.ErrNotExist) {
@@ -235,6 +237,16 @@ func TestPortableEndToEnd(t *testing.T) {
 	if s := u3.Check(ctx, true, true); s.State != StateUpToDate {
 		t.Errorf("new version: %+v", s)
 	}
+}
+
+// siblings returns the files beside path matching pattern.
+func siblings(t *testing.T, path, pattern string) []string {
+	t.Helper()
+	m, err := filepath.Glob(filepath.Join(filepath.Dir(path), pattern))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
 }
 
 func TestNotifyOnly(t *testing.T) {
@@ -396,10 +408,8 @@ func TestReplaceFileRollback(t *testing.T) {
 	if readFile(t, target) != "old" {
 		t.Error("the old file did not come back")
 	}
-	for _, p := range []string{target + ".new", target + ".old"} {
-		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s left behind", p)
-		}
+	if left := siblings(t, target, ".diskvis.*"); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 
 	if _, err := replaceFile(target, staged, sha256.Sum256([]byte("other")), func() error { return nil }); !errors.Is(err, ErrBadChecksum) {
@@ -409,9 +419,18 @@ func TestReplaceFileRollback(t *testing.T) {
 		t.Error("replaced despite the wrong checksum")
 	}
 
+	// A link planted where the new file used to go (a fixed name) is
+	// not written through.
+	victim := filepath.Join(dir, "victim")
+	_ = os.WriteFile(victim, []byte("victim"), 0o600)
+	_ = os.Symlink(victim, target+".new") // may fail on Windows without the privilege
 	left, err := replaceFile(target, staged, want, func() error { return nil })
-	if err != nil || readFile(t, target) != "new" || len(left) != 1 || left[0] != target+".old" {
+	if err != nil || readFile(t, target) != "new" || len(left) != 1 || !leftoverOf(target, left[0]) ||
+		readFile(t, left[0]) != "old" {
 		t.Errorf("replace: %v %v", left, err)
+	}
+	if readFile(t, victim) != "victim" {
+		t.Error("wrote through a planted link")
 	}
 	if fi, _ := os.Stat(target); runtime.GOOS != "windows" && fi.Mode().Perm()&0o100 == 0 {
 		t.Error("the new file is not executable")
@@ -438,11 +457,10 @@ func TestInstallerApply(t *testing.T) {
 	if call[0] != helper || readFile(t, helper) != "the old exe" {
 		t.Errorf("helper %s", call[0])
 	}
-	sum := sha256.Sum256([]byte("the new installer"))
 	wantArgs := []string{
 		HelperFlag, fmt.Sprintf("%s=%d", WaitFlag, os.Getpid()),
 		"--installer=" + filepath.Join(u.cfg.Dir, "2026.12.3", "diskvis-2026.12.3-windows-amd64-setup.exe"),
-		"--sha256=" + hex.EncodeToString(sum[:]), "--dir=" + installDir, "--exe=diskvis.exe",
+		"--dir=" + installDir, "--exe=diskvis.exe",
 		"--", "--open", "/a.diskvis",
 	}
 	if !slices.Equal(call[1:], wantArgs) {
@@ -459,18 +477,214 @@ func TestInstallerApply(t *testing.T) {
 }
 
 func TestHelperVerifiesInstaller(t *testing.T) {
-	dir := t.TempDir()
-	inst := filepath.Join(dir, "setup.exe")
-	_ = os.WriteFile(inst, []byte("tampered"), 0o600)
-	sum := sha256.Sum256([]byte("original"))
-	if err := installVerified(inst, hex.EncodeToString(sum[:]), dir); !errors.Is(err, ErrBadChecksum) {
+	pub, priv := newKey(t)
+	updates := t.TempDir()
+	name := "diskvis-2026.12.3-windows-amd64-setup.exe"
+	vdir := filepath.Join(updates, "2026.12.3")
+	inst := filepath.Join(vdir, name)
+	stage := func(contents string, key ed25519.PrivateKey) {
+		t.Helper()
+		if err := os.MkdirAll(vdir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		sums := []byte(sumLine([]byte("original"), name))
+		if err := os.WriteFile(inst, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := saveSums(vdir, sums, Sign(sums, key)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := helperConfig{
+		key: pub, updates: updates, target: Target{OS: "windows", Arch: "amd64", Kind: KindInstaller},
+		installDir: func(string) bool { return true },
+	}
+	check := func(path string) error {
+		f, err := checkInstaller(path, cfg)
+		if err == nil {
+			_ = f.Close()
+		}
+		return err
+	}
+
+	stage("original", priv)
+	if err := check(inst); err != nil {
+		t.Fatalf("genuine installer: %v", err)
+	}
+	stage("tampered", priv)
+	if err := check(inst); !errors.Is(err, ErrBadChecksum) {
 		t.Errorf("tampered installer: %v", err)
 	}
-	if err := installVerified(inst, "zz", dir); err == nil {
-		t.Error("bad checksum argument accepted")
+	// Checksums made up by someone else (the state file, or the files
+	// beside the installer, are anyone's to change).
+	_, otherPriv := newKey(t)
+	stage("original", otherPriv)
+	if err := check(inst); !errors.Is(err, ErrBadSignature) {
+		t.Errorf("checksums signed with another key: %v", err)
 	}
-	if code := RunHelper([]string{"--dir=relative", "--installer=" + inst}); code != 2 {
+	stage("original", priv)
+	// Anywhere but a staged update in the updater's folder.
+	elsewhere := filepath.Join(t.TempDir(), "2026.12.3", name)
+	_ = os.MkdirAll(filepath.Dir(elsewhere), 0o700)
+	for _, p := range []string{
+		elsewhere,
+		filepath.Join(vdir, "other.exe"),
+		filepath.Join(updates, "v2026.12.3", name),
+		filepath.Join(updates, name),
+		"relative.exe",
+	} {
+		if err := check(p); !errors.Is(err, ErrNotStaged) {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	if code := runHelper([]string{"--dir=relative", "--installer=" + inst}, cfg); code != 2 {
 		t.Errorf("relative dir: exit %d", code)
+	}
+	cfg.installDir = func(string) bool { return false }
+	if code := runHelper([]string{"--dir=" + updates, "--installer=" + inst}, cfg); code != 2 {
+		t.Errorf("not an install folder: exit %d", code)
+	}
+}
+
+// The state file is in the user's profile, where any program the user
+// runs can change it: it must not get anything installed that the
+// release's signed checksums do not list, nor anything removed outside the
+// updater's files.
+func TestStateFileNotTrusted(t *testing.T) {
+	pub, priv := newKey(t)
+	f := newFakeRelease(t, priv)
+	u, exe, st := portableSetup(t, f, pub, "2026.11.2")
+	if s := u.Check(context.Background(), false, true); s.State != StateReady {
+		t.Fatalf("check: %+v", s)
+	}
+	staged := *u.st.Staged
+	evil := []byte("evil exe")
+	evilSum := sha256.Sum256(evil)
+	edit := func(fn func(*persisted)) *Updater {
+		t.Helper()
+		var p persisted
+		path := filepath.Join(u.cfg.Dir, stateFile)
+		if err := json.Unmarshal([]byte(readFile(t, path)), &p); err != nil {
+			t.Fatal(err)
+		}
+		fn(&p)
+		b, _ := json.Marshal(p)
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return New(u.cfg)
+	}
+
+	// The staged file replaced, the state file given its checksum.
+	if err := os.WriteFile(staged.Path, evil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u2 := edit(func(p *persisted) { p.Staged.SHA256 = hex.EncodeToString(evilSum[:]) })
+	if err := u2.Apply(nil); !errors.Is(err, ErrBadChecksum) {
+		t.Errorf("replaced staged file: %v", err)
+	}
+
+	// A file elsewhere, with its checksum.
+	other := filepath.Join(t.TempDir(), "2026.12.3", filepath.Base(staged.Path))
+	_ = os.MkdirAll(filepath.Dir(other), 0o700)
+	_ = os.WriteFile(other, evil, 0o600)
+	u3 := edit(func(p *persisted) { p.Staged.Path = other })
+	if err := u3.Apply(nil); !errors.Is(err, ErrNotReady) {
+		t.Errorf("staged file elsewhere: %v", err)
+	}
+	if readFile(t, exe) != "the old exe" || len(st.calls) != 0 {
+		t.Error("installed a file the signed checksums do not list")
+	}
+	if readFile(t, other) != "evil exe" {
+		t.Error("removed a file outside the updater's folder")
+	}
+
+	// Removal only of what updates leave behind.
+	victimDir := t.TempDir()
+	victim := filepath.Join(victimDir, "precious")
+	_ = os.WriteFile(victim, []byte("x"), 0o600)
+	legacy := exe + ".old"
+	fresh := filepath.Join(filepath.Dir(exe), ".diskvis.exe.old-abc")
+	for _, p := range []string{legacy, fresh} {
+		_ = os.WriteFile(p, []byte("old"), 0o600)
+	}
+	edit(func(p *persisted) {
+		p.Cleanup = []string{victimDir, victim, filepath.Dir(exe), exe, legacy, fresh}
+		// An old version, so that its folder would be removed.
+		p.Staged = &Staged{Version: "2026.1.0", Kind: KindPortable, Path: filepath.Join(victimDir, "x")}
+	})
+	if readFile(t, victim) != "x" || readFile(t, exe) != "the old exe" {
+		t.Error("removed something outside the updater's files")
+	}
+	for _, p := range []string{legacy, fresh} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was not removed", p)
+		}
+	}
+}
+
+func TestLeftoverOf(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "diskvis.exe")
+	app := filepath.Join(dir, "DiskVis.app")
+	cases := []struct {
+		target, p string
+		want      bool
+	}{
+		{exe, filepath.Join(dir, ".diskvis.exe.old-1x"), true},
+		{exe, exe + ".old", true},
+		{app, app + ".old-123", true},
+		{app, filepath.Join(dir, ".diskvis-update-42"), true},
+		{exe, exe, false},
+		{exe, dir, false},
+		{exe, filepath.Join(dir, "other.old"), false},
+		{exe, filepath.Join(dir, "sub", ".diskvis.exe.old-1"), false},
+		{exe, filepath.Join(dir, ".diskvis.exe.old-1", ".."), false},
+		{exe, ".diskvis.exe.old-1", false},
+		{"", filepath.Join(dir, ".diskvis-update-1"), false},
+	}
+	for _, c := range cases {
+		if got := leftoverOf(c.target, c.p); got != c.want {
+			t.Errorf("leftoverOf(%q, %q) = %v", c.target, c.p, got)
+		}
+	}
+}
+
+func TestDownloadOnlyFromGitHub(t *testing.T) {
+	for s, want := range map[string]bool{
+		"https://github.com/o/r/releases/download/v1/x":         true,
+		"https://api.github.com/repos/o/r/releases/assets/1":    true,
+		"https://release-assets.githubusercontent.com/github/x": true,
+		"https://objects.githubusercontent.com/x":               true,
+		"http://github.com/o/r/releases/download/v1/x":          false,
+		"https://github.com.evil.example/x":                     false,
+		"https://evilgithubusercontent.com/x":                   false,
+		"https://example.com/x":                                 false,
+		"http://127.0.0.1:8080/x":                               true,
+		"http://localhost/x":                                    true,
+		"file:///C:/x":                                          false,
+	} {
+		u, err := url.Parse(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := allowedURL(u); got != want {
+			t.Errorf("allowedURL(%s) = %v", s, got)
+		}
+	}
+
+	// A redirect elsewhere is not followed.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://example.invalid/evil", http.StatusFound)
+	}))
+	defer srv.Close()
+	dest := filepath.Join(t.TempDir(), "f")
+	err := fetch(context.Background(), srv.Client(), "test", srv.URL+"/x", dest, 0, 100, nil)
+	if !errors.Is(err, errUntrustedHost) {
+		t.Errorf("redirect elsewhere: %v", err)
+	}
+	if err := fetch(context.Background(), srv.Client(), "test", "http://example.invalid/x", dest, 0, 100, nil); !errors.Is(err, errUntrustedHost) {
+		t.Errorf("plain HTTP: %v", err)
 	}
 }
 

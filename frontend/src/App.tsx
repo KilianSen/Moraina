@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
+import { AnimatePresence } from "motion/react";
+import { FolderDown } from "lucide-react";
 import {
   AppLaunch,
   Disk,
@@ -16,11 +18,17 @@ import { Toolbar } from "./components/Chrome";
 import { type ScanRequest, ScanView, type TabState } from "./components/ScanView";
 import { type TabItem, TabStrip } from "./components/TabStrip";
 import { SettingsSheet, type SectionId } from "./components/Settings";
-import { UpdateBanner } from "./components/UpdateBanner";
-import { useUpdateStatus } from "./lib/updates";
-import { SizeMode, modeOf, useSettingsState } from "./lib/settings";
+import { UpdateBadge, UpdateBanner } from "./components/UpdateBanner";
+import { updateNotice, useUpdateStatus } from "./lib/updates";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { CommandPalette } from "./components/CommandPalette";
+import { ElevationOffer, SizeMode, Theme, modeOf, useSettingsState } from "./lib/settings";
 import { baseName, formatTaken, isSnapshotPath, useRecentScans } from "./lib/snapshots";
 import { HistorySheet } from "./components/History";
+import { type ElevateOffer, HealthSheet } from "./components/DriveHealth";
+import { NoticeDialog } from "./components/ContextMenu";
+import { displayName } from "./lib/display";
+import { errorText } from "./lib/errors";
 import { SPARK_DAYS, useHistories } from "./lib/history";
 
 /** A tab: its key, and what it was last asked to show. */
@@ -56,22 +64,63 @@ const pathOf = (st: TabState | undefined) => (st && st.rootPath !== "" ? st.root
 /** A path without trailing separators, for comparing folders ("C:\" and "C:"). */
 const trimPath = (p: string) => p.replace(/[\\/]+$/, "");
 
+/** How many dropped items are opened at once, each in a tab. */
+const MAX_DROPPED = 8;
+
+/**
+ * What a dropped item is: a saved scan to open, a folder to scan, another
+ * file, or why it could not be told.
+ */
+function droppedKind(path: string): Promise<"open" | "scan" | "file" | { error: string }> {
+  if (isSnapshotPath(path)) {
+    return Promise.resolve("open");
+  }
+  return Disk.IsDir(path).then(
+    (dir) => (dir ? "scan" : "file"),
+    (e: unknown) => ({ error: `“${displayName(baseName(path))}” could not be opened: ${errorText(e)}` }),
+  );
+}
+
 export default function App() {
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [recentScans] = useRecentScans(6);
   // The settings (Settings.tsx); the size mode is one of them, so the
   // toolbar switch is remembered there.
-  const { settings, stored, update: updateSettings, reset: resetSettings, error: settingsError } = useSettingsState();
+  const {
+    settings,
+    stored,
+    update: updateSettings,
+    reset: resetSettings,
+    error: settingsError,
+    reload: reloadSettings,
+  } = useSettingsState();
   const prefs = useMemo(
-    () => ({ settings, stored, update: updateSettings, reset: resetSettings, error: settingsError }),
-    [settings, stored, updateSettings, resetSettings, settingsError],
+    () => ({
+      settings,
+      stored,
+      update: updateSettings,
+      reset: resetSettings,
+      error: settingsError,
+      reload: reloadSettings,
+    }),
+    [settings, stored, updateSettings, resetSettings, settingsError, reloadSettings],
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   // The settings section to open with (the history's "Turn it on").
   const [settingsSection, setSettingsSection] = useState<SectionId | undefined>();
   const updateStatus = useUpdateStatus();
+  // A new version: a badge on the Settings button instead of a banner.
+  const notice = updateNotice(updateStatus);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const onOpenSettings = useCallback((section: SectionId) => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  }, []);
   // "Free space over time" (History.tsx), open for a drive.
   const [historyFor, setHistoryFor] = useState<string | null>(null);
+  // "Drive health" (DriveHealth.tsx), open at a drive's health ID ("" for none).
+  const [healthFor, setHealthFor] = useState<string | null>(null);
   const mode = modeOf(settings);
   const setMode = useCallback(
     (m: Mode) => {
@@ -141,7 +190,16 @@ export default function App() {
     setActiveKey(key);
   }, []);
 
+  // Where focus goes once the tab shown changes by closing or switching tabs
+  // (see the effect below); null: it stays where it is.
+  const focusAfterClose = useRef<"strip" | "panel" | null>(null);
+
   const selectTab = useCallback((key: number) => {
+    if (key !== current.current.activeKey) {
+      // Focus in the tab left behind would be lost (it goes inert): into the
+      // tab shown next instead (Ctrl+Tab, a tab picked in the palette).
+      focusAfterClose.current = document.activeElement?.closest("[data-tab-strip]") ? "strip" : "panel";
+    }
     current.current = { ...current.current, activeKey: key };
     setActiveKey(key);
   }, []);
@@ -157,10 +215,11 @@ export default function App() {
   /**
    * Shows a folder or saved scan handed over from outside (a second launch,
    * the tray menu, a dropped file) or picked from the recent scans: in the tab
-   * that already shows it, in the tab shown if that is empty, else in a new tab.
+   * that already shows it, in the tab shown if that is empty, else in a new tab
+   * (always a new one with `here` false: the next of several dropped items).
    */
   const showSomewhere = useCallback(
-    (kind: ScanRequest["kind"], path: string) => {
+    (kind: ScanRequest["kind"], path: string, here = true) => {
       const { tabs: list, activeKey: active, states: st } = current.current;
       const existing = list.find((t) => {
         const s = st.get(t.key);
@@ -178,7 +237,7 @@ export default function App() {
       }
       const shown = st.get(active);
       const request = makeRequest(kind, path);
-      if (!shown || (!shown.generation && !shown.starting)) {
+      if (here && (!shown || (!shown.generation && !shown.starting))) {
         showHere(request);
       } else {
         newTab(request);
@@ -187,9 +246,9 @@ export default function App() {
     [sameRoot, selectTab, showHere, newTab],
   );
 
-  // Where focus goes once a closed tab is gone: the strip, if it was there,
+  // Where focus goes once a tab is closed or switched to (and only then, not
+  // when a scan starts or a drop opens a tab): the strip, if it was there,
   // else the content of the tab shown next.
-  const focusAfterClose = useRef<"strip" | "panel" | null>(null);
   useEffect(() => {
     const where = focusAfterClose.current;
     focusAfterClose.current = null;
@@ -307,32 +366,80 @@ export default function App() {
     [showSomewhere],
   );
 
-  // Files dropped onto the window: a saved scan opens, a folder is scanned.
+  // Files dropped onto the window: each saved scan opens, each folder is
+  // scanned, in a tab of its own (the first in the tab shown, if empty).
   const [dropError, setDropError] = useState<string | null>(null);
   useEffect(
     () =>
       Events.On(WindowFilesDropped, (ev) => {
-        const path = ev.data?.[0];
-        if (!path) {
+        const all = [...new Set(ev.data ?? [])];
+        if (all.length === 0) {
           return;
         }
         setDropError(null);
-        if (isSnapshotPath(path)) {
-          showSomewhere("open", path);
-          return;
-        }
-        Disk.IsDir(path)
-          .then((dir) => {
-            if (dir) {
-              showSomewhere("scan", path);
+        const paths = all.slice(0, MAX_DROPPED);
+        void Promise.all(paths.map((p) => droppedKind(p))).then((kinds) => {
+          const problems: string[] = [];
+          let shown = 0;
+          kinds.forEach((k, i) => {
+            const path = paths[i] ?? "";
+            if (k === "open" || k === "scan") {
+              showSomewhere(k, path, shown === 0);
+              shown++;
             } else {
-              setDropError("Drop a folder to scan it, or a saved scan (.diskvis) to open it.");
+              problems.push(
+                k === "file" ? `“${displayName(baseName(path))}” is neither a folder nor a saved scan` : k.error,
+              );
             }
-          })
-          .catch(console.error);
+          });
+          if (all.length > paths.length) {
+            problems.push(`only the first ${MAX_DROPPED} of ${all.length} dropped items were opened`);
+          }
+          if (problems.length > 0) {
+            setDropError(
+              `${problems.join("; ")}. Drop a folder to scan it, or a saved scan (.diskvis) to open it.`.replace(
+                /^./,
+                (c) => c.toUpperCase(),
+              ),
+            );
+          }
+        });
       }),
     [showSomewhere],
   );
+
+  // While files are dragged over the window: say what dropping them does.
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    const enter = (e: DragEvent) => {
+      if (hasFiles(e)) {
+        depth++;
+        setDragging(true);
+      }
+    };
+    const leave = (e: DragEvent) => {
+      if (hasFiles(e) && --depth <= 0) {
+        depth = 0;
+        setDragging(false);
+      }
+    };
+    const end = () => {
+      depth = 0;
+      setDragging(false);
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", end);
+    window.addEventListener("dragend", end);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", end);
+      window.removeEventListener("dragend", end);
+    };
+  }, []);
 
   // The backend remembers the tab order, to restore the tabs next time.
   const order = tabs
@@ -343,18 +450,54 @@ export default function App() {
     void Disk.SetTabOrder(order ? order.split(",").map(Number) : []);
   }, [order]);
 
-  // Window-wide shortcuts: settings, and the tabs.
-  const modalOpen = settingsOpen || historyFor !== null;
+  // Window-wide shortcuts: settings, command palette, and the tabs.
+  const modalOpen = settingsOpen || shortcutsOpen || paletteOpen || historyFor !== null || healthFor !== null;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const ctrl = isMac ? e.metaKey : e.ctrlKey;
+      // Ctrl+K / Cmd+K (or Ctrl+Shift+P / Cmd+Shift+P): command palette.
+      if (
+        ((e.key.toLowerCase() === "k" && ctrl && !e.altKey && !e.shiftKey) ||
+          (e.key.toLowerCase() === "p" && ctrl && e.shiftKey && !e.altKey)) &&
+        !document.querySelector('[aria-modal="true"]:not([data-palette])')
+      ) {
+        e.preventDefault();
+        if (paletteOpen) {
+          setPaletteOpen(false);
+        } else if (!modalOpen) {
+          setPaletteOpen(true);
+        }
+        return;
+      }
+      // Prevent WebView2 F5 / Ctrl+R full-page reload (which wipes all open tabs); rescan instead.
+      if (e.key === "F5" || (e.key.toLowerCase() === "r" && ctrl && !e.altKey && !e.shiftKey)) {
+        e.preventDefault();
+        if (!modalOpen && !document.querySelector('[aria-modal="true"]')) {
+          window.dispatchEvent(new CustomEvent("diskvis:cmd", { detail: "rescan" }));
+        }
+        return;
+      }
       // Ctrl+, (Cmd+, on macOS) opens the settings, as in most desktop apps.
       if (e.key === "," && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
         e.preventDefault();
-        setSettingsOpen(true);
+        // Not over another dialog (a confirmation, the history, an export).
+        if (!modalOpen && !document.querySelector('[aria-modal="true"]')) {
+          setSettingsOpen(true);
+        }
         return;
       }
       if (modalOpen || document.querySelector('[aria-modal="true"]')) {
+        return;
+      }
+      // ? or Ctrl+/ (Cmd+/): the keyboard shortcuts, unless typing.
+      const typing =
+        e.target instanceof HTMLElement && !!e.target.closest("input, textarea, select, [contenteditable='true']");
+      if (
+        ((e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) || (e.key === "/" && ctrl && !e.altKey)) &&
+        !typing
+      ) {
+        e.preventDefault();
+        setShortcutsOpen(true);
         return;
       }
       const key = e.key.toLowerCase();
@@ -383,7 +526,7 @@ export default function App() {
     return () => {
       window.removeEventListener("keydown", onKey);
     };
-  }, [modalOpen, cycleTab, newTab, closeTab, selectTab]);
+  }, [modalOpen, paletteOpen, cycleTab, newTab, closeTab, selectTab]);
 
   const pickFolder = useCallback(
     (inNewTab: boolean) => {
@@ -412,6 +555,9 @@ export default function App() {
   );
   const onHistory = useCallback((path: string) => {
     setHistoryFor(path);
+  }, []);
+  const onHealth = useCallback((id: string) => {
+    setHealthFor(id);
   }, []);
 
   // What the strip shows of each tab.
@@ -450,7 +596,32 @@ export default function App() {
   const scanTabs = tabs.filter((t) => states.get(t.key)?.generation).length;
   const memory = [...states.values()].reduce((sum, s) => sum + (s.generation ? s.memory : 0), 0);
   const activeState = states.get(activeKey);
-  const showStrip = tabs.length > 1 || !!activeState?.generation || !!activeState?.starting;
+  // Drive health's offer to read more as administrator (Windows): the tabs
+  // go along with a scan shown, else the drive is scanned.
+  const activeGeneration = activeState?.generation ?? 0;
+  const canElevate =
+    startup?.elevation === Elevation.KindAdmin &&
+    !startup.elevated &&
+    settings?.elevation.offer !== ElevationOffer.ElevationNever;
+  const elevateOffer = useMemo<ElevateOffer | null>(() => {
+    if (!canElevate) {
+      return null;
+    }
+    const hint =
+      "Windows shares the full health data of most drives only with administrators. Windows will ask you to confirm.";
+    return (volume) =>
+      activeGeneration > 0
+        ? {
+            label: "Rescan as administrator",
+            hint: `${hint} DiskVis then reopens as administrator with your tabs and scans the shown folder again.`,
+            run: () => Disk.RescanElevatedTabs(activeGeneration),
+          }
+        : {
+            label: `Scan ${volume.replace(/\\$/, "")} as administrator`,
+            hint: `${hint} DiskVis then reopens as administrator and scans this drive.`,
+            run: () => Disk.RescanElevated(volume),
+          };
+  }, [canElevate, activeGeneration]);
 
   // Finished scans, for "Compare with a tab"; the same array while nothing
   // about them changes, so the views do not render again.
@@ -474,10 +645,6 @@ export default function App() {
     [finishedKey],
   );
 
-  // The toolbar's slots for the tab shown (its scan controls and search box).
-  const [scanSlot, setScanSlot] = useState<HTMLElement | null>(null);
-  const [searchSlot, setSearchSlot] = useState<HTMLElement | null>(null);
-
   return (
     <div className="flex h-full flex-col" data-file-drop-target>
       <Toolbar
@@ -495,27 +662,90 @@ export default function App() {
           }
         }}
         onPickFolder={pickFolder}
-        recentScans={recentScans}
-        onOpenScan={onOpenInNewTab}
+        onHistory={() => {
+          setHistoryFor(volumes.find((v) => v.available)?.path ?? "");
+        }}
+        onPalette={() => {
+          setPaletteOpen(true);
+        }}
         onSettings={() => {
+          if (notice) {
+            setSettingsSection("updates");
+          }
           setSettingsOpen(true);
         }}
-        scanSlot={setScanSlot}
-        searchSlot={setSearchSlot}
+        settingsBadge={<UpdateBadge status={updateStatus} />}
+        settingsNotice={notice?.text}
+        tabs={
+          <TabStrip
+            tabs={items}
+            activeKey={activeKey}
+            memory={memory}
+            onSelect={selectTab}
+            onClose={closeTab}
+            onNew={() => {
+              newTab(null);
+            }}
+          />
+        }
       />
-      {showStrip && (
-        <TabStrip
-          tabs={items}
-          activeKey={activeKey}
-          memory={memory}
-          onSelect={selectTab}
-          onClose={closeTab}
-          onNew={() => {
-            newTab(null);
-          }}
-        />
-      )}
-      <UpdateBanner status={updateStatus} activeGeneration={activeState?.generation ?? 0} />
+      <UpdateBanner status={updateStatus} activeGeneration={activeState?.generation ?? 0} badged />
+      <AnimatePresence>
+        {shortcutsOpen && (
+          <ShortcutsDialog
+            key="shortcuts"
+            onClose={() => {
+              setShortcutsOpen(false);
+            }}
+          />
+        )}
+        {paletteOpen && (
+          <CommandPalette
+            key="palette"
+            volumes={volumes}
+            recentScans={recentScans}
+            hasScan={!!activeState?.generation}
+            canRescan={!!activeState?.generation && !activeState.scanning && !activeState.snapshot?.remote}
+            mode={mode}
+            theme={settings?.display.theme ?? Theme.ThemeSystem}
+            onScan={(path, inNewTab) => {
+              const request = makeRequest("scan", path);
+              if (inNewTab) {
+                newTab(request);
+              } else {
+                showHere(request);
+              }
+            }}
+            onPickFolder={pickFolder}
+            onOpenRecent={onOpenInNewTab}
+            onNewTab={() => {
+              newTab(null);
+            }}
+            onScanCommand={(cmd) => {
+              window.dispatchEvent(new CustomEvent("diskvis:cmd", { detail: cmd }));
+            }}
+            onMode={setMode}
+            onTheme={(theme) => {
+              void updateSettings((s) => ({ ...s, display: { ...s.display, theme } }));
+            }}
+            onHistory={() => {
+              setHistoryFor(volumes.find((v) => v.available)?.path ?? "");
+            }}
+            onHealth={() => {
+              setHealthFor("");
+            }}
+            onSettings={() => {
+              setSettingsOpen(true);
+            }}
+            onShortcuts={() => {
+              setShortcutsOpen(true);
+            }}
+            onClose={() => {
+              setPaletteOpen(false);
+            }}
+          />
+        )}
+      </AnimatePresence>
       {dropError && (
         <div
           role="alert"
@@ -532,15 +762,15 @@ export default function App() {
           </button>
         </div>
       )}
-      <div className="relative min-h-0 flex-1">
+      <main className="relative min-h-0 flex-1">
         {tabs.map((t) => {
           const isActive = t.key === activeKey;
           return (
             <div
               key={t.key}
               id={`scan-panel-${t.key}`}
-              role={showStrip ? "tabpanel" : undefined}
-              aria-labelledby={showStrip ? `scan-tab-${t.key}` : undefined}
+              role="tabpanel"
+              aria-labelledby={`scan-tab-${t.key}`}
               className={`absolute inset-0 flex flex-col ${isActive ? "" : "invisible"}`}
               inert={!isActive}
             >
@@ -554,19 +784,33 @@ export default function App() {
                 onRefreshVolumes={refreshVolumes}
                 histories={histories}
                 recentScans={recentScans}
-                scanSlot={scanSlot}
-                searchSlot={searchSlot}
                 otherTabs={otherTabs}
                 tabCount={scanTabs}
                 onState={onState}
                 onOpenInNewTab={onOpenInNewTab}
                 onHistory={onHistory}
+                onHealth={onHealth}
+                onOpenSettings={onOpenSettings}
                 sameRoot={sameRoot}
               />
             </div>
           );
         })}
-      </div>
+      </main>
+      {dragging && (
+        <div
+          aria-hidden
+          className="pointer-events-none fixed inset-x-0 top-(--titlebar-height) bottom-0 z-40 flex items-center justify-center bg-canvas/70 p-6"
+        >
+          <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-accent bg-raised px-10 py-8 text-center shadow-xl">
+            <FolderDown className="size-8 text-accent-text" strokeWidth={1.5} />
+            <div className="text-[15px] font-semibold">Drop to open</div>
+            <div className="text-[12px] text-fg-muted">
+              A folder is scanned, a saved scan (.diskvis) opens; each in a tab of its own.
+            </div>
+          </div>
+        </div>
+      )}
       {historyFor !== null && (
         <HistorySheet
           volumes={volumes}
@@ -574,7 +818,7 @@ export default function App() {
           recording={(settings?.integration.historyMinutes ?? 0) > 0}
           onOpenSettings={() => {
             setHistoryFor(null);
-            setSettingsSection("integration");
+            setSettingsSection("history");
             setSettingsOpen(true);
           }}
           onClose={() => {
@@ -582,27 +826,62 @@ export default function App() {
           }}
         />
       )}
-      {settingsOpen && settings && (
-        <SettingsSheet
-          initialSection={settingsSection}
-          activeGeneration={activeState?.generation ?? 0}
-          state={{ ...prefs, settings }}
-          platform={startup?.platform ?? ""}
-          onRescan={
-            // A saved scan from another computer cannot be scanned here.
-            activeState?.generation && !activeState.scanning && !activeState.snapshot?.remote
-              ? () => {
-                  setSettingsOpen(false);
-                  showHere(makeRequest("scan", activeState.rootPath));
-                }
-              : undefined
-          }
+      {healthFor !== null && (
+        <HealthSheet
+          initialId={healthFor || undefined}
+          elevate={elevateOffer}
+          onOpenSettings={() => {
+            setHealthFor(null);
+            setSettingsSection("integration");
+            setSettingsOpen(true);
+          }}
           onClose={() => {
-            setSettingsOpen(false);
-            setSettingsSection(undefined);
+            setHealthFor(null);
           }}
         />
       )}
+      {settingsOpen && !settings && (
+        <NoticeDialog
+          title="The settings could not be loaded"
+          actions={[
+            {
+              label: "Try again",
+              onClick: () => {
+                void prefs.reload();
+              },
+            },
+          ]}
+          onClose={() => {
+            setSettingsOpen(false);
+          }}
+        >
+          <p className="[overflow-wrap:anywhere] select-text">{settingsError ?? "Loading…"}</p>
+        </NoticeDialog>
+      )}
+      <AnimatePresence>
+        {settingsOpen && settings && (
+          <SettingsSheet
+            key="settings"
+            initialSection={settingsSection}
+            activeGeneration={activeState?.generation ?? 0}
+            state={{ ...prefs, settings }}
+            platform={startup?.platform ?? ""}
+            onRescan={
+              // A saved scan from another computer cannot be scanned here.
+              activeState?.generation && !activeState.scanning && !activeState.snapshot?.remote
+                ? () => {
+                    setSettingsOpen(false);
+                    showHere(makeRequest("scan", activeState.rootPath));
+                  }
+                : undefined
+            }
+            onClose={() => {
+              setSettingsOpen(false);
+              setSettingsSection(undefined);
+            }}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -1,8 +1,12 @@
 name: CI
 
+# CI minutes are billed for this private repository (macOS counts 10x,
+# Windows 2x), so CI runs on pull requests only: pushes are checked by the
+# lefthook pre-push hook (lint for all three OSes, Go tests, frontend).
+# Pull requests into staging get the cheap jobs (lint, frontend, Linux
+# tests); the release pull request into master, whose checks are required,
+# gets everything: tests on all three OSes and the builds.
 on:
-  push:
-    branches: [master, staging]
   pull_request:
     branches: [master, staging]
   workflow_dispatch:
@@ -42,7 +46,7 @@ jobs:
       - name: Placeholder for the embedded frontend
         # main.go embeds frontend/dist, which only exists after a frontend build.
         run: mkdir -p frontend/dist && touch frontend/dist/.keep
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.16.0
           args: --build-tags=purego
@@ -71,20 +75,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            race: -race
-          - os: windows-latest
-            race: "" # -race needs cgo and a C compiler
-          - os: macos-latest
-            race: -race
+        # The root package (the Wails app) needs cgo with GTK/WebKitGTK
+        # headers on Linux; the purego tag builds Wails without them, and
+        # cgo stays on for -race. Windows and macOS only for master.
+        include: >-
+          ${{ fromJSON(github.base_ref == 'staging'
+            && '[{"os":"ubuntu-24.04","tags":"-tags=purego"}]'
+            || '[{"os":"ubuntu-24.04","tags":"-tags=purego"},{"os":"windows-latest"},{"os":"macos-latest"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Placeholder for the embedded frontend
+        # main.go embeds frontend/dist, which only exists after a frontend
+        # build; the root package's tests do not need its contents.
+        shell: bash
+        run: mkdir -p frontend/dist && touch frontend/dist/.keep
       - name: go test
-        run: go test ${{ matrix.race }} ./internal/... ./cmd/... ./tools/...
+        # -race needs cgo and a C compiler on every OS: the Windows runner
+        # has MinGW-w64 gcc on PATH, but Go only turns cgo on by itself
+        # where it finds the default compiler, so it is set explicitly.
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ${{ matrix.tags }} ./internal/... ./cmd/... ./tools/... .
       - name: CLI smoke test
         shell: bash
         run: |
@@ -96,6 +110,8 @@ jobs:
   build:
     name: Build (${{ matrix.os }})
     needs: [lint, frontend, test]
+    # The release pull request and manual runs only.
+    if: github.base_ref != 'staging'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

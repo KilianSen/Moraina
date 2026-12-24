@@ -48,7 +48,7 @@ func (t *Tree) DupCandidates(id uint32, minSize int64) []DupFile {
 	})
 	out := make([]DupFile, len(files))
 	for i, f := range files {
-		out[i] = DupFile{ID: f.ID, Path: t.path(f), Size: f.Size(), Alloc: f.Alloc(), MTime: f.MTime}
+		out[i] = DupFile{ID: f.ID, Path: t.path(f), Size: f.Size(), Alloc: f.Alloc(), MTime: f.MTime()}
 	}
 	return out
 }

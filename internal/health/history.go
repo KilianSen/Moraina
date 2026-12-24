@@ -1,0 +1,347 @@
+package health
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"sync"
+	"time"
+
+	"diskvis/internal/configdir"
+	"diskvis/internal/history"
+)
+
+// The health history: a few numbers per drive, taken every few hours, in
+// a JSON Lines file beside the free space history (health.jsonl), one line
+// per round: {"t":…,"d":[{"id":"d…","w":…,"u":…},…]}. Drives are keyed by
+// their ID (a hash: the serial number is never written). It is compacted
+// like the free space history, but kept for five years: wear is slow.
+
+// HistoryFileName is the name of the health history in the config folder.
+const HistoryFileName = "health.jsonl"
+
+// HistoryPath returns where the health history is stored.
+func HistoryPath() (string, error) {
+	return configdir.File(HistoryFileName)
+}
+
+// Retention of the health history.
+var Retention = history.Retention{
+	Full:   30 * 24 * time.Hour,
+	Hourly: 90 * 24 * time.Hour,
+	All:    5 * 366 * 24 * time.Hour,
+}
+
+const (
+	compactEvery = 24 * time.Hour
+	maxDevices   = 64
+)
+
+// Sample is one reading of a drive's health. Fields the drive did not
+// give are nil.
+type Sample struct {
+	// T is when it was taken, in Unix seconds.
+	T int64 `json:"t"`
+	// Written is the data written, in bytes.
+	Written *int64 `json:"w,omitempty"`
+	// PercentUsed is the endurance used.
+	PercentUsed  *int   `json:"u,omitempty"`
+	PowerOnHours *int64 `json:"h,omitempty"`
+	Temperature  *int   `json:"c,omitempty"`
+	Pending      *int64 `json:"p,omitempty"`
+	Reallocated  *int64 `json:"r,omitempty"`
+}
+
+// SampleOf takes the sample of h at now.
+func SampleOf(h *Health, now time.Time) Sample {
+	return Sample{
+		T: now.Unix(), Written: h.DataWritten, PercentUsed: h.PercentUsed, PowerOnHours: h.PowerOnHours,
+		Temperature: h.Temperature, Pending: h.Pending, Reallocated: h.Reallocated,
+	}
+}
+
+// empty reports whether the sample holds no reading.
+func (s Sample) empty() bool {
+	return s.Written == nil && s.PercentUsed == nil && s.PowerOnHours == nil &&
+		s.Temperature == nil && s.Pending == nil && s.Reallocated == nil
+}
+
+type entry struct {
+	ID string `json:"id"`
+	Sample
+}
+
+type line struct {
+	T int64   `json:"t"`
+	D []entry `json:"d"`
+}
+
+// History holds the health samples of every drive, in memory and in its
+// file. It is safe for concurrent use.
+type History struct {
+	mu        sync.Mutex
+	path      string
+	series    map[string][]Sample
+	compacted time.Time
+}
+
+// OpenHistory loads the health history at path ("" keeps it in memory
+// only). A missing file is an empty history; unreadable lines are skipped.
+func OpenHistory(path string) (*History, error) {
+	s := &History{path: path, series: map[string][]Sample{}}
+	if path == "" {
+		return s, nil
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // our own file in the config folder
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return s, nil
+	case err != nil:
+		return s, err
+	}
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		var l line
+		if json.Unmarshal(sc.Bytes(), &l) != nil || l.T <= 0 {
+			continue
+		}
+		for _, e := range l.D[:min(len(l.D), maxDevices)] {
+			if e.ID == "" || e.empty() {
+				continue
+			}
+			e.T = l.T
+			s.series[e.ID] = append(s.series[e.ID], e.Sample)
+		}
+	}
+	for id, list := range s.series {
+		sort.SliceStable(list, func(i, j int) bool { return list[i].T < list[j].T })
+		s.series[id] = list
+	}
+	return s, nil
+}
+
+// Last returns the newest sample of the drive, false if there is none.
+func (s *History) Last(id string) (Sample, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.series[id]
+	if len(list) == 0 {
+		return Sample{}, false
+	}
+	return list[len(list)-1], true
+}
+
+// Due reports whether the drive was last sampled at least every ago.
+func (s *History) Due(id string, now time.Time, every time.Duration) bool {
+	last, ok := s.Last(id)
+	return !ok || now.Sub(time.Unix(last.T, 0)) >= every
+}
+
+// Append records samples of several drives (by ID) taken at now. Empty
+// samples are left out.
+func (s *History) Append(now time.Time, samples map[string]Sample) error {
+	t := now.Unix()
+	round := make([]entry, 0, len(samples))
+	for id, smp := range samples {
+		if id == "" || smp.empty() {
+			continue
+		}
+		smp.T = t
+		round = append(round, entry{ID: id, Sample: smp})
+	}
+	if len(round) == 0 {
+		return nil
+	}
+	slices.SortFunc(round, func(a, b entry) int { return cmp.Compare(a.ID, b.ID) })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range round {
+		list := s.series[e.ID]
+		i := sort.Search(len(list), func(i int) bool { return list[i].T > t })
+		s.series[e.ID] = slices.Insert(list, i, e.Sample)
+	}
+	if s.path == "" {
+		return nil
+	}
+	if now.Sub(s.compacted) >= compactEvery {
+		return s.compactLocked(now)
+	}
+	data, err := json.Marshal(line{T: t, D: round})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o750); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(append(data, '\n'))
+	return errors.Join(werr, f.Close())
+}
+
+// Compact thins out and prunes the history as of now and rewrites the file.
+func (s *History) Compact(now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.compactLocked(now)
+}
+
+func (s *History) compactLocked(now time.Time) error {
+	at := func(x Sample) int64 { return x.T }
+	rounds := map[int64][]entry{}
+	for id, list := range s.series {
+		list = history.DownsampleFunc(list, now, Retention, at)
+		if len(list) == 0 {
+			delete(s.series, id)
+			continue
+		}
+		s.series[id] = list
+		for _, smp := range list {
+			rounds[smp.T] = append(rounds[smp.T], entry{ID: id, Sample: smp})
+		}
+	}
+	s.compacted = now
+	if s.path == "" {
+		return nil
+	}
+	times := make([]int64, 0, len(rounds))
+	for t := range rounds {
+		times = append(times, t)
+	}
+	slices.Sort(times)
+	var buf bytes.Buffer
+	for _, t := range times {
+		r := rounds[t]
+		slices.SortFunc(r, func(a, b entry) int { return cmp.Compare(a.ID, b.ID) })
+		data, err := json.Marshal(line{T: t, D: r})
+		if err != nil {
+			return err
+		}
+		buf.Write(append(data, '\n'))
+	}
+	return history.WriteAtomic(s.path, buf.Bytes())
+}
+
+// Get returns the drive's samples at or after since (Unix seconds), at
+// most maxPoints (0 for all), evenly thinned keeping the newest.
+func (s *History) Get(id string, since int64, maxPoints int) []Sample {
+	s.mu.Lock()
+	list := s.series[id]
+	i := sort.Search(len(list), func(i int) bool { return list[i].T >= since })
+	list = slices.Clone(list[i:])
+	s.mu.Unlock()
+	if maxPoints <= 0 || len(list) <= maxPoints {
+		if list == nil {
+			return []Sample{}
+		}
+		return list
+	}
+	if maxPoints == 1 {
+		return list[len(list)-1:]
+	}
+	out := make([]Sample, 0, maxPoints)
+	last := len(list) - 1
+	for i := range maxPoints {
+		out = append(out, list[i*last/(maxPoints-1)])
+	}
+	return out
+}
+
+// Summary is what the history says about a drive.
+type Summary struct {
+	// Samples is how many samples there are; Since when the first was taken
+	// (Unix seconds, 0 if none).
+	Samples int   `json:"samples"`
+	Since   int64 `json:"since"`
+	// WriteRate is the data written per day over the last 30 days (or as
+	// far back as the history goes, at least a day), nil if unknown.
+	WriteRate *int64 `json:"writeRate"`
+	// WearRate is the endurance used per year, in percent, nil if the
+	// history does not show any wear yet (the drive counts whole
+	// percents: it takes a while).
+	WearRate *float64 `json:"wearRate"`
+	// DaysLeft is a rough estimate of the days until the rated endurance
+	// is used up (100%) at the current wear rate, nil if unknown; 0 when
+	// it already is.
+	DaysLeft *int `json:"daysLeft"`
+	// Baseline is the oldest sample of the last 30 days, the one changes
+	// are measured against; nil if there is none.
+	Baseline *Sample `json:"baseline"`
+}
+
+// Window over which write rates and changes are measured.
+const rateWindow = 30 * 24 * time.Hour
+
+// minWearSpan is how long the history must span before a wear rate is
+// estimated from it.
+const minWearSpan = 14 * 24 * time.Hour
+
+// Summarize computes the write rate and the life estimate of a drive from
+// its history as of now.
+func (s *History) Summarize(id string, now time.Time) Summary {
+	return summarize(s.Get(id, 0, 0), now)
+}
+
+func summarize(list []Sample, now time.Time) Summary {
+	var sum Summary
+	sum.Samples = len(list)
+	if len(list) == 0 {
+		return sum
+	}
+	sum.Since = list[0].T
+	last := list[len(list)-1]
+	from := now.Add(-rateWindow).Unix()
+	i := sort.Search(len(list), func(i int) bool { return list[i].T >= from })
+	if i < len(list) {
+		b := list[i]
+		sum.Baseline = &b
+	}
+	// Write rate: the first sample in the window with a value against the
+	// newest.
+	if last.Written != nil {
+		for _, smp := range list[i:] {
+			if smp.Written == nil {
+				continue
+			}
+			days := float64(last.T-smp.T) / 86400
+			if days >= 1 && *last.Written >= *smp.Written {
+				sum.WriteRate = new(int64(float64(*last.Written-*smp.Written) / days))
+			}
+			break
+		}
+	}
+	// Wear rate: the whole history, since wear moves in whole percents.
+	if last.PercentUsed != nil {
+		u := *last.PercentUsed
+		if u >= wearOut {
+			sum.DaysLeft = new(0)
+		}
+		for _, smp := range list {
+			if smp.PercentUsed == nil {
+				continue
+			}
+			span := time.Duration(last.T-smp.T) * time.Second
+			if span >= minWearSpan && u > *smp.PercentUsed {
+				perDay := float64(u-*smp.PercentUsed) / span.Hours() * 24
+				sum.WearRate = new(perDay * 365)
+				if u < wearOut {
+					days := float64(wearOut-u) / perDay
+					sum.DaysLeft = new(int(math.Min(days, 100*365)))
+				}
+			}
+			break
+		}
+	}
+	return sum
+}

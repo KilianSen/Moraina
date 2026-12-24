@@ -3,9 +3,11 @@ import { createPortal } from "react-dom";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
 import { LineChart, X } from "lucide-react";
 import { Integration, type Sample, type Volume } from "../lib/api";
-import { formatBytes, getUnits } from "../lib/format";
-import { useSize } from "../lib/hooks";
+import { gapLimit, niceTicks } from "../lib/chart";
+import { formatBytes } from "../lib/format";
 import { SPARK_DAYS, useHistories } from "../lib/history";
+import { TimeChart } from "./TimeChart";
+import { Segmented } from "./Segmented";
 
 /** The time ranges the detail view offers, in days. */
 const RANGES: [number, string][] = [
@@ -84,9 +86,19 @@ function linePath(samples: Sample[], w: number, h: number, pad: number) {
     lo = Math.min(lo, s.free);
     hi = Math.max(hi, s.free);
   }
+  // A floor on the span keeps a few MB of churn from looking like a cliff:
+  // 1% of the drive (or of the free space when the size is unknown), at least 64 MiB.
+  const total = samples[samples.length - 1]?.total ?? 0;
+  const size = total > 0 ? total : hi;
+  const floor = Math.max(size * 0.01, 64 * 1024 * 1024);
+  if (hi - lo < floor) {
+    const mid = (hi + lo) / 2;
+    lo = mid - floor / 2;
+    hi = mid + floor / 2;
+  }
   const span = hi - lo || 1;
   const x = (t: number) => pad + ((t - t0) / (t1 - t0 || 1)) * (w - 2 * pad);
-  const y = (f: number) => (hi === lo ? h / 2 : pad + (1 - (f - lo) / span) * (h - 2 * pad));
+  const y = (f: number) => pad + (1 - (f - lo) / span) * (h - 2 * pad);
   const gap = gapLimit(samples);
   let d = "";
   let prev: Sample | undefined;
@@ -98,68 +110,9 @@ function linePath(samples: Sample[], w: number, h: number, pad: number) {
   return d;
 }
 
-/**
- * The longest stretch between two samples drawn as a line: four times the
- * usual spacing, at least two hours. Longer ones are gaps.
- */
-function gapLimit(samples: Sample[]) {
-  const steps: number[] = [];
-  for (let i = 1; i < samples.length; i++) {
-    const a = samples[i - 1];
-    const b = samples[i];
-    if (a && b) {
-      steps.push(b.t - a.t);
-    }
-  }
-  steps.sort((a, b) => a - b);
-  const median = steps[Math.floor(steps.length / 2)] ?? 0;
-  return Math.max(4 * median, 2 * 3600);
-}
-
-/**
- * Round numbers for a byte axis between lo and hi: about `count` of them,
- * round in the unit they are shown in (GiB or GB, …).
- */
-function niceTicks(lo: number, hi: number, count: number) {
-  const base = getUnits() === "decimal" ? 1000 : 1024;
-  let unit = 1;
-  while (hi / unit >= base) {
-    unit *= base;
-  }
-  const r = niceRange(lo / unit, hi / unit, count);
-  return { lo: r.lo * unit, hi: r.hi * unit, ticks: r.ticks.map((t) => t * unit) };
-}
-
-function niceRange(lo: number, hi: number, count: number) {
-  const span = hi - lo;
-  if (span <= 0) {
-    return { lo: lo - 1, hi: hi + 1, ticks: [lo] };
-  }
-  const raw = span / count;
-  const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = ([1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? 10 * mag) || 1;
-  const nlo = Math.floor(lo / step) * step;
-  const nhi = Math.ceil(hi / step) * step;
-  const ticks: number[] = [];
-  for (let v = nlo; v <= nhi + step / 2; v += step) {
-    ticks.push(v);
-  }
-  return { lo: nlo, hi: nhi, ticks };
-}
-
 const CHART_H = 260;
-const M = { top: 12, right: 16, bottom: 28, left: 72 };
-
 /** The free space of one drive as a line chart with a hover readout. */
 function FreeSpaceChart({ samples, days, now }: { samples: Sample[]; days: number; now: number }) {
-  const [ref, { width }] = useSize<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
-  const w = Math.max(width, 200);
-  const plotW = w - M.left - M.right;
-  const plotH = CHART_H - M.top - M.bottom;
-
-  const t0 = now - days * 86400;
-  const t1 = now;
   const { lo, hi, ticks } = useMemo(() => {
     let min = Infinity;
     let max = -Infinity;
@@ -171,121 +124,65 @@ function FreeSpaceChart({ samples, days, now }: { samples: Sample[]; days: numbe
     const pad = Math.max((max - min) * 0.1, max * 0.002, 1);
     return niceTicks(Math.max(0, min - pad), max + pad, 4);
   }, [samples]);
-
-  const x = (t: number) => M.left + ((t - t0) / (t1 - t0)) * plotW;
-  const y = (f: number) => M.top + (1 - (f - lo) / (hi - lo || 1)) * plotH;
-
-  const gap = gapLimit(samples);
-  let d = "";
-  const dots: Sample[] = []; // samples with no neighbour within the gap limit
-  samples.forEach((s, i) => {
-    const prev = samples[i - 1];
-    const next = samples[i + 1];
-    const joinsPrev = !!prev && s.t - prev.t <= gap;
-    const joinsNext = !!next && next.t - s.t <= gap;
-    d += `${joinsPrev ? "L" : "M"}${x(s.t).toFixed(1)},${y(s.free).toFixed(1)}`;
-    if (!joinsPrev && !joinsNext) {
-      dots.push(s);
-    }
-  });
-
-  const xTicks = useMemo(() => {
-    const n = Math.max(2, Math.min(6, Math.floor(plotW / 110)));
-    return Array.from({ length: n }, (_, i) => t0 + ((t1 - t0) * (i + 0.5)) / n);
-  }, [t0, t1, plotW]);
-  const xLabel = (t: number) => (days <= 1 ? time : day).format(new Date(t * 1000));
-
-  const hovered = hover === null ? undefined : samples[hover];
-  const onMove = (e: React.PointerEvent<SVGRectElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const t = t0 + ((e.clientX - rect.left) / rect.width) * (t1 - t0);
-    // The nearest sample.
-    let best = -1;
-    let bestDist = Infinity;
-    samples.forEach((s, i) => {
-      const dist = Math.abs(s.t - t);
-      if (dist < bestDist) {
-        best = i;
-        bestDist = dist;
-      }
-    });
-    setHover(best >= 0 ? best : null);
-  };
-
+  const points = useMemo(() => samples.map((s) => ({ t: s.t, v: s.free })), [samples]);
+  const label = useMemo(() => chartLabel(samples, days), [samples, days]);
   return (
-    <div ref={ref} className="relative">
-      <svg width={w} height={CHART_H} role="img" aria-label="Free space over time" className="block">
-        {ticks.map((v) => (
-          <g key={v}>
-            <line x1={M.left} x2={w - M.right} y1={y(v)} y2={y(v)} stroke="var(--color-line)" strokeWidth={1} />
-            <text x={M.left - 8} y={y(v)} dy="0.32em" textAnchor="end" className="tabular fill-fg-subtle text-[11px]">
-              {formatBytes(v)}
-            </text>
-          </g>
-        ))}
-        {xTicks.map((t) => (
-          <text key={t} x={x(t)} y={CHART_H - 8} textAnchor="middle" className="fill-fg-subtle text-[11px]">
-            {xLabel(t)}
-          </text>
-        ))}
-        <path
-          d={d}
-          fill="none"
-          stroke="var(--color-accent)"
-          strokeWidth={2}
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-        {dots.map((s) => (
-          <circle key={s.t} cx={x(s.t)} cy={y(s.free)} r={3} fill="var(--color-accent)" />
-        ))}
-        {hovered && (
-          <g pointerEvents="none">
-            <line
-              x1={x(hovered.t)}
-              x2={x(hovered.t)}
-              y1={M.top}
-              y2={M.top + plotH}
-              stroke="var(--color-line-strong)"
-              strokeWidth={1}
-            />
-            <circle
-              cx={x(hovered.t)}
-              cy={y(hovered.free)}
-              r={4.5}
-              fill="var(--color-accent)"
-              stroke="var(--color-surface)"
-              strokeWidth={2}
-            />
-          </g>
-        )}
-        <rect
-          x={M.left}
-          y={M.top}
-          width={plotW}
-          height={plotH}
-          fill="transparent"
-          onPointerMove={onMove}
-          onPointerLeave={() => {
-            setHover(null);
-          }}
-        />
-      </svg>
-      {hovered && (
-        <div
-          className="pointer-events-none absolute top-1 z-10 rounded-md border border-line bg-raised px-2.5 py-1.5 text-[12px] shadow-md"
-          style={{
-            left: Math.min(Math.max(x(hovered.t) + 12, M.left), w - 190),
-          }}
-        >
-          <div className="text-fg-muted">{dayTime.format(new Date(hovered.t * 1000))}</div>
-          <div className="tabular font-semibold">{formatBytes(hovered.free)} free</div>
-          <div className="tabular text-fg-muted">
-            {((hovered.free / hovered.total) * 100).toFixed(1)}% of {formatBytes(hovered.total)}
-          </div>
-        </div>
-      )}
-    </div>
+    <TimeChart
+      points={points}
+      t0={now - days * 86400}
+      t1={now}
+      height={CHART_H}
+      lo={lo}
+      hi={hi}
+      ticks={ticks}
+      formatY={formatBytes}
+      xLabel={(t) => (days <= 1 ? time : day).format(new Date(t * 1000))}
+      label={label}
+      area
+      tip={(i) => {
+        const s = samples[i];
+        return (
+          s && (
+            <>
+              <div className="text-fg-muted">{dayTime.format(new Date(s.t * 1000))}</div>
+              <div className="tabular font-semibold">{formatBytes(s.free)} free</div>
+              {s.total > 0 && (
+                <div className="tabular text-fg-muted">
+                  {((s.free / s.total) * 100).toFixed(1)}% of {formatBytes(s.total)}
+                </div>
+              )}
+            </>
+          )
+        );
+      }}
+    />
+  );
+}
+
+/** The chart's accessible name: the range shown and what free space did in it. */
+function chartLabel(samples: Sample[], days: number) {
+  const range = RANGES.find(([d]) => d === days)?.[1] ?? `${days} days`;
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  if (!first || !last) {
+    return `Free space over the last ${range}: nothing recorded`;
+  }
+  let min = first;
+  let max = first;
+  for (const s of samples) {
+    if (s.free < min.free) {
+      min = s;
+    }
+    if (s.free > max.free) {
+      max = s;
+    }
+  }
+  const change = last.free - first.free;
+  const trend = Math.abs(change) < 1 ? "unchanged" : change > 0 ? "rising" : "falling";
+  return (
+    `Free space over the last ${range}, ${trend}: ${formatBytes(first.free)} on ${dayTime.format(new Date(first.t * 1000))}, ` +
+    `${formatBytes(last.free)} now (${formatChange(change)}). ` +
+    `Lowest ${formatBytes(min.free)}, highest ${formatBytes(max.free)}.`
   );
 }
 
@@ -424,7 +321,7 @@ export function HistorySheet({
                 onChange={(e) => {
                   setPath(e.target.value);
                 }}
-                className="h-7 rounded-md border border-line-strong bg-surface px-2 focus-ring"
+                className="h-7 rounded-md border border-control bg-surface px-2 focus-ring"
               >
                 {drives.map((d) => (
                   <option key={d.path} value={d.path}>
@@ -434,32 +331,12 @@ export function HistorySheet({
               </select>
             </label>
             <div className="flex-1" />
-            <div
-              role="radiogroup"
-              aria-label="Time range"
-              className="flex rounded-md border border-line-strong bg-sunken p-0.5"
-            >
-              {RANGES.map(([d, label]) => (
-                <button
-                  key={d}
-                  role="radio"
-                  aria-checked={days === d}
-                  onClick={() => {
-                    setDays(d);
-                  }}
-                  className={`rounded px-2.5 py-0.5 font-medium whitespace-nowrap focus-ring transition-colors ${
-                    days === d ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Segmented label="Time range" value={days} options={RANGES} onChange={setDays} />
           </div>
           {first && last ? (
             <>
-              <p className="mb-3 text-[13px]">
-                <span className="tabular font-semibold">{formatBytes(last.free)}</span>{" "}
+              <p className="tabular mb-3 text-[13px]">
+                <span className="font-semibold">{formatBytes(last.free)}</span>{" "}
                 <span className="text-fg-muted">
                   free of {formatBytes(last.total)} · {formatChange(last.free - first.free)} since{" "}
                   {dayTime.format(new Date(first.t * 1000))}
@@ -476,7 +353,7 @@ export function HistorySheet({
                 <span>Loading…</span>
               ) : (
                 <>
-                  <span>No free space recorded for this drive in this time.</span>
+                  <span>No free space recorded for this drive in this time range.</span>
                   {!recording && (
                     <>
                       <span className="max-w-md text-[12px]">

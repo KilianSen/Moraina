@@ -276,6 +276,22 @@ func TestGitignore(t *testing.T) {
 		}
 	}
 
+	// Where names ignore case, so does a negation (as Git does there): a
+	// folder listed as Build/* whose contents !build/icons/ brings back is
+	// not all generated.
+	if m.fold {
+		for content, want := range map[string]string{
+			"Build/*\n!build/icons/\n": "build-folder",
+			"BUILD/\n":                 "build-output",
+			"build/\n!BUILD\n":         "build-folder",
+		} {
+			write(".gitignore", content)
+			if got := matched(t, m, root, ls("package.json", ".gitignore", "build/")); got["build"] != want {
+				t.Errorf("with %q: build = %q, want %q", content, got["build"], want)
+			}
+		}
+	}
+
 	// Without a .gitignore beside it, build stays a "review" match.
 	got = matched(t, m, root, ls("package.json", "build/"))
 	assertTags(t, got, map[string]string{"build": "build-folder"})

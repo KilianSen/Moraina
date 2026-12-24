@@ -52,7 +52,7 @@ func TestContentsOlderThan(t *testing.T) {
 		t.Skip("no os-temp rule on this OS")
 	}
 	mk := func(parent *Node, name string, flags uint32, mtime int64) *Node {
-		n := &Node{Name: name, Parent: parent, MTime: mtime}
+		n := newNode(name, parent, mtime)
 		n.setFlag(flags)
 		return n
 	}

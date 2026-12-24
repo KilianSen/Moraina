@@ -30,7 +30,11 @@ type Volume struct {
 	RecordSize  int
 	// MFTSize is the size of the MFT in bytes; Records() = MFTSize/RecordSize.
 	MFTSize int64
-	runs    []run
+	// Size is the size of the filesystem in bytes, as its boot sector
+	// gives it (the backup boot sector lies just after); 0 if it gives
+	// none.
+	Size int64
+	runs []run
 }
 
 // run is a contiguous extent of the MFT on disk.
@@ -101,7 +105,11 @@ func parseBoot(b []byte) (*Volume, int64, error) {
 	if lcn <= 0 || lcn > 1<<48 {
 		return nil, 0, fmt.Errorf("%w: MFT cluster %d", ErrNotNTFS, lcn)
 	}
-	return &Volume{SectorSize: sector, ClusterSize: cluster, RecordSize: record}, lcn, nil
+	var size int64
+	if n := le.Uint64(b[0x28:]); n > 0 && n < 1<<48 {
+		size = int64(n) * int64(sector)
+	}
+	return &Volume{SectorSize: sector, ClusterSize: cluster, RecordSize: record, Size: size}, lcn, nil
 }
 
 // Records returns the number of records in the MFT.
@@ -309,36 +317,48 @@ func cmpI64(a, b int64) int {
 // decodeRuns decodes a runlist that starts at cluster vcn of the stream.
 func decodeRuns(b []byte, vcn int64) ([]run, error) {
 	var runs []run
+	if err := walkRuns(b, vcn, func(r run) { runs = append(runs, r) }); err != nil {
+		return nil, err
+	}
+	return runs, nil
+}
+
+// walkRuns calls fn for each run of a runlist that starts at cluster vcn
+// of the stream, without allocating. It stops at the first malformed run
+// and reports it, after fn saw the runs before it.
+func walkRuns(b []byte, vcn int64, fn func(run)) error {
 	lcn := int64(0)
+	n := 0
 	for off := 0; off < len(b); {
 		h := b[off]
 		if h == 0 {
-			return runs, nil
+			return nil
 		}
 		ln, lo := int(h&0x0F), int(h>>4)
 		if ln == 0 || ln > 8 || lo > 8 || off+1+ln+lo > len(b) {
-			return nil, fmt.Errorf("ntfs: runlist: %w", ErrCorrupt)
+			return fmt.Errorf("ntfs: runlist: %w", ErrCorrupt)
 		}
 		length := int64(readUint(b[off+1 : off+1+ln]))
 		if length <= 0 || length > 1<<48 {
-			return nil, fmt.Errorf("ntfs: runlist length: %w", ErrCorrupt)
+			return fmt.Errorf("ntfs: runlist length: %w", ErrCorrupt)
 		}
 		r := run{vcn: vcn, length: length, lcn: -1}
 		if lo > 0 {
 			lcn += readInt(b[off+1+ln : off+1+ln+lo])
 			if lcn < 0 || lcn > 1<<48 {
-				return nil, fmt.Errorf("ntfs: runlist cluster: %w", ErrCorrupt)
+				return fmt.Errorf("ntfs: runlist cluster: %w", ErrCorrupt)
 			}
 			r.lcn = lcn
 		}
-		runs = append(runs, r)
-		if len(runs) > maxMFTRuns {
-			return nil, fmt.Errorf("ntfs: runlist too long: %w", ErrCorrupt)
+		n++
+		if n > maxMFTRuns {
+			return fmt.Errorf("ntfs: runlist too long: %w", ErrCorrupt)
 		}
+		fn(r)
 		vcn += length
 		off += 1 + ln + lo
 	}
-	return runs, nil
+	return nil
 }
 
 func readUint(b []byte) uint64 {
@@ -407,6 +427,12 @@ type Batch struct {
 // stops at the first read error or when ctx is cancelled, or when fn
 // returns an error, and returns it.
 func (v *Volume) ReadRecords(ctx context.Context, workers int, fn func(*Batch) error) error {
+	return v.readRecords(ctx, workers, false, fn)
+}
+
+// readRecords is ReadRecords; with keepRuns the records keep their
+// Segments, copied out of the chunk buffer, which is reused.
+func (v *Volume) readRecords(ctx context.Context, workers int, keepRuns bool, fn func(*Batch) error) error {
 	workers = max(workers, 1)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -452,7 +478,7 @@ func (v *Volume) ReadRecords(ctx context.Context, workers int, fn func(*Batch) e
 	for range workers {
 		parsers.Go(func() {
 			for j := range jobs {
-				b := v.parseChunk(j.buf, j.off, total)
+				b := v.parseChunk(j.buf, j.off, total, keepRuns)
 				free <- j.buf[:cap(j.buf)]
 				select {
 				case results <- b:
@@ -486,18 +512,33 @@ func (v *Volume) ReadRecords(ctx context.Context, workers int, fn func(*Batch) e
 func roundUp64(n, to int64) int64 { return (n + to - 1) / to * to }
 
 // parseChunk parses the records of the MFT bytes buf read at offset off.
-func (v *Volume) parseChunk(buf []byte, off, total int64) *Batch {
+// With keepRuns the runlists of the records' segments are copied into one
+// buffer of the batch (buf is reused for the next chunk), else dropped.
+func (v *Volume) parseChunk(buf []byte, off, total int64, keepRuns bool) *Batch {
 	rs := int64(v.RecordSize)
 	first := uint64(off / rs)
 	n := min(int64(len(buf)), total-off) / rs
 	b := &Batch{First: first, Count: uint64(n)}
 	var r Record
+	var arena []byte
 	for i := range n {
 		err := ParseRecord(buf[i*rs:(i+1)*rs], first+uint64(i), v.ClusterSize, &r)
 		switch {
+		case err == nil && keepRuns:
+			for k := range r.Segments {
+				// Appending may move arena; earlier segments keep pointing
+				// at the copy they were made in, which stays valid.
+				runs := r.Segments[k].Runs[:runlistLen(r.Segments[k].Runs)]
+				start := len(arena)
+				arena = append(arena, runs...)
+				r.Segments[k].Runs = arena[start:len(arena):len(arena)]
+			}
+			b.Records = append(b.Records, r)
+			r.Names, r.Segments = nil, nil // the batch keeps them
 		case err == nil:
 			b.Records = append(b.Records, r)
-			r.Names = nil // the batch keeps them
+			b.Records[len(b.Records)-1].Segments = nil // they point into buf
+			r.Names = nil                              // the batch keeps them
 		case errors.Is(err, ErrNotInUse), errors.Is(err, ErrSignature) && allZero(buf[i*rs:i*rs+4]):
 			// Free, or never used (zeros past the initialized part).
 		default:
@@ -505,6 +546,20 @@ func (v *Volume) parseChunk(buf []byte, off, total int64) *Batch {
 		}
 	}
 	return b
+}
+
+// runlistLen returns the length of the runlist at the start of b up to
+// and including its terminating zero; all of b if it is malformed or has
+// none (decodeRuns then reports it).
+func runlistLen(b []byte) int {
+	for off := 0; off < len(b); {
+		h := b[off]
+		if h == 0 {
+			return off + 1
+		}
+		off += 1 + int(h&0x0F) + int(h>>4)
+	}
+	return len(b)
 }
 
 func allZero(b []byte) bool {

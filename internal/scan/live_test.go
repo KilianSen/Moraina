@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,16 +119,16 @@ func TestLiveStop(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "a.bin"), 10)
 	s := scanDone(t, root, Options{})
-	calls := 0
-	l, err := s.Live(LiveOptions{OnChange: func(RefreshResult) { calls++ }, OnStop: func(error) { calls++ }})
+	var calls atomic.Int32 // the callbacks run on the live goroutine
+	l, err := s.Live(LiveOptions{OnChange: func(RefreshResult) { calls.Add(1) }, OnStop: func(error) { calls.Add(1) }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	l.Stop()
 	write(t, filepath.Join(root, "b.bin"), 10)
 	time.Sleep(1500 * time.Millisecond)
-	if calls != 0 {
-		t.Errorf("%d callbacks after Stop", calls)
+	if c := calls.Load(); c != 0 {
+		t.Errorf("%d callbacks after Stop", c)
 	}
 	if _, ok := s.Tree.Lookup(filepath.Join(root, "b.bin")); ok {
 		t.Error("refreshed after Stop")

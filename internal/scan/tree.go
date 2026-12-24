@@ -31,6 +31,11 @@ const (
 	// flagFollowed marks a link to a folder that Options.FollowLinks
 	// descended into: a directory whose subtree is the link's target.
 	flagFollowed
+	// flagNoData marks a file with data but no space of its own on the
+	// volume, which is not a further hard link of a file counted
+	// elsewhere: its data is inline in its metadata (ext4 inline data) or
+	// all holes. The disk map has nothing to ask about it.
+	flagNoData
 )
 
 // tagShift is where a node's patterns.Tag lives in its flags, so that the
@@ -49,9 +54,21 @@ type Node struct {
 	files atomic.Int64 // number of files in the subtree
 	dirs  atomic.Int64 // number of directories in the subtree
 
-	MTime int64 // modification time, unix seconds
+	// mtime is the modification time, unix seconds. A live refresh
+	// updates it under Tree.mu while queries read it after unlocking.
+	mtime atomic.Int64
 	ID    uint32
 	flags atomic.Uint32
+}
+
+// MTime returns the modification time of n, unix seconds.
+func (n *Node) MTime() int64 { return n.mtime.Load() }
+
+// newNode returns a node named name in parent, modified at mtime.
+func newNode(name string, parent *Node, mtime int64) *Node {
+	n := &Node{Name: name, Parent: parent}
+	n.mtime.Store(mtime)
+	return n
 }
 
 // IsDir reports whether n is a directory.
@@ -216,16 +233,25 @@ func (t *Tree) visible() func(ranked) bool {
 	return func(x ranked) bool { return !x.n.has(flagHidden) }
 }
 
-// attach publishes the children of dir and assigns their IDs.
-func (t *Tree) attach(dir *Node, kids []*Node) {
+// attach publishes the children of dir and assigns their IDs. It reports
+// false, and publishes nothing, if dir was removed meanwhile (Remove while
+// a live refresh scans a new folder): the subtree is gone, and its nodes
+// would only take memory.
+func (t *Tree) attach(dir *Node, kids []*Node) bool {
 	t.lockW()
+	defer t.unlockW()
+	for p := dir; p != nil; p = p.Parent {
+		if p.has(flagRemoved) {
+			return false
+		}
+	}
 	base := uint32(len(t.nodes))
 	for i, k := range kids {
 		k.ID = base + uint32(i)
 	}
 	t.nodes = append(t.nodes, kids...)
 	dir.children = kids
-	t.unlockW()
+	return true
 }
 
 // setLinkTargets records where links point. Their IDs must be assigned.
@@ -253,8 +279,10 @@ func (t *Tree) Get(id uint32) *Node {
 // forget lets go of the nodes below the node n, which was just removed
 // (Remove, a live refresh), so that their memory can be freed: their IDs
 // now lead to n, which keeps them unknown (lookup finds n removed) and
-// leads Nearest to the folder above n. Caller holds t.mu for writing.
-func (t *Tree) forget(n *Node) {
+// leads Nearest to the folder above n. release, if not nil, is called for
+// n and each node below it that is a followed link, so that its target can
+// be followed again. Caller holds t.mu for writing.
+func (t *Tree) forget(n *Node, release func(*Node)) {
 	stack := slices.Clone(n.children)
 	n.children = nil
 	for len(stack) > 0 {
@@ -263,13 +291,19 @@ func (t *Tree) forget(n *Node) {
 		if int(c.ID) < len(t.nodes) && t.nodes[c.ID] == c {
 			t.nodes[c.ID] = n
 		}
-		if c.has(flagLink) {
+		if c.has(flagLink | flagFollowed) {
 			delete(t.linkTargets, c.ID)
+		}
+		if c.has(flagFollowed) && release != nil {
+			release(c)
 		}
 		stack = append(stack, c.children...)
 	}
-	if n.has(flagLink) {
+	if n.has(flagLink | flagFollowed) {
 		delete(t.linkTargets, n.ID)
+	}
+	if n.has(flagFollowed) && release != nil {
+		release(n)
 	}
 }
 

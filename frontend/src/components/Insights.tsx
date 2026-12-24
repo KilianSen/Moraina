@@ -1,13 +1,25 @@
 import { useState } from "react";
-import { Check, ChevronRight, Copy, EyeOff, File, Folder, Info, LoaderCircle, Terminal, Trash2 } from "lucide-react";
+import {
+  Check,
+  ChevronRight,
+  Copy,
+  EyeOff,
+  File,
+  Folder,
+  Info,
+  Lightbulb,
+  LoaderCircle,
+  Terminal,
+  Trash2,
+} from "lucide-react";
+import { EmptyState } from "./EmptyState";
 import { type Insight, type InsightGroup, type InsightItem, type InsightsInfo, type Mode, sizeOf } from "../lib/api";
 import { formatAgo, formatBytes, formatCount } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
-
-const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
+import { trashName } from "../lib/platform";
 
 export interface InsightActions {
   scanning: boolean;
@@ -41,6 +53,31 @@ const ROLE_LABEL: Record<string, string> = {
   info: "",
 };
 
+/**
+ * The Patterns view: what the cleanup heuristics found beyond the rules,
+ * or why there is nothing (yet).
+ */
+export function Patterns(props: Props) {
+  const { info } = props;
+  if (!info) {
+    return null;
+  }
+  if (!info.pending && (info.result?.groups ?? []).length === 0) {
+    return (
+      <EmptyState
+        icon={Lightbulb}
+        title="No patterns found in this folder"
+        hint="Duplicated folders, old versions, forgotten downloads and the like show up here once the scan has finished."
+      />
+    );
+  }
+  return (
+    <div className="h-full overflow-auto bg-canvas pt-3">
+      <InsightGroups {...props} />
+    </div>
+  );
+}
+
 /** The cleanup heuristics: patterns that fixed rules cannot express. */
 export function InsightGroups({ info, mode, rootPath, ...actions }: Props) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
@@ -71,7 +108,7 @@ export function InsightGroups({ info, mode, rootPath, ...actions }: Props) {
   return (
     <section aria-label="Patterns found" className="px-3 pb-3">
       <div className="flex items-baseline gap-2 px-1 pt-2 pb-2">
-        <h3 className="text-[13px] font-semibold text-fg">Patterns found</h3>
+        <h2 className="text-[13px] font-semibold text-fg">Patterns found</h2>
         <span className="text-[12px] text-fg-subtle">
           Worked out from names, sizes and dates; no file was read.
           {info.result?.partial && " The search stopped early on this large folder: some may be missing."}
@@ -227,9 +264,13 @@ function Finding({ finding: f, info, mode, rootPath, ...actions }: FindingProps)
           ))}
           {removable.length > 1 && !actions.trashOff && (
             <button
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-fg focus-ring hover:border-danger/40 hover:bg-danger/8 hover:text-danger-text disabled:pointer-events-none disabled:opacity-45"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[12px] font-medium text-fg focus-ring enabled:hover:border-danger/40 enabled:hover:bg-danger/8 enabled:hover:text-danger-text disabled:cursor-not-allowed disabled:opacity-45"
               disabled={actions.scanning}
-              title="Asks for confirmation first"
+              title={
+                actions.scanning
+                  ? `Wait for the scan to finish before moving items to the ${trashName}.`
+                  : "Asks for confirmation first"
+              }
               onClick={() => {
                 actions.onTrash(removable.map((it) => it.id));
               }}
@@ -269,8 +310,14 @@ function ItemRow({
         onSelect(it.id);
       }}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) {
+          return; // a key on one of the row's buttons
+        }
         if (e.key === "Enter") {
           onSelect(it.id);
+        } else if ((e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) && removable && !trashOff) {
+          e.preventDefault();
+          onTrash([it.id]);
         }
       }}
       onContextMenu={(e) => {
@@ -314,9 +361,8 @@ function ItemRow({
         <>
           <button
             className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
-            tabIndex={-1}
             title="Don't show again (Settings > Cleanup lists hidden matches)"
-            aria-label={`Don't show ${it.path} again`}
+            aria-label={`Don't show ${displayName(it.path)} again`}
             onClick={(e) => {
               e.stopPropagation();
               onIgnore([it.path]);
@@ -327,10 +373,9 @@ function ItemRow({
           {!trashOff && (
             <button
               className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-danger/12 hover:text-danger-text focus-visible:opacity-100 disabled:hover:bg-transparent"
-              tabIndex={-1}
               disabled={scanning}
               title={`Move to the ${trashName}…`}
-              aria-label={`Move ${it.path} to the ${trashName}`}
+              aria-label={`Move ${displayName(it.path)} to the ${trashName}`}
               onClick={(e) => {
                 e.stopPropagation();
                 onTrash([it.id]);
@@ -346,7 +391,7 @@ function ItemRow({
 }
 
 /** A command to copy, possibly several lines (diskpart). Never run by DiskVis. */
-function CommandBlock({ command, onError }: { command: string; onError: (message: string) => void }) {
+export function CommandBlock({ command, onError }: { command: string; onError: (message: string) => void }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     navigator.clipboard.writeText(command).then(

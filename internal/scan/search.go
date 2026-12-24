@@ -87,7 +87,7 @@ func searchOrder(sort string, reverse bool) func(a, b hit) int {
 		}
 	case "date":
 		f = func(a, b hit) int {
-			if c := cmp.Compare(b.n.MTime, a.n.MTime); c != 0 {
+			if c := cmp.Compare(b.n.MTime(), a.n.MTime()); c != 0 {
 				return c
 			}
 			return bySize(a, b)
@@ -215,7 +215,7 @@ func (t *Tree) Search(ctx context.Context, req SearchRequest, now time.Time) (Se
 		n := x.n
 		res.Items[i] = SearchItem{
 			ID: n.ID, Name: n.Name, Dir: t.path(n.Parent), IsDir: n.IsDir(),
-			Size: n.Size(), Alloc: n.Alloc(), Files: n.files.Load(), MTime: n.MTime, Tag: n.tag(),
+			Size: n.Size(), Alloc: n.Alloc(), Files: n.files.Load(), MTime: n.MTime(), Tag: n.tag(),
 		}
 	}
 	res.ElapsedMs = float64(time.Since(started).Microseconds()) / 1000

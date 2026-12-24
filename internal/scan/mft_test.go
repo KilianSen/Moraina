@@ -162,8 +162,8 @@ func TestMFTScan(t *testing.T) {
 			if n := nodeAt(t, tr, "small/resident"); n.Size() != 600 || n.Alloc() != 600 {
 				t.Errorf("small/resident size %d alloc %d, want 600, 600", n.Size(), n.Alloc())
 			}
-			if n := nodeAt(t, tr, "small/tiny"); n.MTime != 981173106 {
-				t.Errorf("small/tiny mtime %d", n.MTime)
+			if n := nodeAt(t, tr, "small/tiny"); n.MTime() != 981173106 {
+				t.Errorf("small/tiny mtime %d", n.MTime())
 			}
 			if img != "c64k" {
 				if n := nodeAt(t, tr, "compressed/c1.txt"); n.Size() != 200000 || n.Alloc() >= 200000 {

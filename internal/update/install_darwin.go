@@ -41,5 +41,8 @@ func bundleOf(exe string) string {
 	return bundle
 }
 
+// installDirOK: the installer helper is only used on Windows.
+func installDirOK(string) bool { return false }
+
 // runInstaller is only used on Windows.
 func runInstaller(string, string) error { return ErrNotReady }

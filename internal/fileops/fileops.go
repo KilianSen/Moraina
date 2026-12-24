@@ -85,11 +85,16 @@ func CanTrash(path string, want Expect) error {
 	if err := check(opTrash, path); err != nil {
 		return err
 	}
-	if err := CheckSystem(path); err != nil {
-		return err
-	}
-	if part := protectedPart(path); part != "" {
-		return &fs.PathError{Op: opTrash, Path: path, Err: fmt.Errorf("%w (%s)", ErrProtected, part)}
+	// Checked as given and as the file system sees it: through a link (a
+	// junction to C:\, a symbolic link to /usr) or an 8.3 short name in
+	// its folders, path may be a system or trash folder under another name.
+	for _, p := range uniq(path, realPath(path)) {
+		if err := CheckSystem(p); err != nil {
+			return err
+		}
+		if part := protectedPart(p); part != "" {
+			return &fs.PathError{Op: opTrash, Path: path, Err: fmt.Errorf("%w (%s)", ErrProtected, part)}
+		}
 	}
 	if err := canTrash(path, want); err != nil {
 		return err
@@ -109,6 +114,14 @@ func Trash(path string, want Expect, owner uintptr) error {
 		return err
 	}
 	return trash(path, owner)
+}
+
+// uniq returns a, and b if it is another name.
+func uniq(a, b string) []string {
+	if sameName(filepath.Clean(a), b) {
+		return []string{a}
+	}
+	return []string{a, b}
 }
 
 // check rejects relative paths (the actions below must never depend on the

@@ -1,24 +1,24 @@
-import { memo, useEffect, useId, useRef } from "react";
+import { memo, useEffect, useId, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRight, Ellipsis, File, Folder, FolderOpen, HardDrive, Link2, TriangleAlert } from "lucide-react";
 import { type Item, type Mode, type Rule, sizeOf } from "../lib/api";
 import { formatBytes, formatCount, formatDate, formatPercent } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
-import { CHANGE_WIDTH, ChangeCell, NewChip, RemovedChip } from "./CompareCells";
+import { ChangeCell, NewChip, RemovedChip } from "./CompareCells";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
 
 /** Row heights for the comfortable and compact densities (Settings > Display). */
-const ROW_HEIGHT = 26;
-const ROW_HEIGHT_COMPACT = 22;
-const HEADER_HEIGHT = 30;
-const COLUMNS = "grid-cols-[minmax(180px,1fr)_84px_132px_76px_96px]";
-/** The columns' minimum widths plus padding: narrower panes scroll sideways. */
-const MIN_WIDTH = 180 + 84 + 132 + 76 + 96 + 16;
+const ROW_HEIGHT = 28;
+const ROW_HEIGHT_COMPACT = 23;
+const HEADER_HEIGHT = 40;
+const COLUMNS =
+  "grid-cols-[minmax(160px,1fr)_84px_96px] @[450px]:grid-cols-[minmax(160px,1fr)_84px_96px_72px] @[520px]:grid-cols-[minmax(180px,1fr)_84px_96px_72px_92px]";
 /** While comparing scans, a Change column follows the size. */
 // (Spelled out for Tailwind; the third width is CHANGE_WIDTH.)
-const COLUMNS_COMPARE = "grid-cols-[minmax(180px,1fr)_84px_92px_132px_76px_96px]";
+const COLUMNS_COMPARE =
+  "grid-cols-[minmax(160px,1fr)_84px_92px_96px] @[540px]:grid-cols-[minmax(160px,1fr)_84px_92px_96px_72px] @[610px]:grid-cols-[minmax(180px,1fr)_84px_92px_96px_72px_92px]";
 
 interface Props {
   rows: Item[];
@@ -27,6 +27,9 @@ interface Props {
   mode: Mode;
   /** The row the keyboard is on (the selection's cursor). */
   selectedId: number;
+  /** Item hovered in the treemap (or tree): cross-pane highlight. */
+  hoveredId?: number | null;
+  onHover?: (id: number | null) => void;
   /** The selection: one or more rows. */
   sel: Selection;
   /** Changes whenever the selected row should be scrolled into view. */
@@ -52,6 +55,8 @@ export const TreeView = memo(function TreeView({
   rules,
   mode,
   selectedId,
+  hoveredId,
+  onHover,
   sel,
   scrollRequest,
   onSelect,
@@ -85,7 +90,8 @@ export const TreeView = memo(function TreeView({
   }, [rowHeight, virtualizer]);
 
   const selectedIndex = rows.findIndex((r) => r.id === selectedId && r.more === 0);
-  const order = rows.filter((r) => !r.more).map((r) => r.id);
+  // The selectable rows in order, for range selection: once per list of rows, not per render.
+  const order = useMemo(() => rows.filter((r) => !r.more).map((r) => r.id), [rows]);
 
   // Scroll to the selection once per request (not on every refresh while a
   // scan runs); wait until the row is loaded.
@@ -191,13 +197,13 @@ export const TreeView = memo(function TreeView({
   // Only a row that is rendered can be the active descendant.
   const activeRendered = items.some((v) => v.index === selectedIndex);
   return (
-    <div ref={scrollRef} className="group/scroll h-full overflow-auto">
-      <div style={{ minWidth: MIN_WIDTH + (comparing ? CHANGE_WIDTH : 0) }}>
+    <div ref={scrollRef} className="group/scroll @container h-full overflow-auto">
+      <div>
         {/* Inside the scroll container, so it scrolls sideways with the rows
             and leaves the same room for the scrollbar. */}
         <div
           aria-hidden={!comparing}
-          className={`sticky top-0 z-10 grid ${columns} items-center border-b border-line bg-surface px-2 text-[12px] text-fg-muted group-has-[[role=tree]:focus-visible]/scroll:border-accent`}
+          className={`sticky top-0 z-10 grid ${columns} items-center border-b border-line/70 bg-surface px-2 text-[11px] font-medium text-fg-subtle group-has-[[role=tree]:focus-visible]/scroll:border-accent`}
           style={{ height: HEADER_HEIGHT }}
         >
           <div className="pl-[26px]">Name</div>
@@ -219,9 +225,11 @@ export const TreeView = memo(function TreeView({
           ) : (
             <div className="text-right">{mode === "alloc" ? "On disk" : "Size"}</div>
           )}
-          <div className="pl-4">% of parent</div>
-          <div className="text-right">Files</div>
-          <div className="pr-1 text-right">Modified</div>
+          <div className="pl-3">% of parent</div>
+          <div className={`text-right ${comparing ? "hidden @[540px]:block" : "hidden @[450px]:block"}`}>Files</div>
+          <div className={`pr-1 text-right ${comparing ? "hidden @[610px]:block" : "hidden @[520px]:block"}`}>
+            Modified
+          </div>
         </div>
         <div
           ref={treeRef}
@@ -231,6 +239,9 @@ export const TreeView = memo(function TreeView({
           aria-multiselectable="true"
           aria-activedescendant={selectedRow && activeRendered ? rowId(uid, selectedRow) : undefined}
           onKeyDown={onKeyDown}
+          onMouseLeave={() => {
+            onHover?.(null);
+          }}
           className="group relative outline-none"
           style={{ height: virtualizer.getTotalSize() }}
         >
@@ -249,6 +260,8 @@ export const TreeView = memo(function TreeView({
                 columns={columns}
                 comparing={comparing}
                 selected={sel.ids.has(row.id) && !row.more}
+                hovered={!row.more && hoveredId === row.id}
+                onHover={onHover}
                 cursor={row.id === selectedId && !row.more}
                 flash={!row.more && !!flash?.has(row.id)}
                 top={v.start - HEADER_HEIGHT}
@@ -287,6 +300,8 @@ interface RowProps {
   columns: string;
   comparing: boolean;
   selected: boolean;
+  hovered: boolean;
+  onHover?: (id: number | null) => void;
   /** The row the keyboard is on. */
   cursor: boolean;
   /** A live refresh just changed it. */
@@ -307,6 +322,8 @@ function Row({
   columns,
   comparing,
   selected,
+  hovered,
+  onHover,
   cursor,
   flash,
   top,
@@ -326,7 +343,7 @@ function Row({
         aria-level={row.depth + 1}
         aria-disabled
         aria-selected={false}
-        className={`absolute left-0 grid w-full ${columns} items-center px-2 text-fg-subtle`}
+        className={`absolute inset-x-1.5 grid ${columns} items-center rounded-md px-1.5 text-fg-subtle`}
         style={{ top, height }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -339,8 +356,10 @@ function Row({
         <div className="tabular text-right">{formatBytes(size)}</div>
         {comparing && <ChangeCell change={row.change} mode={mode} />}
         <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} muted />
-        <div className="tabular text-right">{row.files ? formatCount(row.files) : ""}</div>
-        <div />
+        <div className={`tabular text-right ${comparing ? "hidden @[540px]:block" : "hidden @[450px]:block"}`}>
+          {row.files ? formatCount(row.files) : ""}
+        </div>
+        <div className={comparing ? "hidden @[610px]:block" : "hidden @[520px]:block"} />
       </div>
     );
   }
@@ -365,10 +384,13 @@ function Row({
       aria-level={row.depth + 1}
       aria-selected={selected}
       aria-expanded={row.hasChildren ? row.expanded : undefined}
-      className={`absolute left-0 grid w-full ${columns} cursor-default items-center px-2 ${
-        selected ? "bg-select group-focus:bg-select-focus" : "hover:bg-hover"
+      className={`group/row absolute inset-x-1.5 grid ${columns} cursor-default items-center rounded-md px-1.5 transition-colors ${
+        selected ? "bg-select group-focus:bg-select-focus" : hovered ? "bg-hover" : "hover:bg-hover"
       } ${cursor ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""} ${flash ? "live-flash" : ""}`}
       style={{ top, height }}
+      onMouseEnter={() => {
+        onHover?.(row.id);
+      }}
       onMouseDown={(e) => {
         onSelect(row, e);
       }}
@@ -381,9 +403,6 @@ function Row({
         onContextMenu(e, row);
       }}
     >
-      {selected && cursor && (
-        <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0.5 w-[3px] rounded-full bg-accent" />
-      )}
       <div className="flex min-w-0 items-center gap-1.5" style={{ paddingLeft: indent }}>
         <button
           aria-hidden
@@ -402,9 +421,9 @@ function Row({
         </button>
         <Icon className={`size-4 shrink-0 ${iconColor} ${row.hidden ? "opacity-55" : ""}`} strokeWidth={1.75} />
         <span
-          className={`min-w-12 truncate ${(row.link && !row.followed) || row.mount || row.excluded || removed ? "text-fg-subtle" : ""} ${
+          className={`min-w-12 truncate ${row.isDir ? "font-medium" : ""} ${(row.link && !row.followed) || row.mount || row.excluded || removed || row.hidden ? "text-fg-subtle" : ""} ${
             removed ? "line-through decoration-fg-subtle/60" : ""
-          } ${row.hidden ? "opacity-70" : ""}`}
+          }`}
           title={displayName(row.linkTarget ? `${row.name} → ${row.linkTarget}` : row.name)}
         >
           <Name text={row.name} />
@@ -437,29 +456,64 @@ function Row({
             <TriangleAlert className="size-3.5 shrink-0 text-warn" />
           </span>
         )}
+        <button
+          type="button"
+          tabIndex={-1}
+          title="Actions"
+          aria-label={`Actions for ${displayName(row.name)}`}
+          className="ml-auto flex size-5 shrink-0 items-center justify-center rounded text-fg-subtle opacity-0 transition-opacity group-hover/row:opacity-100 hover:bg-pressed hover:text-fg"
+          onMouseDown={(e) => {
+            e.stopPropagation();
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            onContextMenu(e, row);
+          }}
+        >
+          <Ellipsis className="size-3.5" />
+        </button>
       </div>
-      <div className={`tabular text-right font-medium ${removed ? "text-fg-subtle" : ""}`}>
+      <div
+        className={`tabular text-right ${
+          removed ? "text-fg-subtle" : row.isDir || fraction >= 0.01 ? "font-medium text-fg" : "text-fg-muted"
+        }`}
+      >
         {sizeless ? "" : formatBytes(size)}
       </div>
       {comparing && <ChangeCell change={row.change} mode={mode} />}
       {sizeless ? <div /> : <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} />}
-      <div className="tabular text-right text-fg-muted">{row.isDir ? formatCount(row.files) : ""}</div>
-      <div className="tabular pr-1 text-right text-fg-muted">{formatDate(row.mtime)}</div>
+      <div
+        className={`tabular text-right text-fg-subtle ${comparing ? "hidden @[540px]:block" : "hidden @[450px]:block"}`}
+      >
+        {row.isDir ? formatCount(row.files) : ""}
+      </div>
+      <div
+        className={`tabular pr-1 text-right text-fg-subtle ${
+          comparing ? "hidden @[610px]:block" : "hidden @[520px]:block"
+        }`}
+      >
+        {formatDate(row.mtime)}
+      </div>
     </div>
   );
 }
 
-/** A row's share of its folder: a slim bar and the percentage. */
+/** A row's share of its folder: a slim bar (aligned with formatPercent >= 0.5%) and the percentage. */
 function ShareBar({ fraction, label, muted }: { fraction: number; label: string; muted?: boolean }) {
+  const showBar = fraction >= 0.005;
   return (
-    <div className="flex items-center gap-2 pl-4">
-      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-track">
-        <div
-          className={`h-full rounded-full ${muted ? "bg-fg-subtle/50" : "bg-bar"}`}
-          style={{ width: `${Math.min(100, fraction * 100)}%` }}
-        />
+    <div className="flex items-center gap-2 pl-3">
+      <div className={`h-1 flex-1 overflow-hidden rounded-full ${showBar ? "bg-track" : ""}`}>
+        {showBar && (
+          <div
+            className={`h-full min-w-[2px] rounded-full ${muted ? "bg-fg-subtle/50" : "bg-bar"}`}
+            style={{ width: `${Math.min(100, fraction * 100)}%` }}
+          />
+        )}
       </div>
-      <span className="tabular w-10 shrink-0 text-right text-[12px] text-fg-muted">{label}</span>
+      <span className={`tabular w-9 shrink-0 text-right text-[12px] ${showBar ? "text-fg-muted" : "text-fg-subtle"}`}>
+        {label}
+      </span>
     </div>
   );
 }

@@ -55,11 +55,8 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		pub, _ := key.Public().(ed25519.PublicKey)
-		if got := base64.StdEncoding.EncodeToString(pub); got != update.PublicKey {
-			// Released DiskVis builds will refuse this signature.
-			fmt.Fprintf(os.Stderr, "::warning::UPDATE_SIGNING_KEY does not match the public key in "+
-				"internal/update/pubkey.go (its public key is %s)\n", got)
+		if err := matchesBuiltin(key); err != nil {
+			return err
 		}
 		data, err := os.ReadFile(args[1]) //nolint:gosec // G703: a file the caller names on the command line
 		if err != nil {
@@ -94,6 +91,19 @@ func run(args []string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown command %q", args[0])
+}
+
+// matchesBuiltin refuses a key whose public key is not the one built into
+// DiskVis (internal/update/pubkey.go): released builds would refuse its
+// signatures, so a release signed with it could never be installed by the
+// updater.
+func matchesBuiltin(key ed25519.PrivateKey) error {
+	pub, _ := key.Public().(ed25519.PublicKey)
+	if got := base64.StdEncoding.EncodeToString(pub); got != update.PublicKey {
+		return fmt.Errorf("UPDATE_SIGNING_KEY does not match the public key in internal/update/pubkey.go "+
+			"(its public key is %s): DiskVis would refuse the signature", got)
+	}
+	return nil
 }
 
 // privateKey decodes the base64 seed of an ed25519 key.

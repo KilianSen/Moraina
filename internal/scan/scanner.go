@@ -182,7 +182,7 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 		idle:       make(chan struct{}),
 		links:      make(map[[2]uint64]struct{}),
 	}
-	s.Tree.Root.MTime = fi.ModTime().Unix()
+	s.Tree.Root.mtime.Store(fi.ModTime().Unix())
 	s.rootDev = devOf(fi)
 	var firmlinks map[string]string
 	s.dataDev, firmlinks = macDataVolume(s.rootDev)
@@ -400,7 +400,7 @@ func (s *Scan) readDir(it item, l *listerHandle) []item {
 	l.vol.countLinks(it.path, entries, func(i int) bool { return len(excluded) > i && excluded[i] })
 	for i := range entries {
 		e := &entries[i]
-		n := &Node{Name: e.name, Parent: dir, MTime: e.mtime}
+		n := newNode(e.name, dir, e.mtime)
 		if e.hidden {
 			n.setFlag(flagHidden)
 		}
@@ -418,10 +418,16 @@ func (s *Scan) readDir(it item, l *listerHandle) []item {
 		s.addEntry(&d, it, covered, n, e)
 		d.kids = append(d.kids, n)
 	}
-	if s.ctx.Err() != nil {
+	if s.ctx.Err() != nil || !s.Tree.attach(dir, d.kids) {
+		// Cancelled, or removed meanwhile: nothing more to read below
+		// it, and the links followed here hold their targets no more.
+		for _, k := range d.kids {
+			if k.has(flagFollowed) {
+				s.release(k)
+			}
+		}
 		return nil
 	}
-	s.Tree.attach(dir, d.kids)
 	s.Tree.setLinkTargets(d.links)
 
 	ndirs := int64(len(d.sub)) + d.ncloud
@@ -464,6 +470,21 @@ type dirResult struct {
 	sub                         []item // directories to descend into
 	links                       []linkTarget
 	size, alloc, nfiles, ncloud int64
+	// follows holds what was decided for links before the tree was
+	// locked (a live refresh; see refresher.prepare), by name.
+	follows map[string]followed
+}
+
+// follow is Scan.follow, unless where the link leads was found out
+// already (follows): then it only claims the target for n.
+func (d *dirResult) follow(s *Scan, it item, n *Node) (target string, dev uint64, ok bool) {
+	if f, ok := d.follows[n.Name]; ok {
+		if !s.claim(n, f) {
+			return "", 0, false
+		}
+		return f.target, f.dev, true
+	}
+	return s.follow(it, n)
 }
 
 // addEntry sets up n for the listing entry e of the directory it.
@@ -476,7 +497,7 @@ func (s *Scan) addEntry(d *dirResult, it item, covered bool, n *Node, e *entry) 
 		// Links are listed but not followed, so nothing is counted twice
 		// and loops are impossible, unless FollowLinks makes sure of that.
 		if s.opts.FollowLinks {
-			if target, dev, ok := s.follow(it, n.Name); ok {
+			if target, dev, ok := d.follow(s, it, n); ok {
 				n.setFlag(flagDir | flagFollowed)
 				// The target is read by its resolved path: on Windows that
 				// tells listDir which volume's file IDs it lists.
@@ -509,8 +530,13 @@ func (s *Scan) addEntry(d *dirResult, it item, covered bool, n *Node, e *entry) 
 		if e.cloud {
 			n.setFlag(flagCloud)
 		}
+		// Nothing allocated before hard links are accounted for: the
+		// file's data has no blocks of its own, whichever link it is.
+		if e.alloc == 0 && e.size > 0 && !e.linked && !e.cloud {
+			n.setFlag(flagNoData)
+		}
 		if e.nlink > 1 && !s.firstLink(e.dev, e.ino) {
-			e.alloc = 0 // a hard link to data already counted
+			e.alloc, e.linked = 0, true // a hard link to data already counted
 		}
 		n.size.Store(e.size)
 		n.alloc.Store(e.alloc)
@@ -570,6 +596,9 @@ type entry struct {
 	dir, link       bool
 	cloud           bool // a cloud placeholder; see flagCloud
 	hidden          bool // see flagHidden
+	// linked is set when alloc was cleared because another hard link of
+	// the file was counted already.
+	linked bool
 }
 
 // listDirStd lists a directory with the standard library only. It is the

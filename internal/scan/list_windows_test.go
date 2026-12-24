@@ -73,9 +73,33 @@ func TestParseDirInfo(t *testing.T) {
 			return b
 		}(),
 		"short header": make([]byte, 20),
+		"odd next": func() []byte {
+			b := append(dirRecord("a", 75, 1), make([]byte, 7)...)
+			return append(b, dirRecord("b", 0, 1)...)
+		}(),
 	} {
 		if _, err := parseDirInfo(nil, bad, classFull, `C:\x`); err == nil {
 			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestOnVolume(t *testing.T) {
+	for _, c := range []struct {
+		vol, path string
+		want      bool
+	}{
+		{`C:\`, `C:\`, true},
+		{`C:\`, `c:\x\y`, true},
+		{`C:\Mount\Vol\`, `C:\Mount\Vol`, true}, // the root of a volume mounted in a folder
+		{`C:\Mount\Vol\`, `c:\mount\vol\x`, true},
+		{`C:\Mount\Vol\`, `C:\Mount\Volume2`, false},
+		{`C:\Mount\Vol\`, `C:\Mount`, false},
+		{`D:\`, `C:\x`, false},
+		{``, `C:\x`, false},
+	} {
+		if got := (&volInfo{volRoot: c.vol}).onVolume(c.path); got != c.want {
+			t.Errorf("volume %q: onVolume(%q) = %v, want %v", c.vol, c.path, got, c.want)
 		}
 	}
 }

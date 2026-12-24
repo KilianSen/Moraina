@@ -197,7 +197,7 @@ func (v *volInfo) firstLinks(dir string, out []entry, skip func(i int) bool) {
 			if !e.cloud && allocUnits(e.alloc) != page.alloc[rec] {
 				dups = append(dups, i) // the entries disagree
 			}
-			e.alloc = 0 // a hard link to data already counted
+			e.alloc, e.linked = 0, true // a hard link to data already counted
 			continue
 		}
 		*word |= bit
@@ -280,9 +280,15 @@ func standardInfo(path string) (fileStandardInfo, bool) {
 	return info, err == nil
 }
 
-// onVolume reports whether path lies on the scanned volume.
+// onVolume reports whether path lies on the scanned volume. volRoot ends
+// in a separator; the root of a volume mounted in a folder (C:\Mount\Vol)
+// is on it too.
 func (v *volInfo) onVolume(path string) bool {
-	return len(path) >= len(v.volRoot) && strings.EqualFold(path[:len(v.volRoot)], v.volRoot)
+	vr := strings.TrimSuffix(v.volRoot, `\`)
+	if vr == "" || len(path) < len(vr) || !strings.EqualFold(path[:len(vr)], vr) {
+		return false
+	}
+	return len(path) == len(vr) || path[len(vr)] == '\\'
 }
 
 // devOf is unused on Windows: a drive letter is one volume, and mount
@@ -378,7 +384,9 @@ func parseDirInfo(out []entry, buf []byte, class *dirClass, dir string) ([]entry
 		next := int(le.Uint32(b[0:]))
 		nameLen := int(le.Uint32(b[60:]))
 		nameEnd := class.nameOff + nameLen
-		if nameLen%2 != 0 || nameEnd > len(b) || (next != 0 && next < nameEnd) {
+		// Entries are aligned (to 8 bytes); an odd offset would misalign
+		// the name read as UTF-16 below.
+		if nameLen%2 != 0 || nameEnd > len(b) || (next != 0 && next < nameEnd) || next%2 != 0 {
 			return out, errMalformed
 		}
 		var name []uint16

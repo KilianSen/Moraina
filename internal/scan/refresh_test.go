@@ -1,6 +1,8 @@
 package scan
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -379,4 +382,124 @@ func TestRefreshDuringQueries(t *testing.T) {
 	close(stop)
 	wg.Wait()
 	sameAsRescan(t, s, opts)
+}
+
+// TestRefreshMTimeRace refreshes files whose times change while TopFiles,
+// DupCandidates and Search read them: a node's time is written under the
+// tree's lock but read after it (run with -race).
+func TestRefreshMTimeRace(t *testing.T) {
+	root := t.TempDir()
+	const n = 8
+	for i := range n {
+		write(t, filepath.Join(root, fmt.Sprintf("f%d.bin", i)), 2048)
+	}
+	s := scanDone(t, root, Options{})
+	done := make(chan struct{})
+	var last atomic.Int64
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		defer close(done)
+		base := time.Now().Add(-time.Hour)
+		for round := range 20 {
+			for i := range n {
+				ts := base.Add(time.Duration(round*n+i) * time.Second)
+				if err := os.Chtimes(filepath.Join(root, fmt.Sprintf("f%d.bin", i)), ts, ts); err != nil {
+					t.Error(err)
+					return
+				}
+				last.Store(ts.Unix())
+			}
+			if _, err := s.Refresh([]Dirty{{Path: root}}); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	for range 3 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				var sum int64
+				for _, f := range s.Tree.TopFiles(s.Tree.Root.ID, n, ModeSize) {
+					sum += f.MTime
+				}
+				for _, f := range s.Tree.DupCandidates(s.Tree.Root.ID, 1) {
+					sum += f.MTime
+				}
+				res, err := s.Tree.Search(context.Background(), SearchRequest{Query: "*.bin", Sort: "date"}, time.Now())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				for _, it := range res.Items {
+					sum += it.MTime
+				}
+				if sum == 0 {
+					t.Error("no times read")
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	newest := slices.MaxFunc(s.Tree.TopFiles(s.Tree.Root.ID, n, ModeSize), func(a, b FileItem) int { return cmp.Compare(a.MTime, b.MTime) })
+	if newest.MTime != last.Load() {
+		t.Fatalf("newest file at %d after the refreshes, want %d", newest.MTime, last.Load())
+	}
+}
+
+// A followed link that points elsewhere after a refresh shows the new
+// target's contents, and its target survives a snapshot round trip.
+func TestRefreshFollowedRetarget(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	one, two := filepath.Join(base, "one"), filepath.Join(base, "two")
+	write(t, filepath.Join(root, "r.bin"), 10)
+	write(t, filepath.Join(one, "a.bin"), 1_000)
+	write(t, filepath.Join(two, "b.bin"), 3_000)
+	link := filepath.Join(root, "l")
+	mklink(t, one, link)
+	opts := Options{FollowLinks: true}
+	s := scanDone(t, root, opts)
+	if got := s.Tree.Root.Size(); got != 1_010 {
+		t.Fatalf("before: root %d, want 1010", got)
+	}
+	id, _ := s.Tree.Lookup(link)
+	before := s.Tree.linkTargets[id]
+	if before == "" {
+		t.Fatal("no target recorded for the followed link")
+	}
+	var recs []Record
+	if err := s.Tree.Export(t.Context(), func(rec *Record) error { recs = append(recs, *rec); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(recs, func(r Record) bool { return r.Name == "l" && r.LinkTarget == before }) {
+		t.Errorf("the export dropped the followed link's target")
+	}
+
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	mklink(t, two, link)
+	if _, err := s.Refresh([]Dirty{{Path: root}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Tree.Root.Size(); got != 3_010 {
+		t.Errorf("after retargeting: root %d, want 3010", got)
+	}
+	if _, ok := s.Tree.Lookup(filepath.Join(link, "b.bin")); !ok {
+		t.Error("the new target's file is not shown")
+	}
+	if _, ok := s.Tree.Lookup(filepath.Join(link, "a.bin")); ok {
+		t.Error("the old target's file is still shown")
+	}
+	s.Tree.mu.RLock()
+	defer s.Tree.mu.RUnlock()
+	if _, ok := s.Tree.linkTargets[id]; ok {
+		t.Error("the replaced link's target is still recorded")
+	}
 }

@@ -27,9 +27,21 @@ func waitLive(t *testing.T, s *DiskService, gen int, what string, ok func(LiveSt
 	}
 }
 
+// realTempDir is a temporary folder by its real path: on macOS the
+// temporary folder is behind a symbolic link (/var -> /private/var), and
+// file system events name the real path.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestLiveService(t *testing.T) {
 	s, _ := testService(t)
-	root := t.TempDir()
+	root := realTempDir(t)
 	if err := os.WriteFile(filepath.Join(root, "a.bin"), make([]byte, 100), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +138,7 @@ func TestLiveSettingOff(t *testing.T) {
 	if _, err := s.SetSettings(v); err != nil {
 		t.Fatal(err)
 	}
-	sc, err := scan.Start(t.TempDir(), s.nextGeneration(), s.scanOptions())
+	sc, err := scan.Start(realTempDir(t), s.nextGeneration(), s.scanOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +158,7 @@ func TestLiveSettingOff(t *testing.T) {
 // listers return after the last folder was added).
 func TestLiveAfterStartScan(t *testing.T) {
 	s, _ := testService(t)
-	root := t.TempDir()
+	root := realTempDir(t)
 	for i := range 20 {
 		dir := filepath.Join(root, "d"+string(rune('a'+i)))
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -179,7 +191,7 @@ func TestLiveAfterStartScan(t *testing.T) {
 // live refresh as the stored setting says.
 func TestLiveSettingRace(t *testing.T) {
 	s, _ := testService(t)
-	sc, err := scan.Start(t.TempDir(), s.nextGeneration(), s.scanOptions())
+	sc, err := scan.Start(realTempDir(t), s.nextGeneration(), s.scanOptions())
 	if err != nil {
 		t.Fatal(err)
 	}

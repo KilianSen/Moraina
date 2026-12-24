@@ -114,5 +114,5 @@ func (a *Alerts) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(a.path, data)
+	return WriteAtomic(a.path, data)
 }

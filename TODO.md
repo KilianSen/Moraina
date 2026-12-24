@@ -7,6 +7,15 @@ Known issues and planned work, most important first within each section.
 Implemented, but only compiled and linted, run in Docker/WSL, or tested in a
 mocked UI so far:
 
+- [ ] **Tabs in the title bar** (UI pass): check on Windows 11 that the empty title-bar space and the space around the tabs still drag the window, double-click maximises and right-click opens the window menu (WebView2 app-region), that Snap layouts show over Maximise, and with Mica; macOS traffic lights beside the app mark; Linux with its native title bar above. Also drag-and-drop: the drop overlay comes from HTML drag events, which WebView2 may not deliver while Wails handles the drop natively.
+
+- [ ] **Disk map elevated on Windows**: the volume bitmap (free space and other files' space) and the `$MFT` entry need administrator rights; only the unelevated path was run. Elevated on NTFS the extents come from the MFT runlists (`internal/diskmap/mft.go`, tested on the ntfs-3g images only): check on C: that the summary says "from the master file table", the time (seconds instead of ~3 min for 3.5M files), peak memory (expected about the MFT scan's), that the map and the fragmentation figures match the per-file path, that hard links and CompactOS (WOF) files are mapped and that the metafiles ($MFT, $LogFile, $UsnJrnl:$J, …) show as metadata. Also FAT32/exFAT and ReFS volumes, a USB hard disk, Storage Spaces. Unelevated, WOF files are mapped from their WofCompressedData stream (tested with `compact /exe` on a temp file, not on a CompactOS system drive); the volume size comes from FileFsFullSizeInformationEx (not checked under a disk quota).
+- [ ] **Disk map on Linux hardware**: run in WSL 2 on ext4 only; Btrfs (shared extents, the anonymous device; fragmentation figures only, no map), XFS, LVM/LUKS and md stacks (a layer with discards off, `drive.Info.TrimLayer`), NVMe and SATA sysfs layouts are covered by fake-sysfs tests only. The review fixes (ext2/3 told from ext4 by the mount table, TrimLayer, NoData files not opened) were cross-compiled and linted but their Linux tests not run.
+- [ ] **Drive health elevated on Windows**: ATA SMART through `IOCTL_ATA_PASS_THROUGH` (SMART READ DATA / THRESHOLDS / RETURN STATUS, and CHECK POWER MODE before them) needs a read/write handle, so only the refusal was run; the development machine's SATA SSD sits behind a controller reporting bus SAS, which rejects the protocol queries (`ERROR_INVALID_FUNCTION`) and the temperature property.
+- [ ] **Drive health and sleeping disks**: a hard disk in standby must stay asleep (the reading shows "Asleep" and its last figures as "Last known"). `GetDevicePowerState` was run unelevated on the development machine's SSD only (answers "on"); check with a SATA hard disk spun down by the power plan ("Turn off hard disk after"), unelevated and elevated (CHECK POWER MODE), with one spun down by its own timer or `hdparm -y` (elevated only), and on Linux with a runtime-suspended disk.
+- [ ] **Drive health on NVMe**: the Windows protocol queries (log page 02h, Identify Controller through `StorageDeviceProtocolSpecificProperty`, with no access and read access) and the Linux `NVME_IOCTL_ADMIN_CMD` path (root) are tested against spec-layout byte arrays only; also the ATA Device Statistics log through the same Windows query (storahci).
+- [ ] **Drive health through smartctl**: parsed from synthetic JSON fixtures only (`internal/health/testdata`); run it with smartmontools installed on Windows (`/dev/pdN`, elevated), Linux (root) and macOS (`/dev/diskN`, the only source there), and behind USB bridges (SAT, JMicron, Realtek NVMe enclosures may need `-d` options not passed yet).
+- [ ] **Drive health on Linux hardware**: hwmon temperature (NVMe, drivetemp), the `/dev/disk/by-id` serial fallback and `vpd_pg80`; WSL 2 has virtual disks only.
 - [ ] **MFT fast scan on a real volume**: run elevated in the repo:
   `go run ./cmd/diskvis-cli bench --compare-mft C:\Users` (tested on ntfs-3g images only).
 - [ ] **Rescan as administrator**: the UAC prompt and the elevated relaunch.
@@ -29,13 +38,16 @@ mocked UI so far:
 - [ ] The status bar total is always the logical size, even in "On disk" mode.
 - [ ] The duplicates hash cache is not kept between sessions; reader count doesn't adapt to HDD vs SSD.
 - [ ] Windows 11: "Scan with DiskVis" only appears under "Show more options" (the modern menu needs an IExplorerCommand in a sparse package).
+- [ ] Drive health, unelevated on Windows: a hard disk that went to standby by its own timer (APM/EPC, not Windows' power plan) still looks powered on to `GetDevicePowerState`, so the Device Statistics and temperature queries can wake it; only an elevated read (CHECK POWER MODE) or smartctl's `-n standby` sees it.
+- [ ] Drive health as root on macOS: smartctl from Homebrew (`/opt/homebrew`, owned by the user) is not used, by design (only root-owned folders); MacPorts' `/opt/local/sbin` is.
+- [ ] Drive health: a stuck reading (a drive or smartctl that does not return) is abandoned after its deadline, but its goroutine (and smartctl process) stays until the OS lets go; finding the drives (`drive.Of`) is not guarded per device.
 - [ ] macOS: native notifications need a signed bundle (falls back to osascript, not clickable).
-- [ ] `build/linux/appimage/build.sh` still downloads linuxdeploy "continuous"; nothing calls it. Delete it or pin it.
 
 ## Features
 
+- [ ] Disk map: optional defragmentation of selected files on Windows hard disks (FSCTL_MOVE_FILE), behind the advice.
+
 - [ ] More columns: owner, attributes, folder count, average file size, compression savings.
-- [ ] Search from the File types tab (click an extension → `ext:x`).
 - [ ] Keep all tabs across "Rescan as administrator".
 
 ## Engineering

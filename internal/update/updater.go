@@ -115,7 +115,9 @@ type Staged struct {
 	Kind    Kind   `json:"kind"`
 	// Path is the downloaded file.
 	Path string `json:"path"`
-	// SHA256 is its checksum (hex) from the signed SHA256SUMS.
+	// SHA256 is its checksum (hex) from the signed SHA256SUMS, for
+	// information only: installing verifies the file against the signed
+	// checksums kept beside it (see staged.go), not against the state file.
 	SHA256 string `json:"sha256"`
 }
 
@@ -440,7 +442,7 @@ func (u *Updater) download(ctx context.Context, rel *Release) Status {
 	u.saveLocked()
 	u.mu.Unlock()
 	if old != nil && old.Path != staged.Path {
-		_ = os.RemoveAll(filepath.Dir(old.Path))
+		u.removeStaged(old)
 	}
 	return u.describe(rel)
 }
@@ -476,6 +478,11 @@ func (u *Updater) fetchVerified(ctx context.Context, rel *Release, asset Asset, 
 	}
 	if err := VerifyFile(dest, want); err != nil {
 		_ = os.Remove(dest)
+		return nil, err
+	}
+	// Kept for Apply and the installer helper, which verify the file
+	// again: the state file is not trusted with its checksum.
+	if err := saveSums(dir, sums, sig); err != nil {
 		return nil, err
 	}
 	return &Staged{Version: v.String(), Kind: u.cfg.Install.Kind, Path: dest, SHA256: hex.EncodeToString(want[:])}, nil
@@ -544,13 +551,8 @@ func (u *Updater) Apply(args []string) error {
 	if staged == nil || !ready || staged.Kind != u.cfg.Install.Kind {
 		return ErrNotReady
 	}
-	var want [32]byte
-	b, err := hex.DecodeString(staged.SHA256)
-	if err != nil || len(b) != len(want) {
-		return ErrNotReady
-	}
-	copy(want[:], b)
-	if err := VerifyFile(staged.Path, want); err != nil {
+	want, err := u.verifyStaged(staged)
+	if err != nil {
 		return err
 	}
 	args = append(args, fmt.Sprintf("%s=%d", WaitFlag, os.Getpid()))
@@ -585,7 +587,6 @@ func (u *Updater) apply(staged *Staged, want [32]byte, args []string) ([]string,
 			HelperFlag,
 			fmt.Sprintf("%s=%d", WaitFlag, os.Getpid()),
 			"--installer=" + staged.Path,
-			"--sha256=" + staged.SHA256,
 			"--dir=" + in.Path,
 			"--exe=" + filepath.Base(in.Exe),
 			"--",
@@ -634,21 +635,74 @@ func (u *Updater) cleanup() {
 	if len(u.st.Cleanup) > 0 {
 		var left []string
 		for _, p := range u.st.Cleanup {
+			if !leftoverOf(u.cfg.Install.Path, p) {
+				// Not something an update leaves: the state file is
+				// in the user's profile and not trusted with paths.
+				log.Printf("update: not removing %q", p)
+				continue
+			}
 			if err := os.RemoveAll(p); err != nil {
 				left = append(left, p)
 			}
 		}
 		u.st.Cleanup, changed = left, true
 	}
-	if st := u.st.Staged; st != nil && !u.newerLocked(st.Version) {
-		_ = os.RemoveAll(filepath.Dir(st.Path))
-		u.st.Staged, changed = nil, true
+	if st := u.st.Staged; st != nil {
+		// Installed already, or not a complete, signed download (made
+		// by an earlier version, or changed since): it goes, and a
+		// newer release is downloaded again.
+		_, _, ferr := stagedFile(u.cfg.Dir, st.Path, u.target())
+		if ferr == nil {
+			_, ferr = u.stagedSum(st)
+		}
+		if !u.newerLocked(st.Version) || st.Kind != u.cfg.Install.Kind || ferr != nil {
+			u.removeStaged(st)
+			u.st.Staged, changed = nil, true
+		}
 	}
 	if _, err := os.Stat(filepath.Join(u.cfg.Dir, "helper")); err == nil {
 		_ = os.RemoveAll(filepath.Join(u.cfg.Dir, "helper"))
 	}
 	if changed {
 		u.saveLocked()
+	}
+}
+
+// stagedSum returns the checksum of the staged file from the signed
+// checksums beside it, checking that it is where the updater stages
+// st.Version for this install.
+func (u *Updater) stagedSum(st *Staged) ([32]byte, error) {
+	dir, name, err := stagedFile(u.cfg.Dir, st.Path, u.target())
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if v, _ := ParseVersion(st.Version); v.String() != filepath.Base(dir) {
+		return [32]byte{}, ErrNotStaged
+	}
+	return stagedChecksum(dir, name, u.cfg.Key)
+}
+
+// verifyStaged verifies the staged file before it is installed: where the
+// updater stages it, listed in the signed checksums kept beside it, with
+// that checksum. It returns the checksum.
+func (u *Updater) verifyStaged(st *Staged) ([32]byte, error) {
+	want, err := u.stagedSum(st)
+	if err != nil {
+		return want, err
+	}
+	return want, VerifyFile(st.Path, want)
+}
+
+// removeStaged removes the folder of a staged update, if it is one the
+// updater made (Dir/<version>).
+func (u *Updater) removeStaged(st *Staged) {
+	v, err := ParseVersion(st.Version)
+	if err != nil || u.cfg.Dir == "" {
+		return
+	}
+	dir := filepath.Join(u.cfg.Dir, v.String())
+	if filepath.Dir(filepath.Clean(st.Path)) == dir {
+		_ = os.RemoveAll(dir)
 	}
 }
 

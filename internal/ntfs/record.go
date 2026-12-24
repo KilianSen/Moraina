@@ -11,6 +11,7 @@ package ntfs
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"unicode/utf16"
 )
 
@@ -118,12 +119,31 @@ type Record struct {
 
 	HasList bool // has an $ATTRIBUTE_LIST: more attributes live elsewhere
 
+	// Segments are the runlists of the non-resident $DATA attributes in
+	// this record, pointing into the record's bytes: where the data is on
+	// the volume. A stream too fragmented for one record continues in
+	// segments of extension records, each starting at its own VCN.
+	Segments []Segment
+
 	cluster int64 // cluster size, for sparse streams without a stated allocation
 }
 
+// Segment is one non-resident $DATA attribute: a piece of a stream's
+// runlist, as stored, covering the stream from cluster VCN on.
+type Segment struct {
+	VCN int64
+	// Runs is the encoded runlist. Its cluster offsets start from 0 in
+	// every segment, so a segment decodes on its own.
+	Runs []byte
+	// Stream is 0 for the unnamed stream, else a hash of the stream's
+	// name (never 0), telling the segments of different named streams
+	// apart without keeping the names.
+	Stream uint32
+}
+
 func (r *Record) reset(num uint64) {
-	names := r.Names[:0]
-	*r = Record{Num: num, Names: names}
+	names, segs := r.Names[:0], r.Segments[:0]
+	*r = Record{Num: num, Names: names, Segments: segs}
 }
 
 // attr is one attribute of a record, its slices pointing into the record.
@@ -328,14 +348,18 @@ func (r *Record) add(a *attr) error {
 			Namespace: v[0x41],
 		})
 	case attrData:
+		if a.nonRes && a.startVCN <= 1<<48 {
+			r.Segments = append(r.Segments, Segment{VCN: int64(a.startVCN), Runs: a.runs, Stream: streamHash(a.name)})
+		}
 		if a.nonRes && a.startVCN != 0 {
 			return nil // a later segment: the sizes are in the first one
 		}
-		if a.nonRes && !a.hasTotal && r.cluster > 0 && (a.lastVCN+1)*r.cluster >= a.alloc {
+		if a.nonRes && !a.hasTotal && r.cluster > 0 && mulSat(a.lastVCN+1, r.cluster) >= a.alloc {
 			// No stated allocation, but the whole stream in this segment
 			// ($BadClus:$Bad: one sparse run as large as the volume): count
-			// the runs that are allocated.
-			a.total = min(a.total, allocatedClusters(a.runs)*r.cluster)
+			// the runs that are allocated. Saturating: the runs of a
+			// damaged record can add up to more than an int64 holds.
+			a.total = min(a.total, mulSat(allocatedClusters(a.runs), r.cluster))
 		}
 		if len(a.name) > 0 {
 			r.Streams += a.total
@@ -361,6 +385,19 @@ func (r *Record) add(a *attr) error {
 		r.Target = reparseTarget(r.Tag, a.value[8:])
 	}
 	return nil
+}
+
+// streamHash returns 0 for the unnamed stream and an FNV-1a hash of the
+// UTF-16LE name b, never 0, for a named one.
+func streamHash(b []byte) uint32 {
+	if len(b) == 0 {
+		return 0
+	}
+	h := uint32(2166136261)
+	for _, c := range b {
+		h = (h ^ uint32(c)) * 16777619
+	}
+	return max(h, 1)
 }
 
 // decodeName decodes a UTF-16LE name. Unpaired surrogates become U+FFFD,
@@ -438,8 +475,20 @@ func cutPrefix(s, prefix string) (string, bool) {
 	return s, false
 }
 
+// mulSat returns a*b for a, b >= 0, or math.MaxInt64 if that overflows.
+func mulSat(a, b int64) int64 {
+	if a <= 0 || b <= 0 {
+		return 0
+	}
+	if a > math.MaxInt64/b {
+		return math.MaxInt64
+	}
+	return a * b
+}
+
 // allocatedClusters counts the clusters a runlist allocates (its runs that
 // are not sparse), stopping at the first malformed run.
+
 func allocatedClusters(b []byte) int64 {
 	var n int64
 	for off := 0; off < len(b) && b[off] != 0; {

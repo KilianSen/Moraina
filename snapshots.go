@@ -20,6 +20,7 @@ import (
 
 	"diskvis/internal/configdir"
 	"diskvis/internal/scan"
+	"diskvis/internal/settings"
 	"diskvis/internal/snapshot"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -259,7 +260,7 @@ func readRecent() []string {
 
 // addRecent remembers a saved or opened snapshot file (not an autosave).
 func addRecent(file string) {
-	if dir, err := autosaveDir(); err == nil && filepath.Dir(file) == dir {
+	if dir, err := autosaveDir(); err == nil && sameRoot(filepath.Dir(file), dir) {
 		return
 	}
 	legacyList() // made from the list as it was before this file joins it
@@ -273,9 +274,7 @@ func addRecent(file string) {
 		return
 	}
 	data, _ := json.Marshal(list)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-		_ = os.WriteFile(path, data, 0o600)
-	}
+	_ = settings.WriteAtomic(path, data) // another instance may be reading it
 }
 
 // savedScans lists the autosaves and the remembered files that can still be

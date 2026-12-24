@@ -16,16 +16,41 @@ React + TypeScript + Tailwind CSS. Runs on Windows, macOS and Linux.
   and hard links accounted for).
 - Tree view with size bars, percent of parent, counts and dates; treemap
   coloured by folder, file type or age; largest files; file types; age view.
-- Several scans side by side in tabs; optional session restore.
+- Several scans side by side in tabs, in the title bar as in a browser; each
+  tab has its own toolbar (rescan, saved scans, search); optional session
+  restore.
 - **Cleanup insights**: rules for dependency folders, build output, caches,
   VM disks, temp folders and more (*safe*, *rebuildable*, *review*), plus
   patterns: duplicated folders, archives beside their extracted folder,
-  version folders, large logs, stale projects, tiny-file hotspots.
+  version folders, large logs, stale projects, tiny-file hotspots (their own
+  **Patterns** view).
+- **Disk map**: where the scanned files lie on the volume, cell by cell as
+  UltraDefrag drew it, with fragmented files, the NTFS master file table
+  and (run as administrator) free space marked; click a cell for its files,
+  select a folder to see where its data is. Shows how fragmented the files
+  are, the drive's type (SSD or hard disk, bus, TRIM) and what the
+  platform's own tools advise (`defrag`, `e4defrag`, `xfs_fsr`, TRIM
+  settings). Run as administrator on NTFS, the map is read from the master
+  file table in seconds. DiskVis never moves data itself. Windows and
+  Linux; macOS has no way to ask where files are (APFS).
+- **Drive health**: what each physical drive says about itself (SMART for
+  SATA, the NVMe health log): temperature, power-on hours, data written,
+  wear (percentage of rated endurance used), spare blocks, bad sectors and
+  the drive's own verdict, with advice and, when the disk history is on, a
+  slow history (write rate per day, a rough estimate of the years left) and
+  notifications when a drive gets worse. Read natively where the OS allows
+  it without administrator rights (NVMe on Windows, sysfs and hwmon on
+  Linux), else through smartctl if smartmontools is installed (the only way
+  on macOS; as administrator only from its install folder, never from
+  PATH). A sleeping hard disk is not woken up to read it.
 - **Duplicate finder** (size, then partial and full SHA-256; hard links and
   cloud files handled).
-- **Search** with a query syntax (`*.iso size>1GB age>1y rule:node-modules`)
-  and multi-select everywhere.
-- **Saved scans**: autosave, open instantly, compare with an earlier scan
+- **Search** with a query syntax (`*.iso size>1GB age>1y rule:node-modules`),
+  in the whole scan or only the folder shown, and multi-select everywhere.
+- Keyboard throughout: item menus with the Menu key or Shift+F10, Ctrl+C /
+  Ctrl+O on items, Alt+Up, a shortcuts reference (`?`); colourblind-safe
+  comparison colours, AA-contrast labels, reduced motion respected.
+- **Saved scans** (start screen and Scans menu): autosave, open instantly, compare with an earlier scan
   ("what grew"), open scans made on other machines with `diskvis-cli`.
 - **Live refresh** after a scan from file-system notifications.
 - File actions: show in Explorer/Finder/Files, open, copy paths, move to the
@@ -67,6 +92,9 @@ are up to date.
 | `internal/scan` | Scanner, in-memory tree and the queries the UI runs |
 | `internal/scan/list_*.go` | Per-OS directory listing (native `GetFileInformationByHandleEx` on Windows) |
 | `internal/patterns` | Cleanup rule engine and its rules (`rules.json`) |
+| `internal/diskmap` | Disk map: file extents and the volume bitmap per OS, fragmentation, advice |
+| `internal/drive` | Drive type (SSD/HDD), bus, model and TRIM per OS |
+| `internal/health` | Drive health per OS (NVMe log page, ATA SMART, smartctl JSON), its advice, history (`health.jsonl`) and alerts |
 | `internal/fileops` | Reveal, open and move to trash, per OS |
 | `internal/volumes` | Lists drives / mount points per OS, with timeouts |
 | `service.go` | The API the frontend calls, and the `scan:progress` event |
@@ -74,9 +102,14 @@ are up to date.
 | `cmd/diskvis-cli` | Command-line scanner and benchmark |
 
 ```sh
-go test ./internal/... ./cmd/...
+mkdir -p frontend/dist && touch frontend/dist/.keep   # once, if the frontend was never built
+go test ./internal/... ./cmd/... ./tools/... .        # "." is the app itself (it embeds frontend/dist)
 (cd frontend && npm run check)      # typecheck, lint, format, unit tests
 ```
+
+On Linux without the GTK 4/WebKitGTK development packages, add
+`-tags=purego` (Wails then loads GTK at run time instead of linking it), as
+CI does.
 
 ### Lint, format and git hooks
 
@@ -113,7 +146,9 @@ diskvis-cli version
 
 Flags: `--depth N` (-1 = everything), `--top N` per folder, `--min-size 100MB`,
 `--files N` largest files, `--mode size|alloc`, `--one-file-system=false`,
-`--quiet`. Run `diskvis-cli scan -h` for all.
+`--exclude node_modules` (repeatable; names, `*.tmp` patterns or absolute
+paths), `--follow-links`, `--read-cloud`, `--quiet`. Run
+`diskvis-cli scan -h` for all.
 
 - Output is streamed, so `--depth -1` works on very large trees.
 - In CSV, names and paths starting with `= + - @`, tab or CR get a leading
@@ -125,11 +160,12 @@ Flags: `--depth N` (-1 = everything), `--top N` per folder, `--min-size 100MB`,
 
 ## CI and releases
 
-- **CI** (`.github/workflows/ci.yml`, on pushes to master and staging and on
-  PRs into them): golangci-lint for Windows, Linux and macOS; frontend check
-  and build; `go test` on all three OSes plus a CLI smoke test; `wails3
-  build` per OS, failing if `frontend/bindings` or `go.mod`/`go.sum` are out
-  of date.
+- **CI** (`.github/workflows/ci.yml`) runs on pull requests only, to save
+  billed minutes (pushes are checked by the lefthook pre-push hook). PRs into
+  staging: golangci-lint for Windows, Linux and macOS, the frontend check and
+  build, `go test` on Linux. The release PR into master adds `go test` on
+  Windows and macOS (with `-race`), a CLI smoke test and `wails3 build` per
+  OS, failing if `frontend/bindings` or `go.mod`/`go.sum` are out of date.
 - Actions are pinned by commit SHA; Dependabot updates actions, Go modules
   and npm weekly.
 

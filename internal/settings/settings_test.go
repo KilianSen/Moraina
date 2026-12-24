@@ -2,6 +2,8 @@ package settings
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -285,7 +287,7 @@ func TestTreemapColoring(t *testing.T) {
 
 func TestNormalizeIntegration(t *testing.T) {
 	in := Defaults()
-	if in.Integration.Tray || in.Integration.Alerts || in.Integration.HistoryMinutes != 0 ||
+	if in.Integration.Tray || in.Integration.Alerts || in.Integration.HealthAlerts || in.Integration.HistoryMinutes != 0 ||
 		in.Integration.AlertPercent != 10 || in.Integration.AlertGB != 10 {
 		t.Fatalf("defaults: %+v", in.Integration)
 	}
@@ -318,8 +320,8 @@ func TestNormalizeIntegration(t *testing.T) {
 	if !reflect.DeepEqual(got.Drives, want) {
 		t.Errorf("drives %+v, want %+v", got.Drives, want)
 	}
-	in.Integration = Integration{Tray: true, CloseToTray: true, HistoryMinutes: 15}
-	if got := Normalize(in).Integration; !got.CloseToTray || got.HistoryMinutes != 15 || got.Drives == nil {
+	in.Integration = Integration{Tray: true, CloseToTray: true, HistoryMinutes: 15, HealthAlerts: true}
+	if got := Normalize(in).Integration; !got.CloseToTray || got.HistoryMinutes != 15 || got.Drives == nil || !got.HealthAlerts {
 		t.Errorf("valid values changed: %+v", got)
 	}
 }
@@ -354,5 +356,52 @@ func TestUpdatesMode(t *testing.T) {
 	s, _, _, err := Decode([]byte(`{"version":1,"display":{"theme":"dark"}}`))
 	if err != nil || s.Updates.Mode != UpdatesAuto {
 		t.Errorf("old file: %q, %v", s.Updates.Mode, err)
+	}
+}
+
+func TestHealthAlertsDecode(t *testing.T) {
+	got, _, _, err := Decode([]byte(`{"integration":{"healthAlerts":true,"alerts":true}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Integration.HealthAlerts || !got.Integration.Alerts {
+		t.Errorf("healthAlerts not read: %+v", got.Integration)
+	}
+	got, _, _, _ = Decode([]byte(`{"integration":{"healthAlerts":"yes"}}`))
+	if got.Integration.HealthAlerts {
+		t.Error("a value of the wrong type turned health alerts on")
+	}
+}
+
+// WriteAtomicFunc streams to the file; if the writer fails, the file is
+// left as it was and no temporary file stays behind.
+func TestWriteAtomicFunc(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.csv")
+	if err := WriteAtomicFunc(path, func(w io.Writer) error {
+		for range 1000 {
+			if _, err := io.WriteString(w, "a line of a large report\n"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Size() != 25_000 {
+		t.Fatalf("written: %v, %v", fi, err)
+	}
+	boom := errors.New("boom")
+	if err := WriteAtomicFunc(path, func(w io.Writer) error {
+		_, _ = io.WriteString(w, "half")
+		return boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want boom", err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Size() != 25_000 {
+		t.Errorf("after a failed write: %v, %v", fi, err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("left behind: %v", entries)
 	}
 }

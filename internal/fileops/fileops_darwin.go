@@ -15,11 +15,11 @@ import (
 )
 
 func reveal(path string) error {
-	return run("reveal", path, "open", "-R", path)
+	return run("reveal", path, "/usr/bin/open", "-R", path)
 }
 
 func open(path string) error {
-	return run("open", path, "open", path)
+	return run("open", path, "/usr/bin/open", path)
 }
 
 // trashScript asks Finder to move a file to the Trash, which keeps "Put
@@ -62,7 +62,7 @@ func canTrash(path string, _ Expect) error {
 // NSFileManager instead: still in the Trash and recoverable by dragging
 // it out, only without "Put Back".
 func trash(path string, _ uintptr) error {
-	err := run("move to Trash", path, "osascript", "-e", trashScript, path)
+	err := run("move to Trash", path, "/usr/bin/osascript", "-e", trashScript, path)
 	if err != nil && finderRefused(err) {
 		if ferr := fileManagerTrash(path); ferr != nil {
 			return &fs.PathError{Op: "move to Trash", Path: path, Err: fmt.Errorf(

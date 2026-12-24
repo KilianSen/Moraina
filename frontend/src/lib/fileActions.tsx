@@ -1,36 +1,43 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Clipboard, ExternalLink, FolderSearch, Trash2, TriangleAlert } from "lucide-react";
-import { Disk, type Item, type Mode, isMac, sizeOf } from "./api";
+import { Disk, type Item, type Mode, sizeOf } from "./api";
 import type { TrashCandidate } from "../../bindings/diskvis/models";
 import { formatBytes, formatCount } from "./format";
-import { ConfirmDialog, ContextMenu, type MenuItem } from "../components/ContextMenu";
+import { ConfirmDialog, ContextMenu, NoticeDialog, type MenuItem } from "../components/ContextMenu";
+import { Toast } from "../components/Toast";
+import { PathList } from "../components/PathList";
 import { Name } from "../components/Name";
 import { displayName } from "./display";
-
-const isWindows = navigator.userAgent.includes("Windows");
-const trashName = isWindows ? "Recycle Bin" : "Trash";
-const revealLabel = isMac ? "Show in Finder" : isWindows ? "Show in Explorer" : "Show in Files";
+import { trashName, revealLabel } from "./platform";
+import { errorText } from "./errors";
 
 const ROOT_BLOCKED = `The scanned folder itself cannot be moved to the ${trashName}.`;
 const SCAN_BLOCKED = `Wait for the scan to finish before moving items to the ${trashName}.`;
 const STALE = "The folder was rescanned since this was shown; try again.";
-const REMOTE = "This saved scan was made on another computer: its files are not here.";
+/** Why a saved scan made on another computer offers only copying paths. */
+export const REMOTE = "This saved scan was made on another computer: its files are not here.";
 
-/** How many items the confirmation lists by name. */
-const LISTED = 6;
-
-/** path below root, as "./a/b"; the full path if it is not below it. */
-function relativePath(path: string, root: string): string {
-  const base = root.replace(/[\\/]+$/, "");
-  const rest = path.slice(base.length);
-  if (base && path.startsWith(base) && /^[\\/]/.test(rest)) {
-    return `.${rest}`;
-  }
-  return path;
+/** A confirmation to move items to the trash, for the scan of generation. */
+interface Pending {
+  generation: number;
+  candidates: TrashCandidate[];
+  /** What was asked for but cannot be moved, and why: listed, left out. */
+  refused: TrashCandidate[];
 }
 
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+/** What could not be moved to the trash, and why. */
+interface Failures {
+  generation: number;
+  /** How many of the chosen were moved. */
+  moved: number;
+  items: { id: number; path: string; reason: string }[];
+}
+
+/** "Moved 12 items (1.4 GiB) to the Recycle Bin". */
+export function movedText(items: Item[], mode: Mode): string {
+  const size = formatBytes(items.reduce((sum, i) => sum + sizeOf(i, mode), 0));
+  const what = items.length === 1 ? `“${displayName(items[0]?.name ?? "")}”` : `${formatCount(items.length)} items`;
+  return `Moved ${what} (${size}) to the ${trashName}`;
 }
 
 interface Options {
@@ -45,6 +52,11 @@ interface Options {
   /** The scanned folder: the confirmation lists paths relative to it. */
   rootPath: string;
   scanning: boolean;
+  /**
+   * Whether the view is in the front. A view in the background opens no
+   * confirmation (it would cover the tab shown) and moves nothing.
+   */
+  active?: boolean;
   /** A saved scan made on another computer: only copying paths works. */
   remote?: boolean;
   /** Why nothing can be moved to the trash in this window at all, if so. */
@@ -76,6 +88,10 @@ export interface FileActions {
   copyPaths: (ids: number[]) => void;
   /** Shows the node in Explorer, Finder or the file manager. */
   reveal: (id: number) => void;
+  /** Opens the node with its app (Ctrl+O); not for a saved scan of another computer. */
+  open: (id: number) => void;
+  /** True while the backend prepares a confirmation: a busy state, not a second request. */
+  preparing: boolean;
   /** The menu and dialog, to render once. */
   element: ReactNode;
 }
@@ -87,6 +103,7 @@ export function useFileActions({
   rootId,
   rootPath,
   scanning,
+  active = true,
   remote = false,
   trashOff,
   mode,
@@ -102,8 +119,28 @@ export function useFileActions({
     generation: number;
     extra?: MenuItem[];
   } | null>(null);
-  const [confirm, setConfirm] = useState<{ generation: number; candidates: TrashCandidate[] } | null>(null);
+  const [confirm, setConfirm] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
+  // While the backend prepares the confirmation (Disk.Selection, PrepareTrash).
+  const [preparing, setPreparing] = useState(false);
+  // What could not be moved, after a move: listed in full, to copy.
+  const [failures, setFailures] = useState<Failures | null>(null);
+  // What was moved: a short note that goes by itself.
+  const [moved, setMoved] = useState<string | null>(null);
+  // What the answers of the backend are checked against when they arrive:
+  // the generation and whether the view is still in the front by then.
+  const now = useRef({ generation, active });
+  useEffect(() => {
+    now.current = { generation, active };
+  }, [generation, active]);
+  // Held from Delete until its confirmation closes or the move finished:
+  // pressing Delete again meanwhile (also while the backend still prepares
+  // the confirmation) must neither move the items twice nor replace the
+  // confirmation the first press opens. A ref, not state: the second press
+  // can come before the first one's state is drawn.
+  const held = useRef(false);
+  // True while Disk.Trash runs, before `busy` is drawn.
+  const moving = useRef(false);
 
   const closeMenu = useCallback(() => {
     setMenu(null);
@@ -127,12 +164,17 @@ export function useFileActions({
 
   /** Moves the candidates to the trash: after the confirmation, or for a single file without one. */
   const moveToTrash = useCallback(
-    (confirm: { generation: number; candidates: TrashCandidate[] }) => {
-      if (confirm.generation !== generation) {
+    (confirm: Pending) => {
+      if (confirm.generation !== now.current.generation) {
+        held.current = false;
         setConfirm(null);
         onError(STALE);
         return;
       }
+      if (moving.current) {
+        return;
+      }
+      moving.current = true;
       const chosen = confirm.candidates.map((c) => c.item);
       setBusy(true);
       Disk.Trash(
@@ -142,35 +184,39 @@ export function useFileActions({
         .then((results) => {
           const ok = new Set((results ?? []).filter((r) => r.ok).map((r) => r.id));
           const failed = (results ?? []).filter((r) => !r.ok);
-          if (ok.size > 0) {
-            onTrashed(chosen.filter((i) => ok.has(i.id)));
+          const gone = chosen.filter((i) => ok.has(i.id));
+          if (gone.length > 0) {
+            onTrashed(gone);
+            setMoved(movedText(gone, mode));
           }
-          const first = failed[0];
-          if (first) {
-            const name = chosen.find((i) => i.id === first.id)?.name ?? "";
-            onError(
-              failed.length === 1
-                ? `Could not move “${name}” to the ${trashName}: ${first.error ?? ""}`
-                : `Could not move ${failed.length} of ${chosen.length} chosen to the ${trashName}. “${name}”: ${first.error ?? ""}`,
-            );
+          if (failed.length > 0) {
+            const paths = new Map(confirm.candidates.map((c) => [c.item.id, c.path]));
+            setFailures({
+              generation: confirm.generation,
+              moved: gone.length,
+              items: failed.map((r) => ({ id: r.id, path: paths.get(r.id) ?? "", reason: r.error ?? "" })),
+            });
           }
         })
         .catch((e: unknown) => {
           onError(errorText(e));
         })
         .finally(() => {
+          moving.current = false;
+          held.current = false;
           setBusy(false);
           setConfirm(null);
         });
     },
-    [generation, onError, onTrashed],
+    [onError, onTrashed, mode],
   );
 
-  const pending = confirm !== null || busy;
   const trash = useCallback(
     (ids: number[]) => {
-      if (pending) {
-        return; // a confirmation is open: never replace it behind the user's back
+      if (held.current) {
+        // A confirmation is open or on its way: never replace it behind the
+        // user's back, nor move the same items twice.
+        return;
       }
       const wanted = ids.filter((id) => id !== rootId);
       if (trashOff) {
@@ -189,6 +235,10 @@ export function useFileActions({
         onError(SCAN_BLOCKED);
         return;
       }
+      held.current = true;
+      setPreparing(true);
+      /** Whether what was asked is still what the user sees. */
+      const current = () => now.current.generation === generation && now.current.active;
       // Items inside other chosen items go with them: leave them out, so
       // that neither the list nor the total counts them twice.
       const top =
@@ -198,10 +248,16 @@ export function useFileActions({
       top
         .then((ids) => Disk.PrepareTrash(generation, ids))
         .then((all) => {
+          if (!current()) {
+            held.current = false;
+            return; // rescanned, or another tab came to the front meanwhile
+          }
           const candidates = (all ?? []).filter((c) => !c.refused);
           const refused = (all ?? []).filter((c) => c.refused);
           const first = refused[0];
-          if (first) {
+          if (first && candidates.length === 0) {
+            // Nothing to confirm: say why here. Otherwise the confirmation
+            // lists what it leaves out, where it is seen.
             onError(
               refused.length === 1
                 ? `“${first.item.name}” cannot be moved to the ${trashName}: ${first.refused ?? ""}`
@@ -213,16 +269,24 @@ export function useFileActions({
             // A single file, and the user chose not to be asked for one. A
             // file of a saved scan is still confirmed: the dialog warns that
             // it may have changed since.
-            moveToTrash({ generation, candidates });
+            moveToTrash({ generation, candidates, refused }); // lets go of `held` when done
           } else if (candidates.length > 0) {
-            setConfirm({ generation, candidates });
+            setConfirm({ generation, candidates, refused }); // closing it lets go of `held`
+          } else {
+            held.current = false;
           }
         })
         .catch((e: unknown) => {
-          onError(errorText(e));
+          held.current = false;
+          if (current()) {
+            onError(errorText(e));
+          }
+        })
+        .finally(() => {
+          setPreparing(false);
         });
     },
-    [pending, generation, rootId, scanning, remote, trashOff, onError, confirmSingleFile, moveToTrash],
+    [generation, rootId, scanning, remote, trashOff, onError, confirmSingleFile, moveToTrash],
   );
 
   const report = (p: Promise<void>) => {
@@ -253,14 +317,28 @@ export function useFileActions({
     },
     [generation, onError],
   );
+  const open = useCallback(
+    (id: number) => {
+      if (remote) {
+        onError(REMOTE);
+        return;
+      }
+      Disk.Open(generation, id).catch((e: unknown) => {
+        onError(errorText(e));
+      });
+    },
+    [generation, remote, onError],
+  );
 
   const menuItems = (id: number, ids: number[], gen: number): MenuItem[] => {
     if (ids.length > 1) {
-      const blocked = trashOff ?? (gen !== generation ? STALE : scanning ? SCAN_BLOCKED : undefined);
+      const blocked = trashOff ?? (gen !== generation ? STALE : remote ? REMOTE : scanning ? SCAN_BLOCKED : undefined);
       return [
         {
           label: revealLabel,
           icon: FolderSearch,
+          disabled: remote,
+          hint: remote ? REMOTE : undefined,
           onSelect: () => {
             report(Disk.Reveal(gen, id));
           },
@@ -363,6 +441,7 @@ export function useFileActions({
           busy={busy}
           onConfirm={doTrash}
           onCancel={() => {
+            held.current = false;
             setConfirm(null);
           }}
         >
@@ -372,23 +451,36 @@ export function useFileActions({
             </div>
           )}
           {items.length > 1 && (
-            <ul className="max-h-48 divide-y divide-line overflow-auto rounded-md border border-line bg-sunken">
-              {/* Each item's path, not just its name: a name can look like another
-                  (spaces, lookalike letters), its folder tells them apart. */}
-              {confirm.candidates.slice(0, LISTED).map((c) => (
-                <li key={c.item.id} className="flex min-h-7 items-center justify-between gap-3 px-2.5 py-1">
-                  <span className="min-w-0 font-mono text-[12px] break-all text-fg" title={displayName(c.path)}>
-                    <Name text={relativePath(c.path, rootPath)} />
-                  </span>
-                  <span className="tabular shrink-0 text-fg-muted">{formatBytes(sizeOf(c.item, mode))}</span>
-                </li>
-              ))}
-              {items.length > LISTED && (
-                <li className="flex h-7 items-center px-2.5 text-fg-subtle">
-                  and {formatCount(items.length - LISTED)} more
-                </li>
-              )}
-            </ul>
+            <PathList
+              label="Items to move"
+              rows={confirm.candidates.map((c) => ({
+                id: c.item.id,
+                path: c.path,
+                note: formatBytes(sizeOf(c.item, mode)),
+              }))}
+              rootPath={rootPath}
+            />
+          )}
+          {confirm.refused.length > 0 && (
+            <div className="mt-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn-text">
+              <div className="flex gap-2">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
+                <span>
+                  <strong className="font-semibold">
+                    {confirm.refused.length === 1
+                      ? "1 item is left out"
+                      : `${formatCount(confirm.refused.length)} items are left out`}
+                  </strong>{" "}
+                  — {confirm.refused.length === 1 ? "it" : "they"} cannot be moved to the {trashName}:
+                </span>
+              </div>
+              <PathList
+                label="Items left out"
+                className="mt-2"
+                rows={confirm.refused.map((c) => ({ id: c.item.id, path: c.path, reason: c.refused ?? "" }))}
+                rootPath={rootPath}
+              />
+            </div>
           )}
           {(unscanned || unreadable) && (
             <div
@@ -425,8 +517,53 @@ export function useFileActions({
           </p>
         </ConfirmDialog>
       )}
+      {failures && (
+        <NoticeDialog
+          title={
+            failures.items.length === 1
+              ? `1 item could not be moved to the ${trashName}`
+              : `${formatCount(failures.items.length)} items could not be moved to the ${trashName}`
+          }
+          actions={[
+            {
+              label: "Copy paths",
+              onClick: () => {
+                report(
+                  Disk.CopyPaths(
+                    failures.generation,
+                    failures.items.map((f) => f.id),
+                  ),
+                );
+              },
+            },
+          ]}
+          onClose={() => {
+            setFailures(null);
+          }}
+        >
+          {failures.moved > 0 && (
+            <p className="mb-3">
+              The other {formatCount(failures.moved)} {failures.moved === 1 ? "was" : "were"} moved.
+            </p>
+          )}
+          <PathList
+            label="Items not moved"
+            rows={failures.items.map((f) => ({ id: f.id, path: f.path, reason: f.reason }))}
+            rootPath={rootPath}
+            open
+          />
+        </NoticeDialog>
+      )}
+      {moved && (
+        <Toast
+          message={moved}
+          onDone={() => {
+            setMoved(null);
+          }}
+        />
+      )}
     </>
   );
 
-  return { openMenu, trash, copyPaths, reveal, element };
+  return { openMenu, trash, copyPaths, reveal, open, preparing, element };
 }

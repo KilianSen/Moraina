@@ -355,7 +355,7 @@ func (w *insightWalk) leaf(f *frame, c *Node) {
 	f.addSig(w.childSig(c, sub))
 	tag := c.tag()
 	if !w.rebuild[tag] {
-		f.newest = max(f.newest, c.MTime)
+		f.newest = max(f.newest, c.MTime())
 	}
 	quiet := f.quiet || (w.hide && c.has(flagHidden)) || w.opts.Skip[c.ID]
 	if quiet {
@@ -400,7 +400,7 @@ func (w *insightWalk) leaf(f *frame, c *Node) {
 // alone (archives and folders, sequences, logs, version folders) is
 // worked out here.
 func (w *insightWalk) enter(d *Node, quiet bool) frame {
-	f := frame{n: d, newest: d.MTime, quiet: quiet}
+	f := frame{n: d, newest: d.MTime(), quiet: quiet}
 	if quiet || w.opts.Skip[d.ID] {
 		return f
 	}
@@ -519,7 +519,7 @@ func (w *insightWalk) finish(f *frame) uint64 {
 }
 
 func (w *insightWalk) item(n *Node, role string) InsightItem {
-	return InsightItem{ID: n.ID, IsDir: n.IsDir(), Size: n.Size(), Alloc: n.Alloc(), Newest: n.MTime, Role: role}
+	return InsightItem{ID: n.ID, IsDir: n.IsDir(), Size: n.Size(), Alloc: n.Alloc(), Newest: n.MTime(), Role: role}
 }
 
 func (w *insightWalk) sizeOf(n *Node) int64 { return n.sizeBy(w.m) }
@@ -540,7 +540,7 @@ func (w *insightWalk) archiveInsight(archive, folder *Node) {
 		Note:  note,
 		Size:  a, Alloc: archive.Alloc(), Total: w.sizeOf(archive) + w.sizeOf(folder),
 		Count:  1,
-		Newest: archive.MTime,
+		Newest: archive.MTime(),
 		Items:  []InsightItem{w.item(archive, RoleRedundant), w.item(folder, RoleKeep)},
 	})
 }
@@ -549,12 +549,12 @@ func (w *insightWalk) logInsight(c *Node) {
 	note := "A large log file. Logs can usually be deleted or truncated once nothing is investigating them."
 	if rotatedLog(c.Name) {
 		note = "A large rotated log: the program has moved on to a newer file, so this one is only kept for looking back."
-	} else if w.now.Sub(time.Unix(c.MTime, 0)) < recentlyWritten {
+	} else if w.now.Sub(time.Unix(c.MTime(), 0)) < recentlyWritten {
 		note = "A large log file that was written to in the last week: something is still logging to it, so it may keep growing. Truncate it rather than delete it while the program runs."
 	}
 	w.add(InsightLogs, Insight{
 		Title: c.Name, Note: note,
-		Size: c.Size(), Alloc: c.Alloc(), Total: w.sizeOf(c), Count: 1, Newest: c.MTime,
+		Size: c.Size(), Alloc: c.Alloc(), Total: w.sizeOf(c), Count: 1, Newest: c.MTime(),
 		Items: []InsightItem{w.item(c, RoleRedundant)},
 	})
 }
@@ -621,7 +621,7 @@ func (w *insightWalk) sequences(d *Node, kids []*Node) {
 		g.members = append(g.members, c)
 		g.size += c.Size()
 		g.alloc += c.Alloc()
-		g.newest = max(g.newest, c.MTime)
+		g.newest = max(g.newest, c.MTime())
 	}
 	for i := range st.aggs {
 		g := &st.aggs[i]
@@ -734,7 +734,7 @@ func (w *insightWalk) needNewest(nodes []*Node) {
 	for _, c := range nodes {
 		w.wantNewest[c] = true
 		if c.tag() != 0 {
-			w.newestOf[c] = c.MTime // a rule match is not walked
+			w.newestOf[c] = c.MTime() // a rule match is not walked
 		}
 	}
 }
@@ -866,7 +866,7 @@ func (w *insightWalk) tinyInsight(d *Node, files, size, waste, below int64) {
 		Title: d.Name,
 		Note:  note,
 		// The space lost to clusters is the same whichever size is shown.
-		Size: waste - below, Alloc: waste - below, Total: waste, Count: int(min(files, 1<<31-1)), Newest: d.MTime,
+		Size: waste - below, Alloc: waste - below, Total: waste, Count: int(min(files, 1<<31-1)), Newest: d.MTime(),
 		Items: []InsightItem{w.item(d, RoleInfo)},
 	})
 }
@@ -909,7 +909,7 @@ func ageText(d time.Duration) string {
 
 func (w *insightWalk) compressionInsight(d *Node, n int64, packable bool) {
 	in := Insight{
-		Title: d.Name, Count: 1, Newest: d.MTime,
+		Title: d.Name, Count: 1, Newest: d.MTime(),
 		Items: []InsightItem{w.item(d, RoleInfo)},
 	}
 	if packable {
@@ -986,7 +986,7 @@ func (w *insightWalk) vmDiskInsight(c *Node, kind string) {
 		Note:     "A virtual disk only grows: space freed inside it stays allocated here until the disk is compacted. DiskVis never runs these steps; run them yourself when nothing uses the disk.",
 		Total:    w.sizeOf(c),
 		Count:    1,
-		Newest:   c.MTime,
+		Newest:   c.MTime(),
 		Items:    []InsightItem{w.item(c, RoleInfo)},
 		Commands: steps,
 	})
@@ -1088,7 +1088,7 @@ func (w *insightWalk) duplicateInsight(copies []*Node, ref *Node) {
 	}
 	for _, n := range copies[:min(len(copies), maxInsightItems)] {
 		in.Items = append(in.Items, w.item(n, RoleCopy))
-		in.Newest = max(in.Newest, n.MTime)
+		in.Newest = max(in.Newest, n.MTime())
 	}
 	if ref != nil {
 		in.Items = append(in.Items, w.item(ref, RoleInfo))

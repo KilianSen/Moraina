@@ -3,6 +3,8 @@ package elevate
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -77,6 +79,67 @@ func secureDir(dir, sddl string, trusted []*windows.SID) error {
 			return fmt.Errorf("moving the untrusted %s aside: %w", dir, err)
 		}
 	}
+}
+
+// realDir creates dir if it is missing and holds it open until the
+// process ends (see heldDirs), refusing a link (junction or symbolic link)
+// or a file. The elevated instance creates and removes folders in it, and
+// it is in the user's profile, where any program the user runs could
+// replace it with a junction to a folder only administrators may change.
+func realDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	h, err := holdDir(p)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", dir, err)
+	}
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		_ = windows.CloseHandle(h)
+		return err
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		_ = windows.CloseHandle(h)
+		return fmt.Errorf("%s: %w: not a plain folder", dir, errUntrusted)
+	}
+	heldDirs.mu.Lock()
+	heldDirs.handles = append(heldDirs.handles, h)
+	heldDirs.mu.Unlock()
+	return nil
+}
+
+// removeTrustedDir removes the folder dir if it is a real folder (not a
+// link) that only trusted accounts can change, so that nobody else can
+// put a link into it while it is emptied; it is held open meanwhile, so
+// it cannot be swapped either. Anything else is left alone. Its parent
+// must be held (realDir).
+func removeTrustedDir(dir string, trusted []*windows.SID) error {
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	h, err := holdDir(p)
+	if err != nil {
+		return err // most likely gone already
+	}
+	if err := trustedDir(h, trusted); err != nil {
+		_ = windows.CloseHandle(h)
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	for _, e := range entries {
+		err = errors.Join(err, os.RemoveAll(filepath.Join(dir, e.Name())))
+	}
+	_ = windows.CloseHandle(h)
+	if err != nil {
+		return err
+	}
+	return os.Remove(dir)
 }
 
 // holdDir opens a folder itself (not what a link points to), for reading

@@ -233,40 +233,61 @@ func (s *Store) compactLocked(now time.Time) error {
 		}
 		buf.Write(data)
 	}
-	return writeAtomic(s.path, buf.Bytes())
+	return WriteAtomic(s.path, buf.Bytes())
 }
+
+// Retention says how long samples are kept at which resolution.
+type Retention struct {
+	// Full: samples younger than this are kept as taken.
+	Full time.Duration
+	// Hourly: up to this age one sample an hour is kept, then one a day.
+	Hourly time.Duration
+	// All: older samples are dropped.
+	All time.Duration
+}
+
+// DefaultRetention is the free space history's retention.
+var DefaultRetention = Retention{Full: KeepFull, Hourly: KeepHourly, All: KeepAll}
 
 // Downsample returns the samples (sorted by time) as kept at now: those
 // younger than KeepFull as they are, then the last of each hour up to
 // KeepHourly, then the last of each day up to KeepAll; older ones and
 // those in the future (more than a day ahead) are dropped.
 func Downsample(list []Sample, now time.Time) []Sample {
+	return DownsampleFunc(list, now, DefaultRetention, func(s Sample) int64 { return s.T })
+}
+
+// DownsampleFunc thins out any kind of sample like Downsample, with the
+// retention r; at returns a sample's time in Unix seconds. list must be
+// sorted by time.
+func DownsampleFunc[T any](list []T, now time.Time, r Retention, at func(T) int64) []T {
 	n := now.Unix()
-	full := n - int64(KeepFull/time.Second)
-	hourly := n - int64(KeepHourly/time.Second)
-	oldest := n - int64(KeepAll/time.Second)
-	out := make([]Sample, 0, len(list))
+	full := n - int64(r.Full/time.Second)
+	hourly := n - int64(r.Hourly/time.Second)
+	oldest := n - int64(r.All/time.Second)
+	out := make([]T, 0, len(list))
 	for i, smp := range list {
-		if smp.T < oldest || smp.T > n+86400 {
+		t := at(smp)
+		if t < oldest || t > n+86400 {
 			continue
 		}
-		if smp.T >= full {
+		if t >= full {
 			out = append(out, smp)
 			continue
 		}
 		bucket := int64(3600)
-		if smp.T < hourly {
+		if t < hourly {
 			bucket = 86400
 		}
 		// Keep the last sample of its bucket: skip it if the next one
 		// falls into the same bucket (and the same resolution band).
 		if i+1 < len(list) {
-			next := list[i+1].T
+			next := at(list[i+1])
 			nb := int64(3600)
 			if next < hourly {
 				nb = 86400
 			}
-			if next < full && nb == bucket && floorDiv(next, bucket) == floorDiv(smp.T, bucket) {
+			if next < full && nb == bucket && floorDiv(next, bucket) == floorDiv(t, bucket) {
 				continue
 			}
 		}
@@ -348,8 +369,8 @@ func thin(list []Sample, n int) []Sample {
 	return out
 }
 
-// writeAtomic writes data to path through a temporary file and a rename.
-func writeAtomic(path string, data []byte) error {
+// WriteAtomic writes data to path through a temporary file and a rename.
+func WriteAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err

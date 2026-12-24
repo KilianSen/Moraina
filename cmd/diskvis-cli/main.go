@@ -134,23 +134,24 @@ type command struct {
 	fs       *flag.FlagSet
 	name     string
 	synopsis string
-	stderr   io.Writer
+	// stdout gets the usage -h asks for (as "diskvis-cli -h" prints it).
+	stdout io.Writer
 }
 
 // newCommand returns a flag set that reports errors instead of exiting.
-func newCommand(name, synopsis string, stderr io.Writer) *command {
+func newCommand(name, synopsis string, stdout io.Writer) *command {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	// Errors are reported in one line by run, and -h prints the usage, so
 	// the flag package itself prints nothing.
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
-	return &command{fs: fs, name: name, synopsis: synopsis, stderr: stderr}
+	return &command{fs: fs, name: name, synopsis: synopsis, stdout: stdout}
 }
 
 func (c *command) usage() {
-	c.fs.SetOutput(c.stderr)
+	c.fs.SetOutput(c.stdout)
 	defer c.fs.SetOutput(io.Discard)
-	_, _ = fmt.Fprintf(c.stderr, "Usage: diskvis-cli %s\n\nFlags:\n", c.synopsis)
+	_, _ = fmt.Fprintf(c.stdout, "Usage: diskvis-cli %s\n\nFlags:\n", c.synopsis)
 	c.fs.PrintDefaults()
 }
 
@@ -166,12 +167,17 @@ func (c *command) parse(args []string) (string, error) {
 			}
 			return "", &usageError{msg: err.Error(), cmd: c.name}
 		}
-		args = c.fs.Args()
-		if len(args) == 0 {
+		rest := c.fs.Args()
+		if len(rest) < len(args) && args[len(args)-len(rest)-1] == "--" {
+			// After "--" everything is a path, even if it starts with "-".
+			paths = append(paths, rest...)
 			break
 		}
-		paths = append(paths, args[0])
-		args = args[1:]
+		if len(rest) == 0 {
+			break
+		}
+		paths = append(paths, rest[0])
+		args = rest[1:]
 	}
 	switch len(paths) {
 	case 0:

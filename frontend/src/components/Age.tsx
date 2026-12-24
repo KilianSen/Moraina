@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { CalendarClock, Folder, Search as SearchIcon } from "lucide-react";
 import type { AgeReport } from "../../bindings/diskvis/internal/scan/models";
 import { type Mode, sizeOf } from "../lib/api";
@@ -7,6 +8,7 @@ import { ageColor } from "../lib/treemapColors";
 import { EmptyState } from "./EmptyState";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
+import { stackLabel, stackSegments } from "../lib/stacked";
 
 const COLUMNS = "grid-cols-[minmax(110px,1fr)_minmax(80px,1.3fr)_76px_68px_20px]";
 
@@ -21,14 +23,31 @@ interface Props {
   onSearch: (query: string) => void;
   onSelect: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, id: number) => void;
+  /** Delete (Cmd+Backspace on macOS) on the selected item. */
+  onTrash?: (id: number) => void;
+  /** Double-click on a folder: shows it in the right-hand panel. */
+  onOpen?: (id: number) => void;
 }
 
 /**
  * How old the files in the focused folder are: space by when it was last
  * modified, and the largest folders nothing in which changed for a long time.
  */
-export function Age({ report, mode, rootPath, selectedId, staleMonths, onSearch, onSelect, onContextMenu }: Props) {
+export function Age({
+  report,
+  mode,
+  rootPath,
+  selectedId,
+  staleMonths,
+  onSearch,
+  onSelect,
+  onContextMenu,
+  onTrash,
+  onOpen,
+}: Props) {
   const dark = useDarkMode();
+  // The bucket under the pointer, in the bar or in the table: both highlight it.
+  const [hot, setHot] = useState<string | null>(null);
   if (!report) {
     return null;
   }
@@ -39,6 +58,14 @@ export function Age({ report, mode, rootPath, selectedId, staleMonths, onSearch,
     return <EmptyState icon={CalendarClock} title="No files in this folder" />;
   }
   const oldest = report.oldest ?? [];
+  // Every bucket keeps its own segment (merging neighbours would blur the
+  // ages); thin ones get a minimum width instead, so they can be hovered.
+  const segments = stackSegments(
+    buckets.map((b) => ({ key: b.key, size: sizeOf(b, mode) })),
+    0,
+    0,
+  );
+  const labelOf = (key: string) => buckets.find((b) => b.key === key)?.label ?? key;
 
   return (
     <div className="flex h-full flex-col overflow-auto">
@@ -50,13 +77,28 @@ export function Age({ report, mode, rootPath, selectedId, staleMonths, onSearch,
 
       {/* The buckets as one stacked bar, newest to oldest. */}
       <div className="shrink-0 px-4 pt-4 pb-4">
-        <div className="flex h-3 gap-px overflow-hidden rounded-full bg-track" role="img" aria-label="Space by age">
+        <div
+          className="flex h-3 gap-px overflow-hidden rounded-full bg-track"
+          role="img"
+          aria-label={stackLabel("Space by last modified", segments, labelOf, buckets.length)}
+          onMouseLeave={() => {
+            setHot(null);
+          }}
+        >
           {buckets.map((b, i) =>
             sizeOf(b, mode) > 0 ? (
               <div
                 key={b.key}
-                title={`${b.label}: ${formatBytes(sizeOf(b, mode))}`}
-                style={{ width: `${(sizeOf(b, mode) / total) * 100}%`, background: ageColor(i, dark) }}
+                title={`${b.label}: ${formatBytes(sizeOf(b, mode))} (${formatPercent(sizeOf(b, mode), total)})`}
+                className="min-w-[3px] transition-opacity duration-100 motion-reduce:transition-none"
+                style={{
+                  width: `${total > 0 ? (sizeOf(b, mode) / total) * 100 : 0}%`,
+                  background: ageColor(i, dark),
+                  opacity: hot !== null && hot !== b.key ? 0.35 : 1,
+                }}
+                onMouseEnter={() => {
+                  setHot(b.key);
+                }}
               />
             ) : null,
           )}
@@ -71,7 +113,12 @@ export function Age({ report, mode, rootPath, selectedId, staleMonths, onSearch,
         <span className="text-right">Files</span>
         <span />
       </div>
-      <div className="shrink-0">
+      <div
+        className="shrink-0"
+        onMouseLeave={() => {
+          setHot(null);
+        }}
+      >
         {buckets.map((b, i) => {
           const size = sizeOf(b, mode);
           const color = ageColor(i, dark);
@@ -83,7 +130,12 @@ export function Age({ report, mode, rootPath, selectedId, staleMonths, onSearch,
               onClick={() => {
                 onSearch(b.query);
               }}
-              className={`group grid w-full ${COLUMNS} h-[28px] items-center gap-3 px-4 text-left focus-ring enabled:hover:bg-hover disabled:cursor-default`}
+              onMouseEnter={() => {
+                setHot(b.key);
+              }}
+              className={`group grid w-full ${COLUMNS} h-[28px] items-center gap-3 px-4 text-left focus-ring enabled:hover:bg-hover disabled:cursor-default ${
+                hot === b.key ? "bg-hover" : ""
+              }`}
             >
               <span className="flex min-w-0 items-center gap-2">
                 <span className="size-2.5 shrink-0 rounded-full" style={{ background: color }} />
@@ -138,10 +190,16 @@ export function Age({ report, mode, rootPath, selectedId, staleMonths, onSearch,
                 onClick={() => {
                   onSelect(f.id);
                 }}
+                onDoubleClick={() => {
+                  onOpen?.(f.id);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     onSelect(f.id);
+                  } else if ((e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) && onTrash) {
+                    e.preventDefault();
+                    onTrash(f.id);
                   }
                 }}
                 onContextMenu={(e) => {
