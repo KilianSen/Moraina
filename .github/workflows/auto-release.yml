@@ -87,3 +87,8 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       version: ${{ needs.tag.outputs.version }}
+    # Environment secrets reach a called workflow only through the caller,
+    # even when the called job declares the environment
+    # (actions/runner#4453): UPDATE_SIGNING_KEY lives in "release", and
+    # only that job, deployable from master alone, can read it.
+    secrets: inherit
