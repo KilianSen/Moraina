@@ -392,9 +392,13 @@ func (w *insightWalk) leaf(f *frame, c *Node) {
 	if size >= compressFileMin {
 		ext := strings.ToLower(filepath.Ext(c.Name))
 		f.noCompress = f.noCompress || noCompress[ext]
-		if alloc < size-size/10 {
+		switch {
+		case c.has(flagLinked):
+			// A further hard link: its data is counted elsewhere, not
+			// compressed.
+		case alloc < size-size/10:
 			f.saved += size - alloc
-		} else if compressible[ext] {
+		case compressible[ext]:
 			f.packable += size
 		}
 	}
@@ -1087,15 +1091,29 @@ func (w *insightWalk) duplicateInsight(copies []*Node, ref *Node) {
 		all++
 	}
 	extra := int64(all - 1) // the copies beyond one
-	size, alloc := copies[0].Size(), copies[0].Alloc()
+	size := copies[0].Size()
+	// What deleting all copies but one frees on disk: everything but the
+	// largest. Copies that are hard links of one another allocate (next
+	// to) nothing, as their data is counted once, so they free nothing.
+	var allocs, largest int64
+	for _, n := range append(slices.Clip(copies), ref) {
+		if n != nil {
+			allocs += n.Alloc()
+			largest = max(largest, n.Alloc())
+		}
+	}
+	alloc := allocs - largest
 	note := fmt.Sprintf("%d folders with the same names and sizes inside. Keep one; the files were not compared byte by byte.", all)
 	if ref != nil {
 		note = fmt.Sprintf("%d folders with the same names and sizes inside; one of them lies in a larger duplicated folder listed separately. The files were not compared byte by byte.", all)
 	}
+	if alloc < largest*extra/2 {
+		note += " Most of their data is stored once on disk (hard links of one another, or compressed in all but one), so deleting copies frees little space."
+	}
 	in := Insight{
 		Title: copies[0].Name,
 		Note:  note,
-		Size:  size * extra, Alloc: alloc * extra,
+		Size:  size * extra, Alloc: alloc,
 		Total: w.sizeOf(copies[0]) * int64(all),
 		Count: all,
 	}

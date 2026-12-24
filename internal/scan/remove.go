@@ -36,16 +36,16 @@ func (s *Scan) Remove(id uint32) error {
 	default:
 		return ErrScanning
 	}
-	if err := s.Tree.remove(id, s.release); err != nil {
+	if err := s.Tree.remove(id, func(n *Node) { s.forgotten(n) }); err != nil {
 		return err
 	}
 	s.syncTotals() // Progress reports the totals without it
 	return nil
 }
 
-// remove detaches the node id; release is called for each followed link
-// it takes away (see Tree.forget).
-func (t *Tree) remove(id uint32, release func(*Node)) error {
+// remove detaches the node id; gone is called for it and each node below
+// it (see Tree.forget).
+func (t *Tree) remove(id uint32, gone func(*Node)) error {
 	t.lockW()
 	defer t.unlockW()
 	n := t.lookup(id)
@@ -67,7 +67,7 @@ func (t *Tree) remove(id uint32, release func(*Node)) error {
 	n.Parent.children = kids
 	n.setFlag(flagRemoved)
 	t.removals.Add(1)
-	defer t.forget(n, release) // after the totals, which do not need the children
+	defer t.forget(n, gone) // after the totals, which do not need the children
 
 	// Undo what the scanner added for n: a file counts as one file, a
 	// directory it descended into as one directory plus its subtree. Links,

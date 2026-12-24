@@ -1,6 +1,8 @@
 package scan
 
 import (
+	"cmp"
+	"errors"
 	"path/filepath"
 	"sync"
 	"time"
@@ -70,6 +72,10 @@ func (s *Scan) Live(opts LiveOptions) (*Live, error) {
 	return l, nil
 }
 
+// ErrWatchEnded is why live refresh stopped when the watch ended without
+// an error of its own.
+var ErrWatchEnded = errors.New("the watch ended")
+
 // Note says what the user should know about the watch (a network folder
 // may not report every change), or "".
 func (l *Live) Note() string { return l.w.Note() }
@@ -107,7 +113,9 @@ func (l *Live) loop() {
 			stopped(nil)
 			return
 		case <-l.w.Done():
-			stopped(l.w.Err())
+			// OnStop(nil) means the scan was closed: a watch that ended
+			// by itself says so.
+			stopped(cmp.Or(l.w.Err(), ErrWatchEnded))
 			return
 		case <-l.w.Ready():
 			now := time.Now()

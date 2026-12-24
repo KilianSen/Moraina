@@ -21,6 +21,14 @@ func newVolInfo(string) *volInfo { return &volInfo{} }
 // each hard link once.
 func (*volInfo) countLinks(string, []entry, func(int) bool) {}
 
+// linksByID, tracksLinks, noteLinks, endScan and markCounted are for
+// Windows, whose listings have no link counts (see list_windows.go).
+func (*volInfo) linksByID(string) bool                          { return false }
+func (*volInfo) tracksLinks(string) bool                        { return false }
+func (*volInfo) noteLinks([]linkNote)                           {}
+func (*volInfo) endScan(func(ino uint64, carrier, link uint32)) {}
+func (*volInfo) markCounted([]uint64)                           {}
+
 // devOf returns the device a file lives on, to detect mount points.
 func devOf(fi fs.FileInfo) uint64 {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {

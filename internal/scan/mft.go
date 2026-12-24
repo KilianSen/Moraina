@@ -140,6 +140,10 @@ type mftSource struct {
 	close  func()
 	device string   // for messages
 	rel    []string // the scan root's path below the volume root
+	// flush, if set, writes out what the volume has in the cache only,
+	// before the table is read. It can take long (much unwritten data),
+	// so it runs on the scan's goroutine, not in Start.
+	flush func()
 }
 
 // autoMFTRoot reports whether MethodAuto reads root from the MFT: only a
@@ -193,6 +197,11 @@ func (s *Scan) setFallback(err error) {
 // runMFT reads the MFT and builds the tree; on an error it falls back to
 // listing.
 func (s *Scan) runMFT(src *mftSource) {
+	if src.flush != nil {
+		flushing := "Writing out the volume's cache"
+		s.current.Store(&flushing)
+		src.flush()
+	}
 	err := s.readMFT(src)
 	src.close()
 	switch {
@@ -207,6 +216,7 @@ func (s *Scan) runMFT(src *mftSource) {
 		s.mft.active.Store(false)
 		s.files.Store(0)
 		s.dirs.Store(0)
+		s.errs.Store(0)
 		s.bytes.Store(0)
 		s.alloc.Store(0)
 		s.startListing()
@@ -398,6 +408,7 @@ func (s *Scan) buildMFT(tab *ntfs.Table, idx *folders, root uint32) error {
 	if s.ctx.Err() != nil {
 		return s.ctx.Err()
 	}
+	s.vol.markCounted(b.counted)
 	s.publishMFT(b.order, b.rootKids, b.rootTotals, b.links)
 	return nil
 }
@@ -461,6 +472,9 @@ func (b *mftBuilder) expand(it mftItem) {
 func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]int64) {
 	f := &b.tab.Files[rec]
 	meta := it.meta || rec < ntfs.FirstUserRecord
+	if meta {
+		n.setFlag(flagMeta)
+	}
 	switch {
 	case f.IsLink():
 		n.setFlag(flagLink)
@@ -474,6 +488,7 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 		// Already read under another name: damaged. Shown as a folder
 		// that could not be read, not read again.
 		n.setFlag(flagDir | flagErr | flagListed)
+		b.s.errs.Add(1)
 		t[3]++
 	case f.IsDir():
 		n.setFlag(flagDir)
@@ -491,8 +506,13 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 		if alloc == 0 && size > 0 && !cloud {
 			n.setFlag(flagNoData)
 		}
-		if b.counted[word]&bit != 0 {
+		switch {
+		case b.counted[word]&bit != 0:
 			alloc = 0 // a hard link to data already counted
+			n.setFlag(flagLinked)
+			b.s.hard.see(mftLinkKey(rec, f), n, nil)
+		case b.names(rec) > 1:
+			b.s.hard.see(mftLinkKey(rec, f), n, nil)
 		}
 		b.counted[word] |= bit
 		n.size.Store(size)
@@ -501,6 +521,19 @@ func (b *mftBuilder) entry(it mftItem, covered bool, n *Node, rec uint32, t *[4]
 		t[1] += alloc
 		t[2]++
 	}
+}
+
+// names returns how many names (hard links) the file in record rec has.
+func (b *mftBuilder) names(rec uint32) int {
+	n := 0
+	b.tab.Names(rec, func(ntfs.NameRef) { n++ })
+	return n
+}
+
+// mftLinkKey is the hardLinks key of the file f in record rec: its file
+// ID, as a folder listing has it.
+func mftLinkKey(rec uint32, f *ntfs.File) linkKey {
+	return linkKey{0, uint64(rec) | uint64(f.Seq)<<48}
 }
 
 // queue marks the folder record rec queued and reports whether it was not

@@ -210,3 +210,26 @@ func registered(t *testing.T, w *Watcher) *winWatch {
 	t.Fatal("no device notification registered for a local folder")
 	return nil
 }
+
+// TestWatchAttributes: a change of attributes alone (here the hidden flag;
+// dehydrating a cloud file or compressing one is the same notification)
+// is reported.
+func TestWatchAttributes(t *testing.T) {
+	root := t.TempDir()
+	f := filepath.Join(root, "a.txt")
+	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := startWatch(t, root)
+	p, err := windows.UTF16PtrFromString(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetFileAttributes(p, windows.FILE_ATTRIBUTE_HIDDEN); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := collect(t, w, 5*time.Second, func(got map[string]bool, _ bool) bool { return got[f] })
+	if !got[f] {
+		t.Fatalf("got %v; want %s", got, f)
+	}
+}

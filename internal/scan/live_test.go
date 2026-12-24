@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -146,5 +147,28 @@ func TestDirtyOf(t *testing.T) {
 	want := []Dirty{{Path: r + sep + "a"}, {Path: r + sep + "b", Subtree: true}}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("dirtyOf = %v, want %v", got, want)
+	}
+}
+
+// A watch that ends without an error of its own does not look like the
+// scan being closed (OnStop(nil)): it reports ErrWatchEnded.
+func TestLiveWatchEnds(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "a.bin"), 10)
+	s := scanDone(t, root, Options{})
+	stopped := make(chan error, 1)
+	l, err := s.Live(LiveOptions{OnStop: func(err error) { stopped <- err }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Stop()
+	_ = l.w.Close() // the watch ends, as if by itself
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, ErrWatchEnded) {
+			t.Errorf("OnStop(%v), want ErrWatchEnded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnStop not called")
 	}
 }
