@@ -212,7 +212,7 @@ jobs:
           cp bin/diskvis.deb "dist/diskvis-$VERSION-linux-amd64.deb"
           cp bin/diskvis.rpm "dist/diskvis-$VERSION-linux-x86_64.rpm"
           cp bin/diskvis.pkg.tar.zst "dist/diskvis-$VERSION-linux-x86_64.pkg.tar.zst"
-          tar -C bin -czf "dist/diskvis-$VERSION-linux-amd64.tar.gz" diskvis
+          tar -C bin -czf "dist/diskvis-$VERSION-linux-amd64.tar.gz" diskvis diskvis-cli
       # Signing: wails3 task linux:sign:packages (needs LINUX_PGP_KEY).
 
       - name: Package (Windows NSIS installer)

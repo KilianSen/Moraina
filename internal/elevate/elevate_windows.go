@@ -209,7 +209,14 @@ func RunAndWait(file, params string, owner uintptr) (uint32, error) {
 	if err != nil {
 		return 0, err
 	}
-	dir, err := windows.UTF16PtrFromString(filepath.Dir(file))
+	// The elevated program starts in the system folder, not next to the
+	// file: that folder (the update cache) is writable by the user, and a
+	// DLL planted in the working folder must not load as administrator.
+	sys, err := windows.GetSystemDirectory()
+	if err != nil {
+		return 0, err
+	}
+	dir, err := windows.UTF16PtrFromString(sys)
 	if err != nil {
 		return 0, err
 	}
