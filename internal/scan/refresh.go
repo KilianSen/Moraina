@@ -326,8 +326,8 @@ func (t *Tree) targets(dirty []Dirty) []target {
 // the folder, or replaced a file by it). ok is false for a path outside
 // the root or below something the scan did not read. Caller holds t.mu.
 func (t *Tree) liveDir(path string) (n *Node, exact, ok bool) {
-	rel, err := filepath.Rel(t.RootPath, filepath.Clean(path))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	rel, ok := t.relPath(path)
+	if !ok {
 		return nil, false, false
 	}
 	n = t.Root

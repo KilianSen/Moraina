@@ -5,6 +5,7 @@ package scan
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -154,6 +155,39 @@ type Tree struct {
 	// tombs holds, per folder, the stand-in that the IDs of nodes removed
 	// from it lead to (see forget). Guarded by mu.
 	tombs map[*Node]*Node
+
+	// longRoot is RootPath with its 8.3 short names made long (see
+	// relPath), worked out once.
+	longRoot struct {
+		once sync.Once
+		path string
+	}
+}
+
+// relPath returns path relative to the root ("." for the root itself),
+// ok false if it lies outside. A root given with 8.3 short names
+// (C:\Users\RUNNER~1\...) is matched in its long form too: change
+// notifications, short names made long and other hard links' names come
+// spelled long, while the tree keeps the root as the user gave it.
+func (t *Tree) relPath(path string) (string, bool) {
+	clean := filepath.Clean(path)
+	if rel, ok := relIn(t.RootPath, clean); ok {
+		return rel, true
+	}
+	t.longRoot.once.Do(func() { t.longRoot.path = longRootPath(t.RootPath) })
+	if alt := t.longRoot.path; alt != t.RootPath {
+		return relIn(alt, clean)
+	}
+	return "", false
+}
+
+// relIn returns path relative to root, ok false if it lies outside.
+func relIn(root, path string) (string, bool) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
 }
 
 type linkTarget struct {
