@@ -29,5 +29,8 @@ describe("ShortcutsDialog", () => {
     expect(keys(false)).toContain("Alt+1 … Alt+9");
     // Switching tabs takes Ctrl on macOS too, as in browsers.
     expect(keys(true)).toContain("Ctrl+Tab");
+    // Undo of the note's action (Toast): Cmd+Z on macOS, Ctrl+Z elsewhere.
+    expect(keys(true)).toContain("⌘Z");
+    expect(keys(false)).toContain("Ctrl+Z");
   });
 });

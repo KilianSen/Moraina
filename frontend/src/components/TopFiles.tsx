@@ -176,8 +176,15 @@ export function TopFiles({ files, mode, rootPath, sel, onSelect, onContextMenu, 
                     />
                   </div>
                 </div>
-                <span className="tabular w-20 shrink-0 text-right font-medium">{formatBytes(size)}</span>
-                <span className="tabular w-24 shrink-0 text-right text-fg-subtle">{formatDate(f.mtime)}</span>
+                <span className="tabular w-20 shrink-0 text-right font-medium">
+                  {/* The row is read as one line: say what each number is. */}
+                  <span className="sr-only">{mode === "alloc" ? ", on disk " : ", size "}</span>
+                  {formatBytes(size)}
+                </span>
+                <span className="tabular w-24 shrink-0 text-right text-fg-subtle">
+                  {f.mtime > 0 && <span className="sr-only">, modified </span>}
+                  {formatDate(f.mtime)}
+                </span>
               </div>
             );
           })}

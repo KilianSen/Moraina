@@ -39,7 +39,9 @@ export function ChangeCell({ change, mode }: { change: Change | null | undefined
       className={`tabular truncate pr-1 text-right ${color}`}
       title={`${formatDelta(delta)} · ${formatCountDelta(change.files)} files`}
     >
-      {delta === 0 ? "–" : formatDelta(delta)}
+      {/* Screen readers hear what the number is (the row is read as one line). */}
+      <span className="sr-only">{delta === 0 ? ", unchanged" : ", changed by "}</span>
+      {delta === 0 ? <span aria-hidden>–</span> : formatDelta(delta)}
     </div>
   );
 }

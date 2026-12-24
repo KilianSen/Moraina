@@ -9,6 +9,7 @@ import { EmptyState } from "./EmptyState";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
 import { stackLabel, stackSegments } from "../lib/stacked";
+import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 
 const COLUMNS = "grid-cols-[minmax(110px,1fr)_minmax(80px,1.3fr)_76px_68px_20px]";
 
@@ -16,7 +17,8 @@ interface Props {
   report: AgeReport | undefined;
   mode: Mode;
   rootPath: string;
-  selectedId: number;
+  /** The selection; its cursor is the item the keyboard is on. */
+  sel: Selection;
   /** The Cleanup tab's staleness threshold, which Oldest is measured by. */
   staleMonths: number;
   /** Runs a search (the bucket's query) in the Search tab. */
@@ -37,7 +39,7 @@ export function Age({
   report,
   mode,
   rootPath,
-  selectedId,
+  sel,
   staleMonths,
   onSearch,
   onSelect,
@@ -58,12 +60,19 @@ export function Age({
     return <EmptyState icon={CalendarClock} title="No files in this folder" />;
   }
   const oldest = report.oldest ?? [];
-  // One Tab stop for the list: the selected folder, else the first. Focus
-  // alone never selects; the arrow keys move and select, as in the other lists.
+  const order = oldest.map((f) => f.id);
+  const selectedId = sel.cursor;
+  // One Tab stop for the list: the folder the cursor is on, else the first.
+  // Focus alone never selects; the arrow keys move and select, Shift and Ctrl
+  // with them extend the selection or move only the cursor, as in the other lists.
   const stop = oldest.some((f) => f.id === selectedId) ? selectedId : oldest[0]?.id;
   const onListKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="option"]')];
     const at = rows.findIndex((r) => r === document.activeElement);
+    const focusedId = at >= 0 ? Number(rows[at]?.dataset.id) : undefined;
+    if (handleSelectionKey(e, sel, order, focusedId)) {
+      return;
+    }
     const to =
       e.key === "ArrowDown"
         ? at + 1
@@ -74,14 +83,17 @@ export function Age({
             : e.key === "End"
               ? rows.length - 1
               : null;
-    if (to === null || e.altKey || e.ctrlKey || e.metaKey) {
+    if (to === null || e.altKey) {
       return;
     }
     e.preventDefault();
     const row = rows[Math.max(0, Math.min(rows.length - 1, to))];
     if (row) {
       row.focus();
-      onSelect(Number(row.dataset.id));
+      const id = Number(row.dataset.id);
+      if (!arrowTo(e, sel, order, id)) {
+        onSelect(id);
+      }
     }
   };
   // Every bucket keeps its own segment (merging neighbours would blur the
@@ -196,13 +208,20 @@ export function Age({
       {oldest.length === 0 ? (
         <div className="px-4 py-3 text-fg-muted">No folder here is that old.</div>
       ) : (
-        <div role="listbox" aria-label="Oldest large folders" className="shrink-0 pb-2" onKeyDown={onListKey}>
+        <div
+          role="listbox"
+          aria-label="Oldest large folders"
+          aria-multiselectable="true"
+          className="shrink-0 pb-2"
+          onKeyDown={onListKey}
+        >
           {oldest.map((f) => {
             const rel = f.path.startsWith(rootPath) ? f.path.slice(rootPath.length).replace(/^[\\/]/, "") : f.path;
             const cut = Math.max(rel.lastIndexOf("\\"), rel.lastIndexOf("/"));
             const name = cut >= 0 ? rel.slice(cut + 1) : rel;
             const parent = cut >= 0 ? rel.slice(0, cut) : "";
-            const on = f.id === selectedId;
+            const on = sel.ids.has(f.id);
+            const cursor = f.id === selectedId;
             return (
               <div
                 key={f.id}
@@ -214,14 +233,24 @@ export function Age({
                 className={`relative flex h-[40px] cursor-default items-center gap-3 px-4 focus-ring ${
                   on ? "bg-select" : "hover:bg-hover"
                 }`}
-                onClick={() => {
-                  onSelect(f.id);
+                onMouseDown={(e) => {
+                  if (e.button === 2 && on) {
+                    return; // right-click on the selection: the menu acts on all of it
+                  }
+                  const mods = modsOf(e);
+                  if (mods.toggle || mods.range) {
+                    e.preventDefault();
+                    e.currentTarget.focus();
+                    sel.click(order, f.id, mods);
+                  } else if (e.button === 0) {
+                    onSelect(f.id);
+                  }
                 }}
                 onDoubleClick={() => {
                   onOpen?.(f.id);
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
+                  if (e.key === "Enter") {
                     e.preventDefault();
                     onSelect(f.id);
                   } else if ((e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) && onTrash) {
@@ -233,7 +262,9 @@ export function Age({
                   onContextMenu(e, f.id);
                 }}
               >
-                {on && <span aria-hidden className="absolute top-2 bottom-2 left-0.5 w-[3px] rounded-full bg-accent" />}
+                {cursor && (
+                  <span aria-hidden className="absolute top-2 bottom-2 left-0.5 w-[3px] rounded-full bg-accent" />
+                )}
                 <Folder className="size-4 shrink-0 fill-folder/25 text-folder" strokeWidth={1.75} />
                 <div className="min-w-0 flex-1">
                   <div className="truncate">

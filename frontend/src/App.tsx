@@ -29,6 +29,7 @@ import { type ElevateOffer, HealthSheet } from "./components/DriveHealth";
 import { NoticeDialog } from "./components/ContextMenu";
 import { displayName } from "./lib/display";
 import { errorText } from "./lib/errors";
+import { NoteAnnouncer } from "./components/NoteAnnouncer";
 import { SPARK_DAYS, useHistories } from "./lib/history";
 
 /** A tab: its key, and what it was last asked to show. */
@@ -697,6 +698,7 @@ export default function App() {
         }
       />
       <UpdateBanner status={updateStatus} activeGeneration={activeState?.generation ?? 0} badged />
+      <NoteAnnouncer />
       <AnimatePresence>
         {shortcutsOpen && (
           <ShortcutsDialog

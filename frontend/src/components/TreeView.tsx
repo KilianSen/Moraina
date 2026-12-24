@@ -485,20 +485,37 @@ function Row({
           removed ? "text-fg-subtle" : row.isDir || fraction >= 0.01 ? "font-medium text-fg" : "text-fg-muted"
         }`}
       >
-        {sizeless ? "" : formatBytes(size)}
+        {sizeless ? (
+          ""
+        ) : (
+          <>
+            {/* The row is read as one line: say what each number is. */}
+            <span className="sr-only">{mode === "alloc" ? ", on disk " : ", "}</span>
+            {formatBytes(size)}
+          </>
+        )}
       </div>
       {comparing && <ChangeCell change={row.change} mode={mode} />}
       {sizeless ? <div /> : <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} />}
       <div
         className={`tabular text-right text-fg-subtle ${comparing ? "hidden @[540px]:block" : "hidden @[450px]:block"}`}
       >
-        {row.isDir ? formatCount(row.files) : ""}
+        {row.isDir ? (
+          <>
+            <span className="sr-only">, </span>
+            {formatCount(row.files)}
+            <span className="sr-only"> {row.files === 1 ? "file" : "files"}</span>
+          </>
+        ) : (
+          ""
+        )}
       </div>
       <div
         className={`tabular pr-1 text-right text-fg-subtle ${
           comparing ? "hidden @[610px]:block" : "hidden @[520px]:block"
         }`}
       >
+        {row.mtime > 0 && <span className="sr-only">, modified </span>}
         {formatDate(row.mtime)}
       </div>
     </div>
@@ -519,7 +536,9 @@ function ShareBar({ fraction, label, muted }: { fraction: number; label: string;
         )}
       </div>
       <span className={`tabular w-9 shrink-0 text-right text-[12px] ${showBar ? "text-fg-muted" : "text-fg-subtle"}`}>
+        <span className="sr-only">, </span>
         {label}
+        <span className="sr-only"> of the folder</span>
       </span>
     </div>
   );

@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { CircleCheck } from "lucide-react";
 import { SPRING_SHEET } from "../lib/motion";
 import { isMac, withMod } from "../lib/platform";
+import { announceNote } from "../lib/notes";
 
 /** How long a note stays, in ms. */
 const SHOWN = 4000;
@@ -11,7 +12,8 @@ const SHOWN_ACTION = 10_000;
 
 /**
  * A short note at the bottom of the window that goes by itself (and on a
- * click): that something was done. Screen readers announce it politely. It
+ * click): that something was done. Screen readers read it from the app's
+ * always-mounted live region (NoteAnnouncer), not from the note itself. It
  * stays while the mouse or the focus is on it; its action (an Undo) also runs
  * on Ctrl+Z (Cmd+Z), so the keyboard gets to it in time. Give each note its
  * own React key: a note shown again with the same text then stays as long.
@@ -38,6 +40,9 @@ export function Toast({
   // the action ran (the note, and the focus with it, is then gone).
   const cameFrom = useRef<HTMLElement | null>(null);
   const hasAction = !!action;
+  useEffect(() => {
+    announceNote(message);
+  }, [message]);
   useEffect(() => {
     if (hovered || focused) {
       return;
@@ -93,7 +98,8 @@ export function Toast({
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-12 z-40 flex justify-center px-4">
       <motion.div
-        role="status"
+        role="group"
+        aria-label="Note"
         initial={{ opacity: 0, y: 12, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 8, scale: 0.97 }}
