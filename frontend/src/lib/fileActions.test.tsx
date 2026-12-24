@@ -132,6 +132,36 @@ describe("useFileActions: move to trash", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("shows the note of a second move as long as the first, also with the same text", async () => {
+    Disk.PrepareTrash.mockResolvedValue([candidate(2)]);
+    Disk.Trash.mockResolvedValue([{ id: 2, ok: true }]);
+    render(<Harness confirmSingleFile={false} />);
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        actions.trash([2]);
+      });
+      await settle();
+      await settle();
+      expect(screen.getByRole("status").textContent).toContain("item2");
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      act(() => {
+        actions.trash([2]); // the same name and size: the same note
+      });
+      await settle();
+      await settle();
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      // 6 s after the first note, 3 s after the second: still shown.
+      expect(screen.queryByRole("status")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not replace the confirmation a first Delete opens", async () => {
     const first = deferred<TrashCandidate[]>();
     Disk.PrepareTrash.mockReturnValueOnce(first.promise).mockResolvedValue([candidate(3)]);

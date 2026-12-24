@@ -44,6 +44,23 @@ describe("LiveIndicator", () => {
     expect(onStopWatching).not.toHaveBeenCalled();
   });
 
+  it("puts the focus back on its button once an item ran", () => {
+    const onStopWatching = vi.fn();
+    const view = render(
+      <LiveIndicator live={status(LiveState.LiveOn)} onStopWatching={onStopWatching} onRescan={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Live:/ }));
+    const item = screen.getByRole("menuitem", { name: /Stop watching/ });
+    item.focus();
+    fireEvent.click(item);
+    expect(onStopWatching).toHaveBeenCalledTimes(1);
+    // Watching stopped: the pill now offers to rescan.
+    view.rerender(
+      <LiveIndicator live={status(LiveState.LiveStopped)} onStopWatching={onStopWatching} onRescan={vi.fn()} />,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Watching was stopped/ }));
+  });
+
   it("is a plain status when there is nothing to do", () => {
     render(<LiveIndicator live={status(LiveState.LiveOff)} />);
     expect(screen.queryByRole("button")).toBeNull();

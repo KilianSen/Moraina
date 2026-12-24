@@ -181,18 +181,24 @@ export default function App() {
     });
   }, []);
 
+  // Where focus goes once the tab shown changes by closing, switching or
+  // opening tabs (see the effect below); null: it stays where it is.
+  const focusAfterClose = useRef<"strip" | "panel" | null>(null);
+
   /** Opens a tab, empty (the welcome screen) or for a request, and shows it. */
   const newTab = useCallback((request: ScanRequest | null) => {
+    // Focus in the tab shown would be lost (it goes inert): into the new tab
+    // instead. Focus anywhere else (the strip, nowhere) is left alone.
+    const panel = document.getElementById(`scan-panel-${current.current.activeKey}`);
+    if (panel?.contains(document.activeElement)) {
+      focusAfterClose.current = "panel";
+    }
     const key = nextKey.current++;
     const next = [...current.current.tabs, { key, request }];
     current.current = { ...current.current, tabs: next, activeKey: key };
     setTabs(next);
     setActiveKey(key);
   }, []);
-
-  // Where focus goes once the tab shown changes by closing or switching tabs
-  // (see the effect below); null: it stays where it is.
-  const focusAfterClose = useRef<"strip" | "panel" | null>(null);
 
   const selectTab = useCallback((key: number) => {
     if (key !== current.current.activeKey) {
@@ -246,9 +252,10 @@ export default function App() {
     [sameRoot, selectTab, showHere, newTab],
   );
 
-  // Where focus goes once a tab is closed or switched to (and only then, not
-  // when a scan starts or a drop opens a tab): the strip, if it was there,
-  // else the content of the tab shown next.
+  // Where focus goes once a tab is closed, switched to or opened while focus
+  // was in the tab left behind (and only then, not when a scan starts or a
+  // drop opens a tab with focus elsewhere): the strip, if it was there, else
+  // the content of the tab shown next.
   useEffect(() => {
     const where = focusAfterClose.current;
     focusAfterClose.current = null;
@@ -455,16 +462,15 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const ctrl = isMac ? e.metaKey : e.ctrlKey;
-      // Ctrl+K / Cmd+K (or Ctrl+Shift+P / Cmd+Shift+P): command palette.
+      // Ctrl+K / Cmd+K (or Ctrl+Shift+P / Cmd+Shift+P): command palette. (The
+      // palette closes itself on the same keys: keys pressed in a dialog do
+      // not get here.)
       if (
-        ((e.key.toLowerCase() === "k" && ctrl && !e.altKey && !e.shiftKey) ||
-          (e.key.toLowerCase() === "p" && ctrl && e.shiftKey && !e.altKey)) &&
-        !document.querySelector('[aria-modal="true"]:not([data-palette])')
+        (e.key.toLowerCase() === "k" && ctrl && !e.altKey && !e.shiftKey) ||
+        (e.key.toLowerCase() === "p" && ctrl && e.shiftKey && !e.altKey)
       ) {
         e.preventDefault();
-        if (paletteOpen) {
-          setPaletteOpen(false);
-        } else if (!modalOpen) {
+        if (!modalOpen && !document.querySelector('[aria-modal="true"]')) {
           setPaletteOpen(true);
         }
         return;
@@ -511,10 +517,11 @@ export default function App() {
       } else if (ctrl && !e.altKey && !e.shiftKey && (key === "w" || key === "f4")) {
         e.preventDefault();
         closeTab(current.current.activeKey);
-      } else if (ctrl && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
-        // Ctrl+1 to Ctrl+8 pick a tab, Ctrl+9 the last one.
+      } else if (ctrl && !e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+        // Ctrl+1 to Ctrl+8 pick a tab, Ctrl+9 the last one. By the key's place,
+        // not its character: the digit row types "&é\"'(" on AZERTY.
         const list = current.current.tabs;
-        const n = Number(e.key);
+        const n = Number(e.code.slice(5));
         const t = n === 9 ? list[list.length - 1] : list[n - 1];
         if (t) {
           e.preventDefault();
@@ -526,7 +533,7 @@ export default function App() {
     return () => {
       window.removeEventListener("keydown", onKey);
     };
-  }, [modalOpen, paletteOpen, cycleTab, newTab, closeTab, selectTab]);
+  }, [modalOpen, cycleTab, newTab, closeTab, selectTab]);
 
   const pickFolder = useCallback(
     (inNewTab: boolean) => {

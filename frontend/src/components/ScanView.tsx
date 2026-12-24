@@ -66,7 +66,7 @@ import { altKey } from "../lib/platform";
 import { Patterns } from "./Insights";
 import { Segmented } from "./Segmented";
 import { modsOf, useSelection } from "../lib/selection";
-import { Density, ElevationOffer, type SettingsState, TreemapColoring, modeOf } from "../lib/settings";
+import { Density, ElevationOffer, type SettingsState, TreemapColoring, modeOf, unitsOf } from "../lib/settings";
 import { type OpenTabBaseline, ScanMenu } from "./ScanMenu";
 import { RecentScansSection } from "./RecentScans";
 import { CompareBar, SnapshotBanner } from "./CompareBar";
@@ -248,6 +248,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const [treemapByChange, setTreemapByChange] = useState(true);
   const settings = prefs.settings;
   const mode = modeOf(settings);
+  // Handed to the memoized tree and treemap, so they render again in new units.
+  const units = unitsOf(settings);
   const { update: updateSettings } = prefs;
   const dense = settings?.display.density === Density.DensityCompact;
   const setColoring = useCallback(
@@ -405,7 +407,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     setError(null);
     setStarting(path);
     const my = ++startSeq.current;
-    return call(generation.current)
+    // The scan this one replaces in the backend (0: none, a new one).
+    const replaced = generation.current;
+    return call(replaced)
       .then((info) => {
         if (!mounted.current) {
           // The tab was closed meanwhile.
@@ -413,9 +417,17 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
           return null;
         }
         // A scan started after this one owns the view (clicking C:, then
-        // D:): the backend refuses an older one, so this is a safeguard.
+        // D:). A rescan the backend refuses itself; two scans asked for in an
+        // empty tab both went out as new ones, so this one is still open.
         if (info.generation < generation.current) {
+          void Disk.CloseScan(info.generation);
           return null;
+        }
+        // The scan shown is not the one the backend replaced (both asked for
+        // in an empty tab): close it, or it runs on in no tab. (A scan the
+        // backend did replace is gone already; closing it again does nothing.)
+        if (generation.current !== 0 && generation.current !== replaced) {
+          void Disk.CloseScan(generation.current);
         }
         generation.current = info.generation;
         const buffered = early.current?.generation === info.generation ? early.current : null;
@@ -945,6 +957,9 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
       handlers.current.trashFrom(item.id);
     }
   }, []);
+  const onMapTrash = useCallback((id: number) => {
+    handlers.current.trashFrom(id);
+  }, []);
   // Keyboard use of the items of every view (tree, lists, results, treemap):
   // the ContextMenu key or Shift+F10 opens the item menu at the item, Ctrl+C
   // copies the selection's paths, Ctrl+O opens the item, Alt+Up (Cmd+Up)
@@ -953,6 +968,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   useEffect(() => {
     keyActions.current = { sel, fileActions, parent: parentCrumbId, openDir };
   });
+  // Picks a view as a click on its tab does (Alt+1 to Alt+9, the palette); set below.
+  const pickView = useRef<(id: Tab) => void>(() => undefined);
   useEffect(() => {
     if (!active || !hasScan) {
       return;
@@ -1000,7 +1017,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         const target = TABS[Number(e.code.slice(5)) - 1];
         if (target) {
           e.preventDefault();
-          setTab(target.id);
+          pickView.current(target.id);
         }
       } else if (e.key === "F6" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -1020,7 +1037,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     return () => {
       window.removeEventListener("keydown", onKey);
     };
-  }, [active, hasScan, tabKey, setTab]);
+  }, [active, hasScan, tabKey]);
 
   const selectionInfo = useLive(
     () => (scan && sel.multi ? Disk.Selection(gen, sel.list()) : null),
@@ -1077,12 +1094,10 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
         if (parent) {
           up(parent);
         }
-      } else if (cmd === "view:search") {
-        goSearch();
       } else if (cmd.startsWith("view:")) {
         const id = cmd.slice(5) as Tab;
         if (TAB_IDS.includes(id)) {
-          setTab(id);
+          pickView.current(id);
         }
       }
     };
@@ -1090,7 +1105,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     return () => {
       window.removeEventListener("diskvis:cmd", onCmd);
     };
-  }, [active, scan, scanning, origin, startScan, goSearch, setTab]);
+  }, [active, scan, scanning, origin, startScan]);
   /** Clearing the search: back to the view it was started from, if any. */
   const leaveSearch = () => {
     setQuery("");
@@ -1107,6 +1122,18 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
     setSearchFrom(null);
     setTab(id);
   };
+  // A view picked by key or in the palette: as a click on its tab, so a
+  // later Escape in the search does not go back to a view left long ago;
+  // Search as Ctrl+F (back to the view shown, the box focused).
+  useEffect(() => {
+    pickView.current = (id) => {
+      if (id === "search") {
+        goSearch();
+      } else {
+        chooseView(id);
+      }
+    };
+  });
   // Ctrl+F (Cmd+F) goes to the search box of the tab shown.
   const ctrlF = useRef(goSearch);
   useEffect(() => {
@@ -1515,6 +1542,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
               rows={rows ?? []}
               rules={rules}
               mode={mode}
+              units={units}
               selectedId={selectedId}
               hoveredId={hoveredId}
               onHover={setHoveredId}
@@ -1573,8 +1601,10 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
                   onSelect={reveal}
                   onOpen={openDir}
                   onContextMenu={openMenu}
+                  onTrash={onMapTrash}
                   changes={activeCompare && treemapByChange ? treemapChanges : null}
                   mode={mode}
+                  units={units}
                   coloring={coloring}
                   onColoring={setColoring}
                   byChange={activeCompare ? { on: treemapByChange, onChange: setTreemapByChange } : undefined}

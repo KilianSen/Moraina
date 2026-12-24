@@ -53,6 +53,18 @@ describe("App focus on tab changes", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it("moves the focus into a new tab when it was in the tab that goes inert", async () => {
+    render(<App />);
+    await settle();
+    const first = screen.getAllByRole("tabpanel", { hidden: true })[0];
+    first?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+    expect(first?.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    await settle();
+    const second = screen.getAllByRole("tabpanel", { hidden: true })[1];
+    expect(second?.contains(document.activeElement)).toBe(true);
+  });
+
   it("moves the focus into the tab switched to when it was in the tab left behind", async () => {
     render(<App />);
     await settle();
@@ -65,6 +77,25 @@ describe("App focus on tab changes", () => {
     fireEvent.keyDown(window, { key: "Tab", ctrlKey: true });
     await settle();
     expect(panels[0]?.contains(document.activeElement)).toBe(true);
+  });
+});
+
+describe("App tab shortcuts", () => {
+  it("picks a tab with Ctrl+digit by the key's place, as the digit row types other characters on AZERTY", async () => {
+    render(<App />);
+    await settle();
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    await settle();
+    const selected = () => screen.getAllByRole("tab").findIndex((t) => t.getAttribute("aria-selected") === "true");
+    expect(selected()).toBe(1);
+    // Ctrl+1 on a French keyboard: the key types "&".
+    fireEvent.keyDown(window, { key: "&", code: "Digit1", ctrlKey: true });
+    await settle();
+    expect(selected()).toBe(0);
+    fireEvent.keyDown(window, { key: "_", code: "Digit8", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "ç", code: "Digit9", ctrlKey: true });
+    await settle();
+    expect(selected()).toBe(1);
   });
 });
 
