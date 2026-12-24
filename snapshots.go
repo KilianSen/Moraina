@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"diskvis/internal/configdir"
+	"diskvis/internal/fsutil"
 	"diskvis/internal/scan"
 	"diskvis/internal/settings"
 	"diskvis/internal/snapshot"
@@ -265,13 +266,16 @@ func addRecent(file string) {
 	}
 	recentMu.Lock()
 	defer recentMu.Unlock()
-	list := slices.DeleteFunc(readRecent(), func(p string) bool { return sameRoot(p, file) })
-	list = append([]string{file}, list...)
-	list = list[:min(len(list), maxRecent)]
 	path, err := recentFile()
 	if err != nil {
 		return
 	}
+	// Another DiskVis may add to the list at the same time.
+	release := fsutil.Lock(path)
+	defer release()
+	list := slices.DeleteFunc(readRecent(), func(p string) bool { return sameRoot(p, file) })
+	list = append([]string{file}, list...)
+	list = list[:min(len(list), maxRecent)]
 	data, _ := json.Marshal(list)
 	_ = settings.WriteAtomic(path, data) // another instance may be reading it
 }

@@ -52,6 +52,7 @@ func (s *DiskService) Startup() StartupInfo {
 	session := []string{}
 	if s.startPath == "" && s.openPath == "" && s.store().Get().Snapshots.RestoreTabs {
 		session = lastSession()
+		s.claimSession(session)
 	}
 	scanPath := ""
 	if len(session) == 0 {

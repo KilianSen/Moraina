@@ -167,7 +167,8 @@ func TestAlertsRateLimit(t *testing.T) {
 		{4 * time.Hour, 6 * gb, false},         // same day
 		{28 * time.Hour, 6 * gb, true},         // a day later
 		{29 * time.Hour, 11 * gb, false},       // recovered
-		{30 * time.Hour, 9 * gb, false},        // low again within the day
+		{30 * time.Hour, 9 * gb, true},         // low again after recovering
+		{31 * time.Hour, 9 * gb, false},        // still low, same day
 		{60 * time.Hour, 9 * gb, true},         // and the next day
 		{61 * time.Hour, 6_400_000_000, true},  // a step below the last alert
 		{62 * time.Hour, 6_300_000_000, false}, // not another step
@@ -184,5 +185,47 @@ func TestAlertsRateLimit(t *testing.T) {
 	}
 	if !b.Check(`D:\`, total, gb, th, now) {
 		t.Fatal("another drive was not alerted about")
+	}
+	// Another process on the same file does not repeat an alert.
+	if a.Check(`D:\`, total, gb, th, now.Add(time.Minute)) {
+		t.Fatal("the other process alerted again")
+	}
+}
+
+// Two DiskVis processes on one history file (a normal one and one running
+// as administrator): compacting keeps the samples the other appended.
+func TestTwoStoresOnOneFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	a, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now().Add(-time.Hour).Truncate(time.Second)
+	at := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
+	r := func(free int64) []Reading { return []Reading{{Path: "C:\\", Total: 1000, Free: free}} }
+	// The first append of each compacts.
+	if err := a.Append(at(0), r(500)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Append(at(15), r(490)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Append(at(30), r(480)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Compact(at(45)); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := c.All(0, 0)
+	if len(got) != 1 || len(got[0].Samples) != 3 {
+		t.Fatalf("history = %+v, want the three samples of both", got)
 	}
 }

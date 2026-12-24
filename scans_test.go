@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -259,5 +260,51 @@ func TestSessionRestore(t *testing.T) {
 	s.CloseScan(s.OpenScans()[1].Generation)
 	if got := lastSession(); len(got) != 0 {
 		t.Fatalf("session after closing the tab = %q", got)
+	}
+}
+
+// Two DiskVis processes on one config folder (a normal one and one running
+// as administrator) keep each other's tabs in the session.
+func TestSessionTwoInstances(t *testing.T) {
+	t.Setenv(configdir.EnvOverride, t.TempDir())
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "f.bin"), 100)
+	saved := func(s *DiskService, name string) string {
+		sc := s.testScan(t, root)
+		path := filepath.Join(t.TempDir(), name+snapshotExt)
+		if err := s.saveScanTo(sc.Generation, path); err != nil {
+			t.Fatal(err)
+		}
+		s.CloseScan(sc.Generation)
+		if _, err := s.OpenScan(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	a, b := &DiskService{}, &DiskService{}
+	for _, s := range []*DiskService{a, b} {
+		if _, err := s.store().Update(func(v *settings.Settings) { v.Snapshots.RestoreTabs = true }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fa, fb := saved(a, "a"), saved(b, "b")
+	a.saveSession()
+	b.saveSession()
+	if got := lastSession(); len(got) != 2 || !slices.Contains(got, fa) || !slices.Contains(got, fb) {
+		t.Fatalf("session = %q, want both tabs", got)
+	}
+	// A closes its tab: B's stays.
+	a.CloseScan(a.OpenScans()[0].Generation)
+	if got := lastSession(); len(got) != 1 || got[0] != fb {
+		t.Fatalf("session after A closed its tab = %q", got)
+	}
+	// A restarts and restores B's tab too; closing it there removes it.
+	c := &DiskService{prefs: a.store()}
+	if st := c.Startup(); len(st.Session) != 1 {
+		t.Fatalf("startup = %+v", st)
+	}
+	c.saveSession()
+	if got := lastSession(); len(got) != 0 {
+		t.Fatalf("session after the restored tab was not reopened = %q", got)
 	}
 }

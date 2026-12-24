@@ -150,14 +150,87 @@ func (s *Store) Set(v Settings) (Settings, error) {
 }
 
 // Update changes the settings with fn, normalizes and saves them.
+//
+// Another DiskVis may use the same file (one running as administrator
+// beside a normal one): the file is read again under a lock before it is
+// written, and only the settings fn changed are written over what it
+// holds then, so that one process does not undo what the other saved
+// since. The returned settings include the other's changes.
 func (s *Store) Update(fn func(*Settings)) (Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.cur.Clone()
 	fn(&next)
 	next = Normalize(next)
-	s.cur = next
-	return next.Clone(), s.save()
+	if s.path == "" {
+		s.cur = next
+		return next.Clone(), nil
+	}
+	release := fsutil.Lock(s.path)
+	defer release()
+	s.cur = s.mergeFile(s.cur, next)
+	return s.cur.Clone(), s.save()
+}
+
+// mergeFile returns the settings in the file with the changes from old to
+// next made to them, and takes the file's unknown keys and version. If the
+// file is missing or cannot be read, next is all there is. Caller holds
+// s.mu and the file lock.
+func (s *Store) mergeFile(old, next Settings) Settings {
+	data, err := os.ReadFile(s.path)
+	if err != nil {
+		return next
+	}
+	disk, raw, version, err := Decode(data)
+	if err != nil {
+		return next
+	}
+	s.raw, s.fileVersion, s.broken = raw, version, false
+	before, err1 := toMap(old)
+	after, err2 := toMap(next)
+	base, err3 := toMap(disk)
+	if err := errors.Join(err1, err2, err3); err != nil {
+		return next
+	}
+	changes := diff(before, after)
+	if len(changes) == 0 {
+		return disk
+	}
+	merged, err := json.Marshal(merge(base, changes))
+	if err != nil {
+		return next
+	}
+	out, _, _, err := Decode(merged)
+	if err != nil {
+		return next
+	}
+	return out
+}
+
+// diff returns the keys of after whose values differ from before's, as a
+// map merge can write over another; objects are compared key by key. A
+// key after lacks is null in the result.
+func diff(before, after map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range after {
+		if bm, ok := before[k].(map[string]any); ok {
+			if am, ok := v.(map[string]any); ok {
+				if d := diff(bm, am); len(d) > 0 {
+					out[k] = d
+				}
+				continue
+			}
+		}
+		if old, ok := before[k]; !ok || !reflect.DeepEqual(old, v) {
+			out[k] = v
+		}
+	}
+	for k := range before {
+		if _, ok := after[k]; !ok {
+			out[k] = nil
+		}
+	}
+	return out
 }
 
 // Reset restores the defaults, keeping only the last scanned folder.
