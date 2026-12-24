@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { type LiveStatus, type Mode, type Progress, type Volume, isMac, volumeName } from "../lib/api";
 import { formatBytes, formatCount, formatDuration, middleEllipsis } from "../lib/format";
-import { customWindowButtons, titleBarInset, useCompactToolbar, useWindowTitle } from "../lib/window";
+import { COMPACT_TOOLBAR, customWindowButtons, titleBarInset, useToolbarRoom, useWindowTitle } from "../lib/window";
 import { AppMark, WindowButtons } from "./TitleBar";
 import { Segmented } from "./Segmented";
 import { LiveIndicator } from "./LiveIndicator";
@@ -112,6 +112,7 @@ function VolumeMenu({
   onRefresh,
   onScan,
   onHistory,
+  onPickFolder,
   compact,
 }: {
   volumes: Volume[];
@@ -121,6 +122,8 @@ function VolumeMenu({
   onScan: (path: string, newTab: boolean) => void;
   /** Opens "Free space over time". */
   onHistory?: () => void;
+  /** In the menu too ("Choose a folder…") when the title bar has no room for a button of its own. */
+  onPickFolder?: (newTab: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -182,7 +185,7 @@ function VolumeMenu({
         icon={<HardDrive className="size-4" />}
         label="Drives"
         after={<ChevronDown className="size-3.5 opacity-60" />}
-        title="Scan a drive"
+        title={onPickFolder ? "Scan a drive or a folder" : "Scan a drive"}
         onClick={() => {
           if (!open) {
             onRefresh();
@@ -242,9 +245,23 @@ function VolumeMenu({
               {v.available && <UsageBar total={v.total} free={v.free} />}
             </button>
           ))}
+          {(onPickFolder ?? onHistory) && <div role="separator" className="my-1 h-px bg-line" />}
+          {onPickFolder && (
+            <button
+              role="menuitem"
+              title={`Choose a folder to scan · ${isMac ? "⌘" : "Ctrl"}+click: in a new tab`}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]"
+              onClick={(e) => {
+                setOpen(false);
+                onPickFolder(e.ctrlKey || e.metaKey);
+              }}
+            >
+              <FolderSearch className="size-4 shrink-0 text-fg-muted" strokeWidth={1.75} />
+              Choose a folder…
+            </button>
+          )}
           {onHistory && (
             <>
-              <div role="separator" className="my-1 h-px bg-line" />
               <button
                 role="menuitem"
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]"
@@ -285,19 +302,30 @@ interface ToolbarProps {
   settingsNotice?: string;
   /** The tab strip (TabStrip.tsx): the open scans, between the app mark and the global controls. */
   tabs: ReactNode;
+  /** How many tabs are open: they take room the buttons' labels then do without. */
+  tabCount?: number;
+  /**
+   * Gets the place after the tabs where the tab shown puts its location
+   * and actions (ScanView); null when it goes.
+   */
+  locationRef?: (el: HTMLElement | null) => void;
 }
 
 /**
- * The window's title bar (see TitleBar.tsx), browser-style: the app mark,
- * the tabs, then what applies to every tab (scan a drive or a folder, the
- * size mode, the settings) and the caption buttons. What belongs to one tab
- * (rescan, the Scans menu, search) is in that tab's own toolbar (ScanView).
- * The global controls shrink to icons in a narrow window, and the tabs
- * scroll, so the caption buttons are never pushed out of it.
+ * The window's title bar (see TitleBar.tsx), and its only toolbar, in one
+ * row as in Safari or Arc: the app mark, the tabs, the location of the tab
+ * shown with its own actions (rescan, the Scans menu, search; ScanView puts
+ * them here), then what applies to every tab (scan a drive or a folder, the
+ * size mode, the palette, the settings) and the caption buttons.
+ *
+ * Narrower, or with more tabs, the labels go first (lib/window.ts: the tab's
+ * actions, then the global buttons, leaving icons with tooltips), then the
+ * tabs shrink and scroll and the path collapses its middle; the caption
+ * buttons and the folder shown always stay. Empty space drags the window.
  */
-export function Toolbar({ tabs, ...p }: ToolbarProps) {
+export function Toolbar({ tabs, tabCount = 1, locationRef, ...p }: ToolbarProps) {
   useWindowTitle(p.rootPath);
-  const compact = useCompactToolbar();
+  const compact = useToolbarRoom(tabCount) < COMPACT_TOOLBAR;
   return (
     <header className={`drag titlebar relative flex h-(--titlebar-height) shrink-0 ${titleBarInset}`}>
       {/* The bar's bottom line; the tab shown covers it, joining its content. */}
@@ -308,27 +336,35 @@ export function Toolbar({ tabs, ...p }: ToolbarProps) {
           <span className="sr-only">Moraina</span>
         </div>
         {tabs}
+        {/* The tab shown's location and actions; its empty space drags the window. */}
+        <div
+          ref={locationRef}
+          className="flex min-w-64 flex-[1_1000_24rem] items-center pl-1 empty:min-w-0 empty:basis-0 min-[1200px]:min-w-96"
+        />
         <div
           role="group"
           aria-label="All tabs"
-          className={`flex shrink-0 items-center gap-1.5 pl-2 ${customWindowButtons ? "pr-2" : "pr-3"}`}
+          className={`flex shrink-0 items-center gap-1.5 pl-1.5 ${customWindowButtons ? "pr-2" : "pr-3"}`}
         >
+          <span aria-hidden className="mr-0.5 h-4 w-px shrink-0 bg-line" />
           <VolumeMenu
             volumes={p.volumes}
             compact={compact}
             onRefresh={p.onRefreshVolumes}
             onScan={p.onScan}
             onHistory={p.onHistory}
+            onPickFolder={compact ? p.onPickFolder : undefined}
           />
-          <Button
-            compact={compact}
-            icon={<FolderSearch className="size-4" />}
-            label="Folder…"
-            onClick={(e) => {
-              p.onPickFolder(e.ctrlKey || e.metaKey);
-            }}
-            title={`Choose a folder to scan · ${isMac ? "⌘" : "Ctrl"}+click: in a new tab`}
-          />
+          {!compact && (
+            <Button
+              icon={<FolderSearch className="size-4" />}
+              label="Folder…"
+              onClick={(e) => {
+                p.onPickFolder(e.ctrlKey || e.metaKey);
+              }}
+              title={`Choose a folder to scan · ${isMac ? "⌘" : "Ctrl"}+click: in a new tab`}
+            />
+          )}
           <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
           <Segmented
             label="Sizes"

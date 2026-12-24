@@ -212,6 +212,8 @@ body {
   app-region: drag;
 }
 .no-drag,
+/* Whatever is clickable in the title bar, the tab's location put there by ScanView included. */
+.titlebar :is(button, a[href], input, select, textarea, [role="tab"], [role="radio"]),
 [role="menu"],
 [role="dialog"],
 [role="alertdialog"] {

@@ -175,7 +175,7 @@ export function TabStrip({
   };
 
   return (
-    <div ref={stripRef} data-tab-strip className="flex min-w-0 flex-1 items-center gap-1 self-stretch">
+    <div ref={stripRef} data-tab-strip className="flex min-w-28 shrink items-center gap-1 self-stretch">
       {clipped.left && <ScrollButton dir={-1} onClick={scrollBy} />}
       <div
         ref={listRef}
@@ -289,7 +289,7 @@ export function TabStrip({
         <Plus className="size-4" />
       </button>
       {/* Always some empty space to drag the window by. */}
-      <div className="min-w-8 flex-1 self-stretch" />
+      <div className="w-3 shrink-0 self-stretch" />
       {memory >= MEMORY_WARNING && (
         <span
           role="status"
