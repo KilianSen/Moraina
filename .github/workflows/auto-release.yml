@@ -17,9 +17,12 @@ name: Auto release
 #     "Source branch" from branch-policy.yml) as required status checks.
 #   - Settings > Actions > General > Workflow permissions: "Read and write"
 #     (or keep "Read" — the jobs below ask for contents: write themselves).
-#   - The secret UPDATE_SIGNING_KEY and the matching public key in
+#   - The secret UPDATE_SIGNING_KEY in the environment "release" (deployment
+#     branches: master only), matching the public key in
 #     internal/update/pubkey.go (go run ./tools/updatekey generate). Without
-#     them releases still publish, unsigned, and DiskVis only announces them.
+#     it an automatic release fails instead of publishing unsigned.
+#   - A tag ruleset on v* (no moving or deleting) and a ruleset on staging
+#     (no force pushes or deletion).
 #   - The updater reads releases without signing in: it sees them only
 #     while the repository is public.
 
@@ -81,5 +84,3 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       version: ${{ needs.tag.outputs.version }}
-    secrets:
-      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
