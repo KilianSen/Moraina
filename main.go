@@ -85,6 +85,10 @@ func main() {
 		},
 		// An elevated instance gets a WebView2 data folder of its own.
 		Windows: application.WindowsOptions{WebviewUserDataPath: elevate.WebviewDataPath()},
+		// The window class and Wayland app_id: they match diskvis.desktop
+		// (and its StartupWMClass) even when the binary is renamed, e.g. an
+		// AppImage file, so the window shares the launcher's dock icon.
+		Linux: application.LinuxOptions{ProgramName: "diskvis"},
 	})
 
 	// The window options and the remembered size and position: window.go.

@@ -10,7 +10,8 @@ info:
   companyName: "KilianSen" # The name of the company
   productName: "DiskVis" # The name of the application
   productIdentifier: "com.kiliansen.diskvis" # The unique product identifier
-  description: "See what takes up space on your disks" # The application description
+  # Windows shows this as the process name in Task Manager (FileDescription).
+  description: "DiskVis" # The application description
   copyright: "Copyright (c) 2026 KilianSen. MIT License." # Copyright text
   comments: "See what takes up space on your disks" # Comments
   # The application version. The release workflow stamps the tag (without

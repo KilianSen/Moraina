@@ -5,7 +5,7 @@
 		<key>CFBundleExecutable</key>
 		<string>diskvis</string>
 		<key>CFBundleGetInfoString</key>
-		<string>See what takes up space on your disks</string>
+		<string>DiskVis</string>
 		<key>CFBundleIconFile</key>
 		<string>icons</string>
 		<key>CFBundleIconName</key>
