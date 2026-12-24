@@ -120,6 +120,15 @@ func longNames(dirty []Dirty) []Dirty {
 	return out
 }
 
+// longForm returns path with its short names made long as far as it
+// exists, path itself if it has none.
+func longForm(path string) string {
+	if !strings.Contains(path, "~") {
+		return path
+	}
+	return longName(filepath.Clean(path))
+}
+
 // longName returns path with its short names made long, as far as it
 // exists: the part that no longer does (a file deleted meanwhile) is kept.
 func longName(path string) string {

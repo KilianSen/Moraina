@@ -205,8 +205,8 @@ func newest(r *reader, n *Node) int64 {
 // and macOS as a fallback). It walks down from the root, so it suits a
 // handful of paths, not every row.
 func (t *Tree) Lookup(path string) (uint32, bool) {
-	rel, err := filepath.Rel(t.RootPath, filepath.Clean(path))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	rel, ok := t.relPath(path)
+	if !ok {
 		return 0, false
 	}
 	r := t.rlock()
