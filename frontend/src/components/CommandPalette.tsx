@@ -33,6 +33,7 @@ import { formatBytes } from "../lib/format";
 import { formatTaken } from "../lib/snapshots";
 import { displayName } from "../lib/display";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
+import { altKey } from "../lib/platform";
 import { SPRING_PILL, SPRING_SHEET } from "../lib/motion";
 import { Theme } from "../lib/settings";
 
@@ -81,7 +82,7 @@ export function CommandPalette(p: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  const { ref: modalRef, onKeyDown: onModalKey } = useModal({ onClose });
+  const { ref: modalRef, onKeyDown: onModalKey, closeThen } = useModal({ onClose });
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -119,7 +120,7 @@ export function CommandPalette(p: Props) {
           id: "scan:up",
           group: "Active scan",
           label: "Up one level",
-          detail: isMac ? "⌘↑" : "Alt+↑",
+          detail: isMac ? "⌘↑" : `${altKey}↑`,
           keywords: "parent folder back",
           icon: ArrowUp,
           run: () => {
@@ -130,7 +131,7 @@ export function CommandPalette(p: Props) {
           id: "scan:view-map",
           group: "Active scan",
           label: "View: Treemap",
-          detail: "Alt+1",
+          detail: `${altKey}1`,
           keywords: "map visual blocks",
           icon: LayoutGrid,
           run: () => {
@@ -141,7 +142,7 @@ export function CommandPalette(p: Props) {
           id: "scan:view-files",
           group: "Active scan",
           label: "View: Largest files",
-          detail: "Alt+2",
+          detail: `${altKey}2`,
           keywords: "biggest top files",
           icon: Files,
           run: () => {
@@ -152,7 +153,7 @@ export function CommandPalette(p: Props) {
           id: "scan:view-types",
           group: "Active scan",
           label: "View: File types",
-          detail: "Alt+3",
+          detail: `${altKey}3`,
           keywords: "extensions categories",
           icon: ChartPie,
           run: () => {
@@ -163,7 +164,7 @@ export function CommandPalette(p: Props) {
           id: "scan:view-age",
           group: "Active scan",
           label: "View: Age",
-          detail: "Alt+4",
+          detail: `${altKey}4`,
           keywords: "old stale modified",
           icon: CalendarClock,
           run: () => {
@@ -174,7 +175,7 @@ export function CommandPalette(p: Props) {
           id: "scan:view-cleanup",
           group: "Active scan",
           label: "View: Cleanup",
-          detail: "Alt+5",
+          detail: `${altKey}5`,
           keywords: "delete free space reclaim cache",
           icon: Sparkles,
           run: () => {
@@ -185,7 +186,7 @@ export function CommandPalette(p: Props) {
           id: "scan:view-patterns",
           group: "Active scan",
           label: "View: Patterns",
-          detail: "Alt+6",
+          detail: `${altKey}6`,
           keywords: "insights",
           icon: Lightbulb,
           run: () => {
@@ -196,7 +197,7 @@ export function CommandPalette(p: Props) {
           id: "scan:view-dupes",
           group: "Active scan",
           label: "View: Duplicates",
-          detail: "Alt+7",
+          detail: `${altKey}7`,
           keywords: "identical copies hash",
           icon: CopyCheck,
           run: () => {
@@ -207,7 +208,7 @@ export function CommandPalette(p: Props) {
           id: "scan:view-diskmap",
           group: "Active scan",
           label: "View: Disk map",
-          detail: "Alt+8",
+          detail: `${altKey}8`,
           keywords: "extents fragmentation",
           icon: Grid3x3,
           run: () => {
@@ -382,8 +383,12 @@ export function CommandPalette(p: Props) {
     if (!item) {
       return;
     }
-    onClose();
-    item.run(newTab);
+    // Once the palette is gone (after its exit animation) and the app is usable
+    // again: a command can then move focus (to the search box, the tree) or
+    // open another dialog without the palette's cleanup undoing it.
+    closeThen(() => {
+      item.run(newTab);
+    });
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {

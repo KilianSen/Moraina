@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MODAL_KEEP, useModal } from "./modal";
@@ -164,5 +165,91 @@ describe("useModal", () => {
     fireEvent.keyDown(button("first"), { key: "Escape" });
     expect(screen.queryByTestId("overlay")).toBeNull();
     expect(document.activeElement).toBe(button("Scans"));
+  });
+
+  it("copes with overlapping dialogs: the one closing last unlocks the app, focus stays with the one on top", () => {
+    // A dialog still in its exit animation (as the command palette is) while
+    // the next one opens: the first one's cleanup runs after the second's setup.
+    function Named({ name }: { name: string }) {
+      const { ref, onKeyDown } = useModal({ onClose: vi.fn() });
+      return createPortal(
+        <div ref={ref} onKeyDown={onKeyDown} data-testid={name}>
+          <button>{name} button</button>
+        </div>,
+        document.body,
+      );
+    }
+    function Two({ a, b }: { a: boolean; b: boolean }) {
+      return (
+        <>
+          <main>
+            <button>open</button>
+          </main>
+          {a && <Named name="a" />}
+          {b && <Named name="b" />}
+        </>
+      );
+    }
+    const view = render(<Two a={false} b={false} />);
+    const opener = button("open");
+    opener.focus();
+    view.rerender(<Two a b={false} />);
+    expect(document.activeElement).toBe(button("a button"));
+    view.rerender(<Two a b />);
+    expect(document.activeElement).toBe(button("b button"));
+    // The first one goes: the app stays locked, focus stays in the second one.
+    view.rerender(<Two a={false} b />);
+    expect(view.container.inert).toBe(true);
+    expect(screen.getByRole("main", { hidden: true }).closest("[inert]")).not.toBeNull();
+    expect(document.activeElement).toBe(button("b button"));
+    // The second one goes: all usable again, focus back on the opener.
+    view.rerender(<Two a={false} b={false} />);
+    expect(view.container.inert).toBe(false);
+    expect(screen.getByRole("main").closest("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("closeThen runs the action once the dialog is gone, and leaves focus where the action put it", () => {
+    function Host() {
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <main>
+            <button>open</button>
+            <input aria-label="search" />
+          </main>
+          {open && (
+            <ActionDialog
+              onClose={() => {
+                setOpen(false);
+              }}
+            />
+          )}
+        </>
+      );
+    }
+    function ActionDialog({ onClose }: { onClose: () => void }) {
+      const { ref, onKeyDown, closeThen } = useModal({ onClose });
+      return createPortal(
+        <div ref={ref} onKeyDown={onKeyDown}>
+          <button
+            onClick={() => {
+              closeThen(() => {
+                // The app is usable again by now.
+                expect(screen.getByRole("main").closest("[inert]")).toBeNull();
+                screen.getByRole("textbox", { name: "search" }).focus();
+              });
+            }}
+          >
+            go
+          </button>
+        </div>,
+        document.body,
+      );
+    }
+    render(<Host />);
+    fireEvent.click(button("go"));
+    expect(screen.queryByRole("button", { name: "go" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "search" }));
   });
 });
