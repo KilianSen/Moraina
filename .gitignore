@@ -21,3 +21,6 @@ build/linux/appimage/build/
 build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
 /scan.json
 /scan.csv
+# Compiled from build/appicon.icon on macOS 26 (build/Taskfile.yml generate:icons).
+build/darwin/Assets.car
+build/.icon-build/
