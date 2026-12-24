@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -477,5 +478,39 @@ func TestJSONStreamMatchesEncoder(t *testing.T) {
 		if out != string(want)+"\n" {
 			t.Errorf("%v: streamed JSON differs from encoding/json:\n%s\nwant:\n%s", args, out, want)
 		}
+	}
+}
+
+// A snapshot is binary: "-snapshot -" refuses to write it to a terminal.
+func TestSnapshotToTerminalRefused(t *testing.T) {
+	root := makeTree(t)
+	saved := stdoutIsTerminal
+	stdoutIsTerminal = func(io.Writer) bool { return true }
+	t.Cleanup(func() { stdoutIsTerminal = saved })
+	out, errOut, code := runCLI(t, "scan", "--snapshot", "-", root)
+	if code != exitUsage || out != "" || !strings.Contains(errOut, "terminal") {
+		t.Errorf("exit %d, stdout %d bytes, stderr %q; want a usage error", code, len(out), errOut)
+	}
+	// A file name is fine.
+	if _, errOut, code := runCLI(t, "scan", "--quiet", "--snapshot", filepath.Join(t.TempDir(), "s"), root); code != exitOK {
+		t.Errorf("snapshot to a file with a terminal stdout: exit %d, %q", code, errOut)
+	}
+}
+
+// closedWriter fails every write as a pipe whose reader has gone.
+type closedWriter struct{}
+
+func (closedWriter) Write([]byte) (int, error) {
+	return 0, &os.PathError{Op: "write", Path: "|1", Err: errClosedPipe}
+}
+
+// When the reader of the output stops (head, Select-Object -First), the
+// CLI ends quietly with the status SIGPIPE gives on Unix.
+func TestClosedPipeIsQuiet(t *testing.T) {
+	root := makeTree(t)
+	var errOut bytes.Buffer
+	code := run(context.Background(), []string{"scan", "--quiet", root}, closedWriter{}, &errOut)
+	if code != exitClosedPipe || errOut.Len() != 0 {
+		t.Errorf("exit %d, stderr %q; want exit %d and nothing", code, errOut.String(), exitClosedPipe)
 	}
 }

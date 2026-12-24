@@ -58,6 +58,10 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		}
 		return err
 	}
+	if f.snapshot == "-" && stdoutIsTerminal(stdout) {
+		return &usageError{cmd: "scan", msg: "-snapshot - writes binary data to stdout, which is a terminal; " +
+			"redirect it to a file (> scan.diskvis) or give a file name"}
+	}
 
 	s, err := runScanner(ctx, root, f.scan, !f.quiet && isTerminal(stderr), stderr)
 	if err != nil {
@@ -232,6 +236,10 @@ func (pl *progressLine) clear(w io.Writer) {
 		pl.width = 0
 	}
 }
+
+// stdoutIsTerminal reports whether stdout is a console or tty (tests
+// replace it).
+var stdoutIsTerminal = isTerminal
 
 // isTerminal reports whether w is a console or tty.
 func isTerminal(w io.Writer) bool {
