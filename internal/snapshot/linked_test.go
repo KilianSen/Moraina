@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // linkedRecords: a file, a further hard link of it (allocating nothing)
@@ -66,7 +66,7 @@ func TestRoundTripLinked(t *testing.T) {
 			t.Errorf("%s: flags %#x, want %#x", name, got[name], want)
 		}
 	}
-	if out := os.Getenv("DISKVIS_LINKED_FIXTURE_OUT"); out != "" {
+	if out := os.Getenv("MORAINA_LINKED_FIXTURE_OUT"); out != "" {
 		// For checking by hand that an older version reads it.
 		if err := os.WriteFile(out, buf.Bytes(), 0o600); err != nil {
 			t.Fatal(err)
@@ -74,10 +74,10 @@ func TestRoundTripLinked(t *testing.T) {
 	}
 }
 
-// A file written before 1.2 (testdata/v1.1.diskvis, written by DiskVis
-// with format 1.1) loads as before: nothing is linked.
+// A file of format 1.1 (testdata/v1.1.moraina, a format sample) loads as
+// before 1.2: nothing is linked.
 func TestLoadV11Fixture(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("testdata", "v1.1.diskvis"))
+	data, err := os.ReadFile(filepath.Join("testdata", "v1.1.moraina"))
 	if err != nil {
 		t.Fatal(err)
 	}

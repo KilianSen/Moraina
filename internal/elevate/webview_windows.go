@@ -15,7 +15,7 @@ import (
 
 // dataDirSDDL is the security descriptor of the elevated instance's
 // WebView2 data folder: owned by the Administrators, full control for
-// SYSTEM, the Administrators and the account DiskVis runs as, nothing
+// SYSTEM, the Administrators and the account Moraina runs as, nothing
 // inherited from the profile. WebView2 needs the account itself: a folder
 // for SYSTEM and the Administrators alone fails with "Microsoft Edge
 // cannot read and write to its data directory" (its browser process does
@@ -210,7 +210,7 @@ func anySID(sid *windows.SID, list []*windows.SID) bool {
 }
 
 // dataDirSIDs are the accounts trusted with the elevated instance's data:
-// SYSTEM, the Administrators and the account DiskVis runs as. The latter
+// SYSTEM, the Administrators and the account Moraina runs as. The latter
 // is returned separately for dataDirSDDL.
 func dataDirSIDs() (trusted []*windows.SID, user *windows.SID, err error) {
 	admins, err := adminSIDs()

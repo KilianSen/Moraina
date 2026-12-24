@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"diskvis/internal/drive"
+	"moraina/internal/drive"
 )
 
 func TestAdvise(t *testing.T) {

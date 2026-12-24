@@ -32,7 +32,7 @@ const sealLen = 2 * sha256.Size
 
 // sealContext starts the sealed message, so that the key is used for
 // nothing else.
-const sealContext = "DiskVis snapshot seal 1\x00"
+const sealContext = "Moraina snapshot seal 1\x00"
 
 // sealOff turns sealing and checking seals off (DisableSeal).
 var sealOff atomic.Bool
@@ -68,7 +68,7 @@ func DeriveKey(purpose string) (key [32]byte, ok bool) {
 		return key, false
 	}
 	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte("DiskVis key\x00" + purpose))
+	mac.Write([]byte("Moraina key\x00" + purpose))
 	copy(key[:], mac.Sum(nil))
 	return key, true
 }

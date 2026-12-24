@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"diskvis/internal/drive"
+	"moraina/internal/drive"
 )
 
 func TestDiscover(t *testing.T) {

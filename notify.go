@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/appenv"
+	"moraina/internal/appenv"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
@@ -16,7 +16,7 @@ import (
 
 // notifier shows native notifications through the Wails notifications
 // service, started only when the first notification is sent: on Windows
-// it registers DiskVis for toasts (per-user registry entries), which should
+// it registers Moraina for toasts (per-user registry entries), which should
 // not happen for users who never turn alerts on. Where the service fails
 // (macOS without an app bundle, Linux without a notification daemon on
 // D-Bus) it falls back to osascript or notify-send.
@@ -171,7 +171,7 @@ func fallbackNotify(title, body string) error {
 		return exec.CommandContext(ctx, "/usr/bin/osascript", "-e", script).Run()
 	case "linux", "freebsd", "openbsd", "netbsd":
 		//nolint:gosec // a fixed program; title and body are arguments, not a shell line
-		cmd := exec.CommandContext(ctx, "notify-send", "--app-name=DiskVis", "--icon=diskvis", title, body)
+		cmd := exec.CommandContext(ctx, "notify-send", "--app-name=Moraina", "--icon=moraina", title, body)
 		cmd.Env = appenv.ForChild() // not an AppImage's library paths
 		return cmd.Run()
 	}

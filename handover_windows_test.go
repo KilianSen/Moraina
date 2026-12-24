@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/elevate"
-	"diskvis/internal/handover"
-	"diskvis/internal/snapshot"
+	"moraina/internal/elevate"
+	"moraina/internal/handover"
+	"moraina/internal/snapshot"
 
 	"golang.org/x/sys/windows"
 )
@@ -62,7 +62,7 @@ func TestHandOverToElevated(t *testing.T) {
 }
 
 func TestNormalInstanceRunning(t *testing.T) {
-	id := fmt.Sprintf("com.kiliansen.diskvis.test%d", time.Now().UnixNano())
+	id := fmt.Sprintf("com.kiliansen.moraina.test%d", time.Now().UnixNano())
 	if normalInstanceRunning(id) {
 		t.Fatal("free lock counts as taken")
 	}

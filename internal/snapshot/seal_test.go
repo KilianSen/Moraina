@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"diskvis/internal/configdir"
+	"moraina/internal/configdir"
 )
 
 // splitFile cuts a snapshot into its metadata and its compressed body.

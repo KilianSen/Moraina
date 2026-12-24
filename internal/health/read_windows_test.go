@@ -3,7 +3,7 @@ package health
 import (
 	"testing"
 
-	"diskvis/internal/volumes"
+	"moraina/internal/volumes"
 
 	"golang.org/x/sys/windows"
 )

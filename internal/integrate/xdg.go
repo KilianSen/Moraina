@@ -14,9 +14,9 @@ func lookPath(name string) bool {
 	return err == nil
 }
 
-// marker is in every file DiskVis writes, so that only its own files count
+// marker is in every file Moraina writes, so that only its own files count
 // as installed.
-const marker = "Installed by DiskVis"
+const marker = "Installed by Moraina"
 
 // xdg integrates with Linux (and BSD) desktops through freedesktop.org
 // conventions and the file managers' own extension folders.
@@ -28,7 +28,7 @@ type xdg struct {
 }
 
 func (x *xdg) autostartFile() string {
-	return filepath.Join(x.config, "autostart", "diskvis.desktop")
+	return filepath.Join(x.config, "autostart", "moraina.desktop")
 }
 
 func (x *xdg) autostart() (Status, error) {
@@ -73,15 +73,15 @@ func (x *xdg) fileManagers() []fileManager {
 			commands: []string{"dolphin"},
 			files: []menuFile{
 				// KDE Frameworks 6, which wants it executable…
-				{path: filepath.Join(x.data, "kio", "servicemenus", "diskvis.desktop"), content: dolphin, mode: 0o755},
+				{path: filepath.Join(x.data, "kio", "servicemenus", "moraina.desktop"), content: dolphin, mode: 0o755},
 				// …and 5.
-				{path: filepath.Join(x.data, "kservices5", "ServiceMenus", "diskvis.desktop"), content: dolphin, mode: 0o644},
+				{path: filepath.Join(x.data, "kservices5", "ServiceMenus", "moraina.desktop"), content: dolphin, mode: 0o644},
 			},
 		},
 		{
 			commands: []string{"nemo"},
 			files: []menuFile{{
-				path:    filepath.Join(x.data, "nemo", "actions", "diskvis.nemo_action"),
+				path:    filepath.Join(x.data, "nemo", "actions", "moraina.nemo_action"),
 				content: nemoAction(x.app),
 				mode:    0o644,
 			}},
@@ -140,18 +140,18 @@ func (x *xdg) setContextMenu(on bool) error {
 // errNoFileManager is returned when no supported file manager is installed.
 var errNoFileManager = errors.New("none of the supported file managers (Nautilus, Dolphin, Nemo) is installed")
 
-// ours reports whether the file at path was written by DiskVis.
+// ours reports whether the file at path was written by Moraina.
 func ours(path string) bool {
-	data, err := os.ReadFile(path) //nolint:gosec // a file DiskVis may have written
+	data, err := os.ReadFile(path) //nolint:gosec // a file Moraina may have written
 	return err == nil && strings.Contains(string(data), marker)
 }
 
 // fileStatus is the status of an integration made of the files at paths:
-// installed if any of them is DiskVis's, current if those name app.Exe.
+// installed if any of them is Moraina's, current if those name app.Exe.
 func fileStatus(app App, paths []string) Status {
 	st := Status{Supported: true, Current: true, Where: []string{}}
 	for _, p := range paths {
-		data, err := os.ReadFile(p) //nolint:gosec // a file DiskVis may have written
+		data, err := os.ReadFile(p) //nolint:gosec // a file Moraina may have written
 		if err != nil || !strings.Contains(string(data), marker) {
 			continue
 		}
@@ -190,7 +190,7 @@ func autostartDesktop(app App) string {
 		"Name=" + app.Name + "\n" +
 		"Comment=Watches free disk space from the tray\n" +
 		"Exec=" + desktopQuote(app.Exe) + " " + TrayArg + "\n" +
-		"Icon=diskvis\n" +
+		"Icon=moraina\n" +
 		"Terminal=false\n" +
 		"X-GNOME-Autostart-enabled=true\n"
 }
@@ -201,13 +201,13 @@ func dolphinServiceMenu(app App) string {
 		"# " + marker + " (Settings > Integration > Context menu).\n" +
 		"Type=Service\n" +
 		"MimeType=inode/directory;\n" +
-		"Actions=scanWithDiskVis;\n" +
+		"Actions=scanWithMoraina;\n" +
 		"X-KDE-ServiceTypes=KonqPopupMenu/Plugin\n" +
 		"X-KDE-Priority=TopLevel\n" +
 		"\n" +
-		"[Desktop Action scanWithDiskVis]\n" +
+		"[Desktop Action scanWithMoraina]\n" +
 		"Name=" + MenuLabel + "\n" +
-		"Icon=diskvis\n" +
+		"Icon=moraina\n" +
 		"Exec=" + desktopQuote(app.Exe) + " " + ScanArg + " %f\n"
 }
 
@@ -218,7 +218,7 @@ func nemoAction(app App) string {
 		"Name=" + MenuLabel + "\n" +
 		"Comment=See what takes up space in %N\n" +
 		"Exec=" + desktopQuote(app.Exe) + " " + ScanArg + " %F\n" +
-		"Icon-Name=diskvis\n" +
+		"Icon-Name=moraina\n" +
 		"Selection=s\n" +
 		"Extensions=dir;\n"
 }

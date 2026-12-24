@@ -78,7 +78,7 @@ func TestSecureDirCreatesAndKeeps(t *testing.T) {
 	if a := asideFolders(t, parent); len(a) != 0 {
 		t.Fatalf("moved aside: %v", a)
 	}
-	// Held open: it cannot be renamed away while DiskVis runs.
+	// Held open: it cannot be renamed away while Moraina runs.
 	if err := os.Rename(dir, dir+"-moved"); err == nil {
 		t.Fatal("the folder could be renamed while held")
 	}
@@ -170,7 +170,7 @@ func junction(t *testing.T, link, target string) {
 	}
 }
 
-// %LOCALAPPDATA%\DiskVis replaced by a junction: the elevated instance
+// %LOCALAPPDATA%\Moraina replaced by a junction: the elevated instance
 // must not create or remove anything through it.
 func TestRealDirRefusesJunction(t *testing.T) {
 	parent := t.TempDir()
@@ -179,12 +179,12 @@ func TestRealDirRefusesJunction(t *testing.T) {
 	if err := os.Mkdir(target, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(parent, "DiskVis")
+	link := filepath.Join(parent, "Moraina")
 	junction(t, link, target)
 	if err := realDir(link); !errors.Is(err, errUntrusted) {
 		t.Errorf("a junction passed: %v", err)
 	}
-	plain := filepath.Join(parent, "real", "DiskVis")
+	plain := filepath.Join(parent, "real", "Moraina")
 	if err := realDir(plain); err != nil {
 		t.Fatal(err)
 	}

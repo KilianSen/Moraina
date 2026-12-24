@@ -14,8 +14,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"diskvis/internal/fsutil"
-	"diskvis/internal/scan"
+	"moraina/internal/fsutil"
+	"moraina/internal/scan"
 )
 
 // Level is the gzip compression level snapshots are written with. Level 1
@@ -154,7 +154,7 @@ func SaveFile(ctx context.Context, path string, t *scan.Tree, meta Meta) error {
 }
 
 func writeFile(ctx context.Context, path string, t *scan.Tree, meta Meta, mode os.FileMode) (err error) {
-	f, err := os.CreateTemp(filepath.Dir(path), ".diskvis-*.tmp")
+	f, err := os.CreateTemp(filepath.Dir(path), ".moraina-*.tmp")
 	if err != nil {
 		return err
 	}

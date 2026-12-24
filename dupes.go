@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/dupes"
-	"diskvis/internal/scan"
+	"moraina/internal/dupes"
+	"moraina/internal/scan"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )

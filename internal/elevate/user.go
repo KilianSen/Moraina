@@ -7,7 +7,7 @@ import (
 )
 
 // The user an elevated instance acts for. When a user who is not an
-// administrator relaunches DiskVis as administrator, Windows asks for an
+// administrator relaunches Moraina as administrator, Windows asks for an
 // administrator's credentials, and the new process runs as that other
 // account: its Recycle Bin, its profile. The launching instance passes its
 // own user (HandoffArgs) so that the elevated one can tell.
@@ -87,7 +87,7 @@ func ForeignUser() bool {
 
 // ErrForeignUser refuses moving to the trash in an instance that runs as
 // another user than the one who launched it.
-var ErrForeignUser = errors.New("DiskVis runs as administrator under another account than yours, " +
+var ErrForeignUser = errors.New("Moraina runs as administrator under another account than yours, " + //nolint:staticcheck // ST1005: shown to the user, starts with the product name
 	"so items would go to that account's Recycle Bin, not yours; moving to the trash is turned off. " +
 	"Reveal the item and delete it in Explorer, or rescan without administrator rights")
 

@@ -1,8 +1,8 @@
-// Package update keeps DiskVis up to date from its GitHub releases: it
+// Package update keeps Moraina up to date from its GitHub releases: it
 // finds the latest release, picks the file for this platform and the way
-// DiskVis was installed, downloads it, verifies it against the release's
+// Moraina was installed, downloads it, verifies it against the release's
 // signed checksums and stages it, and finally swaps it in (or runs the
-// installer) when DiskVis restarts.
+// installer) when Moraina restarts.
 //
 // Releases are versioned by date (CalVer): YYYY.M.N, without leading zeros,
 // where N counts the releases of that month from 0 (2026.12.0, 2026.12.1,
@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// Version is a release version: three numbers, YYYY.M.N for DiskVis.
+// Version is a release version: three numbers, YYYY.M.N for Moraina.
 type Version struct {
 	Major, Minor, Patch int
 }

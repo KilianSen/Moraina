@@ -14,11 +14,11 @@ import (
 
 // TestLockHoldMeasure measures how long a writer (a live refresh commit,
 // Remove) and a reader behind it wait while Export or NewDiff runs over a
-// large tree. Set DISKVIS_LOCK_NODES to run it.
+// large tree. Set MORAINA_LOCK_NODES to run it.
 func TestLockHoldMeasure(t *testing.T) {
-	n, _ := strconv.Atoi(os.Getenv("DISKVIS_LOCK_NODES"))
+	n, _ := strconv.Atoi(os.Getenv("MORAINA_LOCK_NODES"))
 	if n == 0 {
-		t.Skip("set DISKVIS_LOCK_NODES")
+		t.Skip("set MORAINA_LOCK_NODES")
 	}
 	tr := syntheticTree(n)
 	base := syntheticTree(n)

@@ -14,7 +14,7 @@ import (
 
 // FSEvents reports changes below a folder for the whole tree with one
 // stream. It is called through purego, so that this builds without cgo
-// like the rest of DiskVis's macOS code. The stream delivers on a serial
+// like the rest of Moraina's macOS code. The stream delivers on a serial
 // dispatch queue of its own: no run loop is needed.
 
 const (
@@ -217,7 +217,7 @@ func start(w *Watcher, _ Options) error {
 		forget()
 		return unavailable("FSEvents refused to watch the folder")
 	}
-	queue := f.queueCreate("diskvis.watch", 0)
+	queue := f.queueCreate("moraina.watch", 0)
 	f.streamSetQueue(ref, queue)
 	// Ready to stop before the stream starts: its first event may be that
 	// the root went away, and the callback then closes the watcher.

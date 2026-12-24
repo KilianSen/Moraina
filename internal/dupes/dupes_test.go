@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 const mib = 1 << 20

@@ -40,7 +40,7 @@ func TestParseArgs(t *testing.T) {
 }
 
 func TestParseArgsOpen(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "nas.diskvis")
+	file := filepath.Join(t.TempDir(), "nas.moraina")
 	for _, tc := range []struct {
 		args       []string
 		open, scan string
@@ -48,7 +48,7 @@ func TestParseArgsOpen(t *testing.T) {
 		{[]string{"--open", file}, file, ""},
 		{[]string{"--open=" + file}, file, ""},
 		{[]string{file}, file, ""},
-		{[]string{filepath.Join(filepath.Dir(file), "NAS.DiskVis")}, filepath.Join(filepath.Dir(file), "NAS.DiskVis"), ""},
+		{[]string{filepath.Join(filepath.Dir(file), "NAS.Moraina")}, filepath.Join(filepath.Dir(file), "NAS.Moraina"), ""},
 		{[]string{"--open", file, "--scan", "x"}, file, mustAbs(t, "x")},
 	} {
 		got := parseArgs(tc.args)
@@ -93,7 +93,7 @@ func TestParseArgsQuotedDrive(t *testing.T) {
 func TestParseArgsTabs(t *testing.T) {
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
-	file := filepath.Join(dir, "s.diskvis")
+	file := filepath.Join(dir, "s.moraina")
 	got := parseArgs([]string{"--open", file, "--scan", a, "--scan=" + b, "--active", "1"})
 	want := []LaunchTab{{"open", file}, {"scan", a}, {"scan", b}}
 	if !slices.Equal(got.tabs, want) || got.active != 1 {

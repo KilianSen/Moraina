@@ -10,24 +10,24 @@ import (
 	"time"
 )
 
-// helperWait bounds how long the helper waits for DiskVis to quit.
+// helperWait bounds how long the helper waits for Moraina to quit.
 const helperWait = 2 * time.Minute
 
-// RunHelper is the installer helper (DiskVis started with HelperFlag
-// first, from its copy in <updates>/helper): it waits for the DiskVis that
+// RunHelper is the installer helper (Moraina started with HelperFlag
+// first, from its copy in <updates>/helper): it waits for the Moraina that
 // started it to exit, verifies the installer once more, runs it silently
 // into the install folder (Windows asks for administrator rights if it
-// installs for all users) and starts the installed DiskVis again with the
+// installs for all users) and starts the installed Moraina again with the
 // arguments after "--". If the installer fails or the user declines, the
-// old DiskVis, still in place, starts again. It returns the exit code.
+// old Moraina, still in place, starts again. It returns the exit code.
 //
-// Anyone can start DiskVis with these arguments, so nothing in them is
+// Anyone can start Moraina with these arguments, so nothing in them is
 // trusted: the installer must be a staged update in the updater's folder
 // (the one the helper runs from) whose checksum is in the release's
 // SHA256SUMS signed with the built-in key, and it is held open from the
 // check until it has run, so that it cannot be swapped while Windows asks
 // for administrator rights; the install folder must be one the installer
-// installed DiskVis into.
+// installed Moraina into.
 func RunHelper(args []string) int {
 	updates := ""
 	if exe, err := os.Executable(); err == nil {
@@ -45,7 +45,7 @@ func runHelper(args []string, cfg helperConfig) int {
 	pid := fs.Int(WaitFlag[2:], 0, "")
 	installer := fs.String("installer", "", "")
 	dir := fs.String("dir", "", "")
-	exe := fs.String("exe", "diskvis.exe", "")
+	exe := fs.String("exe", "moraina.exe", "")
 	if err := fs.Parse(args); err != nil {
 		log.Printf("update helper: %v", err)
 		return 2

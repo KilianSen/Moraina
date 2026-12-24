@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // TestOpenNotRegular opens candidates that became a FIFO or a symlink

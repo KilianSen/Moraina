@@ -9,7 +9,7 @@ import (
 )
 
 // sizeUnits maps a unit suffix (lower case) to its multiplier. Units are
-// binary, like the sizes DiskVis prints: 1 KB = 1 KiB = 1024 bytes.
+// binary, like the sizes Moraina prints: 1 KB = 1 KiB = 1024 bytes.
 var sizeUnits = map[string]float64{
 	"":    1,
 	"b":   1,

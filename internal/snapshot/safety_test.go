@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/scan"
+	"moraina/internal/configdir"
+	"moraina/internal/scan"
 )
 
 // craft writes a snapshot of the given records as they are, without the

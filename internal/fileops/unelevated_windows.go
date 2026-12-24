@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// An elevated DiskVis must not open files with its own token: a document
+// An elevated Moraina must not open files with its own token: a document
 // would open in an application running as administrator, and a program or
 // script would run as administrator without Windows asking. It asks the
 // desktop's Explorer to open them instead (IShellDispatch2::ShellExecute),
@@ -18,9 +18,9 @@ import (
 // does. See Raymond Chen, "How can I launch an unelevated process from my
 // elevated process and vice versa?".
 
-// ErrOpenElevated is returned when an elevated DiskVis cannot hand a file
+// ErrOpenElevated is returned when an elevated Moraina cannot hand a file
 // to Explorer to open.
-var ErrOpenElevated = errors.New("DiskVis runs as administrator and could not ask Explorer to open this; " +
+var ErrOpenElevated = errors.New("Moraina runs as administrator and could not ask Explorer to open this; " + //nolint:staticcheck // ST1005: shown to the user, starts with the product name
 	"open it from Explorer instead")
 
 var (
@@ -218,7 +218,7 @@ func shellExecuteAsUser(file, args string, show int32) error {
 	})
 }
 
-// openAsUser opens path for an elevated DiskVis, as the signed-in user.
+// openAsUser opens path for an elevated Moraina, as the signed-in user.
 func openAsUser(path string) error {
 	if err := shellExecuteAsUser(path, "", windows.SW_SHOWNORMAL); err != nil {
 		return &fs.PathError{Op: "open", Path: path, Err: fmt.Errorf("%w (%w)", ErrOpenElevated, err)}

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 var testRules = []patterns.Rule{

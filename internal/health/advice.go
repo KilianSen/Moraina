@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"diskvis/internal/diskmap"
-	"diskvis/internal/drive"
+	"moraina/internal/diskmap"
+	"moraina/internal/drive"
 )
 
 // Health advice uses the disk map's Advice type and levels, so that the
@@ -295,7 +295,7 @@ func unreadableAdvice(in AdviceInput) diskmap.Advice {
 	case h.Smartctl == "" && h.NeedsAdmin && !in.Elevated:
 		hint := smartctlHint(in.OS, "as well: it reads drives the system cannot, such as those behind RAID controllers and USB bridges")
 		hint.Title = "Needs administrator rights"
-		hint.Text = "The system shares this drive's health data only with administrators (root): run DiskVis as administrator to read it. " + hint.Text
+		hint.Text = "The system shares this drive's health data only with administrators (root): run Moraina as administrator to read it. " + hint.Text
 		return hint
 	case h.Smartctl == "":
 		hint := smartctlHint(in.OS, "to read its health")
@@ -304,7 +304,7 @@ func unreadableAdvice(in AdviceInput) diskmap.Advice {
 	case h.NeedsAdmin && !in.Elevated:
 		a := diskmap.Advice{
 			Level: LevelInfo, Title: "Needs administrator rights",
-			Text: "smartctl is installed, but the system lets only administrators read the drive's health data. Run DiskVis as administrator (root) to see it.",
+			Text: "smartctl is installed, but the system lets only administrators read the drive's health data. Run Moraina as administrator (root) to see it.",
 		}
 		if in.OS != "windows" {
 			a.Command = "sudo smartctl -a " + SmartctlDevice(in.OS, h.Device)
@@ -323,13 +323,13 @@ func smartctlHint(goos, purpose string) diskmap.Advice {
 	a := diskmap.Advice{Level: LevelInfo, Title: "Install smartmontools"}
 	switch goos {
 	case "windows":
-		a.Text = "Install smartmontools " + purpose + " (DiskVis uses its smartctl when it is there; it then needs DiskVis to run as administrator for most drives):"
+		a.Text = "Install smartmontools " + purpose + " (Moraina uses its smartctl when it is there; it then needs Moraina to run as administrator for most drives):"
 		a.Command = "winget install smartmontools.smartmontools"
 	case "darwin":
 		a.Text = "macOS shares drive health only with tools such as smartctl. Install smartmontools " + purpose + ":"
 		a.Command = "brew install smartmontools"
 	case "linux":
-		a.Text = "Install smartmontools " + purpose + " (on Fedora: sudo dnf install smartmontools); reading most drives then needs DiskVis to run as root:"
+		a.Text = "Install smartmontools " + purpose + " (on Fedora: sudo dnf install smartmontools); reading most drives then needs Moraina to run as root:"
 		a.Command = "sudo apt install smartmontools"
 		a.Admin = true
 	default:

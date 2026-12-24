@@ -5,8 +5,8 @@ import (
 	"runtime"
 	"slices"
 
-	"diskvis/internal/elevate"
-	"diskvis/internal/settings"
+	"moraina/internal/elevate"
+	"moraina/internal/settings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -40,7 +40,7 @@ type StartupInfo struct {
 	// Platform is runtime.GOOS.
 	Platform string `json:"platform"`
 	// ForeignUser: elevated with another account's credentials than the
-	// user who launched DiskVis, so moving to the trash is turned off.
+	// user who launched Moraina, so moving to the trash is turned off.
 	ForeignUser bool `json:"foreignUser"`
 }
 
@@ -102,7 +102,7 @@ func (s *DiskService) Denied(generation int) (DeniedInfo, error) {
 	return info, nil
 }
 
-// RescanElevated starts DiskVis again as administrator to scan path, and
+// RescanElevated starts Moraina again as administrator to scan path, and
 // quits this instance once the new one has started. If the user declines
 // the UAC prompt, the error says so and this instance goes on. Windows
 // only.
@@ -110,14 +110,14 @@ func (s *DiskService) RescanElevated(path string) error {
 	return s.relaunchElevated([]string{"--scan", path})
 }
 
-// relaunchElevated starts DiskVis again as administrator with args, and
+// relaunchElevated starts Moraina again as administrator with args, and
 // quits this instance once the new one has started.
 func (s *DiskService) relaunchElevated(args []string) error {
 	if elevate.Offered() != elevate.KindAdmin {
 		return errors.New("rescanning as administrator is only available on Windows")
 	}
 	if elevate.IsElevated() {
-		return errors.New("DiskVis already runs as administrator")
+		return errors.New("Moraina already runs as administrator") //nolint:staticcheck // ST1005: shown to the user, starts with the product name
 	}
 	if s.store().Get().Elevation.Offer == settings.ElevationNever {
 		return errors.New("rescanning as administrator is turned off in Settings")
@@ -135,7 +135,7 @@ func (s *DiskService) relaunchElevated(args []string) error {
 	return nil
 }
 
-// OpenFullDiskAccess opens the macOS setting that lets DiskVis read
+// OpenFullDiskAccess opens the macOS setting that lets Moraina read
 // folders guarded by privacy protection.
 func (s *DiskService) OpenFullDiskAccess() error {
 	return elevate.OpenFullDiskAccess()

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // synthetic builds a tree of about fanout² × files nodes. variant changes
@@ -69,10 +69,10 @@ func heapMiB() uint64 {
 }
 
 // TestBenchmarkSnapshot measures saving, loading and comparing a 1M-node
-// tree. Run with DISKVIS_BENCH=1 go test -run BenchmarkSnapshot -v.
+// tree. Run with MORAINA_BENCH=1 go test -run BenchmarkSnapshot -v.
 func TestBenchmarkSnapshot(t *testing.T) {
-	if os.Getenv("DISKVIS_BENCH") == "" {
-		t.Skip("set DISKVIS_BENCH=1")
+	if os.Getenv("MORAINA_BENCH") == "" {
+		t.Skip("set MORAINA_BENCH=1")
 	}
 	tr := synthetic(t, 50, 400, 0)
 	nodes := tr.Count()
@@ -122,11 +122,11 @@ func TestBenchmarkSnapshot(t *testing.T) {
 }
 
 // TestBenchmarkRealScan measures a real folder, read-only:
-// DISKVIS_BENCH_DIR=C:\Users go test -run BenchmarkRealScan -v.
+// MORAINA_BENCH_DIR=C:\Users go test -run BenchmarkRealScan -v.
 func TestBenchmarkRealScan(t *testing.T) {
-	dir := os.Getenv("DISKVIS_BENCH_DIR")
+	dir := os.Getenv("MORAINA_BENCH_DIR")
 	if dir == "" {
-		t.Skip("set DISKVIS_BENCH_DIR")
+		t.Skip("set MORAINA_BENCH_DIR")
 	}
 	start := time.Now()
 	sc := scanDir(t, dir)

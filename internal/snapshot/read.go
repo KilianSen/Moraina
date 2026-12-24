@@ -12,8 +12,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"diskvis/internal/patterns"
-	"diskvis/internal/scan"
+	"moraina/internal/patterns"
+	"moraina/internal/scan"
 )
 
 // Reader reads a snapshot's records one by one.
@@ -116,7 +116,7 @@ func readHeader(src *bufio.Reader) (Meta, int, error) {
 		return Meta{}, 0, ErrNotSnapshot
 	}
 	if v := binary.LittleEndian.Uint16(fixed[8:]); v != major {
-		return Meta{}, 0, fmt.Errorf("snapshot format %d is not supported by this version of DiskVis (it reads format %d)", v, major)
+		return Meta{}, 0, fmt.Errorf("snapshot format %d is not supported by this version of Moraina (it reads format %d)", v, major)
 	}
 	size := binary.LittleEndian.Uint32(fixed[12:])
 	if size > maxMeta {

@@ -7,18 +7,18 @@ import (
 	"path/filepath"
 	"strings"
 
-	"diskvis/internal/scan"
-	"diskvis/internal/snapshot"
+	"moraina/internal/scan"
+	"moraina/internal/snapshot"
 )
 
 // saveSnapshot writes the finished scan s to path, or to stdout for "-":
 //
-//	ssh server diskvis-cli scan --snapshot - /data > nas.diskvis
+//	ssh server moraina-cli scan --snapshot - /data > nas.moraina
 //
 // (In Windows PowerShell 5, ">" re-encodes binary output; use a file path
-// there.) A file path without an extension gets .diskvis.
+// there.) A file path without an extension gets .moraina.
 func saveSnapshot(ctx context.Context, s *scan.Scan, path string, stdout io.Writer) error {
-	meta := snapshot.MetaFor(s, "diskvis-cli "+currentVersion())
+	meta := snapshot.MetaFor(s, "moraina-cli "+currentVersion())
 	if path == "-" {
 		bw := bufio.NewWriterSize(stdout, 256<<10)
 		if err := snapshot.Write(ctx, bw, s.Tree, meta); err != nil {

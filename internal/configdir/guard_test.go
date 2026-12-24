@@ -29,7 +29,7 @@ func link(t *testing.T, target, link string) {
 func TestGuard(t *testing.T) {
 	t.Cleanup(Release)
 	base := t.TempDir()
-	dir := filepath.Join(base, "DiskVis")
+	dir := filepath.Join(base, "Moraina")
 	if err := Guard(dir, "scans"); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestGuard(t *testing.T) {
 		t.Errorf("subfolder a link: %v", err)
 	}
 	// A folder above it a link.
-	if err := Guard(filepath.Join(linked, "DiskVis"), "scans"); !errors.Is(err, errLink) {
+	if err := Guard(filepath.Join(linked, "Moraina"), "scans"); !errors.Is(err, errLink) {
 		t.Errorf("parent a link: %v", err)
 	}
 	// Nothing was created through the links.

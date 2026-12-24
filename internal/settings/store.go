@@ -15,8 +15,8 @@ import (
 	"strings"
 	"sync"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/fsutil"
+	"moraina/internal/configdir"
+	"moraina/internal/fsutil"
 )
 
 // FileName is the name of the settings file in the config folder.
@@ -34,7 +34,7 @@ type Store struct {
 	path string // "" keeps the settings in memory only
 	cur  Settings
 	// raw is the file as last read or written, so that keys this version
-	// does not know (written by a newer DiskVis, or sections not yet
+	// does not know (written by a newer Moraina, or sections not yet
 	// implemented) survive a save.
 	raw map[string]any
 	// fileVersion is the version found in the file, kept if newer than ours.
@@ -151,7 +151,7 @@ func (s *Store) Set(v Settings) (Settings, error) {
 
 // Update changes the settings with fn, normalizes and saves them.
 //
-// Another DiskVis may use the same file (one running as administrator
+// Another Moraina may use the same file (one running as administrator
 // beside a normal one): the file is read again under a lock before it is
 // written, and only the settings fn changed are written over what it
 // holds then, so that one process does not undo what the other saved

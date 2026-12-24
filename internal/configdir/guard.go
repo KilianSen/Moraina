@@ -15,7 +15,7 @@ import (
 // deletes where they could not. Guard refuses if a folder on the way from
 // the user's home folder down is a link (a symbolic link, a junction or
 // another reparse point), creates the folders, and on Windows keeps them
-// open so that they cannot be renamed or replaced while DiskVis runs. If it
+// open so that they cannot be renamed or replaced while Moraina runs. If it
 // fails, the folder must not be used.
 func Guard(dir string, subdirs ...string) error {
 	dir = filepath.Clean(dir)

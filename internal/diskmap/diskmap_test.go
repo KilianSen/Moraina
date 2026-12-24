@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"diskvis/internal/ntfs"
+	"moraina/internal/ntfs"
 )
 
 func TestMerge(t *testing.T) {

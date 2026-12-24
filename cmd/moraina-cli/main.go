@@ -1,11 +1,11 @@
-// Command diskvis-cli is the command-line companion of DiskVis: it scans a
+// Command moraina-cli is the command-line companion of Moraina: it scans a
 // directory and prints where the space went as a table, JSON or CSV, and it
 // benchmarks the scanner.
 //
-//	diskvis-cli scan --depth 2 --top 10 C:\Users
-//	diskvis-cli scan --json --files 20 /home > report.json
-//	diskvis-cli bench /usr
-//	ssh nas diskvis-cli scan --snapshot - /data > nas.diskvis  (open it in DiskVis)
+//	moraina-cli scan --depth 2 --top 10 C:\Users
+//	moraina-cli scan --json --files 20 /home > report.json
+//	moraina-cli bench /usr
+//	ssh nas moraina-cli scan --snapshot - /data > nas.moraina  (open it in Moraina)
 //
 // It is a separate binary because the GUI is linked as a Windows GUI
 // program, which cannot write to a console.
@@ -66,14 +66,14 @@ func usagef(format string, args ...any) error {
 	return &usageError{msg: fmt.Sprintf(format, args...)}
 }
 
-const usageText = `diskvis-cli - see what takes up space on your disks
+const usageText = `moraina-cli - see what takes up space on your disks
 
 Usage:
-  diskvis-cli scan [flags] [path]    scan a directory and print a report
-  diskvis-cli bench [flags] [path]   time a scan and the GUI's queries
-  diskvis-cli version                print the version
+  moraina-cli scan [flags] [path]    scan a directory and print a report
+  moraina-cli bench [flags] [path]   time a scan and the GUI's queries
+  moraina-cli version                print the version
 
-Run "diskvis-cli <command> -h" for the flags of a command.
+Run "moraina-cli <command> -h" for the flags of a command.
 `
 
 func main() {
@@ -105,7 +105,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "bench":
 		err = runBench(ctx, args[1:], stdout, stderr)
 	case "version", "--version", "-version", "-v":
-		_, err = fmt.Fprintln(stdout, "diskvis-cli", currentVersion())
+		_, err = fmt.Fprintln(stdout, "moraina-cli", currentVersion())
 	case "help", "--help", "-help", "-h":
 		_, err = fmt.Fprint(stdout, usageText)
 	default:
@@ -120,17 +120,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case closedPipe(err):
 		return exitClosedPipe
 	case errors.Is(err, errInterrupted):
-		_, _ = fmt.Fprintln(stderr, "diskvis-cli: interrupted")
+		_, _ = fmt.Fprintln(stderr, "moraina-cli: interrupted")
 		return exitInterrupted
 	case errors.As(err, &ue):
-		help := "diskvis-cli -h"
+		help := "moraina-cli -h"
 		if ue.cmd != "" {
-			help = "diskvis-cli " + ue.cmd + " -h"
+			help = "moraina-cli " + ue.cmd + " -h"
 		}
-		_, _ = fmt.Fprintf(stderr, "diskvis-cli: %v\nRun %q for help.\n", err, help)
+		_, _ = fmt.Fprintf(stderr, "moraina-cli: %v\nRun %q for help.\n", err, help)
 		return exitUsage
 	default:
-		_, _ = fmt.Fprintln(stderr, "diskvis-cli:", err)
+		_, _ = fmt.Fprintln(stderr, "moraina-cli:", err)
 		return exitError
 	}
 }
@@ -140,7 +140,7 @@ type command struct {
 	fs       *flag.FlagSet
 	name     string
 	synopsis string
-	// stdout gets the usage -h asks for (as "diskvis-cli -h" prints it).
+	// stdout gets the usage -h asks for (as "moraina-cli -h" prints it).
 	stdout io.Writer
 }
 
@@ -157,7 +157,7 @@ func newCommand(name, synopsis string, stdout io.Writer) *command {
 func (c *command) usage() {
 	c.fs.SetOutput(c.stdout)
 	defer c.fs.SetOutput(io.Discard)
-	_, _ = fmt.Fprintf(c.stdout, "Usage: diskvis-cli %s\n\nFlags:\n", c.synopsis)
+	_, _ = fmt.Fprintf(c.stdout, "Usage: moraina-cli %s\n\nFlags:\n", c.synopsis)
 	c.fs.PrintDefaults()
 }
 

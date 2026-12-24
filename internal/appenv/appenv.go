@@ -1,15 +1,15 @@
-// Package appenv gives the programs DiskVis starts the environment of the
-// user's session rather than the one DiskVis runs in.
+// Package appenv gives the programs Moraina starts the environment of the
+// user's session rather than the one Moraina runs in.
 //
 // An AppImage's AppRun (Wails' launcher, and linuxdeploy's GTK hook when
 // it runs) points many variables into the AppImage's own mount ($APPDIR):
 // PATH, LD_LIBRARY_PATH, XDG_DATA_DIRS, GSETTINGS_SCHEMA_DIR,
 // WEBKIT_INJECTED_BUNDLE_PATH, GTK_PATH, GTK_EXE_PREFIX, GTK_DATA_PREFIX,
 // GTK_IM_MODULE_FILE, GDK_PIXBUF_MODULE_FILE, GI_TYPELIB_PATH, and forces
-// GDK_BACKEND=x11 and an Adwaita GTK_THEME. A program DiskVis starts (the
+// GDK_BACKEND=x11 and an Adwaita GTK_THEME. A program Moraina starts (the
 // image viewer xdg-open picks, the new AppImage after an update) would load
-// DiskVis's bundled GTK modules and libraries, run on X11, and lose them
-// when DiskVis quits and the mount goes away.
+// Moraina's bundled GTK modules and libraries, run on X11, and lose them
+// when Moraina quits and the mount goes away.
 package appenv
 
 import (
@@ -21,7 +21,7 @@ import (
 // had before it changed it: APPIMAGE_ORIGINAL_<NAME>. Restored values win.
 const originalPrefix = "APPIMAGE_ORIGINAL_"
 
-// ForChild returns the environment for a program DiskVis starts: the
+// ForChild returns the environment for a program Moraina starts: the
 // current one (os.Environ), cleaned by Clean.
 func ForChild() []string { return Clean(os.Environ()) }
 

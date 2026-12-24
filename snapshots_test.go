@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
-	"diskvis/internal/snapshot"
+	"moraina/internal/configdir"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
+	"moraina/internal/snapshot"
 )
 
 func writeFile(t *testing.T, path string, size int) {
@@ -257,7 +257,7 @@ func TestSweepAutosaveTemps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, young, keep := filepath.Join(dir, ".diskvis-1.tmp"), filepath.Join(dir, ".diskvis-2.tmp"), filepath.Join(dir, "a-1"+snapshotExt)
+	old, young, keep := filepath.Join(dir, ".moraina-1.tmp"), filepath.Join(dir, ".moraina-2.tmp"), filepath.Join(dir, "a-1"+snapshotExt)
 	for _, p := range []string{old, young, keep} {
 		writeFile(t, p, 10)
 	}

@@ -3,7 +3,7 @@ package scan
 import (
 	"path"
 
-	"diskvis/internal/volumes"
+	"moraina/internal/volumes"
 )
 
 // bindPoints returns the mount points (from mountinfo, in mount order)

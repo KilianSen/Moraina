@@ -24,7 +24,7 @@ func allowTmpfs(t *testing.T) {
 
 // An item on a tmpfs is refused before anything is moved.
 func TestTmpfsRefused(t *testing.T) {
-	dir, err := os.MkdirTemp("/dev/shm", "diskvis-test-")
+	dir, err := os.MkdirTemp("/dev/shm", "moraina-test-")
 	if err != nil {
 		t.Skip("no /dev/shm:", err)
 	}
@@ -273,7 +273,7 @@ func TestCanTrashLink(t *testing.T) {
 	if err := canTrash(dangling, Expect{Kind: KindLink}); err != nil {
 		t.Errorf("canTrash(dangling link) = %v", err)
 	}
-	if shm, err := os.MkdirTemp("/dev/shm", "diskvis-test-"); err == nil {
+	if shm, err := os.MkdirTemp("/dev/shm", "moraina-test-"); err == nil {
 		t.Cleanup(func() { _ = os.RemoveAll(shm) })
 		toShm := filepath.Join(tmp, "to-shm")
 		if err := os.Symlink(shm, toShm); err != nil {

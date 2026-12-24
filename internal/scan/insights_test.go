@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 // ifake is a node of an in-memory tree for the insight tests, with the

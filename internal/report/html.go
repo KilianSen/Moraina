@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // The HTML report is one self-contained file: inline CSS, an inline SVG

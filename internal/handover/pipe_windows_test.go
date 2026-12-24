@@ -22,7 +22,7 @@ func selfSID(t *testing.T) string {
 
 func testPipe(t *testing.T) string {
 	t.Helper()
-	return PipeName(fmt.Sprintf("com.kiliansen.diskvis.test%d", time.Now().UnixNano()), CurrentSession(), selfSID(t))
+	return PipeName(fmt.Sprintf("com.kiliansen.moraina.test%d", time.Now().UnixNano()), CurrentSession(), selfSID(t))
 }
 
 func shortTimeouts(t *testing.T) {

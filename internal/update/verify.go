@@ -25,7 +25,7 @@ const (
 
 // Errors of the verification.
 var (
-	ErrBadSignature = errors.New("the release's checksums are not signed with DiskVis's key")
+	ErrBadSignature = errors.New("the release's checksums are not signed with Moraina's key")
 	ErrNoChecksum   = errors.New("the release's checksums do not list this file")
 	ErrBadChecksum  = errors.New("the downloaded file does not match the release's checksum")
 )

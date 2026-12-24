@@ -6,9 +6,9 @@ import (
 )
 
 func TestHandoff(t *testing.T) {
-	args := append([]string{"--scan", `C:\x`}, HandoffArgs(`C:\Users\me\AppData\Roaming\DiskVis`)...)
+	args := append([]string{"--scan", `C:\x`}, HandoffArgs(`C:\Users\me\AppData\Roaming\Moraina`)...)
 	user, dir := ParseHandoff(args)
-	if user == "" || user != CurrentUser() || dir != `C:\Users\me\AppData\Roaming\DiskVis` {
+	if user == "" || user != CurrentUser() || dir != `C:\Users\me\AppData\Roaming\Moraina` {
 		t.Errorf("ParseHandoff(%q) = %q, %q", args, user, dir)
 	}
 	t.Cleanup(func() { SetLaunchingUser("") })

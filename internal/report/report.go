@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // Options select what a report contains.

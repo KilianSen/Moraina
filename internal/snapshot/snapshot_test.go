@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"diskvis/internal/patterns"
-	"diskvis/internal/scan"
+	"moraina/internal/patterns"
+	"moraina/internal/scan"
 )
 
 func write(t testing.TB, path string, size int) {

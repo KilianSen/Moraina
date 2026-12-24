@@ -34,7 +34,7 @@ type fakeRelease struct {
 	api, dls map[string]int
 }
 
-const newExe = "the new DiskVis exe"
+const newExe = "the new Moraina exe"
 
 // newFakeRelease serves release v2026.12.3 with a portable exe and an
 // installer, SHA256SUMS of them and its signature by priv (none if nil).
@@ -42,9 +42,9 @@ func newFakeRelease(t *testing.T, priv ed25519.PrivateKey) *fakeRelease {
 	t.Helper()
 	f := &fakeRelease{tag: "v2026.12.3", api: map[string]int{}, dls: map[string]int{}}
 	f.files = map[string][]byte{
-		"diskvis-2026.12.3-windows-amd64-portable.exe": []byte(newExe),
-		"diskvis-2026.12.3-windows-amd64-setup.exe":    []byte("the new installer"),
-		"diskvis-2026.12.3-linux-x86_64.AppImage":      []byte("the new AppImage"),
+		"moraina-2026.12.3-windows-amd64-portable.exe": []byte(newExe),
+		"moraina-2026.12.3-windows-amd64-setup.exe":    []byte("the new installer"),
+		"moraina-2026.12.3-linux-x86_64.AppImage":      []byte("the new AppImage"),
 	}
 	var sums strings.Builder
 	for _, n := range slices.Sorted(func(yield func(string) bool) {
@@ -141,7 +141,7 @@ func (s *started) start(path string, args []string) error {
 func portableSetup(t *testing.T, f *fakeRelease, key ed25519.PublicKey, current string) (*Updater, string, *started) {
 	t.Helper()
 	root := t.TempDir()
-	exe := filepath.Join(root, "app", "diskvis.exe")
+	exe := filepath.Join(root, "app", "moraina.exe")
 	if err := os.MkdirAll(filepath.Dir(exe), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -183,11 +183,11 @@ func TestPortableEndToEnd(t *testing.T) {
 	if !slices.Contains(events, StateChecking) || !slices.Contains(events, StateDownloading) {
 		t.Errorf("events %v", events)
 	}
-	staged := filepath.Join(u.cfg.Dir, "2026.12.3", "diskvis-2026.12.3-windows-amd64-portable.exe")
+	staged := filepath.Join(u.cfg.Dir, "2026.12.3", "moraina-2026.12.3-windows-amd64-portable.exe")
 	if readFile(t, staged) != newExe {
 		t.Fatal("the staged file is not the release's")
 	}
-	if f.downloads("diskvis-2026.12.3-windows-amd64-setup.exe") != 0 {
+	if f.downloads("moraina-2026.12.3-windows-amd64-setup.exe") != 0 {
 		t.Error("downloaded the installer too")
 	}
 
@@ -198,9 +198,9 @@ func TestPortableEndToEnd(t *testing.T) {
 	f.mu.Lock()
 	withETag := f.api[`"v2026.12.3-5"`]
 	f.mu.Unlock()
-	if f.downloads("diskvis-2026.12.3-windows-amd64-portable.exe") != 1 || withETag != 1 {
+	if f.downloads("moraina-2026.12.3-windows-amd64-portable.exe") != 1 || withETag != 1 {
 		t.Errorf("second check downloaded again (%d) or sent no ETag (%d)",
-			f.downloads("diskvis-2026.12.3-windows-amd64-portable.exe"), withETag)
+			f.downloads("moraina-2026.12.3-windows-amd64-portable.exe"), withETag)
 	}
 
 	// The state survives a restart.
@@ -212,11 +212,11 @@ func TestPortableEndToEnd(t *testing.T) {
 	if err := u2.Apply([]string{"--scan", "/x"}); err != nil {
 		t.Fatal(err)
 	}
-	olds := siblings(t, exe, ".diskvis.exe.old-*")
+	olds := siblings(t, exe, ".moraina.exe.old-*")
 	if readFile(t, exe) != newExe || len(olds) != 1 || readFile(t, olds[0]) != "the old exe" {
 		t.Error("the exe was not replaced")
 	}
-	if news := siblings(t, exe, ".diskvis.exe.new-*"); len(news) != 0 {
+	if news := siblings(t, exe, ".moraina.exe.new-*"); len(news) != 0 {
 		t.Errorf(".new left behind: %v", news)
 	}
 	want := []string{exe, "--scan", "/x", fmt.Sprintf("%s=%d", WaitFlag, os.Getpid())}
@@ -297,7 +297,7 @@ func TestRefusesBadDownloads(t *testing.T) {
 
 	// A file that does not match its checksum.
 	f := newFakeRelease(t, priv)
-	f.files["diskvis-2026.12.3-windows-amd64-portable.exe"] = []byte("evil exe, same len")
+	f.files["moraina-2026.12.3-windows-amd64-portable.exe"] = []byte("evil exe, same len")
 	u, exe, _ := portableSetup(t, f, pub, "2026.11.2")
 	s := u.Check(context.Background(), false, true)
 	if s.State != StateError || !strings.Contains(s.Error, ErrBadChecksum.Error()) {
@@ -319,7 +319,7 @@ func TestRefusesBadDownloads(t *testing.T) {
 		!strings.Contains(s.Error, ErrBadSignature.Error()) {
 		t.Errorf("other key: %+v", s)
 	}
-	if f.downloads("diskvis-2026.12.3-windows-amd64-portable.exe") != 0 {
+	if f.downloads("moraina-2026.12.3-windows-amd64-portable.exe") != 0 {
 		t.Error("downloaded the file before checking the signature")
 	}
 }
@@ -396,7 +396,7 @@ func TestUpToDateAndDisabled(t *testing.T) {
 
 func TestReplaceFileRollback(t *testing.T) {
 	dir := t.TempDir()
-	target := filepath.Join(dir, "diskvis")
+	target := filepath.Join(dir, "moraina")
 	staged := filepath.Join(dir, "staged")
 	_ = os.WriteFile(target, []byte("old"), 0o700)
 	_ = os.WriteFile(staged, []byte("new"), 0o600)
@@ -408,7 +408,7 @@ func TestReplaceFileRollback(t *testing.T) {
 	if readFile(t, target) != "old" {
 		t.Error("the old file did not come back")
 	}
-	if left := siblings(t, target, ".diskvis.*"); len(left) != 0 {
+	if left := siblings(t, target, ".moraina.*"); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
 	}
 
@@ -446,22 +446,22 @@ func TestInstallerApply(t *testing.T) {
 	if s := u.Check(context.Background(), false, true); s.State != StateReady {
 		t.Fatalf("check: %+v", s)
 	}
-	if err := u.Apply([]string{"--open", "/a.diskvis"}); err != nil {
+	if err := u.Apply([]string{"--open", "/a.moraina"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(st.calls) != 1 {
 		t.Fatalf("started %v", st.calls)
 	}
 	call := st.calls[0]
-	helper := filepath.Join(u.cfg.Dir, "helper", "diskvis-helper.exe")
+	helper := filepath.Join(u.cfg.Dir, "helper", "moraina-helper.exe")
 	if call[0] != helper || readFile(t, helper) != "the old exe" {
 		t.Errorf("helper %s", call[0])
 	}
 	wantArgs := []string{
 		HelperFlag, fmt.Sprintf("%s=%d", WaitFlag, os.Getpid()),
-		"--installer=" + filepath.Join(u.cfg.Dir, "2026.12.3", "diskvis-2026.12.3-windows-amd64-setup.exe"),
-		"--dir=" + installDir, "--exe=diskvis.exe",
-		"--", "--open", "/a.diskvis",
+		"--installer=" + filepath.Join(u.cfg.Dir, "2026.12.3", "moraina-2026.12.3-windows-amd64-setup.exe"),
+		"--dir=" + installDir, "--exe=moraina.exe",
+		"--", "--open", "/a.moraina",
 	}
 	if !slices.Equal(call[1:], wantArgs) {
 		t.Errorf("helper args\n %v\nwant\n %v", call[1:], wantArgs)
@@ -479,7 +479,7 @@ func TestInstallerApply(t *testing.T) {
 func TestHelperVerifiesInstaller(t *testing.T) {
 	pub, priv := newKey(t)
 	updates := t.TempDir()
-	name := "diskvis-2026.12.3-windows-amd64-setup.exe"
+	name := "moraina-2026.12.3-windows-amd64-setup.exe"
 	vdir := filepath.Join(updates, "2026.12.3")
 	inst := filepath.Join(vdir, name)
 	stage := func(contents string, key ed25519.PrivateKey) {
@@ -604,7 +604,7 @@ func TestStateFileNotTrusted(t *testing.T) {
 	victim := filepath.Join(victimDir, "precious")
 	_ = os.WriteFile(victim, []byte("x"), 0o600)
 	legacy := exe + ".old"
-	fresh := filepath.Join(filepath.Dir(exe), ".diskvis.exe.old-abc")
+	fresh := filepath.Join(filepath.Dir(exe), ".moraina.exe.old-abc")
 	for _, p := range []string{legacy, fresh} {
 		_ = os.WriteFile(p, []byte("old"), 0o600)
 	}
@@ -625,23 +625,23 @@ func TestStateFileNotTrusted(t *testing.T) {
 
 func TestLeftoverOf(t *testing.T) {
 	dir := t.TempDir()
-	exe := filepath.Join(dir, "diskvis.exe")
-	app := filepath.Join(dir, "DiskVis.app")
+	exe := filepath.Join(dir, "moraina.exe")
+	app := filepath.Join(dir, "Moraina.app")
 	cases := []struct {
 		target, p string
 		want      bool
 	}{
-		{exe, filepath.Join(dir, ".diskvis.exe.old-1x"), true},
+		{exe, filepath.Join(dir, ".moraina.exe.old-1x"), true},
 		{exe, exe + ".old", true},
 		{app, app + ".old-123", true},
-		{app, filepath.Join(dir, ".diskvis-update-42"), true},
+		{app, filepath.Join(dir, ".moraina-update-42"), true},
 		{exe, exe, false},
 		{exe, dir, false},
 		{exe, filepath.Join(dir, "other.old"), false},
-		{exe, filepath.Join(dir, "sub", ".diskvis.exe.old-1"), false},
-		{exe, filepath.Join(dir, ".diskvis.exe.old-1", ".."), false},
-		{exe, ".diskvis.exe.old-1", false},
-		{"", filepath.Join(dir, ".diskvis-update-1"), false},
+		{exe, filepath.Join(dir, "sub", ".moraina.exe.old-1"), false},
+		{exe, filepath.Join(dir, ".moraina.exe.old-1", ".."), false},
+		{exe, ".moraina.exe.old-1", false},
+		{"", filepath.Join(dir, ".moraina-update-1"), false},
 	}
 	for _, c := range cases {
 		if got := leftoverOf(c.target, c.p); got != c.want {

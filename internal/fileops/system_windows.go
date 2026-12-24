@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"diskvis/internal/elevate"
+	"moraina/internal/elevate"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -93,14 +93,14 @@ func syncRoot(name, sid string) string {
 	return p
 }
 
-// isElevated reports whether DiskVis runs as administrator; tests replace it.
+// isElevated reports whether Moraina runs as administrator; tests replace it.
 var isElevated = func() bool { return windows.GetCurrentProcessToken().IsElevated() }
 
-// actingUser is the SID of the user DiskVis acts for (see
+// actingUser is the SID of the user Moraina acts for (see
 // elevate.ActingUser); tests replace it.
 var actingUser = elevate.ActingUser
 
-// currentElevatedRules are the rules of an elevated DiskVis (none
+// currentElevatedRules are the rules of an elevated Moraina (none
 // unelevated, where the folders' permissions already refuse):
 //   - Windows (with its Installer cache, WinSxS, System32…), Program
 //     Files, Windows' and installers' data in ProgramData and the recovery
@@ -108,7 +108,7 @@ var actingUser = elevate.ActingUser
 //     classic cleanup target. The folder is found through the system, not
 //     the environment, which the user may set for the elevated process.
 //   - Other accounts' profiles: every folder in C:\Users but the profile
-//     of the user DiskVis acts for (Default, Public, All Users included),
+//     of the user Moraina acts for (Default, Public, All Users included),
 //     and the profiles Windows lists elsewhere.
 func currentElevatedRules() elevatedRules {
 	if !isElevated() {

@@ -7,16 +7,16 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/elevate"
-	"diskvis/internal/handover"
-	"diskvis/internal/snapshot"
+	"moraina/internal/elevate"
+	"moraina/internal/handover"
+	"moraina/internal/snapshot"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/sys/windows"
 )
 
-// A normal launch while DiskVis runs as administrator for the same user
-// (a "Scan with DiskVis", a saved scan opened, the Start menu entry) hands
+// A normal launch while Moraina runs as administrator for the same user
+// (a "Scan with Moraina", a saved scan opened, the Start menu entry) hands
 // its command line to the elevated instance instead of starting a second
 // one with a second tray icon. Wails' hand-over is a window message,
 // which Windows' message filter (UIPI) drops between a normal and an
@@ -48,7 +48,7 @@ func handoverPipe(sid string) string {
 	return handover.PipeName(instanceID(false), handover.CurrentSession(), sid)
 }
 
-// handOverToElevated hands this launch to an elevated DiskVis of this
+// handOverToElevated hands this launch to an elevated Moraina of this
 // user and reports whether it took it (then this one exits). A normal
 // instance comes first: if one runs, Wails' own hand-over goes to it.
 func handOverToElevated() bool {
@@ -64,7 +64,7 @@ func handOverToElevated() bool {
 	req := handover.Request{Args: os.Args, WorkingDir: wd, Time: time.Now().UnixMilli()}
 	if err := handover.Send(handoverPipe(sid), key, req, ownProcess); err != nil {
 		if !errors.Is(err, handover.ErrNoServer) {
-			log.Printf("hand-over to the elevated DiskVis: %v", err)
+			log.Printf("hand-over to the elevated Moraina: %v", err)
 		}
 		return false
 	}

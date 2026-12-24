@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 // A live refresh patches a finished scan's tree when files change on disk,

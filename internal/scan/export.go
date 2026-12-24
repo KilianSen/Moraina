@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 // Record flags: what a node is, as saved in a snapshot. The values are part

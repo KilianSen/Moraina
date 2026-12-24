@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // TestOpenLooksFirst opens candidates that are not what the scan saw, or

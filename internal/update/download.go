@@ -94,7 +94,7 @@ const maxRedirects = 10
 // over HTTPS (release downloads redirect to *.githubusercontent.com), or
 // a loopback address (tests and a local fake release server, see
 // EnvURL). The files are verified against the signed checksums anyway;
-// this keeps a redirect from sending DiskVis elsewhere, or over plain
+// this keeps a redirect from sending Moraina elsewhere, or over plain
 // HTTP.
 func allowedURL(u *neturl.URL) bool {
 	if isLoopbackURL(u.String()) {

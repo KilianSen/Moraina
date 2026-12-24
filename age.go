@@ -3,7 +3,7 @@ package main
 import (
 	"time"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // Age measures the files under id by modification time and lists the

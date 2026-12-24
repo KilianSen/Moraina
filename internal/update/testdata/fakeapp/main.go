@@ -1,4 +1,4 @@
-// Command fakeapp stands in for the installed DiskVis in tests: it writes
+// Command fakeapp stands in for the installed Moraina in tests: it writes
 // its arguments, one per line, to launched.txt beside itself.
 package main
 

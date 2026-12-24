@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"diskvis/internal/scan"
+	"moraina/internal/scan"
 )
 
 // The HTML report's treemap is laid out here and written as static SVG:

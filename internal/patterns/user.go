@@ -175,9 +175,9 @@ func StripComments(data []byte) []byte {
 
 // ExampleUserRules is written to a new user rules file: a commented
 // example of the format.
-const ExampleUserRules = `// Cleanup rules of your own for DiskVis. They use the format of the
-// built-in rules (internal/patterns/rules.json in the DiskVis sources);
-// comments like this one are allowed. DiskVis reads this file when a scan
+const ExampleUserRules = `// Cleanup rules of your own for Moraina. They use the format of the
+// built-in rules (internal/patterns/rules.json in the Moraina sources);
+// comments like this one are allowed. Moraina reads this file when a scan
 // starts, and Settings > Cleanup reports rules it could not use.
 //
 // Each rule needs an "id" (unique, not one of the built-in ones), a

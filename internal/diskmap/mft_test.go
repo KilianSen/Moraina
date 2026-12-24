@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"diskvis/internal/ntfs"
+	"moraina/internal/ntfs"
 )
 
 // The MFT path is tested on the NTFS images of internal/ntfs (made with

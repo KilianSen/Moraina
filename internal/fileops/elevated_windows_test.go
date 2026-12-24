@@ -193,7 +193,7 @@ func TestElevatedOtherProfiles(t *testing.T) {
 		filepath.Join(users, "Public", "Documents", "x"),
 		filepath.Join(users, "Default", "AppData", "Local", "Temp", "x"),
 		filepath.Join(users, "All Users", "x"),
-		filepath.Join(users, "someone-else-diskvis-test", "Downloads", "setup.exe"),
+		filepath.Join(users, "someone-else-moraina-test", "Downloads", "setup.exe"),
 		strings.ToUpper(filepath.Join(users, "public", "x")),
 	}
 

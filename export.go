@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"diskvis/internal/report"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
+	"moraina/internal/report"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -165,7 +165,7 @@ func (s *DiskService) writeReport(w io.Writer, sc *scan.Scan, id uint32, opts Ex
 	if opts.Format == FormatText {
 		ro.Files = 0
 	}
-	r := report.BuildAt(sc, id, "DiskVis "+version, ro)
+	r := report.BuildAt(sc, id, "Moraina "+version, ro)
 	switch opts.Format {
 	case FormatCSV:
 		return report.WriteCSV(w, r, true)
@@ -174,7 +174,7 @@ func (s *DiskService) writeReport(w io.Writer, sc *scan.Scan, id uint32, opts Ex
 	}
 	x := report.Extras{
 		Units:      units,
-		Generator:  "DiskVis " + version,
+		Generator:  "Moraina " + version,
 		Extensions: sc.Tree.Extensions(id, m),
 		Cleanup:    sc.Tree.CleanupWith(id, m, time.Now(), s.cleanupOptions(sc)),
 	}

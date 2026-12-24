@@ -8,16 +8,16 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"diskvis/internal/elevate"
+	"moraina/internal/elevate"
 
 	"golang.org/x/sys/unix"
 )
 
-// isRoot reports whether DiskVis runs as root; tests replace it.
+// isRoot reports whether Moraina runs as root; tests replace it.
 var isRoot = func() bool { return os.Geteuid() == 0 }
 
-// actingUser is the uid of the user DiskVis acts for; tests replace it.
-// DiskVis never relaunches itself as root here (elevate offers a command
+// actingUser is the uid of the user Moraina acts for; tests replace it.
+// Moraina never relaunches itself as root here (elevate offers a command
 // to run in a terminal instead), but nothing stops someone starting it
 // with sudo or pkexec: then the user who did is the one sudo or pkexec
 // names.
@@ -35,7 +35,7 @@ var actingUser = func() string {
 	return strconv.Itoa(os.Getuid())
 }
 
-// currentElevatedRules are the rules of a DiskVis running as root (none
+// currentElevatedRules are the rules of a Moraina running as root (none
 // otherwise, where permissions refuse): nothing inside another user's
 // home folder in /home (/Users) may go; the acting user's own home keeps
 // the usual rules. The system's folders are not refused as a whole here

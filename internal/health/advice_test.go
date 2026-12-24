@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"diskvis/internal/diskmap"
-	"diskvis/internal/drive"
+	"moraina/internal/diskmap"
+	"moraina/internal/drive"
 )
 
 func titles(as []diskmap.Advice) string {

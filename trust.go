@@ -13,12 +13,12 @@ import (
 	"strings"
 	"sync"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/elevate"
-	"diskvis/internal/fileops"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
-	"diskvis/internal/snapshot"
+	"moraina/internal/configdir"
+	"moraina/internal/elevate"
+	"moraina/internal/fileops"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
+	"moraina/internal/snapshot"
 )
 
 // Which saved scans are trusted to name files on this computer, so that
@@ -60,7 +60,7 @@ func looksMadeHere(meta *snapshot.Meta, file string) bool {
 
 // legacyFile lists the autosaves of earlier versions, unsealed, that were
 // in the autosave folder the first time this version looked: written by
-// DiskVis itself (a received file does not land there), and trusted as
+// Moraina itself (a received file does not land there), and trusted as
 // long as they are unchanged (same size and time).
 const legacyFile = "legacy-autosaves.json"
 
@@ -244,7 +244,7 @@ func useElevatedConfig(foreign bool) {
 		}
 		log.Printf("config folder not used as administrator: %v", err)
 	}
-	dir, err := os.MkdirTemp("", "DiskVis-admin-")
+	dir, err := os.MkdirTemp("", "Moraina-admin-")
 	if err != nil {
 		// Nowhere safe to keep anything: trust no saved scan at least.
 		snapshot.DisableSeal()
@@ -254,7 +254,7 @@ func useElevatedConfig(foreign bool) {
 	_ = os.Setenv(configdir.EnvOverride, dir)
 }
 
-// removePrivateConfig deletes the private config folder when DiskVis quits.
+// removePrivateConfig deletes the private config folder when Moraina quits.
 func removePrivateConfig() {
 	if privateConfig != "" {
 		_ = os.RemoveAll(privateConfig)

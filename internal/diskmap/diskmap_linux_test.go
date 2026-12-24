@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"diskvis/internal/volumes"
+	"moraina/internal/volumes"
 
 	"golang.org/x/sys/unix"
 )
@@ -266,7 +266,7 @@ func TestOtherFilesystem(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	other, err := os.MkdirTemp("/dev/shm", "diskvis-test-")
+	other, err := os.MkdirTemp("/dev/shm", "moraina-test-")
 	if err != nil {
 		t.Skip(err)
 	}

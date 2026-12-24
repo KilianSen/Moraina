@@ -19,14 +19,14 @@ func TestSessionBus(t *testing.T) {
 			t.Fatal("no bus, yet no error or a tray host")
 		}
 		// A stale address (an ssh or tmux session's, a container's) is
-		// common; set DISKVIS_REQUIRE_SESSION_BUS=1 where a bus is set up.
-		if os.Getenv("DISKVIS_REQUIRE_SESSION_BUS") == "1" {
+		// common; set MORAINA_REQUIRE_SESSION_BUS=1 where a bus is set up.
+		if os.Getenv("MORAINA_REQUIRE_SESSION_BUS") == "1" {
 			t.Fatalf("no session bus: %v", err)
 		}
 		t.Skipf("no session bus (DBUS_SESSION_BUS_ADDRESS=%q): %v", os.Getenv("DBUS_SESSION_BUS_ADDRESS"), err)
 	}
 	conn, _ := connect()
-	const name = "com.kiliansen.diskvis.test.Watcher"
+	const name = "com.kiliansen.moraina.test.Watcher"
 	if hasOwner(conn, name) {
 		t.Fatal("an unowned name has an owner")
 	}
@@ -42,7 +42,7 @@ func TestSessionBus(t *testing.T) {
 	if !hasOwner(conn, name) {
 		t.Fatal("an owned name has no owner")
 	}
-	if os.Getenv("DISKVIS_EXPECT_TRAY") == "0" && TrayHost() {
+	if os.Getenv("MORAINA_EXPECT_TRAY") == "0" && TrayHost() {
 		t.Fatal("a tray host on a bus without one")
 	}
 }

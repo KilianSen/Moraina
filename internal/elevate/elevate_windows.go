@@ -137,13 +137,13 @@ func Relaunch(args []string, owner uintptr) error {
 // browser processes run at different integrity levels), and files the
 // elevated one created there would belong to the administrators. The
 // folder is in the user's profile, where any program the user runs could
-// create it first: %LOCALAPPDATA%\DiskVis must be a real folder (no link)
+// create it first: %LOCALAPPDATA%\Moraina must be a real folder (no link)
 // and is held open, and the data folder in it must be a real folder with
 // no other accounts than SYSTEM, the Administrators and the user, else it
 // is moved aside (see secureDir and dataDirSDDL).
 //
 // If that fails, it returns "" and WebView2 uses its default folder
-// (%APPDATA%\diskvis.exe, the normal instance's), rather than refusing
+// (%APPDATA%\moraina.exe, the normal instance's), rather than refusing
 // to start: Wails cannot show the window without a data folder, and the
 // default folder is no more open to the user's programs than the
 // elevated one, which WebView2 needs the user's account to have full
@@ -158,7 +158,7 @@ func WebviewDataPath() string {
 	if err != nil {
 		return ""
 	}
-	parent := filepath.Join(base, "DiskVis")
+	parent := filepath.Join(base, "Moraina")
 	if err := realDir(parent); err != nil {
 		log.Printf("WebView2 data folder: %v", err)
 		return ""

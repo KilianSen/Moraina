@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"diskvis/internal/snapshot"
+	"moraina/internal/snapshot"
 )
 
 func TestSnapshotToStdout(t *testing.T) {
@@ -20,7 +20,7 @@ func TestSnapshotToStdout(t *testing.T) {
 	if meta.Files != 5 || meta.Bytes != 56_500 || tr.Root.Size() != 56_500 || meta.Host == "" {
 		t.Fatalf("meta %+v, root size %d", meta, tr.Root.Size())
 	}
-	if !strings.HasPrefix(meta.Generator, "diskvis-cli") {
+	if !strings.HasPrefix(meta.Generator, "moraina-cli") {
 		t.Errorf("generator %q", meta.Generator)
 	}
 }

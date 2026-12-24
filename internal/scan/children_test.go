@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"diskvis/internal/patterns"
+	"moraina/internal/patterns"
 )
 
 func TestContents(t *testing.T) {

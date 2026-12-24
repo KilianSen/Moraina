@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/history"
+	"moraina/internal/configdir"
+	"moraina/internal/history"
 )
 
 // The health history: a few numbers per drive, taken every few hours, in

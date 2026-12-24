@@ -140,7 +140,7 @@ type FileActions struct {
 	Protected []string `json:"protected"`
 }
 
-// ElevationOffer says whether DiskVis offers to rescan as administrator.
+// ElevationOffer says whether Moraina offers to rescan as administrator.
 type ElevationOffer string
 
 // The elevation choices.
@@ -195,11 +195,11 @@ type Integration struct {
 	// Tray shows an icon in the notification area (menu bar on macOS)
 	// with the drives and their free space.
 	Tray bool `json:"tray"`
-	// CloseToTray keeps DiskVis running in the tray when its window is
+	// CloseToTray keeps Moraina running in the tray when its window is
 	// closed. Only with Tray.
 	CloseToTray bool `json:"closeToTray"`
 	// HistoryMinutes is how often the free space of every drive is
-	// recorded while DiskVis runs: 0 (off), 15 or 60.
+	// recorded while Moraina runs: 0 (off), 15 or 60.
 	HistoryMinutes int `json:"historyMinutes"`
 	// Alerts shows a notification when a drive runs low on space.
 	Alerts bool `json:"alerts"`
@@ -235,13 +235,13 @@ type Duplicates struct {
 	MinSize int64 `json:"minSize"`
 }
 
-// UpdateMode is what DiskVis does about new releases.
+// UpdateMode is what Moraina does about new releases.
 type UpdateMode string
 
 // The update modes.
 const (
 	// UpdatesAuto downloads a new release in the background; it is
-	// installed when DiskVis restarts (or at once with "Restart now").
+	// installed when Moraina restarts (or at once with "Restart now").
 	UpdatesAuto UpdateMode = "auto"
 	// UpdatesNotify only says that a new release is out.
 	UpdatesNotify UpdateMode = "notify"

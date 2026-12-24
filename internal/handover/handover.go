@@ -1,8 +1,8 @@
-// Package handover passes a launch's command line to a DiskVis running as
+// Package handover passes a launch's command line to a Moraina running as
 // administrator for the same user. The single instance hand-over Wails
 // does (a window message on Windows) cannot reach an elevated process from
 // a normal one: Windows' message filter (UIPI) drops it, so a "Scan with
-// DiskVis" while an elevated DiskVis runs used to start a second instance
+// Moraina" while an elevated Moraina runs used to start a second instance
 // with a second tray icon. The elevated instance listens on a named pipe
 // only the launching user may write to (pipe_windows.go); this file is
 // the message that goes through it.
@@ -18,7 +18,7 @@
 // The key is derived from the user's secret in the config folder (see
 // snapshot.DeriveKey), which only this user's processes can read: the
 // pipe's access list is the boundary, the key makes sure the request
-// comes from a DiskVis of the same user and configuration, and the
+// comes from a Moraina of the same user and configuration, and the
 // associated data that it was meant for this channel (a request sealed
 // for Wails' hand-over, or for another session, does not open here). The
 // answer is one byte, Accepted or Refused.

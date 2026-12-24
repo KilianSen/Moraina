@@ -1,5 +1,5 @@
 // Package fsutil holds small file system helpers several packages share:
-// a lock that two DiskVis processes writing the same file in the config
+// a lock that two Moraina processes writing the same file in the config
 // folder take, and the permissions of files saved where the user chose.
 package fsutil
 
@@ -16,7 +16,7 @@ const (
 	lockRetry = 10 * time.Millisecond
 )
 
-// Lock takes an exclusive lock on path+".lock", which other DiskVis
+// Lock takes an exclusive lock on path+".lock", which other Moraina
 // processes about to rewrite path take too, and returns the function that
 // releases it. Locks are only held for the moment a file is read and
 // written. If the lock cannot be had in a few seconds (or at all: an

@@ -3,7 +3,7 @@ package scan
 import (
 	"os"
 
-	"diskvis/internal/volumes"
+	"moraina/internal/volumes"
 )
 
 // pseudoMounts returns the mount points of kernel filesystems, read from

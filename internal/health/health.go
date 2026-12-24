@@ -30,7 +30,7 @@ import (
 	"slices"
 	"strings"
 
-	"diskvis/internal/drive"
+	"moraina/internal/drive"
 )
 
 // Protocol is how the device is spoken to.

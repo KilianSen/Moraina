@@ -192,7 +192,7 @@ func TestAlertsRateLimit(t *testing.T) {
 	}
 }
 
-// Two DiskVis processes on one history file (a normal one and one running
+// Two Moraina processes on one history file (a normal one and one running
 // as administrator): compacting keeps the samples the other appended.
 func TestTwoStoresOnOneFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)

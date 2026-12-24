@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"diskvis/internal/drive"
-	"diskvis/internal/patterns"
+	"moraina/internal/drive"
+	"moraina/internal/patterns"
 )
 
 // Insights are cleanup hints that fixed rules cannot express: an archive
@@ -1000,7 +1000,7 @@ func (w *insightWalk) vmDiskInsight(c *Node, kind string) {
 	}
 	w.add(InsightVMDisks, Insight{
 		Title:    name + ": " + c.Name,
-		Note:     "A virtual disk only grows: space freed inside it stays allocated here until the disk is compacted. DiskVis never runs these steps; run them yourself when nothing uses the disk.",
+		Note:     "A virtual disk only grows: space freed inside it stays allocated here until the disk is compacted. Moraina never runs these steps; run them yourself when nothing uses the disk.",
 		Total:    w.sizeOf(c),
 		Count:    1,
 		Newest:   c.MTime(),
@@ -1161,7 +1161,7 @@ var insightInfo = []struct {
 	{InsightSequences, "Numbered sequences", "Runs of numbered files (frame_0001.png …, IMG_1234.JPG …, rotated logs app.log.1 …) shown as one item each, to see where many similar files add up. Old render frames and log rotations are often not needed; photos usually are.", patterns.Review, true},
 	{InsightLogs, "Large log files", "Large .log, .out and .err files, and text files in log folders. Those written to recently are still in use.", patterns.Review, false},
 	{InsightTinyFiles, "Millions of tiny files", "Folders of very many small files, where the space lost to cluster rounding (on disk minus size) is large. Deleting or archiving what is not needed frees at least that much.", patterns.Review, false},
-	{InsightVMDisks, "Virtual disks to compact", "WSL and Docker disks keep the space once used inside them. These steps shrink them; DiskVis never runs them for you.", patterns.Review, true},
+	{InsightVMDisks, "Virtual disks to compact", "WSL and Docker disks keep the space once used inside them. These steps shrink them; Moraina never runs them for you.", patterns.Review, true},
 	{InsightCompression, "Compression", "Folders where NTFS compression (or sparse files) already saves space, and folders of text or uncompressed media that would compress well.", "", true},
 }
 

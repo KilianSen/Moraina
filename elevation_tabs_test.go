@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"diskvis/internal/configdir"
+	"moraina/internal/configdir"
 )
 
 func TestElevatedTabArgs(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"diskvis/internal/volumes"
+	"moraina/internal/volumes"
 )
 
 func TestBindPoints(t *testing.T) {

@@ -11,11 +11,11 @@ import (
 	"sync"
 	"time"
 
-	"diskvis/internal/configdir"
-	"diskvis/internal/fileops"
-	"diskvis/internal/patterns"
-	"diskvis/internal/scan"
-	"diskvis/internal/settings"
+	"moraina/internal/configdir"
+	"moraina/internal/fileops"
+	"moraina/internal/patterns"
+	"moraina/internal/scan"
+	"moraina/internal/settings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -28,7 +28,7 @@ const EventSettings = "settings:changed"
 const userRulesFile = "cleanup-rules.json"
 
 // openSettings opens the settings store at its usual place. Problems are
-// logged: DiskVis then runs with the defaults.
+// logged: Moraina then runs with the defaults.
 func openSettings() *settings.Store {
 	path, err := settings.DefaultPath()
 	if err != nil {

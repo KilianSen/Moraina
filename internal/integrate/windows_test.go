@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// testBase returns a throwaway key below HKCU\Software\DiskVisTest that
+// testBase returns a throwaway key below HKCU\Software\MorainaTest that
 // stands in for HKCU\Software, deleted when the test ends. The real Run
 // key and Classes are never touched.
 func testBase(t *testing.T) string {
@@ -19,13 +19,13 @@ func testBase(t *testing.T) string {
 	if _, err := rand.Read(b); err != nil {
 		t.Fatal(err)
 	}
-	base := `Software\DiskVisTest\` + hex.EncodeToString(b)
+	base := `Software\MorainaTest\` + hex.EncodeToString(b)
 	t.Cleanup(func() {
 		if err := deleteTree(registry.CURRENT_USER, base); err != nil {
 			t.Errorf("cleanup: %v", err)
 		}
 		// Remove the parent too if no other test uses it.
-		_ = registry.DeleteKey(registry.CURRENT_USER, `Software\DiskVisTest`)
+		_ = registry.DeleteKey(registry.CURRENT_USER, `Software\MorainaTest`)
 		if k, err := registry.OpenKey(registry.CURRENT_USER, base, registry.QUERY_VALUE); err == nil {
 			_ = k.Close()
 			t.Errorf("%s was not deleted", base)
@@ -48,7 +48,7 @@ func readString(t *testing.T, key, name string) string {
 	return v
 }
 
-var winApp = App{Exe: `C:\Program Files\DiskVis\diskvis.exe`, Name: "DiskVis", ID: "com.kiliansen.diskvis"}
+var winApp = App{Exe: `C:\Program Files\Moraina\moraina.exe`, Name: "Moraina", ID: "com.kiliansen.moraina"}
 
 func TestWindowsAutostart(t *testing.T) {
 	base := testBase(t)
@@ -61,15 +61,15 @@ func TestWindowsAutostart(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := base + `\Microsoft\Windows\CurrentVersion\Run`
-	if got, want := readString(t, run, "DiskVis"), `"C:\Program Files\DiskVis\diskvis.exe" --tray`; got != want {
+	if got, want := readString(t, run, "Moraina"), `"C:\Program Files\Moraina\moraina.exe" --tray`; got != want {
 		t.Fatalf("Run value %q, want %q", got, want)
 	}
 	st, err = in.Autostart()
 	if err != nil || !st.Installed || !st.Current || len(st.Where) != 1 {
 		t.Fatalf("after: %+v, %v", st, err)
 	}
-	// Another copy of DiskVis registered: installed, not current.
-	other := NewWith(App{Exe: `D:\old\diskvis.exe`, Name: "DiskVis"}, Options{GOOS: "windows", RegistryBase: base})
+	// Another copy of Moraina registered: installed, not current.
+	other := NewWith(App{Exe: `D:\old\moraina.exe`, Name: "Moraina"}, Options{GOOS: "windows", RegistryBase: base})
 	if st, _ := other.Autostart(); !st.Installed || st.Current {
 		t.Fatalf("seen from another copy: %+v", st)
 	}
@@ -92,14 +92,14 @@ func TestWindowsContextMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, verb := range []string{`Directory\shell`, `Drive\shell`, `Directory\Background\shell`} {
-		key := base + `\Classes\` + verb + `\DiskVis`
-		if got := readString(t, key, ""); got != "Scan with DiskVis" {
+		key := base + `\Classes\` + verb + `\Moraina`
+		if got := readString(t, key, ""); got != "Scan with Moraina" {
 			t.Errorf("%s label %q", verb, got)
 		}
-		if got := readString(t, key, "Icon"); got != `"C:\Program Files\DiskVis\diskvis.exe",0` {
+		if got := readString(t, key, "Icon"); got != `"C:\Program Files\Moraina\moraina.exe",0` {
 			t.Errorf("%s icon %q", verb, got)
 		}
-		if got, want := readString(t, key+`\command`, ""), `"C:\Program Files\DiskVis\diskvis.exe" --scan "%V"`; got != want {
+		if got, want := readString(t, key+`\command`, ""), `"C:\Program Files\Moraina\moraina.exe" --scan "%V"`; got != want {
 			t.Errorf("%s command %q, want %q", verb, got, want)
 		}
 	}
@@ -113,7 +113,7 @@ func TestWindowsContextMenu(t *testing.T) {
 	if st, _ := in.ContextMenu(); st.Installed {
 		t.Fatalf("still installed: %+v", st)
 	}
-	if k, err := registry.OpenKey(registry.CURRENT_USER, base+`\Classes\Directory\shell\DiskVis`, registry.QUERY_VALUE); err == nil {
+	if k, err := registry.OpenKey(registry.CURRENT_USER, base+`\Classes\Directory\shell\Moraina`, registry.QUERY_VALUE); err == nil {
 		_ = k.Close()
 		t.Fatal("verb key left behind")
 	}
