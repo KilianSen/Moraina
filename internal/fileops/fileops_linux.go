@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"diskvis/internal/appenv"
+
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
 )
@@ -46,9 +48,11 @@ func open(path string) error {
 }
 
 // start starts a command without waiting for it: xdg-open may stay around
-// as long as the application it launched.
+// as long as the application it launched. It gets the session's
+// environment, not the one an AppImage set up for DiskVis.
 func start(op, path, name string, args ...string) error {
 	cmd := exec.CommandContext(context.Background(), name, args...) //nolint:gosec // G204: a fixed program; the path is one argument, never parsed by a shell
+	cmd.Env = appenv.ForChild()
 	if err := cmd.Start(); err != nil {
 		return &fs.PathError{Op: op, Path: path, Err: err}
 	}
