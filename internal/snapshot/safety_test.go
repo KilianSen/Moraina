@@ -236,14 +236,24 @@ func TestInstallIDFirstRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	const first = "0123456789abcdef0123456789abcdef"
-	written := make(chan error, 1)
-	go func() {
-		time.Sleep(3 * installIDWait)
-		written <- os.WriteFile(path, []byte(first+"\n"), 0o600)
-	}()
+	// The first instance writes its ID while this one waits for it, after
+	// the first try found the file empty.
+	sleeps := 0
+	var werr error
+	saved := installIDSleep
+	installIDSleep = func(time.Duration) {
+		sleeps++
+		if sleeps == 2 {
+			werr = os.WriteFile(path, []byte(first+"\n"), 0o600)
+		}
+	}
+	t.Cleanup(func() { installIDSleep = saved })
 	got := InstallID()
-	if err := <-written; err != nil {
-		t.Fatal(err)
+	if werr != nil {
+		t.Fatal(werr)
+	}
+	if sleeps < 2 {
+		t.Fatalf("InstallID did not wait for the file (%d waits)", sleeps)
 	}
 	if got != first {
 		t.Errorf("InstallID = %q, want the first instance's %q", got, first)
