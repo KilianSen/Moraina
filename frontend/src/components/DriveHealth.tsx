@@ -699,7 +699,10 @@ function SourceLine({ report: r }: { report: HealthReport }) {
             {shownSerial !== null ? (
               <span className="font-mono text-fg-muted select-text">{shownSerial}</span>
             ) : (
-              <span aria-label="hidden">••••••••</span>
+              <>
+                <span aria-hidden="true">••••••••</span>
+                <span className="sr-only">hidden</span>
+              </>
             )}
             <button
               onClick={toggleSerial}
