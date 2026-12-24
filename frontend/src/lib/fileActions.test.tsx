@@ -143,7 +143,7 @@ describe("useFileActions: move to trash", () => {
       });
       await settle();
       await settle();
-      expect(screen.getByRole("status").textContent).toContain("item2");
+      expect(screen.getByRole("group", { name: "Note" }).textContent).toContain("item2");
       act(() => {
         vi.advanceTimersByTime(3000);
       });
@@ -156,7 +156,7 @@ describe("useFileActions: move to trash", () => {
         vi.advanceTimersByTime(3000);
       });
       // 6 s after the first note, 3 s after the second: still shown.
-      expect(screen.queryByRole("status")).not.toBeNull();
+      expect(screen.queryByRole("group", { name: "Note" })).not.toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -413,11 +413,11 @@ describe("after the move", () => {
       await settle();
       fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
       await settle();
-      expect(screen.getByRole("status").textContent).toBe("Moved 2 items (200 B) to the Trash");
+      expect(screen.getByRole("group", { name: "Note" }).textContent).toBe("Moved 2 items (200 B) to the Trash");
       act(() => {
         vi.advanceTimersByTime(5000);
       });
-      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.queryByRole("group", { name: "Note" })).toBeNull();
     } finally {
       vi.useRealTimers();
     }
