@@ -18,6 +18,13 @@ import (
 // pipe (here this test process itself, unelevated, with an access list
 // for this user: the elevated one's differs only in its owner).
 func TestHandOverToElevated(t *testing.T) {
+	if elevate.IsElevated() {
+		// An elevated launch never hands over (CI runners run elevated).
+		if handOverToElevated() {
+			t.Error("an elevated process handed over")
+		}
+		t.Skip("elevated: only a normal launch hands over")
+	}
 	sid := elevate.CurrentUser()
 	key, ok := snapshot.DeriveKey(handoverPurpose)
 	if sid == "" || !ok {
