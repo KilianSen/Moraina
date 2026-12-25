@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest something Moraina should do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Please check [TODO.md](https://github.com/KilianSen/Moraina/blob/master/TODO.md) and the existing issues first; it may already be planned.
+  - type: textarea
+    id: what
+    attributes:
+      label: What
+      description: What should Moraina do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: The problem it solves, or what you do today instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options:
+        - All
+        - Windows
+        - macOS
+        - Linux
+        - Command-line tool
