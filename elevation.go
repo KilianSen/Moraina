@@ -82,7 +82,8 @@ type DeniedInfo struct {
 	// Paths lists the first few of them.
 	Paths []string `json:"paths"`
 	// Protected (macOS): some of them are guarded by privacy protection,
-	// which Full Disk Access lifts.
+	// which Full Disk Access lifts (as far as the first few listed tell),
+	// or Moraina lacks Full Disk Access and the scan reaches such folders.
 	Protected bool `json:"protected"`
 	// Command (Linux and other Unix) scans the folder as root in a terminal.
 	Command string `json:"command,omitempty"`
@@ -96,7 +97,8 @@ func (s *DiskService) Denied(generation int) (DeniedInfo, error) {
 		return DeniedInfo{}, err
 	}
 	info := DeniedInfo{Count: sc.Progress().Denied, Paths: sc.DeniedPaths(deniedListed)}
-	info.Protected = slices.ContainsFunc(sc.DeniedPaths(100), elevate.Protected)
+	info.Protected = info.Count > 0 &&
+		(slices.ContainsFunc(sc.DeniedPaths(100), elevate.Protected) || elevate.NeedsFullDiskAccess(sc.Tree.RootPath))
 	if info.Count > 0 {
 		info.Command = elevate.Command(sc.Tree.RootPath)
 	}

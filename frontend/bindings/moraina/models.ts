@@ -81,7 +81,8 @@ export interface DeniedInfo {
 
     /**
      * Protected (macOS): some of them are guarded by privacy protection,
-     * which Full Disk Access lifts.
+     * which Full Disk Access lifts (as far as the first few listed tell),
+     * or Moraina lacks Full Disk Access and the scan reaches such folders.
      */
     "protected": boolean;
 

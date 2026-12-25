@@ -490,11 +490,9 @@ export function StatusBar({
             ·
             <button
               className="flex items-center gap-1 rounded px-0.5 text-warn-text focus-ring enabled:hover:underline"
-              title={
-                onShowErrors
-                  ? "Usually folders you have no permission to read. Click to list them (is:error)."
-                  : "Usually folders you have no permission to read"
-              }
+              title={`Usually folders you have no permission to read.${
+                isMac ? " On macOS, most open up with Full Disk Access (System Settings > Privacy & Security)." : ""
+              }${onShowErrors ? " Click to list them (is:error)." : ""}`}
               disabled={!onShowErrors}
               onClick={onShowErrors}
             >

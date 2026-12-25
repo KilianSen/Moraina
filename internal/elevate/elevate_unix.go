@@ -32,6 +32,9 @@ func OpenFullDiskAccess() error { return ErrUnsupported }
 // Protected is only meaningful on macOS.
 func Protected(string) bool { return false }
 
+// NeedsFullDiskAccess is only meaningful on macOS.
+func NeedsFullDiskAccess(string) bool { return false }
+
 // Command returns a shell command that scans path as root and prints
 // where the space went: with moraina-cli when it is installed next to
 // Moraina or on PATH, else with du.
