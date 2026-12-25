@@ -57,6 +57,9 @@ type RefreshResult struct {
 	// Removed lists nodes that are gone: the topmost of each removed
 	// subtree, at most maxRefreshIDs.
 	Removed []uint32
+	// Moved maps removed nodes to the new nodes they became, for renames
+	// given to RefreshRenamed (see rename.go), at most maxRefreshIDs.
+	Moved []Moved
 	// Elapsed is how long the refresh took.
 	Elapsed time.Duration
 }
@@ -141,6 +144,14 @@ type followed struct {
 // not refreshed, and the context's error once the scan was cancelled
 // (replaced by another).
 func (s *Scan) Refresh(dirty []Dirty) (RefreshResult, error) {
+	return s.RefreshRenamed(dirty, nil)
+}
+
+// RefreshRenamed is Refresh, told also of the renames the change
+// notification reported as such: RefreshResult.Moved says which new
+// nodes the renamed ones became. The folders the renames changed must be
+// among dirty.
+func (s *Scan) RefreshRenamed(dirty []Dirty, renames []Rename) (RefreshResult, error) {
 	if err := s.liveCheck(); err != nil {
 		return RefreshResult{}, err
 	}
@@ -151,8 +162,12 @@ func (s *Scan) Refresh(dirty []Dirty) (RefreshResult, error) {
 	if r.list == nil {
 		r.list = listDir
 	}
+	before := s.Tree.beforeRenames(renames)
+	s.hard.startProbe()
 	r.run(s.Tree.targets(longNames(dirty)))
+	r.probeLinks(s.hard.endProbe())
 	res := RefreshResult{Listed: int(r.listed.Load()), Removed: r.removed, Version: s.refresh.version.Load()}
+	res.Moved = s.Tree.afterRenames(before)
 	for id := range r.changed {
 		res.Changed = append(res.Changed, id)
 	}
@@ -923,7 +938,7 @@ func (r *refresher) scanNew(subs []item) {
 	var wg, listers sync.WaitGroup
 	for range workers {
 		wg.Go(func() {
-			l := startLister(r.list, r.vol, &listers)
+			l := startLister(r.list, r.vol, s.stuckKey, &listers)
 			defer l.close()
 			for {
 				it, ok := q.pop()

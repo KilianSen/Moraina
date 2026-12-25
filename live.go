@@ -75,6 +75,10 @@ type LiveChange struct {
 	// Both are capped.
 	Changed []uint32 `json:"changed"`
 	Removed []uint32 `json:"removed"`
+	// Moved maps removed nodes to the nodes they became (a renamed or
+	// moved file or folder, and the folders inside a renamed folder): the
+	// view moves its expanded folders and selection over to them.
+	Moved []scan.Moved `json:"moved"`
 }
 
 // liveState is an open scan's live refresh.
@@ -218,8 +222,12 @@ func liveChanged(t *openScan, epoch int, r scan.RefreshResult) {
 	if removed == nil {
 		removed = []uint32{}
 	}
+	moved := r.Moved
+	if moved == nil {
+		moved = []scan.Moved{}
+	}
 	app.Event.Emit(EventChanged, LiveChange{
-		Generation: sc.Generation, Version: r.Version, Progress: sc.Progress(), Changed: changed, Removed: removed,
+		Generation: sc.Generation, Version: r.Version, Progress: sc.Progress(), Changed: changed, Removed: removed, Moved: moved,
 	})
 }
 

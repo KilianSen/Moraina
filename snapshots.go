@@ -495,6 +495,7 @@ func (s *DiskService) OpenScan(path string, replace int) (ScanInfo, error) {
 	tr.Retag(s.ruleSet(true).Matcher, meta.Rules)
 	tr.SetShowHidden(s.store().Get().Display.ShowHidden)
 	origin := originOf(path, &meta)
+	origin.LinksUnknown = meta.Minor < 2 && tr.MayHideLinks()
 	sc := scan.Loaded(tr, gen, meta.Progress(), meta.DeniedPaths, origin)
 	if _, err := s.install(sc, replace); err != nil {
 		return ScanInfo{}, err

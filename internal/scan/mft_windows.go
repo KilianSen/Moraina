@@ -7,15 +7,15 @@ import (
 	"strings"
 
 	"golang.org/x/sys/windows"
+
+	"moraina/internal/fsutil"
 )
 
 // openMFT opens the volume abs is on for reading its MFT: a local NTFS
 // volume (fixed or removable), opened raw, which takes administrator
 // rights. Without them it fails with access denied.
 func openMFT(abs string) (*mftSource, error) {
-	// A root that is a junction (or lies below one) is read from the
-	// volume it leads to, not as a link on the volume it is on.
-	abs = localFinalPath(abs)
+	abs = mftRoot(abs)
 	volRoot := volumeRoot(abs)
 	if volRoot == "" {
 		return nil, errors.New("not on a local volume")
@@ -62,6 +62,12 @@ func openMFT(abs string) (*mftSource, error) {
 	}
 	return &mftSource{r: f, close: func() { _ = f.Close() }, device: volRoot, rel: rel, flush: func() { flushVolume(dp) }}, nil
 }
+
+// mftRoot returns the folder abs as the MFT names it. A root that is a
+// junction (or lies below one) is read from the volume it leads to, not
+// as a link on the volume it is on, and short (8.3) names (C:\PROGRA~1)
+// are made long: the MFT is searched by the long names.
+func mftRoot(abs string) string { return fsutil.LongForm(localFinalPath(abs)) }
 
 // flushVolume writes out what the volume device has in the cache only.
 // Reads of the volume see what is on disk; MFT records changed in the

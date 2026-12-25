@@ -132,6 +132,10 @@ type Meta struct {
 	// Sealed is set by the reader once the whole file was read and its
 	// seal checked out. Never stored.
 	Sealed bool `json:"-"`
+	// Minor is the file's minor format version, set by the reader (0 for
+	// an imported JSON report). Never stored. Before 1.2 the further hard
+	// links of a file were not flagged (see the package comment).
+	Minor int `json:"-"`
 	// trusted: MetaFor described a scan this installation trusts (a live
 	// scan, or a saved one trusted as made here), so WriteFile seals it.
 	trusted bool

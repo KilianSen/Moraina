@@ -23,6 +23,42 @@ type Origin struct {
 	// Volume identifies the volume the root was on when it was scanned
 	// (fileops.VolumeID), "" if unknown.
 	Volume string `json:"-"`
+	// LinksUnknown: saved by an older version (snapshot format before
+	// 1.2, or a JSON report), which did not flag a file's further hard
+	// links, and the tree has files that may be such links (see
+	// Tree.MayHideLinks). Their copies may be counted as reclaimable.
+	LinksUnknown bool `json:"linksUnknown,omitempty"`
+}
+
+// linkSuspectMin is the size from which a file that allocates nothing may
+// be a further hard link: smaller ones are commonly stored in their
+// metadata (NTFS resident files, ext4 inline data).
+const linkSuspectMin = 4096
+
+// MayHideLinks reports whether the tree has a file that allocates nothing
+// though it is larger than its metadata could hold, and is not known as a
+// further hard link: in a tree read from a file that did not flag those
+// links, it may be one. (It may also be compressed, sparse or a
+// CompactOS file.)
+func (t *Tree) MayHideLinks() bool {
+	r := t.rlock()
+	defer r.unlock()
+	stack := []*Node{t.Root}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, c := range n.children {
+			f := c.flags.Load()
+			switch {
+			case f&flagDir != 0:
+				stack = append(stack, c)
+			case f&(flagLinked|flagCloud|flagLink) == 0 && c.alloc.Load() == 0 && c.size.Load() >= linkSuspectMin:
+				return true
+			}
+		}
+		r.visited(len(n.children) + 1)
+	}
+	return false
 }
 
 // Loaded wraps a tree read back from a snapshot as a finished scan, so that

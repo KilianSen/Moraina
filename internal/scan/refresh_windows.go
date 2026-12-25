@@ -2,12 +2,13 @@ package scan
 
 import (
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"moraina/internal/fsutil"
 )
 
 // refreshVolOf returns volume information for listing folders of the scan
@@ -105,7 +106,7 @@ func longNames(dirty []Dirty) []Dirty {
 		if !strings.Contains(d.Path, "~") {
 			continue
 		}
-		long := longName(d.Path)
+		long := fsutil.LongForm(d.Path)
 		if long == d.Path {
 			continue
 		}
@@ -126,41 +127,11 @@ func longForm(path string) string {
 	if !strings.Contains(path, "~") {
 		return path
 	}
-	return longName(filepath.Clean(path))
+	return fsutil.LongForm(path)
 }
 
-// longName returns path with its short names made long, as far as it
-// exists: the part that no longer does (a file deleted meanwhile) is kept.
-func longName(path string) string {
-	rest := ""
-	for p := path; ; {
-		if long, ok := getLongPathName(p); ok {
-			return filepath.Join(long, rest)
-		}
-		parent := filepath.Dir(p)
-		if parent == p {
-			return path
-		}
-		rest = filepath.Join(filepath.Base(p), rest)
-		p = parent
-	}
-}
+// probesLinks: Windows asks a file for its other names (refreshLinks), so
+// a refresh needs no probing for them.
+const probesLinks = false
 
-func getLongPathName(path string) (string, bool) {
-	p, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return "", false
-	}
-	buf := make([]uint16, windows.MAX_PATH)
-	for {
-		n, err := windows.GetLongPathName(p, &buf[0], uint32(len(buf)))
-		switch {
-		case err != nil || n == 0:
-			return "", false
-		case int(n) > len(buf):
-			buf = make([]uint16, n)
-		default:
-			return windows.UTF16ToString(buf[:n]), true
-		}
-	}
-}
+func fileKey(string) (linkKey, bool) { return linkKey{}, false }

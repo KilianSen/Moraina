@@ -51,6 +51,10 @@ type InsightsInfo struct {
 	// (live refresh, moving items to the trash); a new result follows.
 	Stale  bool                `json:"stale,omitempty"`
 	Result *scan.InsightResult `json:"result,omitempty"`
+	// LinksUnknown: the scan was saved by an older version that did not
+	// flag further hard links (scan.Origin.LinksUnknown), so copies made
+	// of hard links may be reported as reclaimable.
+	LinksUnknown bool `json:"linksUnknown,omitempty"`
 }
 
 // treeState is what of the tree's content the insights were worked out
@@ -135,22 +139,23 @@ func (s *DiskService) insights(generation int, id uint32, mode string, force boo
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st := stateOf(sc)
+	oldLinks := sc.Origin() != nil && sc.Origin().LinksUnknown
 	if c.result != nil && c.key == key && c.state == st {
-		return InsightsInfo{Result: withGrowth(t, c.result, m)}, nil
+		return InsightsInfo{Result: withGrowth(t, c.result, m), LinksUnknown: oldLinks}, nil
 	}
 	if c.result != nil && c.key == key && !force {
 		if !c.running && (c.clock().Sub(c.at) >= insightsMaxAge || c.state.moved(st)) {
 			c.running = true
 			go s.insightsAgain(t, key, work)
 		}
-		return InsightsInfo{Stale: true, Result: withGrowth(t, present(sc, c.result), m)}, nil
+		return InsightsInfo{Stale: true, Result: withGrowth(t, present(sc, c.result), m), LinksUnknown: oldLinks}, nil
 	}
 	res := work()
 	if res == nil {
 		return InsightsInfo{}, scan.ErrUnknownNode
 	}
 	c.key, c.result, c.state, c.at = key, res, st, c.clock()
-	return InsightsInfo{Result: withGrowth(t, res, m)}, nil
+	return InsightsInfo{Result: withGrowth(t, res, m), LinksUnknown: oldLinks}, nil
 }
 
 // insightsAgain works out stale insights in the background and announces

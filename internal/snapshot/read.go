@@ -159,6 +159,7 @@ func NewReader(r io.Reader) (*Reader, error) {
 		return nil, corrupt("%v", err)
 	}
 	zr.Multistream(false)
+	meta.Minor = minorVersion
 	return &Reader{
 		Meta: meta, Minor: minorVersion, src: src, zr: zr,
 		br:     bufio.NewReaderSize(&bombGuard{r: zr, in: in}, 64<<10),

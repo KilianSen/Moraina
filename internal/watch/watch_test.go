@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -160,5 +162,82 @@ func TestPendingCap(t *testing.T) {
 	w.add("/r/x", false)
 	if got := w.Take(); len(got) != 1 || !got[0].Overflow {
 		t.Fatalf("Take = %v, want /r/x with overflow", got)
+	}
+}
+
+// A rename within the tree is reported as one, with both paths also
+// reported as changed (Windows: an old name and a new name record, or for
+// a move to another folder the name removed and added there; Linux:
+// IN_MOVED_FROM and IN_MOVED_TO of one cookie).
+func TestWatchRename(t *testing.T) {
+	t.Run("in its folder", func(t *testing.T) { testWatchRename(t, "new") })
+	t.Run("to another folder", func(t *testing.T) { testWatchRename(t, filepath.Join("sub", "old")) })
+}
+
+func testWatchRename(t *testing.T, dest string) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("FSEvents pairs renames by a guess; see watch_darwin.go")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, to := filepath.Join(root, "old"), filepath.Join(root, dest)
+	if err := os.MkdirAll(from, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w, err := Start(root, Options{Dirs: func() []string { return []string{root, from, filepath.Join(root, "sub")} }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	if err := os.Rename(from, to); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case <-w.Ready():
+			for _, e := range w.Take() {
+				if e.From != "" {
+					if e.From != from || e.Path != to {
+						t.Fatalf("rename %s -> %s, want %s -> %s", e.From, e.Path, from, to)
+					}
+					return
+				}
+			}
+		case <-deadline:
+			t.Fatal("no rename reported")
+		}
+	}
+}
+
+func TestRenamesInTake(t *testing.T) {
+	w := newWatcher("/r")
+	w.renamed("/r/a", "/r/b")
+	got := w.Take()
+	var paths []string
+	var renames int
+	for _, e := range got {
+		if e.From != "" {
+			renames++
+			if e.From != "/r/a" || e.Path != "/r/b" {
+				t.Errorf("rename %+v", e)
+			}
+			continue
+		}
+		paths = append(paths, e.Path)
+	}
+	slices.Sort(paths)
+	if renames != 1 || !slices.Equal(paths, []string{"/r/a", "/r/b"}) {
+		t.Fatalf("Take = %+v", got)
+	}
+	w.renamed("/r/a", "/r/b")
+	w.add(w.root, true) // an overflow of the root makes the renames moot
+	if got := w.Take(); len(got) != 1 || !got[0].Overflow {
+		t.Fatalf("Take after overflow = %+v", got)
 	}
 }

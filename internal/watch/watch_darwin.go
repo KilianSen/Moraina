@@ -31,6 +31,7 @@ const (
 	evUserDropped     = 0x02
 	evKernelDropped   = 0x04
 	evRootChanged     = 0x20
+	evItemRenamed     = 0x800
 	// latency is how long FSEvents collects changes before delivering
 	// them, in seconds. The consumer waits for quiet anyway.
 	latency = 0.3
@@ -139,7 +140,7 @@ func loadFSEvents() error {
 //	        const FSEventStreamEventId ids[])
 //
 // Without kFSEventStreamCreateFlagUseCFTypes, eventPaths is a char**.
-func onEvents(_, info, n uintptr, paths, flags, _ unsafe.Pointer) {
+func onEvents(_, info, n uintptr, paths, flags, ids unsafe.Pointer) {
 	streams.Lock()
 	s := streams.m[info]
 	streams.Unlock()
@@ -149,6 +150,7 @@ func onEvents(_, info, n uintptr, paths, flags, _ unsafe.Pointer) {
 	w := s.w
 	ps := unsafe.Slice((**byte)(paths), n)  //nolint:gosec // G103: FSEvents passes n paths (char**)
 	fs := unsafe.Slice((*uint32)(flags), n) //nolint:gosec // G103: and n flags
+	es := unsafe.Slice((*uint64)(ids), n)   //nolint:gosec // G103: and n event IDs
 	for i := range ps {
 		path := s.path(unix.BytePtrToString(ps[i]))
 		f := fs[i]
@@ -164,8 +166,28 @@ func onEvents(_, info, n uintptr, paths, flags, _ unsafe.Pointer) {
 			w.add(path, true)
 		default:
 			w.add(path, false)
+			if from, ok := renamedFrom(s, ps, fs, es, i, path); ok {
+				w.renamed(from, path)
+			}
 		}
 	}
+}
+
+// renamedFrom pairs the event i, at path, with the one before it as the
+// two halves of a rename: FSEvents flags both paths as renamed, with
+// consecutive event IDs, and does not say which is which. The old path
+// is the one that no longer exists. It is a guess, used only to keep a
+// renamed folder's place in the view.
+func renamedFrom(s *stream, ps []*byte, fs []uint32, es []uint64, i int, path string) (string, bool) {
+	if i == 0 || fs[i]&evItemRenamed == 0 || fs[i-1]&evItemRenamed == 0 || es[i] != es[i-1]+1 {
+		return "", false
+	}
+	from := s.path(unix.BytePtrToString(ps[i-1]))
+	var st unix.Stat_t
+	if from == path || unix.Lstat(from, &st) == nil || unix.Lstat(path, &st) != nil {
+		return "", false
+	}
+	return from, true
 }
 
 func start(w *Watcher, _ Options) error {

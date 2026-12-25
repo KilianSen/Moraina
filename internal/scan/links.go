@@ -29,6 +29,18 @@ type hardLinks struct {
 	mu       sync.Mutex
 	byKey    map[linkKey]*linkGroup
 	carriers map[*Node]*linkGroup
+
+	// During a live refresh on Unix (collect set), the files whose links
+	// the refresh may have miscounted: see probe.go.
+	collect bool
+	fresh   []*linkGroup // started by a new link counted in full, no other link known
+	orphans []orphan     // the carrier left, and no other link was known to take over
+}
+
+// orphan is a file whose carrier left the tree with no spare known.
+type orphan struct {
+	g           *linkGroup
+	size, alloc int64
 }
 
 // alive reports whether n is still in the tree: neither it nor a folder
@@ -62,6 +74,8 @@ func (h *hardLinks) see(key linkKey, n, hint *Node) bool {
 		if hint != nil && hint != n && alive(hint) {
 			g.carrier = hint
 			h.carriers[hint] = g
+		} else if h.collect {
+			h.fresh = append(h.fresh, g)
 		}
 	}
 	if g.carrier == nil || !alive(g.carrier) {
@@ -136,6 +150,9 @@ func (h *hardLinks) drop(n *Node) *Node {
 	sv := g.spare
 	g.carrier, g.spare = nil, nil
 	if sv == nil || sv == n || !alive(sv) {
+		if h.collect && n.alloc.Load() > 0 {
+			h.orphans = append(h.orphans, orphan{g, n.size.Load(), n.alloc.Load()})
+		}
 		return nil
 	}
 	g.carrier = sv

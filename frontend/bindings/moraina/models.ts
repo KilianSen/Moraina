@@ -417,6 +417,13 @@ export interface InsightsInfo {
      */
     "stale"?: boolean;
     "result"?: scan$0.InsightResult | null;
+
+    /**
+     * LinksUnknown: the scan was saved by an older version that did not
+     * flag further hard links (scan.Origin.LinksUnknown), so copies made
+     * of hard links may be reported as reclaimable.
+     */
+    "linksUnknown"?: boolean;
 }
 
 /**
@@ -508,6 +515,13 @@ export interface LiveChange {
      */
     "changed": number[] | null;
     "removed": number[] | null;
+
+    /**
+     * Moved maps removed nodes to the nodes they became (a renamed or
+     * moved file or folder, and the folders inside a renamed folder): the
+     * view moves its expanded folders and selection over to them.
+     */
+    "moved": scan$0.Moved[] | null;
 }
 
 /**
