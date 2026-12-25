@@ -113,3 +113,25 @@ func isProtected(path, home string) bool {
 	}
 	return false
 }
+
+// reachesProtected reports whether a scan of root reads folders privacy
+// protection guards: root lies in one of protectedDirs or holds one.
+func reachesProtected(root, home string) bool {
+	if isProtected(root, home) {
+		return true
+	}
+	root = strings.TrimSuffix(filepath.ToSlash(filepath.Clean(root)), "/") + "/"
+	home = strings.TrimSuffix(filepath.ToSlash(home), "/")
+	for _, d := range protectedDirs {
+		if !strings.HasPrefix(d, "/") {
+			if home == "" {
+				continue
+			}
+			d = home + "/" + d
+		}
+		if strings.HasPrefix(d, root) {
+			return true
+		}
+	}
+	return false
+}

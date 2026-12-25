@@ -37,6 +37,8 @@ mocked UI so far:
 - [ ] **Drive health**: an unelevated SATA hard disk busy (read) and idle ("Not woken", stays asleep); the Homebrew smartctl advice as root on macOS.
 - [ ] **DMG and small icons**: `task darwin:package:dmg` (arrow and labels on the background); the 16 px icons in a Finder list, the Dock and the Windows taskbar at 100 %.
 
+- [ ] **macOS screenshot fixes**: a scan of `/` counts the data volume once (`/System/Volumes/Data/Users` etc. show as links; the root total near the used space in Finder; `TestScanRootFirmlinks` runs on CI's macOS runner for release PRs); the traffic lights centred on the 52 pt title bar with a gap before the app mark, and the room gone in full screen; the Full Disk Access banner after a scan of `/` without access, gone once it is granted.
+
 ## Known issues
 
 - [ ] An elevated Moraina run with another account's credentials (a standard user typing an administrator's password) takes no hand-overs, so a normal launch meanwhile is a second instance with its own tray icon. Deliberate: any program of the standard user could otherwise make the administrator-account process scan and show folders the user cannot read, or parse a crafted `.moraina` file (see `internal/handover/handover_windows.go`). A safe version would ask in the elevated window before acting on each hand-over.

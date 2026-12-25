@@ -86,7 +86,10 @@ func openMainWindow(app *application.App, theme settings.Theme, start windowStar
 // corners) with the caption buttons drawn by the frontend; WebView2
 // composition hosting lets them report themselves as real caption buttons,
 // so hovering maximise shows the Windows 11 snap layouts. On macOS the title
-// bar is transparent with the native traffic lights over the toolbar. On
+// bar is transparent with the native traffic lights over the toolbar: a
+// unified toolbar, which places them the same on every macOS version (the
+// automatic style leaves that to the system); the frontend's title bar has
+// its height and leaves them room (lib/window.ts). On
 // Linux the window keeps its native decorations: frameless GTK windows lose
 // the compositor's shadow and, on Wayland, interactive resizing and the
 // window manager's own buttons and gestures, which users there expect.
@@ -102,7 +105,7 @@ func windowOptions(bounds winstate.Rect) application.WebviewWindowOptions {
 		MinHeight:       minBounds.Height,
 		Mac: application.MacWindow{
 			Backdrop: application.MacBackdropTranslucent,
-			TitleBar: application.MacTitleBarHiddenInset,
+			TitleBar: application.MacTitleBarHiddenInsetUnified,
 		},
 		BackgroundColour: application.NewRGB(113, 113, 122),
 		// Saved scans (and folders) can be dropped onto the window.

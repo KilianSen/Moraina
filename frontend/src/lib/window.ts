@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { Window } from "@wailsio/runtime";
+import { useEffect, useState } from "react";
+import { Events, Window } from "@wailsio/runtime";
 import { isMac } from "./api";
 import { useWindowWidth } from "./hooks";
 import { displayName } from "./display";
@@ -12,8 +12,68 @@ import { displayName } from "./display";
  */
 export const customWindowButtons = document.documentElement.dataset.titlebar === "custom";
 
-/** Space for the macOS traffic lights at the toolbar's left end. */
-export const titleBarInset = isMac ? "pl-20" : "pl-3";
+/*
+ * On macOS the window has a transparent unified toolbar (window.go:
+ * MacTitleBarHiddenInsetUnified) with the traffic lights over the left end
+ * of the app's title bar. Such a toolbar is 52 pt tall and centres the
+ * buttons in it, so the title bar takes that height too, and the buttons
+ * sit about 20 to 80 pt from the window's left edge: the bar's content
+ * starts 16 px after them.
+ */
+if (isMac) {
+  document.documentElement.style.setProperty("--titlebar-height", "3.25rem");
+}
+
+/**
+ * The padding at the title bar's left end: room for the macOS traffic
+ * lights, except in full screen, where macOS hides them.
+ */
+export function useTitleBarInset(): string {
+  const fullscreen = useMacFullscreen();
+  return isMac && !fullscreen ? "pl-24" : "pl-3";
+}
+
+/** Whether the window is in full screen on macOS (always false elsewhere). */
+function useMacFullscreen(): boolean {
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    if (!isMac) {
+      return;
+    }
+    let live = true;
+    const check = () => {
+      Window.IsFullscreen()
+        .then((on) => {
+          if (live) {
+            setFullscreen(on);
+          }
+        })
+        .catch(() => {
+          // Not in a Wails window.
+        });
+    };
+    // Entering and leaving full screen resizes the window; the events come
+    // earlier, at the start of the animation.
+    window.addEventListener("resize", check);
+    const offs = [
+      Events.On(Events.Types.Mac.WindowWillEnterFullScreen, () => {
+        setFullscreen(true);
+      }),
+      Events.On(Events.Types.Mac.WindowWillExitFullScreen, () => {
+        setFullscreen(false);
+      }),
+    ];
+    check();
+    return () => {
+      live = false;
+      window.removeEventListener("resize", check);
+      offs.forEach((off) => {
+        off();
+      });
+    };
+  }, []);
+  return fullscreen;
+}
 
 /** Keeps the window title (taskbar, Alt+Tab) in step with what is shown. */
 export function useWindowTitle(path: string | null) {
