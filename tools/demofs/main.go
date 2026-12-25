@@ -57,6 +57,8 @@ const (
 	defaultNow = "2026-06-15"
 	// baselineAge is how long before now the baseline scan was taken.
 	baselineAge = 21 * day
+	// demoHost is the computer the baseline scan says it was taken on.
+	demoHost = "laptop"
 )
 
 // gen writes the tree.
@@ -160,6 +162,10 @@ func saveBaseline(root, file string, at time.Time) error {
 	}
 	meta := snapshot.MetaFor(s, "demofs")
 	meta.TakenAt = at.UnixMilli()
+	// A fixed computer name, not this one's: the comparison bar shows it,
+	// and the screenshots must neither show the name of the computer they
+	// were taken on nor change with it (a CI runner's differs every run).
+	meta.Host = demoHost
 	return snapshot.WriteFile(context.Background(), file, s.Tree, meta)
 }
 

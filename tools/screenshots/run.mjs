@@ -167,7 +167,12 @@ async function frame(png, file, dark) {
       { input: rounded, left: pad, top: pad },
       { input: border, left: pad, top: pad },
     ])
-    .png({ palette: true, quality: 90, effort: 10, compressionLevel: 9 })
+    // Quality 100: at 90 the quantizer, short of palette entries for the
+    // shadow's alpha levels, dithered the flat background of some dark
+    // shots into a tinted pattern. Dithering stays on: without it the
+    // command palette's blurred backdrop bands. Full colour would be about
+    // twice the size.
+    .png({ palette: true, quality: 100, effort: 10, compressionLevel: 9 })
     .toFile(file);
 }
 
