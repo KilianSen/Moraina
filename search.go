@@ -6,7 +6,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"time"
 
 	"moraina/internal/scan"
 
@@ -54,7 +53,7 @@ func (s *DiskService) Search(ctx context.Context, generation int, req scan.Searc
 	defer done()
 	stop := context.AfterFunc(t.ctx, done)
 	defer stop()
-	return t.sc.Tree.Search(ctx, req, time.Now())
+	return t.sc.Tree.Search(ctx, req, appNow())
 }
 
 // Selection sums up the selected nodes, counting a node inside another

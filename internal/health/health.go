@@ -142,9 +142,17 @@ type Health struct {
 	NeedsAdmin bool `json:"needsAdmin"`
 	// Smartctl is the smartctl used, "" if none was found.
 	Smartctl string `json:"smartctl"`
+	// SmartctlRefused is a smartctl that is installed but was not used
+	// because Moraina runs as root and a user can change it or its folder
+	// (Homebrew's, see FindSmartctl); "" otherwise.
+	SmartctlRefused string `json:"smartctlRefused"`
 	// Asleep: the disk was in standby (or the system had powered it
 	// down) and was left asleep rather than woken up to read it.
 	Asleep bool `json:"asleep"`
+	// NotWoken: the disk may be in standby and could not be asked without
+	// the risk of waking it, so it was not read: a hard disk, unelevated
+	// on Windows, that showed no recent activity (see readNative).
+	NotWoken bool `json:"notWoken"`
 	// StaleAt is set (Unix seconds) when the figures are not from this
 	// reading but carried over from the last one that had any, because the
 	// drive was asleep or did not answer now; 0 for a fresh reading.
@@ -201,10 +209,10 @@ func (h *Health) complete() bool {
 const methodDeviceStats = "ata-device-statistics"
 
 // CarryOver returns prev, the last reading of a drive that had figures,
-// for a drive that gave none now (cur: asleep, or it did not answer), so
-// that its figures stay on screen marked as stale (StaleAt is when prev
-// was read, Unix seconds). cur's state (Asleep, notes, the smartctl used)
-// is kept. If cur has figures, or prev is of another drive (another
+// for a drive that gave none now (cur: asleep, not woken, or it did not
+// answer), so that its figures stay on screen marked as stale (StaleAt is
+// when prev was read, Unix seconds). cur's state (Asleep, NotWoken, notes,
+// the smartctl used) is kept. If cur has figures, or prev is of another drive (another
 // model), cur is returned as it is.
 func CarryOver(cur, prev Health, prevAt int64) Health {
 	if cur.HasData() || !prev.HasData() || (cur.Model != "" && prev.Model != "" && cur.Model != prev.Model) {
@@ -216,11 +224,13 @@ func CarryOver(cur, prev Health, prevAt int64) Health {
 	}
 	out.Device = cur.Device
 	out.Asleep = cur.Asleep
+	out.NotWoken = cur.NotWoken
 	out.Smartctl = cur.Smartctl
+	out.SmartctlRefused = cur.SmartctlRefused
 	out.NeedsAdmin = cur.NeedsAdmin
 	out.Notes = slices.Clone(cur.Notes)
 	out.Methods = slices.Clone(cur.Methods)
-	if cur.Asleep {
+	if cur.Asleep || cur.NotWoken {
 		out.note("The figures are from when the disk was last awake.")
 	} else {
 		out.note("The figures are from the last reading that worked.")

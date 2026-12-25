@@ -15,7 +15,7 @@ func (s *DiskService) Age(generation int, id uint32, mode string) (scan.AgeRepor
 		return scan.AgeReport{}, err
 	}
 	stale := time.Duration(s.store().Get().Cleanup.StaleMonths) * 30 * 24 * time.Hour
-	return sc.Tree.Age(id, scan.ParseMode(mode), time.Now(), scan.AgeOptions{StaleAfter: stale}), nil
+	return sc.Tree.Age(id, scan.ParseMode(mode), appNow(), scan.AgeOptions{StaleAfter: stale}), nil
 }
 
 // TreemapAges is Treemap with each tile's modification time, for coloring

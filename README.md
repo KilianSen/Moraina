@@ -59,9 +59,10 @@ same on Windows, macOS and Linux.
 
 <table>
   <tr>
-    <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/largest-files-dark.png"><img alt="Largest files" src="docs/screenshots/largest-files-light.png"></picture><br><sub>Largest files</sub></td>
-    <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/file-types-dark.png"><img alt="File types" src="docs/screenshots/file-types-light.png"></picture><br><sub>File types</sub></td>
-    <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/age-dark.png"><img alt="Age of the files" src="docs/screenshots/age-light.png"></picture><br><sub>Age</sub></td>
+    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/largest-files-dark.png"><img alt="Largest files" src="docs/screenshots/largest-files-light.png"></picture><br><sub>Largest files</sub></td>
+    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/file-types-dark.png"><img alt="File types" src="docs/screenshots/file-types-light.png"></picture><br><sub>File types</sub></td>
+    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/age-dark.png"><img alt="Age of the files" src="docs/screenshots/age-light.png"></picture><br><sub>Age</sub></td>
+    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/grew-most-dark.png"><img alt="What grew since an earlier scan" src="docs/screenshots/grew-most-light.png"></picture><br><sub>Grew most (compared with an earlier scan)</sub></td>
   </tr>
   <tr>
     <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/duplicates-dark.png"><img alt="Duplicate files" src="docs/screenshots/duplicates-light.png"></picture><br><sub>Duplicates</sub></td>
@@ -443,9 +444,13 @@ golangci-lint fmt ./... && golangci-lint run ./...
 ### Screenshots
 
 `docs/screenshots` is generated: `tools/demofs` writes a believable home
-folder of sparse files (a few hundred GB that take about 30 MB), and
+folder of sparse files (a few hundred GB that take about 30 MB) and a scan
+of it from three weeks earlier (for "Grew most"), and
 `tools/screenshots/run.mjs` has Playwright scan it with a server build and
-take every view in light and dark. To take them yourself on Linux or WSL:
+take every view in light and dark. The demo's times count back from a fixed
+day and the server's and the page's clocks stand still (`MORAINA_FAKE_NOW`,
+honoured only by server builds), so a rerun gives the same PNGs and the
+workflow opens a pull request only when the interface changed. To take them yourself on Linux or WSL:
 `wails3 task screenshots` (`DEMO=/home/demo` by default).
 
 The [Screenshots workflow](.github/workflows/screenshots.yml) does the same

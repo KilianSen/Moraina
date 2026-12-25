@@ -124,7 +124,7 @@ func (s *DiskService) insights(generation int, id uint32, mode string, force boo
 	key := fmt.Sprintf("%d|%d|%s|%v|%d|%s", sc.Generation, id, mode, sc.Tree.ShowsHidden(),
 		cleanup.StaleMonths, strings.Join(slices.Sorted(slices.Values(cleanup.Ignored)), "\n"))
 	work := func() *scan.InsightResult {
-		return sc.Tree.Insights(id, m, time.Now(), scan.InsightOptions{
+		return sc.Tree.Insights(id, m, appNow(), scan.InsightOptions{
 			Skip:       opts.Skip,
 			StaleAfter: opts.StaleAfter,
 			Windows:    runtime.GOOS == "windows",

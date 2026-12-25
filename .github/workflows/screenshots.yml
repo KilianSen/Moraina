@@ -73,13 +73,14 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go build -tags server,purego -o "$RUNNER_TEMP/moraina-server" .
-      - name: Generate the demo home folder
-        # /home/demo, so that the paths read like a real home folder. Its big
-        # files are sparse: about 30 MB on disk.
+      - name: Make the demo home folder
+        # /home/demo, so that the paths read like a real home folder.
+        # run.mjs fills it (tools/demofs: sparse files, about 30 MB on disk)
+        # and saves the earlier scan "Grew most" compares with into its
+        # config folder.
         run: |
           sudo mkdir /home/demo
           sudo chown "$(id -u):$(id -g)" /home/demo
-          go run ./tools/demofs /home/demo
       - name: Install Playwright
         id: playwright
         working-directory: tools/screenshots

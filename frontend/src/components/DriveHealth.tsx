@@ -547,6 +547,11 @@ function DriveCard({
             {r.drive.removable && <Chip>Removable</Chip>}
             {h.virtual && <Chip>Virtual</Chip>}
             {h.asleep && <Chip title="Left in standby rather than woken up">Asleep</Chip>}
+            {h.notWoken && (
+              <Chip title="May be in standby: not read, so as not to spin it up (read while in use, or as administrator)">
+                Not woken
+              </Chip>
+            )}
             {h.staleAt > 0 && (
               <Chip
                 title={`The drive gave no figures now; these are from ${dayTime.format(new Date(h.staleAt * 1000))}`}

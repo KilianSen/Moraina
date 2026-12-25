@@ -387,7 +387,7 @@ func (s *DiskService) Contents(generation int, ids []uint32) ([]uint32, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, ok := sc.Tree.Contents(ids)
+	out, ok := sc.Tree.ContentsAt(ids, appNow())
 	if !ok {
 		return nil, scan.ErrUnknownNode
 	}
@@ -599,7 +599,7 @@ func (s *DiskService) Cleanup(generation int, id uint32, mode string) ([]scan.Cl
 	if err != nil {
 		return nil, err
 	}
-	return sc.Tree.CleanupWith(id, scan.ParseMode(mode), time.Now(), s.cleanupOptions(sc)), nil
+	return sc.Tree.CleanupWith(id, scan.ParseMode(mode), appNow(), s.cleanupOptions(sc)), nil
 }
 
 // Rules lists the cleanup rules the scan of generation was tagged with

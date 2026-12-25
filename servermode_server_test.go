@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"moraina/internal/settings"
 )
@@ -40,5 +41,24 @@ func TestServerModeOff(t *testing.T) {
 		if !errors.Is(err, errServerMode) {
 			t.Errorf("%s in a server build: %v, want errServerMode", name, err)
 		}
+	}
+}
+
+// MORAINA_FAKE_NOW stops the clock at its time; a bad value is refused.
+func TestStoppedClock(t *testing.T) {
+	clock, err := stoppedClock("2026-06-15T12:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	if got := clock(); !got.Equal(want) {
+		t.Errorf("clock() = %v, want %v", got, want)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if got := clock(); !got.Equal(want) {
+		t.Errorf("the clock moved: %v", got)
+	}
+	if _, err := stoppedClock("15 June"); err == nil {
+		t.Error("a bad time was accepted")
 	}
 }
