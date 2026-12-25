@@ -923,7 +923,7 @@ func (r *refresher) scanNew(subs []item) {
 	var wg, listers sync.WaitGroup
 	for range workers {
 		wg.Go(func() {
-			l := startLister(r.list, r.vol, &listers)
+			l := startLister(r.list, r.vol, s.stuckKey, &listers)
 			defer l.close()
 			for {
 				it, ok := q.pop()
