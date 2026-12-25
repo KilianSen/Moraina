@@ -135,3 +135,28 @@ func TestParseArgsEmbedding(t *testing.T) {
 		t.Error("embedding without -Embedding")
 	}
 }
+
+func TestParseArgsNewTabAndBarePaths(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	f1, f2 := filepath.Join(dir, "1.moraina"), filepath.Join(dir, "2.moraina")
+	for _, tc := range []struct {
+		args []string
+		want []LaunchTab
+	}{
+		{[]string{"--new-tab", "--scan", a, "-new-tab"}, []LaunchTab{{tabNew, ""}, {tabScan, a}, {tabNew, ""}}},
+		// Several bare paths, as a file manager passes them (%F).
+		{[]string{f1, f2}, []LaunchTab{{tabOpen, f1}, {tabOpen, f2}}},
+		{[]string{a, f1, b}, []LaunchTab{{tabScan, a}, {tabOpen, f1}, {tabScan, b}}},
+		{[]string{"--", f1, "-odd"}, []LaunchTab{{tabOpen, f1}, {tabScan, filepath.Join(mustAbs(t, "."), "-odd")}}},
+		// With --scan, bare folders are ignored; with --open, bare files too.
+		{[]string{"--scan", a, b, f1}, []LaunchTab{{tabScan, a}, {tabOpen, f1}}},
+		{[]string{"--open", f1, f2, a}, []LaunchTab{{tabOpen, f1}}},
+		{[]string{"-Embedding", "%1"}, []LaunchTab{}},
+	} {
+		got := parseArgs(tc.args)
+		if !slices.Equal(got.tabs, tc.want) {
+			t.Errorf("parseArgs(%q) = %+v, want %+v", tc.args, got.tabs, tc.want)
+		}
+	}
+}

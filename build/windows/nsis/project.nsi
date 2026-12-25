@@ -89,6 +89,43 @@ ShowInstDetails show # This will always show the installation details.
     !define MORAINA_UNINST_ROOT HKLM
 !endif
 
+# The .moraina file type: a double-click opens a saved scan in Moraina
+# (a running Moraina shows it: the single instance hand-over). Written
+# here rather than through config.yml's fileAssociations, whose generated
+# wails.associateFiles would not check, on uninstall, that the entries
+# are still Moraina's. Below Software\Classes of the install scope's root
+# (SHCTX: HKLM for all users, HKCU for a per-user install).
+!define MORAINA_EXT ".moraina"
+!define MORAINA_PROGID "Moraina.Scan"
+!define MORAINA_MIME "application/x-moraina-scan"
+
+!macro moraina.notifyAssoc
+    # SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST): Explorer reloads
+    # the icons and verbs of the file types.
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
+!macro moraina.associate
+    WriteRegStr SHCTX "Software\Classes\${MORAINA_PROGID}" "" "Moraina scan"
+    WriteRegStr SHCTX "Software\Classes\${MORAINA_PROGID}" "FriendlyTypeName" "Moraina scan"
+    WriteRegStr SHCTX "Software\Classes\${MORAINA_PROGID}\DefaultIcon" "" '"$INSTDIR\${PRODUCT_EXECUTABLE}",0'
+    WriteRegStr SHCTX "Software\Classes\${MORAINA_PROGID}\shell" "" "open"
+    WriteRegStr SHCTX "Software\Classes\${MORAINA_PROGID}\shell\open\command" "" '"$INSTDIR\${PRODUCT_EXECUTABLE}" "%1"'
+    # The extension: Moraina's unless another program already has it
+    # (then Moraina is offered under "Open with").
+    ReadRegStr $0 SHCTX "Software\Classes\${MORAINA_EXT}" ""
+    ${If} $0 == ""
+    ${OrIf} $0 == "${MORAINA_PROGID}"
+        WriteRegStr SHCTX "Software\Classes\${MORAINA_EXT}" "" "${MORAINA_PROGID}"
+    ${EndIf}
+    ReadRegStr $0 SHCTX "Software\Classes\${MORAINA_EXT}" "Content Type"
+    ${If} $0 == ""
+        WriteRegStr SHCTX "Software\Classes\${MORAINA_EXT}" "Content Type" "${MORAINA_MIME}"
+    ${EndIf}
+    WriteRegStr SHCTX "Software\Classes\${MORAINA_EXT}\OpenWithProgids" "${MORAINA_PROGID}" ""
+    !insertmacro moraina.notifyAssoc
+!macroend
+
 # 1 if no Moraina was installed before (no uninstall entry): only a first
 # install puts a shortcut on the desktop when run silently, so that an
 # automatic update (the updater runs the installer with /S) does not bring
@@ -192,7 +229,8 @@ Section
         CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     ${EndIf}
 
-    !insertmacro wails.associateFiles
+    # Not wails.associateFiles (config.yml lists .moraina for the MSIX):
+    # moraina.associate below.
     !insertmacro wails.associateCustomProtocols
     
     !insertmacro wails.writeUninstaller
@@ -200,6 +238,7 @@ Section
     # Moraina's updater takes a folder for an installed Moraina only if the
     # uninstall entry names it (internal/update/install_windows.go).
     SetRegView 64
+    !insertmacro moraina.associate
     WriteRegStr ${MORAINA_UNINST_ROOT} "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
 SectionEnd
 
@@ -229,6 +268,50 @@ FunctionEnd
         DeleteRegKey ${ROOT} "${KEY}"
     ${EndIf}
 !macroend
+
+# Removes the .moraina file type, if its command still starts this
+# install's Moraina: only the entries the installer wrote, and the
+# extension's key only if nothing else is left in it.
+!macro moraina.unassociate
+    ReadRegStr $R0 SHCTX "Software\Classes\${MORAINA_PROGID}\shell\open\command" ""
+    Call un.ourCommand
+    ${If} $R1 == 1
+        DeleteRegKey SHCTX "Software\Classes\${MORAINA_PROGID}"
+        DeleteRegValue SHCTX "Software\Classes\${MORAINA_EXT}\OpenWithProgids" "${MORAINA_PROGID}"
+        ReadRegStr $R0 SHCTX "Software\Classes\${MORAINA_EXT}" ""
+        ${If} $R0 == "${MORAINA_PROGID}"
+            DeleteRegValue SHCTX "Software\Classes\${MORAINA_EXT}" ""
+        ${EndIf}
+        ReadRegStr $R0 SHCTX "Software\Classes\${MORAINA_EXT}" "Content Type"
+        ${If} $R0 == "${MORAINA_MIME}"
+            DeleteRegValue SHCTX "Software\Classes\${MORAINA_EXT}" "Content Type"
+        ${EndIf}
+        StrCpy $R0 "Software\Classes\${MORAINA_EXT}\OpenWithProgids"
+        Call un.deleteKeyIfEmpty
+        StrCpy $R0 "Software\Classes\${MORAINA_EXT}"
+        Call un.deleteKeyIfEmpty
+        !insertmacro moraina.notifyAssoc
+    ${EndIf}
+!macroend
+
+# un.deleteKeyIfEmpty deletes the key $R0 below SHCTX if it has neither
+# subkeys nor values (DeleteRegKey /ifempty ignores values before NSIS
+# 3.07).
+Function un.deleteKeyIfEmpty
+    Push $R4
+    ClearErrors
+    EnumRegKey $R4 SHCTX $R0 0
+    ${IfNot} ${Errors}
+    ${AndIf} $R4 == ""
+        ClearErrors
+        EnumRegValue $R4 SHCTX $R0 0
+        ${IfNot} ${Errors}
+        ${AndIf} $R4 == ""
+            DeleteRegKey SHCTX $R0
+        ${EndIf}
+    ${EndIf}
+    Pop $R4
+FunctionEnd
 
 # Removes the autostart entry and the Explorer context menu verbs that
 # Moraina writes below <ROOT>\<PREFIX>Software when the user turns them on.
@@ -283,7 +366,6 @@ Section "uninstall"
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
 
-    !insertmacro wails.unassociateFiles
     !insertmacro wails.unassociateCustomProtocols
 
     # Moraina's own integration lives in the registry of the user who
@@ -291,6 +373,7 @@ Section "uninstall"
     # for all users (elevated) every user whose registry is loaded, which
     # includes the one who started an elevated uninstall as someone else.
     SetRegView 64
+    !insertmacro moraina.unassociate
     !insertmacro moraina.removeIntegration HKCU ""
     !if "${WAILS_INSTALL_SCOPE}" != "user"
         StrCpy $R2 0

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The .moraina file type (saved scans) for shared-mime-info. The packages
+     install it to /usr/share/mime/packages/moraina.xml (nfpm.yaml) and
+     moraina.desktop lists the type, so file managers open saved scans with
+     Moraina. A file is recognised by its name or, without the extension, by
+     the header internal/snapshot writes. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-moraina-scan">
+    <comment>Moraina scan</comment>
+    <sub-class-of type="application/octet-stream"/>
+    <generic-icon name="moraina"/>
+    <glob pattern="*.moraina"/>
+    <magic priority="80">
+      <match type="string" offset="0" value="Moraina\x1a"/>
+    </magic>
+  </mime-type>
+</mime-info>

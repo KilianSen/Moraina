@@ -5,6 +5,7 @@ import (
 	"embed"
 	"log"
 	"os"
+	"runtime"
 	"time"
 
 	"moraina/internal/configdir"
@@ -15,6 +16,7 @@ import (
 	"moraina/internal/update"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 //go:embed all:frontend/dist
@@ -58,11 +60,15 @@ func main() {
 	prefs := openSettings()
 	// The tray icon, disk history, alerts and second launches: integration.go.
 	integration := newIntegrationService(prefs, launch)
+	// What a second launch or Finder asks to show before the window has
+	// loaded: launches.go.
+	integration.launches = &launchQueue{}
 	// Drive health and its history: health.go.
 	healthSvc := newHealthService(prefs, &integration.notify)
 	disk := &DiskService{
 		startPath: launch.scanPath, openPath: launch.openPath,
 		startTabs: launch.tabs, activeTab: launch.active, prefs: prefs,
+		launches: integration.launches,
 	}
 	// Updates from GitHub releases: update_service.go.
 	updates := newUpdateService(prefs, disk, integration, updateConfig(updateRepo, version))
@@ -90,6 +96,13 @@ func main() {
 		// AppImage file, so the window shares the launcher's dock icon.
 		Linux: application.LinuxOptions{ProgramName: "moraina"},
 	})
+
+	// macOS hands a saved scan opened in Finder over as an event, at start
+	// as while running (launches.go). Elsewhere it comes on the command
+	// line, which parseArgs and the single instance hand-over read.
+	if runtime.GOOS == "darwin" {
+		app.Event.OnApplicationEvent(events.Common.ApplicationOpenedWithFile, integration.onOpenedWithFile)
+	}
 
 	// The window options and the remembered size and position: window.go.
 	hidden, minimised := integration.windowStart()

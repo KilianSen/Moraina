@@ -34,8 +34,13 @@ type DiskService struct {
 	// the one that replaced it in its tab, 0 if its tab was closed.
 	replaced map[int]int
 	// order is the open scans' generations in tab order.
-	order      []int
-	generation int
+	order []int
+	// layout is every tab in order as the frontend last told
+	// (SetTabLayout): a scan's generation, 0 for a tab without a scan;
+	// layoutActive is the index of the tab shown. Guarded by mu.
+	layout       []int
+	layoutActive int
+	generation   int
 	// startPath is the folder to scan at startup (the command line's).
 	startPath string
 	// openPath is the saved scan to open at startup (the command line's).
@@ -44,6 +49,9 @@ type DiskService struct {
 	// several (an elevated instance's), activeTab the one to show.
 	startTabs []LaunchTab
 	activeTab int
+	// launches holds what the OS or a second launch asked to show before
+	// the frontend loaded (launches.go); nil in tests that do not need it.
+	launches *launchQueue
 	// snap holds the autosaves (snapshots.go).
 	snap snapshots
 	// sessionMine are the files this process last wrote to the session

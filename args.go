@@ -12,10 +12,17 @@ import (
 // LaunchTab is a tab to open at startup: a folder to scan or a saved scan to
 // open.
 type LaunchTab struct {
-	// Kind is "scan" or "open".
+	// Kind is "scan", "open" or "new" (an empty tab: no path).
 	Kind string `json:"kind"`
 	Path string `json:"path"`
 }
+
+// The kinds of LaunchTab.
+const (
+	tabScan = "scan"
+	tabOpen = "open"
+	tabNew  = "new"
+)
 
 // launchArgs is what Moraina understands on its command line.
 type launchArgs struct {
@@ -48,11 +55,16 @@ type launchArgs struct {
 //	moraina <path>            the same, as "Open with" and context menus pass it
 //	moraina --open <file>     open a saved scan (also --open=<file>, -open)
 //	moraina <file>.moraina    the same, as a file association passes it
+//	moraina --new-tab         an empty tab (between the others)
 //	moraina --tray            start minimised to the tray (autostart)
 //	moraina -Embedding        a notification was clicked (Windows, COM)
 //
-// --scan and --open may be given several times, each for a tab of its own,
-// with --active <n> naming the tab to show (counted from 0).
+// --scan, --open and --new-tab may be given several times, each for a tab
+// of its own, with --active <n> naming the tab to show (counted from 0).
+// A file association passes one bare path; a file manager opening several
+// files with Moraina (Linux, %F) passes them all: each saved scan opens in
+// a tab of its own, and a folder is scanned if no --scan or --open is
+// given. The first tab is shown.
 //
 // Anything else is ignored rather than refused, so the arguments the OS
 // or the toolkit add (macOS's -psn_…, WebView flags) do no harm. It does
@@ -66,19 +78,19 @@ func parseArgs(args []string) launchArgs {
 // that instance was started.
 func parseArgsIn(args []string, dir string) launchArgs {
 	out := launchArgs{active: -1}
-	var bare string
+	var bare []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		name, _, _ := strings.Cut(a, "=")
 		switch {
 		case a == "--":
-			if bare == "" && i+1 < len(args) {
-				bare = args[i+1]
-			}
+			bare = append(bare, args[i+1:]...)
 			i = len(args)
 		case name == "--scan" || name == "-scan" || name == "--open" || name == "-open" ||
 			name == "--active" || name == "-active":
 			out.tabFlag(strings.TrimLeft(name, "-"), args, &i)
+		case a == "--new-tab" || a == "-new-tab":
+			out.tabs = append(out.tabs, LaunchTab{Kind: tabNew})
 		case name == update.WaitFlag:
 			out.waitPID = waitValue(args, &i)
 		case a == "--tray" || a == "-tray":
@@ -88,14 +100,14 @@ func parseArgsIn(args []string, dir string) launchArgs {
 		case strings.HasPrefix(a, "-") && len(a) > 1:
 			// Not ours. A path never starts with "-" here: an absolute
 			// path starts with "/", a drive or "\\".
-		case bare == "":
-			bare = a
+		default:
+			bare = append(bare, a)
 		}
 	}
 	// The toast activator's command line, as Wails registers it, is
 	// "moraina.exe" %1: COM does not fill in the %1.
-	if out.embedding && bare == "%1" {
-		bare = ""
+	if out.embedding && len(bare) == 1 && bare[0] == "%1" {
+		bare = nil
 	}
 	return out.resolve(bare, dir)
 }
@@ -146,19 +158,27 @@ func (out launchArgs) hasKind(kind string) bool {
 	return false
 }
 
-// resolve makes a bare path the saved scan to open or the folder to scan,
-// and the paths absolute (relative to dir if given).
-func (out launchArgs) resolve(bare, dir string) launchArgs {
-	if bare != "" {
+// resolve makes the bare paths saved scans to open or folders to scan
+// (only without --scan and --open), and the paths absolute (relative to
+// dir if given).
+func (out launchArgs) resolve(bare []string, dir string) launchArgs {
+	flagged := out.hasKind(tabScan) || out.hasKind(tabOpen)
+	opens := !out.hasKind(tabOpen)
+	for _, b := range bare {
 		switch {
-		case !out.hasKind("open") && strings.EqualFold(filepath.Ext(bare), snapshotExt):
-			out.tabs = append(out.tabs, LaunchTab{Kind: "open", Path: bare})
-		case len(out.tabs) == 0:
-			out.tabs = append(out.tabs, LaunchTab{Kind: "scan", Path: bare})
+		case b == "":
+		case opens && strings.EqualFold(filepath.Ext(b), snapshotExt):
+			out.tabs = append(out.tabs, LaunchTab{Kind: tabOpen, Path: b})
+		case !flagged:
+			out.tabs = append(out.tabs, LaunchTab{Kind: tabScan, Path: b})
 		}
 	}
 	tabs := make([]LaunchTab, 0, len(out.tabs))
 	for _, t := range out.tabs {
+		if t.Kind == tabNew {
+			tabs = append(tabs, t)
+			continue
+		}
 		p := fixQuotedRoot(t.Path)
 		if p == "" {
 			continue
@@ -176,10 +196,10 @@ func (out launchArgs) resolve(bare, dir string) launchArgs {
 		out.active = -1
 	}
 	for _, t := range tabs {
-		if t.Kind == "scan" && out.scanPath == "" {
+		if t.Kind == tabScan && out.scanPath == "" {
 			out.scanPath = t.Path
 		}
-		if t.Kind == "open" && out.openPath == "" {
+		if t.Kind == tabOpen && out.openPath == "" {
 			out.openPath = t.Path
 		}
 	}

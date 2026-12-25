@@ -322,10 +322,11 @@ export default function App() {
         const session = info.session ?? [];
         const launchTabs = info.tabs ?? [];
         if (launchTabs.length > 1) {
-          // An elevated instance: the tabs of the window it replaced.
+          // An elevated instance: the tabs of the window it replaced, the
+          // empty ones too. Or several files opened with Moraina at once.
           const opened = launchTabs.map((t) => ({
             key: nextKey.current++,
-            request: makeRequest(t.kind === "open" ? "open" : "scan", t.path),
+            request: t.kind === "new" ? null : makeRequest(t.kind === "open" ? "open" : "scan", t.path),
           }));
           const shown = (opened[info.activeTab] ?? opened[0])?.key ?? 0;
           current.current = { ...current.current, tabs: opened, activeKey: shown };
@@ -459,6 +460,15 @@ export default function App() {
   useEffect(() => {
     void Disk.SetTabOrder(order ? order.split(",").map(Number) : []);
   }, [order]);
+  // And every tab, the empty ones as 0, with the one shown: "Rescan as
+  // administrator" reopens them all. A tab whose scan is starting is left
+  // out.
+  const layoutTabs = tabs.filter((t) => !t.request || states.get(t.key)?.generation);
+  const layout = layoutTabs.map((t) => (t.request ? (states.get(t.key)?.generation ?? 0) : 0)).join(",");
+  const layoutActive = layoutTabs.findIndex((t) => t.key === activeKey);
+  useEffect(() => {
+    void Disk.SetTabLayout(layout ? layout.split(",").map(Number) : [], layoutActive);
+  }, [layout, layoutActive]);
 
   // Window-wide shortcuts: settings, command palette, and the tabs.
   const modalOpen = settingsOpen || shortcutsOpen || paletteOpen || historyFor !== null || healthFor !== null;
@@ -607,7 +617,8 @@ export default function App() {
   const memory = [...states.values()].reduce((sum, s) => sum + (s.generation ? s.memory : 0), 0);
   const activeState = states.get(activeKey);
   // Drive health's offer to read more as administrator (Windows): the tabs
-  // go along with a scan shown, else the drive is scanned.
+  // go along, with the shown scan scanned again, or the drive scanned in
+  // the empty tab shown.
   const activeGeneration = activeState?.generation ?? 0;
   const canElevate =
     startup?.elevation === Elevation.KindAdmin &&
@@ -628,7 +639,7 @@ export default function App() {
           }
         : {
             label: `Scan ${volume.replace(/\\$/, "")} as administrator`,
-            hint: `${hint} Moraina then reopens as administrator and scans this drive.`,
+            hint: `${hint} Moraina then reopens as administrator with your tabs and scans this drive.`,
             run: () => Disk.RescanElevated(volume),
           };
   }, [canElevate, activeGeneration]);
