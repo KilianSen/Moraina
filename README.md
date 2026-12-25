@@ -276,7 +276,7 @@ Settings, saved scans (`scans`), disk history, the duplicates' hash cache
 | macOS | `~/Library/Application Support/Moraina` |
 | Linux | `~/.config/Moraina` (`$XDG_CONFIG_HOME`) |
 
-Set `MORAINA_CONFIG_DIR` to use another folder (handy for testing). Delete
+Set `MORAINA_CONFIG_DIR` to use another folder (handy for testing; an instance running as administrator or root ignores it). Delete
 the folder to reset Moraina's settings and saved scans.
 
 ## Using Moraina
@@ -392,8 +392,10 @@ refreshes `THIRD-PARTY-NOTICES.md`; release builds regenerate it too.
 
 `go build -tags server` makes a server build: no window, the interface and
 the Go services over HTTP bound to localhost, without updates,
-single-instance lock, notifications, elevation or autostart. It is a
-harness for the screenshots and tests, not a way to deploy Moraina.
+single-instance lock, notifications, elevation or autostart, and it refuses
+file actions (moving to the trash, opening, revealing, saving scans and
+reports). A `WAILS_SERVER_HOST` that is not a loopback address is ignored. It
+is a harness for the screenshots and tests, not a way to deploy Moraina.
 
 ### Tests, lint and hooks
 
