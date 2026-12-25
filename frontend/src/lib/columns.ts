@@ -185,3 +185,69 @@ export function fitColumns<T extends Track>(
   }
   return tracks.filter((t) => !dropped.has(t.id));
 }
+
+/** Measures how wide a text is drawn, in pixels. */
+export type Measure = (text: string) => number;
+
+/** The room kept left of a number or date, so that columns never touch. */
+export const COLUMN_GAP = 12;
+
+/**
+ * An estimate of text widths for when nothing can be measured (tests, no
+ * canvas): digits and letters of a UI font of `fontSize`, punctuation and
+ * spaces narrower, CJK characters square.
+ */
+export function roughMeasure(fontSize = 13): Measure {
+  return (text) => {
+    let w = 0;
+    for (const ch of text) {
+      if (/[\u2E80-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]/.test(ch)) {
+        w += fontSize;
+      } else if (/[\s.,'’\u00A0\u202F]/.test(ch)) {
+        w += fontSize * 0.3;
+      } else {
+        w += fontSize * 0.62;
+      }
+    }
+    return w;
+  };
+}
+
+/**
+ * Measures with a canvas in the given CSS font, or null where no canvas can
+ * draw (tests). Digits are drawn as zeros: the tree shows numbers with
+ * tabular figures, as wide as a zero in most fonts, and a canvas cannot.
+ */
+export function canvasMeasure(font: string): Measure | null {
+  if (!font || typeof document === "undefined" || /jsdom/i.test(navigator.userAgent)) {
+    return null;
+  }
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) {
+    return null;
+  }
+  ctx.font = font;
+  return (text) => ctx.measureText(text.replace(/\d/g, "0")).width;
+}
+
+/**
+ * The width of a column that fits the widest of `texts` (and the gap before
+ * it), but no less than `min`. Digits count as zeros, so that a count that
+ * grows by one keeps its column until it gains a digit.
+ */
+export function fitWidth(texts: readonly string[], min: number, measure: Measure): number {
+  let widest = 0;
+  for (const t of texts) {
+    widest = Math.max(widest, measure(t.replace(/\d/g, "0")));
+  }
+  return Math.max(min, Math.ceil(widest + COLUMN_GAP));
+}
+
+/**
+ * Dates in every month, formatted by `format` (unix seconds): the widest of
+ * them is the widest a Modified cell gets in this locale ("28. Sept. 2026",
+ * "2026年12月28日").
+ */
+export function dateSamples(format: (unix: number) => string): string[] {
+  return Array.from({ length: 12 }, (_, m) => format(new Date(2026, m, 28, 12).getTime() / 1000));
+}

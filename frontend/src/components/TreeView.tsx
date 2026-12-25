@@ -9,10 +9,15 @@ import {
   type ColumnId,
   type SortKey,
   OPTIONAL_COLUMNS,
+  type Measure,
   NAME_MIN,
   attributesOf,
   avgFileSize,
+  canvasMeasure,
+  dateSamples,
   fitColumns,
+  fitWidth,
+  roughMeasure,
   savedOf,
   savedTitle,
   shortOwner,
@@ -42,18 +47,59 @@ const OPTIONAL_BY_ID = new Map(OPTIONAL_COLUMNS.map((c) => [c.id, c]));
 const EXTRAS: ReadonlySet<string> = new Set(OPTIONAL_COLUMNS.map((c) => c.id));
 const DROP_ORDER: readonly string[] = [...OPTIONAL_COLUMNS.map((c) => c.id).reverse(), "modified", "files"];
 
+/**
+ * The widths of the columns that hold counts and dates: wide enough for the
+ * largest count in the tree and the longest date in this locale
+ * ("9.871.915", "28. Sept. 2026"), never less than the defaults.
+ */
+interface Widths {
+  files: number;
+  folders: number;
+  modified: number;
+}
+
 /** The columns to show, in order, for these choices (before fitting them to the width). */
-function wantedTracks(comparing: boolean, optional: readonly ColumnId[]): Track[] {
+function wantedTracks(comparing: boolean, optional: readonly ColumnId[], widths: Widths): Track[] {
   const tracks: Track[] = [{ id: "size", width: 84 }];
   if (comparing) {
     tracks.push({ id: "change", width: CHANGE_WIDTH });
   }
-  tracks.push({ id: "share", width: 96 }, { id: "files", width: 72 });
+  tracks.push({ id: "share", width: 96 }, { id: "files", width: widths.files });
   for (const id of optional) {
-    tracks.push({ id, width: OPTIONAL_BY_ID.get(id)?.width ?? 72 });
+    tracks.push({ id, width: id === "folders" ? widths.folders : (OPTIONAL_BY_ID.get(id)?.width ?? 72) });
   }
-  tracks.push({ id: "modified", width: 92 });
+  tracks.push({ id: "modified", width: widths.modified });
   return tracks;
+}
+
+/**
+ * Measures text in the font of an element (the tree's rows), measured again
+ * once web fonts have loaded; a rough estimate where nothing can be drawn.
+ */
+function useMeasure(ref: React.RefObject<HTMLElement | null>): Measure {
+  const [font, setFont] = useState("");
+  useEffect(() => {
+    const read = () => {
+      const el = ref.current;
+      if (el) {
+        const cs = getComputedStyle(el);
+        setFont(`${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`);
+      }
+    };
+    read();
+    let live = true;
+    // Not in every DOM (tests).
+    const fonts = (document as { fonts?: FontFaceSet }).fonts;
+    void fonts?.ready.then(() => {
+      if (live) {
+        read();
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [ref]);
+  return useMemo(() => canvasMeasure(font) ?? roughMeasure(), [font]);
 }
 
 /** The width of an element, kept up to date (0 until measured). */
@@ -145,7 +191,26 @@ export const TreeView = memo(function TreeView({
   const uid = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const width = useWidth(scrollRef);
-  const wanted = useMemo(() => wantedTracks(comparing, optional), [comparing, optional]);
+  const measure = useMeasure(scrollRef);
+  // The root row comes first and holds the most; the others are cheap to check.
+  const [maxFiles, maxDirs] = useMemo(() => {
+    let files = 0;
+    let dirs = 0;
+    for (const r of rows) {
+      files = Math.max(files, r.files);
+      dirs = Math.max(dirs, r.dirs);
+    }
+    return [files, dirs];
+  }, [rows]);
+  const widths = useMemo<Widths>(
+    () => ({
+      files: fitWidth([formatCount(maxFiles)], 72, measure),
+      folders: fitWidth([formatCount(maxDirs)], OPTIONAL_BY_ID.get("folders")?.width ?? 60, measure),
+      modified: Math.max(92, fitWidth(dateSamples(formatDate), 0, measure) + 4), // and its pr-1
+    }),
+    [maxFiles, maxDirs, measure],
+  );
+  const wanted = useMemo(() => wantedTracks(comparing, optional, widths), [comparing, optional, widths]);
   const tracks = useMemo(() => fitColumns(width, wanted, DROP_ORDER, EXTRAS), [width, wanted]);
   const trackIds = useMemo(() => tracks.map((t) => t.id), [tracks]);
   const template = `minmax(${NAME_MIN}px,1fr) ${tracks.map((t) => `${t.width}px`).join(" ")}`;
@@ -583,7 +648,7 @@ function Row({
           switch (t) {
             case "size":
               return (
-                <div key={t} className="tabular text-right">
+                <div key={t} className="tabular truncate text-right">
                   {formatBytes(size)}
                 </div>
               );
@@ -591,19 +656,19 @@ function Row({
               return <ShareBar key={t} fraction={fraction} label={formatPercent(size, row.parentSize)} muted />;
             case "files":
               return (
-                <div key={t} className="tabular text-right">
+                <div key={t} className="tabular truncate text-right">
                   {row.files ? formatCount(row.files) : ""}
                 </div>
               );
             case "folders":
               return (
-                <div key={t} className="tabular text-right">
+                <div key={t} className="tabular truncate text-right">
                   {row.dirs ? formatCount(row.dirs) : ""}
                 </div>
               );
             case "avgSize":
               return (
-                <div key={t} className="tabular text-right">
+                <div key={t} className="tabular truncate text-right">
                   {row.files ? formatBytes(Math.round(size / row.files)) : ""}
                 </div>
               );
@@ -763,7 +828,7 @@ function Cell({
     case "size":
       return (
         <div
-          className={`tabular text-right ${
+          className={`tabular truncate text-right ${
             removed ? "text-fg-subtle" : row.isDir || fraction >= 0.01 ? "font-medium text-fg" : "text-fg-muted"
           }`}
         >
@@ -784,7 +849,7 @@ function Cell({
       return sizeless ? <div /> : <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} />;
     case "files":
       return (
-        <div className="tabular text-right text-fg-subtle">
+        <div className="tabular truncate text-right text-fg-subtle">
           {row.isDir ? (
             <>
               <span className="sr-only">, </span>
@@ -798,7 +863,7 @@ function Cell({
       );
     case "modified":
       return (
-        <div className="tabular pr-1 text-right text-fg-subtle">
+        <div className="tabular truncate pr-1 text-right text-fg-subtle">
           {row.mtime > 0 && <span className="sr-only">, modified </span>}
           {formatDate(row.mtime)}
         </div>
