@@ -136,6 +136,16 @@ type refreshLinks struct {
 // drives are not asked anything (a dead server would stall the call) and
 // get the plain class: file IDs from SMB servers are not reliable enough
 // to drop data as already counted.
+//
+// Hard links are told apart on local NTFS only. The listing has file IDs
+// but no link counts, so every file whose ID was seen is dropped as a
+// further link, which only an ID that names one file on one volume
+// allows. An SMB server's IDs are its own (Samba makes them from inode
+// numbers, which collide where a share spans filesystems, and reports
+// "NTFS" as the file system name like Windows does), and asking each file
+// for its link count costs a round trip per file. ReFS IDs are 128-bit
+// and not dense MFT record numbers, which the per-record bitmap below
+// relies on. FAT and exFAT have no hard links.
 func newVolInfo(root string) *volInfo {
 	v := &volInfo{}
 	v.class.Store(classFull)
