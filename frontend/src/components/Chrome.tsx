@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { type LiveStatus, type Mode, type Progress, type Volume, isMac, volumeName } from "../lib/api";
 import { formatBytes, formatCount, formatDuration, middleEllipsis } from "../lib/format";
-import { COMPACT_TOOLBAR, customWindowButtons, titleBarInset, useToolbarRoom, useWindowTitle } from "../lib/window";
+import { COMPACT_TOOLBAR, customWindowButtons, useTitleBarInset, useToolbarRoom, useWindowTitle } from "../lib/window";
 import { AppMark, WindowButtons } from "./TitleBar";
 import { Segmented } from "./Segmented";
 import { LiveIndicator } from "./LiveIndicator";
@@ -326,8 +326,9 @@ interface ToolbarProps {
 export function Toolbar({ tabs, tabCount = 1, locationRef, ...p }: ToolbarProps) {
   useWindowTitle(p.rootPath);
   const compact = useToolbarRoom(tabCount) < COMPACT_TOOLBAR;
+  const inset = useTitleBarInset();
   return (
-    <header className={`drag titlebar relative flex h-(--titlebar-height) shrink-0 ${titleBarInset}`}>
+    <header className={`drag titlebar relative flex h-(--titlebar-height) shrink-0 ${inset}`}>
       {/* The bar's bottom line; the tab shown covers it, joining its content. */}
       <div aria-hidden className="absolute inset-x-0 bottom-0 h-px bg-line" />
       <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-clip">
