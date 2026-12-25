@@ -2,5 +2,5 @@
 
 package scan
 
-// macDataVolume only matters on macOS; see firmlinks_darwin.go.
-func macDataVolume(uint64) (dataDev uint64, firmlinks map[string]string) { return 0, nil }
+// isMountPoint is only asked on macOS; see macDataVolume.
+func isMountPoint(string) bool { return false }
