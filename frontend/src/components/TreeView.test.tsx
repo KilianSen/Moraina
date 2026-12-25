@@ -79,6 +79,7 @@ const sel: Selection = {
   clear: () => undefined,
   without: () => undefined,
   prune: () => undefined,
+  remap: () => undefined,
 };
 
 function tree(props: Partial<React.ComponentProps<typeof TreeView>> = {}) {
