@@ -281,15 +281,7 @@ func (lw *linuxWatch) parse(buf []byte) bool {
 		if name != "" {
 			path = filepath.Join(dir, name)
 		}
-		if mask&unix.IN_MOVED_TO != 0 && ev.Cookie != 0 && lw.moved.cookie == ev.Cookie {
-			// The second half of a rename: both paths were reported as
-			// changed by now, with the first half, or are below.
-			w.renamed(lw.moved.path, path)
-		}
-		lw.moved.cookie = 0
-		if mask&unix.IN_MOVED_FROM != 0 && ev.Cookie != 0 {
-			lw.moved.cookie, lw.moved.path = ev.Cookie, path
-		}
+		lw.pairMove(mask, ev.Cookie, path)
 		if mask&unix.IN_ISDIR != 0 {
 			switch {
 			case mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0:
@@ -304,6 +296,18 @@ func (lw *linuxWatch) parse(buf []byte) bool {
 		w.add(path, false)
 	}
 	return false
+}
+
+// pairMove reports a rename when an IN_MOVED_TO follows the IN_MOVED_FROM
+// of the same cookie, the two halves of a rename within the tree.
+func (lw *linuxWatch) pairMove(mask, cookie uint32, path string) {
+	if mask&unix.IN_MOVED_TO != 0 && cookie != 0 && lw.moved.cookie == cookie {
+		lw.w.renamed(lw.moved.path, path)
+	}
+	lw.moved.cookie = 0
+	if mask&unix.IN_MOVED_FROM != 0 && cookie != 0 {
+		lw.moved.cookie, lw.moved.path = cookie, path
+	}
 }
 
 // closing reports whether Close was called.

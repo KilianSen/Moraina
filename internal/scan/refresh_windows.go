@@ -129,3 +129,9 @@ func longForm(path string) string {
 	}
 	return fsutil.LongForm(path)
 }
+
+// probesLinks: Windows asks a file for its other names (refreshLinks), so
+// a refresh needs no probing for them.
+const probesLinks = false
+
+func fileKey(string) (linkKey, bool) { return linkKey{}, false }

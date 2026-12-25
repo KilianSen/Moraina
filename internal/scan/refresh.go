@@ -163,7 +163,9 @@ func (s *Scan) RefreshRenamed(dirty []Dirty, renames []Rename) (RefreshResult, e
 		r.list = listDir
 	}
 	before := s.Tree.beforeRenames(renames)
+	s.hard.startProbe()
 	r.run(s.Tree.targets(longNames(dirty)))
+	r.probeLinks(s.hard.endProbe())
 	res := RefreshResult{Listed: int(r.listed.Load()), Removed: r.removed, Version: s.refresh.version.Load()}
 	res.Moved = s.Tree.afterRenames(before)
 	for id := range r.changed {
