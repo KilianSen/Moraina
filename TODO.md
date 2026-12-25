@@ -54,7 +54,6 @@ mocked UI so far:
 
 ## Features
 
-- [ ] Disk map: optional defragmentation of selected files on Windows hard disks (FSCTL_MOVE_FILE), behind the advice.
 
 - [ ] More columns: owner, attributes, folder count, average file size, compression savings.
 - [ ] Register `.moraina` as a file type (NSIS, Info.plist `CFBundleDocumentTypes`, a shared-mime-info type and the .desktop file), so saved scans open with a double-click; the app already takes a `.moraina` path on its command line, but no installer registers the type.
