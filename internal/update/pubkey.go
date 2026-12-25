@@ -11,10 +11,10 @@ import (
 // alone cannot make Moraina trust another key.
 //
 // To set it up, run `go run ./tools/updatekey generate`, store the private
-// key it prints as the repository secret UPDATE_SIGNING_KEY and paste the
-// public key here. Until then it is the placeholder below, and Moraina only
-// tells the user about new releases (with a link to the download page)
-// instead of installing them.
+// key it prints as the secret UPDATE_SIGNING_KEY of the "release"
+// environment and paste the public key here. Set to placeholderKey (a fork
+// without its own key), Moraina only tells the user about new releases
+// (with a link to the download page) instead of installing them.
 const PublicKey = "UIFQ035xIhz7nMhhhGT8U5EWBKXy3J9MDK7EfHh0Q8I="
 
 // placeholderKey marks that no key was set up yet.

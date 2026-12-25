@@ -19,12 +19,14 @@ mocked UI so far:
 - [ ] **MFT fast scan on a real volume**: run elevated in the repo:
   `go run ./cmd/moraina-cli bench --compare-mft C:\Users` (tested on ntfs-3g images only).
 - [ ] **Rescan as administrator**: the UAC prompt and the elevated relaunch. Also the elevated trash rules on a real system: an item in `C:\Windows\Temp` goes to the Recycle Bin, the folder itself and `C:\Windows\SoftwareDistribution` are refused, items in `C:\Users\Public`, `Default` and a second account's profile are refused (elevated with another administrator's credentials, the launching user's profile counts as "own"; trash is off there anyway); tested with the elevation override and junctions in temp folders only. Linux/macOS started with sudo or pkexec: items in other users' homes refused, the own home (SUDO_UID, PKEXEC_UID; on macOS without cgo the home folders the user owns) not — never run as root. Also the config folder guard (`configdir.Guard`: the elevated instance keeps `%APPDATA%\Moraina` and `scans` open and falls back to a private temp folder if either, or a folder above, is a junction) and the other-account case (private folder, default settings, the user's tabs reopened view-only); tested with junctions in temp folders only, never elevated.
-- [ ] **Single instance**: the encrypted hand-over (macOS distributed notification, Windows WM_COPYDATA, Linux D-Bus) between two real launches, and on Windows that a squatted lock mutex makes Moraina start without the lock (tested with a mutex made in the test) while a real first instance still gets the second launch's folder. Also the hand-over from a normal launch to an elevated instance (Windows, `handover_windows.go`): tested only within one unelevated process (framing, keys, size caps, timeouts, access list, squatting). Check with a real elevated Moraina: "Scan with Moraina" and a double-clicked `.moraina` file while it runs show in its window (and it comes to the front: AllowSetForegroundWindow), no second tray icon appears; that the medium-integrity launch can open the pipe (owner Administrators, medium label, the user's SID allowed read/write) and query the elevated process's image path (PROCESS_QUERY_LIMITED_INFORMATION) — if not, it falls back to a second instance; and that with a normal instance also running, it gets the launch.
+- [ ] **Single instance**: the encrypted hand-over (macOS distributed notification, Windows WM_COPYDATA, Linux D-Bus) between two real launches, and on Windows that a squatted lock mutex makes Moraina start without the lock (tested with a mutex made in the test) while a real first instance still gets the second launch's folder. Also the hand-over from a normal launch to an elevated instance (Windows, `handover_windows.go`): tested only within one unelevated process (framing, keys, size caps, timeouts, access list, squatting). Check with a real elevated Moraina: "Scan with Moraina" and a `.moraina` file opened with Moraina while it runs show in its window (and it comes to the front: AllowSetForegroundWindow), no second tray icon appears; that the medium-integrity launch can open the pipe (owner Administrators, medium label, the user's SID allowed read/write) and query the elevated process's image path (PROCESS_QUERY_LIMITED_INFORMATION) — if not, it falls back to a second instance; and that with a normal instance also running, it gets the launch.
 - [ ] **macOS**: the app bundle, scanning `/` (data volume and firmlinks), Reveal/Open, the Trash (osascript), FSEvents live refresh (purego, never run), tray, notifications, the Finder Quick Action, LaunchAgent, Full Disk Access banner.
 - [ ] **Linux desktop**: AppImage/deb/rpm, freedesktop trash on a second disk, tray, notify-send, file manager actions, inotify limits on big trees.
 - [ ] **Network shares**: UNC paths and mapped drives, NFS/CIFS, a share that stops responding, duplicate hashing over the network.
-- [ ] **Release workflow**: the first auto-release run on GitHub (merge staging into master), and the signature (`UPDATE_SIGNING_KEY` + `internal/update/pubkey.go`).
 - [ ] **Updater on real installs**: the NSIS per-machine update (UAC once, silent install, relaunch), the portable exe swap, the macOS bundle replace (ditto, quarantine) and the AppImage swap. Tested with stand-ins and temporary copies only.
+- [ ] **Installer**: the NSIS install and uninstall on a clean Windows (WebView2 bootstrap, Start menu and desktop shortcuts, the uninstaller removing per-user data for every profile), and the deb/rpm/Arch install and removal.
+- [ ] **Icons and tray**: the macOS 26 Icon Composer icon (`build/appicon.icon`, Assets.car) in the default, dark, tinted and clear styles; the macOS menu-bar template icon in light and dark menu bars; the Windows tray icon switching between its light and dark .ico with the system theme; the tray on Linux panels (GNOME with the AppIndicator extension, KDE, XFCE, Cinnamon).
+- [ ] **Clones**: the duplicate finder's clone and may-be-a-clone badges on real APFS (`cp -c`) and ReFS (block cloning) volumes; unit-tested only.
 - [ ] Windows: WOF-compressed files, OneDrive placeholders (cloud flags, duplicates skipping them), drivers that reject the fast listing call, ejecting a USB drive while it is watched, the xlsx export in Excel itself.
 - [ ] Performance of Age, TreemapAges and Insights on a 4M-file scan while it is still running.
 
@@ -38,24 +40,29 @@ mocked UI so far:
 - [ ] Snapshots saved before format 1.2 do not know which files are further hard links (flagLinked, saved since 1.2): insights of such an old saved scan of hard-linked trees (rsnapshot, `cp -al`) still report them as compressed and their copies as reclaimable; rescan to fix.
 - [ ] Hard links are only deduplicated on local NTFS and Unix filesystems.
 - [ ] Cleanup: a monorepo package without its own lockfile or `.git` gets "review"; subst and mapped drives are not recognized as aliases of rule paths.
-- [ ] The confirm dialog calls folders skipped to avoid a cloud download "not scanned (the scan was stopped)"; it should name the real reason.
+- [ ] The confirm dialog calls folders skipped to avoid a cloud download "not scanned (the scan was stopped)"; it should name the real reason, which needs a reason field from the backend.
 - [ ] The duplicates hash cache is not kept between sessions; reader count doesn't adapt to HDD vs SSD.
 - [ ] Windows 11: "Scan with Moraina" only appears under "Show more options" (the modern menu needs an IExplorerCommand in a sparse package).
 - [ ] Drive health, unelevated on Windows: a hard disk that went to standby by its own timer (APM/EPC, not Windows' power plan) still looks powered on to `GetDevicePowerState`, so the Device Statistics and temperature queries can wake it; only an elevated read (CHECK POWER MODE) or smartctl's `-n standby` sees it.
 - [ ] Drive health as root on macOS: smartctl from Homebrew (`/opt/homebrew`, owned by the user) is not used, by design (only root-owned folders); MacPorts' `/opt/local/sbin` is.
 - [ ] Drive health: a stuck reading (a drive or smartctl that does not return) is abandoned after its deadline, but its goroutine (and smartctl process) stays until the OS lets go; finding the drives (`drive.Of`) is not guarded per device.
 - [ ] macOS: native notifications need a signed bundle (falls back to osascript, not clickable).
+- [ ] MFT fast scan: a root given with short (8.3) names (`C:\PROGRA~1`) does not match the master file table's long names, so such a scan falls back to listing.
+- [ ] macOS icon: the 16 px image of `icons.icns` is weak (the block and slab barely read at that size).
+- [ ] The DMG assets (`build/darwin/dmg-*`) are still the Wails defaults; no DMG is shipped (the release has a zipped .app).
+- [ ] Screenshots: no "Grew most" shot (it needs a second, older scan of the demo folder); the demo folder's times are relative to now, so the relative dates in the shots change and every release opens a screenshots pull request.
 
 ## Features
 
 - [ ] Disk map: optional defragmentation of selected files on Windows hard disks (FSCTL_MOVE_FILE), behind the advice.
 
 - [ ] More columns: owner, attributes, folder count, average file size, compression savings.
+- [ ] Register `.moraina` as a file type (NSIS, Info.plist `CFBundleDocumentTypes`, a shared-mime-info type and the .desktop file), so saved scans open with a double-click; the app already takes a `.moraina` path on its command line, but no installer registers the type.
 - [ ] Keep all tabs across "Rescan as administrator".
 
 ## Engineering
 
-- [ ] Code signing (Windows certificate, Apple Developer ID + notarization).
+- [ ] Code signing (Windows certificate, Apple Developer ID + notarization); needs the certificates.
   macOS needs it most: with the ad-hoc signature every update loses the Full
   Disk Access and Finder Automation grants (TCC matches the signature). The
   release job only has to import a certificate into a keychain and set
