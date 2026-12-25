@@ -11,10 +11,20 @@
 // temporary folder; frontend/dist must be built first (npm run build in
 // frontend). Without --url it starts the server itself, with a throwaway
 // config folder, scanning --demo, which is generated first if it does not
-// exist or is empty.
+// exist or is empty: then with a baseline scan from three weeks earlier in
+// the config folder, which the "Grew most" shot compares with (a demo
+// folder generated beforehand has none, and that shot is skipped). A
+// server given with --url must have autosave off for that shot (see main).
+//
+// The shots come out the same on every run, so that the workflow opens a
+// pull request only when the interface changed: the demo folder's times
+// count back from a fixed day (DEMO_DAY), the server's clock stands still
+// at DEMO_NOW (MORAINA_FAKE_NOW) and so does the page's (Playwright's
+// clock), and the scan's and duplicate search's durations, which vary from
+// run to run, are shown as a fixed figure (steadyDurations).
 
 import { spawn, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +44,13 @@ const { values: opts } = parseArgs({
     only: { type: "string" },
   },
 });
+
+/** The day the demo folder's times count back from (demofs -now). */
+const DEMO_DAY = "2026-06-15";
+/** The time the server's and the page's clocks stand still at. */
+const DEMO_NOW = `${DEMO_DAY}T12:00:00Z`;
+/** Shown for every duration (steadyDurations). */
+const STEADY_DURATION = "1.2 s";
 
 /** The browser window: a laptop-sized window, rendered at 2x for sharp text. */
 const VIEWPORT = { width: 1440, height: 900 };
@@ -75,6 +92,7 @@ async function startServer(exe, demo, port, configDir) {
   const env = {
     ...process.env,
     MORAINA_CONFIG_DIR: configDir,
+    MORAINA_FAKE_NOW: DEMO_NOW,
     // Wails reads these in server mode.
     WAILS_SERVER_HOST: "localhost",
     WAILS_SERVER_PORT: port,
@@ -101,6 +119,23 @@ async function startServer(exe, demo, port, configDir) {
   }
   proc.kill();
   throw new Error("the server did not answer on " + url);
+}
+
+/**
+ * Replaces the durations the page shows ("in 0.8 s" in the status bar and
+ * the duplicates summary), which differ between runs, with STEADY_DURATION.
+ */
+async function steadyDurations(page) {
+  await page.evaluate((steady) => {
+    // React renders "in " and the duration as separate text nodes.
+    const duration = /^(\d+ ms|\d+\.\d s|\d+ min \d+ s|\d+ h \d+ min)$/;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (duration.test(n.data.trim()) && /\bin\s*$/.test(n.previousSibling?.textContent ?? "")) {
+        n.data = n.data.replace(n.data.trim(), steady);
+      }
+    }
+  }, STEADY_DURATION);
 }
 
 /** Puts the shot in a window frame: rounded corners and a soft shadow on transparent. */
@@ -186,13 +221,13 @@ const SHOTS = [
       await a.view("Treemap");
       await a.expand("Projects");
       await a.expand("web-dashboard");
-      await a.select("/home/demo");
+      await a.select(opts.demo);
     },
   },
   {
     name: "largest-files",
     async setup(a) {
-      await a.select("/home/demo");
+      await a.select(opts.demo);
       await a.view("Largest files");
     },
   },
@@ -208,7 +243,15 @@ const SHOTS = [
         await find.click();
       }
       // Done when the Stop button has gone.
-      await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "detached", timeout: 300_000 });
+      const stop = page.getByRole("button", { name: "Stop", exact: true });
+      await stop.waitFor({ state: "detached", timeout: 300_000 });
+      // Once more, so that the summary's "read" figure is the same on every
+      // run: a first search may share the hash cache with one the page
+      // started on its own, and reads more or less depending on timing;
+      // a second one finds every hash cached.
+      await page.getByRole("button", { name: "Search again" }).click();
+      await sleep(300);
+      await stop.waitFor({ state: "detached", timeout: 300_000 });
       await sleep(500);
     },
   },
@@ -222,6 +265,38 @@ const SHOTS = [
     },
     async teardown(_a, page) {
       await page.keyboard.press("Escape");
+      await sleep(200);
+    },
+  },
+  {
+    name: "grew-most",
+    // Compares with the baseline scan demofs saved three weeks before
+    // (only when this script generated the demo folder).
+    async setup(a, page) {
+      await page.getByRole("button", { name: "Scans" }).click();
+      const compare = page.getByRole("menuitem", { name: /^Compare with previous scan/ });
+      await compare.waitFor();
+      await sleep(500); // the baselines are listed asynchronously
+      if (await compare.isDisabled()) {
+        await page.keyboard.press("Escape");
+        return false;
+      }
+      await compare.click();
+      for (let i = 0; i < 60; i++) {
+        try {
+          await a.view("Grew most");
+          await a.select(opts.demo);
+          return true;
+        } catch {
+          await page.keyboard.press("Escape");
+          await sleep(500);
+        }
+      }
+      throw new Error("the Grew most view did not appear");
+    },
+    async teardown(_a, page) {
+      await page.getByRole("button", { name: "Scans" }).click();
+      await page.getByRole("menuitem", { name: "Stop comparing" }).click();
       await sleep(200);
     },
   },
@@ -241,6 +316,9 @@ async function shoot(url, outDir) {
       timezoneId: "UTC",
     });
     const page = await context.newPage();
+    // The page's clock stands still where the server's does (relative
+    // dates); timers still run.
+    await page.clock.setFixedTime(new Date(DEMO_NOW));
     const problems = [];
     page.on("pageerror", (e) => problems.push(e.message));
     // ?titlebar=custom: the app draws its own title bar with the window
@@ -256,8 +334,12 @@ async function shoot(url, outDir) {
         continue;
       }
       log(shot.name);
-      await shot.setup(a, page);
+      if ((await shot.setup(a, page)) === false) {
+        log(`${shot.name}: skipped (no baseline scan to compare with)`);
+        continue;
+      }
       await a.rest();
+      await steadyDurations(page);
       for (const scheme of ["light", "dark"]) {
         await page.emulateMedia({ colorScheme: scheme });
         await sleep(350);
@@ -285,13 +367,26 @@ async function main() {
   let server;
   try {
     const demo = resolve(opts.demo);
-    if (isEmptyDir(demo)) {
-      log("generating the demo folder:", demo);
-      execFileSync("go", ["run", "./tools/demofs", demo], { cwd: repo, stdio: "inherit" });
-    }
-    const exe = opts.app ? resolve(opts.app) : buildServer(work);
     const configDir = join(work, "config");
     mkdirSync(configDir);
+    // No autosave: the server's own scan would be the folder's newest saved
+    // scan, and "Compare with previous scan" would pick it over the baseline.
+    writeFileSync(join(configDir, "settings.json"), JSON.stringify({ snapshots: { autosave: false } }));
+    if (isEmptyDir(demo)) {
+      // The baseline goes to the config folder's autosaves, sealed with its
+      // key (MORAINA_CONFIG_DIR), so that the app offers it as the folder's
+      // previous scan.
+      log("generating the demo folder:", demo);
+      const baseline = join(configDir, "scans", "demo-baseline.moraina");
+      execFileSync("go", ["run", "./tools/demofs", "-now", DEMO_DAY, "-baseline", baseline, demo], {
+        cwd: repo,
+        stdio: "inherit",
+        env: { ...process.env, MORAINA_CONFIG_DIR: configDir },
+      });
+    } else {
+      log("the demo folder exists: no baseline scan, the grew-most shot is skipped");
+    }
+    const exe = opts.app ? resolve(opts.app) : buildServer(work);
     server = await startServer(exe, demo, opts.port, configDir);
     log("server at", server.url);
     await shoot(server.url, outDir);

@@ -4,7 +4,16 @@
 // virtual machines, a few exact duplicates, and modification times spread
 // over the years for the Age view.
 //
-//	go run ./tools/demofs /home/demo
+//	go run ./tools/demofs [-now 2026-06-15] [-baseline file.moraina] /home/demo
+//
+// The tree is written in two steps: the folder as it was three weeks
+// before -now, then what changed since (new videos and downloads, a grown
+// virtual disk and node_modules, a deleted archive). With -baseline the
+// folder is scanned between the two and the scan saved to that file, taken
+// at that earlier time, so that comparing the final folder with it fills
+// the "Grew most" view. Save it in the autosave folder (scans) of the
+// config folder the app will use, and run demofs with MORAINA_CONFIG_DIR
+// set to it, so that the scan is sealed with that folder's key.
 //
 // The big files are sparse: each gets a few kilobytes of data at its start
 // (so that no two of them have the same contents by accident) and is then
@@ -13,12 +22,15 @@
 // is a few hundred gigabytes in size and takes about 30 MB on disk.
 //
 // The output is the same on every run: names, sizes and contents come from
-// a fixed seed, and the times are fixed offsets from now. The folder must
-// not exist yet or be empty.
+// a fixed seed, and the times are fixed offsets from -now, a fixed date by
+// default (not today), so that screenshots taken another day show the same
+// ages. The folder must not exist yet or be empty.
 package main
 
 import (
+	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -27,6 +39,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"moraina/internal/scan"
+	"moraina/internal/snapshot"
 )
 
 const (
@@ -37,6 +52,11 @@ const (
 	day = 24 * time.Hour
 	// headLen is how much real data a sparse file starts with.
 	headLen = 4 * kB
+	// defaultNow is the day the demo folder's times count back from;
+	// tools/screenshots stops the app's clock there too.
+	defaultNow = "2026-06-15"
+	// baselineAge is how long before now the baseline scan was taken.
+	baselineAge = 21 * day
 )
 
 // gen writes the tree.
@@ -56,17 +76,29 @@ type gen struct {
 }
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: demofs <folder>")
+	now := flag.String("now", defaultNow, "the `day` (YYYY-MM-DD, UTC) the times count back from")
+	baseline := flag.String("baseline", "", "scan the folder as it was three weeks before -now and save the scan to `file`")
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: demofs [-now YYYY-MM-DD] [-baseline file.moraina] <folder>")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	if flag.NArg() != 1 {
+		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(os.Args[1]); err != nil {
+	day, err := time.Parse(time.DateOnly, *now)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "demofs: -now:", err)
+		os.Exit(2)
+	}
+	if err := run(flag.Arg(0), day, *baseline); err != nil {
 		fmt.Fprintln(os.Stderr, "demofs:", err)
 		os.Exit(1)
 	}
 }
 
-func run(root string) error {
+func run(root string, now time.Time, baseline string) error {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return err
@@ -80,7 +112,7 @@ func run(root string) error {
 		root: root,
 		// A fixed seed: the same tree on every run. Not for security.
 		rnd:  rand.New(rand.NewPCG(2026, 12)), //nolint:gosec // G404: deterministic demo data, not a secret
-		now:  time.Now().Truncate(day),
+		now:  now.UTC().Truncate(day),
 		dirs: map[string]time.Time{},
 	}
 	pairs := []string{"{Y}", strconv.Itoa(g.now.Year())}
@@ -91,17 +123,104 @@ func run(root string) error {
 	steps := []func() error{
 		g.videos, g.photos, g.pictures, g.music, g.downloads,
 		g.webProjects, g.codeProjects, g.mlProject, g.androidProject,
-		g.documents, g.machines, g.backups, g.hidden,
+		g.documents, g.machines, g.backups, g.hidden, g.dirTimes,
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
 			return err
 		}
 	}
+	if baseline != "" {
+		if err := saveBaseline(root, baseline, g.now.Add(-baselineAge)); err != nil {
+			return fmt.Errorf("baseline: %w", err)
+		}
+		fmt.Printf("demofs: baseline scan saved to %s\n", baseline)
+	}
+	// What changed since the baseline; then the folders' times again.
+	if err := g.growth(); err != nil {
+		return err
+	}
 	if err := g.dirTimes(); err != nil {
 		return err
 	}
 	fmt.Printf("demofs: %d files, %.1f GB in %s\n", g.files, float64(g.bytes)/float64(gB), root)
+	return nil
+}
+
+// saveBaseline scans root and saves the scan to file as taken at at.
+func saveBaseline(root, file string, at time.Time) error {
+	s, err := scan.Start(root, 1, scan.Options{})
+	if err != nil {
+		return err
+	}
+	<-s.Done()
+	<-s.Idle()
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	meta := snapshot.MetaFor(s, "demofs")
+	meta.TakenAt = at.UnixMilli()
+	return snapshot.WriteFile(context.Background(), file, s.Tree, meta)
+}
+
+// growth changes the folder as three weeks of use would: new videos and
+// downloads, photos of this month, a bigger virtual disk and node_modules,
+// build caches, and a deleted download.
+func (g *gen) growth() error {
+	for _, v := range []struct {
+		name   string
+		lo, hi int64
+		age    int
+	}{
+		{"Videos/Travel/Japan {Y}/Osaka street food.mp4", 3 * gB, 4 * gB, 12},
+		{"Videos/Travel/Japan {Y}/Mount Fuji sunrise.mp4", 2 * gB, 3 * gB, 11},
+		{"Videos/Screen recordings/release walkthrough.mp4", 600 * mB, 900 * mB, 4},
+		{"Downloads/ubuntu-26.04-desktop-amd64.iso", 6 * gB, 6*gB + 200*mB, 6},
+		{"Downloads/llama-3.3-8b-instruct-q5.gguf", 5 * gB, 6 * gB, 3},
+		{"Projects/web-dashboard/node_modules/@next/swc-linux-x64-musl/next-swc.node", 110 * mB, 130 * mB, 8},
+		{"Projects/web-dashboard/node_modules/next/dist/compiled/next-server.js", 9 * mB, 12 * mB, 8},
+	} {
+		if err := g.sparse(v.name, g.between(v.lo, v.hi), g.ago(v.age, v.age+1)); err != nil {
+			return err
+		}
+	}
+	for i := range 40 {
+		dir := fmt.Sprintf("Pictures/Photos {Y}/%02d %s", g.now.Month(), g.now.Month())
+		if err := g.sparse(fmt.Sprintf("%s/IMG_%04d.jpg", dir, 9000+i), g.between(3*mB, 8*mB), g.ago(1, 14)); err != nil {
+			return err
+		}
+	}
+	for range 60 {
+		if err := g.sparse(fmt.Sprintf(".cache/go-build/%x-d", g.rnd.Uint64()), g.between(1*mB, 12*mB), g.ago(1, 18)); err != nil {
+			return err
+		}
+	}
+	// The VM's disk grew by 7 to 9 GB.
+	vdi := g.path("VirtualBox VMs/Windows 11/Windows 11.vdi")
+	fi, err := os.Stat(vdi)
+	if err != nil {
+		return err
+	}
+	grown := fi.Size() + g.between(7*gB, 9*gB)
+	if err := os.Truncate(vdi, grown); err != nil {
+		return err
+	}
+	g.bytes += grown - fi.Size()
+	t := g.ago(1, 2)
+	g.noteDir(vdi, t)
+	if err := os.Chtimes(vdi, t, t); err != nil {
+		return err
+	}
+	// An old archive was deleted.
+	zip := g.path("Downloads/windows-11-dev-vm.zip")
+	if fi, err := os.Stat(zip); err == nil {
+		g.files--
+		g.bytes -= fi.Size()
+	}
+	if err := os.Remove(zip); err != nil {
+		return err
+	}
+	g.noteDir(zip, g.ago(5, 6))
 	return nil
 }
 
