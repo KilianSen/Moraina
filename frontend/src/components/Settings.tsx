@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
+import { OPTIONAL_COLUMNS, columnsOf } from "../lib/columns";
 import { PANEL_TRANSITION, SPRING_PILL, SPRING_SHEET } from "../lib/motion";
 import {
   BellRing,
@@ -429,6 +430,7 @@ function SnapshotsSection({ s, update }: SectionProps) {
 
 function DisplaySection({ s, update }: SectionProps) {
   const d = s.display;
+  const columns = columnsOf(d.columns);
   const set = (patch: Partial<Settings["display"]>) => update((v) => ({ ...v, display: { ...v.display, ...patch } }));
   return (
     <>
@@ -456,6 +458,25 @@ function DisplaySection({ s, update }: SectionProps) {
             onChange={(density) => set({ density })}
           />
         </Row>
+      </Group>
+      <Group title="Tree columns">
+        {OPTIONAL_COLUMNS.map((c) => (
+          <SwitchRow
+            key={c.id}
+            label={c.title}
+            description={c.description}
+            checked={columns.includes(c.id)}
+            onChange={(on) => {
+              const next = new Set(columns);
+              if (on) {
+                next.add(c.id);
+              } else {
+                next.delete(c.id);
+              }
+              void set({ columns: OPTIONAL_COLUMNS.filter((x) => next.has(x.id)).map((x) => x.id) });
+            }}
+          />
+        ))}
       </Group>
       <Group title="Sizes">
         <Row label="Measure by" description="The toolbar switch changes this too.">

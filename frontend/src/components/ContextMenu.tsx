@@ -1,17 +1,22 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
-import { LoaderCircle, type LucideIcon } from "lucide-react";
+import { Check, LoaderCircle, type LucideIcon } from "lucide-react";
 
 export interface MenuItem {
   label: string;
-  icon: LucideIcon;
+  /** Not needed for a checkbox item (`checked` set), which shows a check mark instead. */
+  icon?: LucideIcon;
   onSelect: () => void;
   disabled?: boolean;
   /** Shown as a tooltip, e.g. why the item is disabled. */
   hint?: string;
   danger?: boolean;
   separatorBefore?: boolean;
+  /** Makes the item a checkbox (menuitemcheckbox) in this state. */
+  checked?: boolean;
+  /** Leaves the menu open when the item is chosen (checkboxes toggled in a row). */
+  keepOpen?: boolean;
 }
 
 /**
@@ -115,11 +120,12 @@ export function ContextMenu({
         e.preventDefault();
       }}
     >
-      {items.map(({ label, icon: Icon, onSelect, disabled, hint, danger, separatorBefore }) => (
+      {items.map(({ label, icon: Icon, onSelect, disabled, hint, danger, separatorBefore, checked, keepOpen }) => (
         <div key={label}>
           {separatorBefore && <div className="-mx-1 my-1 border-t border-line" />}
           <button
-            role="menuitem"
+            role={checked === undefined ? "menuitem" : "menuitemcheckbox"}
+            aria-checked={checked}
             disabled={disabled}
             title={hint}
             className={`flex h-8 w-full items-center gap-3 rounded-md px-2.5 text-left outline-none focus:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)] active:bg-pressed disabled:opacity-40 disabled:focus:bg-transparent ${
@@ -129,11 +135,17 @@ export function ContextMenu({
               e.currentTarget.focus();
             }}
             onClick={() => {
-              onClose();
+              if (!keepOpen) {
+                onClose();
+              }
               onSelect();
             }}
           >
-            <Icon className={`size-4 shrink-0 ${danger ? "" : "text-fg-muted"}`} strokeWidth={1.75} />
+            {checked === undefined ? (
+              Icon && <Icon className={`size-4 shrink-0 ${danger ? "" : "text-fg-muted"}`} strokeWidth={1.75} />
+            ) : (
+              <Check className={`size-4 shrink-0 text-accent ${checked ? "" : "invisible"}`} strokeWidth={2} />
+            )}
             {label}
           </button>
         </div>

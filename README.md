@@ -92,8 +92,10 @@ each release (see [Screenshots](#screenshots)).</sub>
 
 ### Views
 
-- **Tree** with size bars, percent of parent, file and folder counts and
-  dates, beside a second view of your choice:
+- **Tree** with size bars, percent of parent, file counts and dates, and
+  optional columns (right-click the header, or Settings > Display):
+  folders, average file size, compression savings, attributes and owner;
+  beside it a second view of your choice:
 - **Treemap**, coloured by folder, file type or age; **Largest files**;
   **File types**; **Age** (how much space is how old).
 - Several scans side by side in **tabs** in the title bar, as in a browser,
@@ -418,6 +420,7 @@ golangci-lint fmt ./... && golangci-lint run ./...
 | `internal/ntfs` | Reading the NTFS master file table |
 | `internal/patterns` | Cleanup rule engine and its rules (`rules.json`) |
 | `internal/dupes` | Duplicate finder |
+| `internal/owner` | Who owns a file (the tree's Owner column) |
 | `internal/snapshot` | Saved scans (`.moraina`) and their seal |
 | `internal/watch` | Live refresh from file-system notifications |
 | `internal/diskmap` | Disk map: file extents and the volume bitmap per OS, fragmentation, advice |

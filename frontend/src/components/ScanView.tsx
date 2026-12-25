@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Events } from "@wailsio/runtime";
 import { AnimatePresence, motion } from "motion/react";
@@ -52,6 +52,7 @@ import type { MenuItem } from "./ContextMenu";
 import { Button, Opening, ProgressLine, StatusBar, Welcome } from "./Chrome";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { TreeView } from "./TreeView";
+import { type ColumnId, type SortKey, OPTIONAL_COLUMNS, columnsOf } from "../lib/columns";
 import { Treemap } from "./Treemap";
 import { TopFiles } from "./TopFiles";
 import { FileTypes } from "./FileTypes";
@@ -262,6 +263,19 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const units = unitsOf(settings);
   const { update: updateSettings } = prefs;
   const dense = settings?.display.density === Density.DensityCompact;
+  // The optional tree columns, and what the tree sorts by (a column's order
+  // holds only while that column is shown).
+  const treeColumns = useMemo(() => columnsOf(settings?.display.columns), [settings?.display.columns]);
+  const [chosenSort, setChosenSort] = useState<SortKey>("size");
+  const sortKey: SortKey = OPTIONAL_COLUMNS.some((c) => c.sort === chosenSort && treeColumns.includes(c.id))
+    ? chosenSort
+    : "size";
+  const setTreeColumns = useCallback(
+    (columns: ColumnId[]) => {
+      void updateSettings((s) => ({ ...s, display: { ...s.display, columns } }));
+    },
+    [updateSettings],
+  );
   const setColoring = useCallback(
     (c: Coloring) => {
       void updateSettings((s) => ({ ...s, treemap: { ...s.treemap, coloring: COLORING_SETTING[c] } }));
@@ -675,15 +689,18 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
       scan
         ? (activeCompare
             ? Disk.CompareRows(gen, [...expanded], mode, sortByChange)
-            : Disk.Rows(gen, [...expanded], mode)
+            : sortKey === "size"
+              ? Disk.Rows(gen, [...expanded], mode)
+              : Disk.RowsBy(gen, [...expanded], mode, sortKey)
           ).then((r) => r ?? [])
         : null,
-    [gen, expanded, mode, activeCompare, sortByChange, showHidden],
+    [gen, expanded, mode, activeCompare, sortByChange, sortKey, showHidden],
     tick,
     400,
     gen,
     paused,
   );
+  const fetchOwners = useCallback((ids: number[]) => Disk.Owners(gen, ids), [gen]);
   const focus = useLive(() => (scan ? Disk.Node(gen, focusId) : null), [gen, focusId], tick, 500, gen, paused);
   const crumbs = useLive(
     () => (scan ? Disk.Breadcrumbs(gen, focusId).then((c) => c ?? []) : null),
@@ -1583,6 +1600,12 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
               onSortByChange={setSortByChange}
               dense={dense}
               flash={flash}
+              columns={treeColumns}
+              onColumnsChange={setTreeColumns}
+              sortKey={sortKey}
+              onSortKey={setChosenSort}
+              fetchOwners={fetchOwners}
+              ownerKey={gen}
             />
           </section>
           <div
