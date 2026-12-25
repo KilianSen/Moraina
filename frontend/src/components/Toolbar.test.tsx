@@ -15,16 +15,17 @@ import { TabStrip } from "./TabStrip";
 
 afterEach(cleanup);
 
-function bar(onNew = vi.fn(), onMode = vi.fn()) {
+function bar(onNew = vi.fn(), onMode = vi.fn(), more: { tabCount?: number; onPickFolder?: () => void } = {}) {
   return render(
     <Toolbar
+      tabCount={more.tabCount}
       volumes={[]}
       rootPath={null}
       mode="size"
       onMode={onMode}
       onRefreshVolumes={vi.fn()}
       onScan={vi.fn()}
-      onPickFolder={vi.fn()}
+      onPickFolder={more.onPickFolder ?? vi.fn()}
       onSettings={vi.fn()}
       tabs={
         <TabStrip
@@ -47,7 +48,8 @@ describe("Toolbar", () => {
     const tabs = within(header).getByRole("tablist", { name: "Open scans" });
     const tab = within(tabs).getByRole("tab", { name: "New tab" });
     expect(tab.getAttribute("aria-selected")).toBe("true");
-    // The tab's controls are not in the title bar; what applies to every tab is.
+    // What applies to every tab is in a group of its own; the tab shown puts
+    // its own controls in the title bar itself (ScanView), none here.
     const global = within(header).getByRole("group", { name: "All tabs" });
     expect(within(global).getByRole("button", { name: /Drives/ })).toBeTruthy();
     expect(within(global).getByRole("radiogroup", { name: "Sizes" })).toBeTruthy();
@@ -64,5 +66,37 @@ describe("Toolbar", () => {
     expect(onNew).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("radio", { name: "On disk" }));
     expect(onMode).toHaveBeenCalledWith("alloc");
+  });
+
+  it("leaves room for the tab shown's location", () => {
+    const onPickFolder = vi.fn();
+    const view = bar(vi.fn(), vi.fn(), { onPickFolder });
+    // The place ScanView puts the location in: after the tabs, before the global controls.
+    const header = screen.getByRole("banner");
+    const strip = header.querySelector("[data-tab-strip]");
+    const global = within(header).getByRole("group", { name: "All tabs" });
+    expect(strip?.nextElementSibling?.nextElementSibling).toBe(global);
+    view.unmount();
+  });
+
+  it("folds the folder button into the drives menu when many tabs leave no room for it", () => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 1600, configurable: true });
+    try {
+      const onPickFolder = vi.fn();
+      const wide = bar(vi.fn(), vi.fn(), { tabCount: 1, onPickFolder });
+      expect(screen.getByRole("button", { name: /Folder…/ })).toBeTruthy();
+      wide.unmount();
+
+      bar(vi.fn(), vi.fn(), { tabCount: 8, onPickFolder });
+      expect(screen.queryByRole("button", { name: /Folder…/ })).toBeNull();
+      const drives = screen.getByRole("button", { name: "Drives" });
+      expect(drives.getAttribute("title")).toMatch(/Scan a drive or a folder/);
+      fireEvent.click(drives);
+      fireEvent.click(screen.getByRole("menuitem", { name: /Choose a folder/ }), { ctrlKey: true });
+      expect(onPickFolder).toHaveBeenCalledWith(true);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+    }
   });
 });

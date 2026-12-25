@@ -83,6 +83,8 @@ function droppedKind(path: string): Promise<"open" | "scan" | "file" | { error: 
 }
 
 export default function App() {
+  // Where the tab shown puts its location and actions: in the title bar (Toolbar).
+  const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [recentScans] = useRecentScans(6);
   // The settings (Settings.tsx); the size mode is one of them, so the
@@ -683,6 +685,8 @@ export default function App() {
           setSettingsOpen(true);
         }}
         settingsBadge={<UpdateBadge status={updateStatus} />}
+        tabCount={tabs.length}
+        locationRef={setBarSlot}
         settingsNotice={notice?.text}
         tabs={
           <TabStrip
@@ -801,6 +805,8 @@ export default function App() {
                 onHealth={onHealth}
                 onOpenSettings={onOpenSettings}
                 sameRoot={sameRoot}
+                openTabs={tabs.length}
+                barSlot={barSlot}
               />
             </div>
           );

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Settings, type SettingsState, Units } from "../lib/settings";
 import { setUnits } from "../lib/format";
@@ -380,5 +380,49 @@ describe("ScanView view shortcuts and the search", () => {
     });
     await flush();
     expect(selected()).toContain("Treemap");
+  });
+});
+
+describe("ScanView in the title bar", () => {
+  it("puts its location and actions in the title bar while it is the tab shown, and takes them away in the background", async () => {
+    answers.set("StartScan", () => ({ generation: 5, rootId: 1, rootPath: "C:\\", snapshot: null }));
+    answers.set("Progress", () => progress(5, true));
+    answers.set("Breadcrumbs", () => [{ id: 1, name: "C:\\" }]);
+    const slot = document.createElement("div");
+    document.body.append(slot);
+    const props = { ...viewProps({ seq: 1, kind: "scan", path: "C:\\" }), barSlot: slot, openTabs: 2 };
+    const view = render(<ScanView {...props} />);
+    await flush();
+    const group = within(slot).getByRole("group", { name: "This tab" });
+    expect(within(group).getByRole("button", { name: "Up one level" })).toBeTruthy();
+    expect(within(group).getByRole("navigation", { name: "Folder path" })).toBeTruthy();
+    expect(within(group).getByRole("button", { name: /Rescan/ })).toBeTruthy();
+    expect(within(group).getByRole("button", { name: /Scans/ })).toBeTruthy();
+    expect(within(group).getByRole("button", { name: /Search/ })).toBeTruthy();
+    // Not in the view itself: there is one bar, the title bar.
+    expect(within(view.container).queryByRole("group", { name: "This tab" })).toBeNull();
+
+    view.rerender(<ScanView {...props} active={false} />);
+    expect(slot.childElementCount).toBe(0);
+    view.rerender(<ScanView {...props} />);
+    expect(within(slot).getByRole("group", { name: "This tab" })).toBeTruthy();
+    view.unmount();
+    expect(slot.childElementCount).toBe(0);
+    slot.remove();
+  });
+
+  it("shows only the actions' icons, named, when many tabs share the title bar", async () => {
+    answers.set("StartScan", () => ({ generation: 5, rootId: 1, rootPath: "C:\\", snapshot: null }));
+    answers.set("Progress", () => progress(5, true));
+    const slot = document.createElement("div");
+    document.body.append(slot);
+    render(<ScanView {...viewProps({ seq: 1, kind: "scan", path: "C:\\" })} barSlot={slot} openTabs={8} />);
+    await flush();
+    const search = within(slot).getByRole("button", { name: "Search" });
+    expect(search.textContent).toBe("");
+    expect(search.getAttribute("title")).toMatch(/Search this scan/);
+    const rescan = within(slot).getByRole("button", { name: "Rescan" });
+    expect(rescan.textContent).toBe("");
+    slot.remove();
   });
 });
