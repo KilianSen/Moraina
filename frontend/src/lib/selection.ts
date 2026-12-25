@@ -133,6 +133,18 @@ export function prune(s: SelectionState, gone: Iterable<number>, from: number, t
   return without(s, g, g.has(s.cursor) ? to : s.cursor);
 }
 
+/**
+ * After a live refresh renamed or moved items: `moved` maps their old IDs
+ * to the new ones, which take their place in the selection.
+ */
+export function remap(s: SelectionState, moved: ReadonlyMap<number, number>): SelectionState {
+  const to = (id: number) => moved.get(id) ?? id;
+  if (!moved.has(s.cursor) && !moved.has(s.anchor) && ![...s.ids].some((id) => moved.has(id))) {
+    return s;
+  }
+  return { ids: new Set([...s.ids].map(to)), cursor: to(s.cursor), anchor: to(s.anchor) };
+}
+
 export interface Selection {
   ids: ReadonlySet<number>;
   cursor: number;
@@ -149,6 +161,7 @@ export interface Selection {
   clear: () => void;
   without: (gone: ReadonlySet<number>, next: number) => void;
   prune: (gone: Iterable<number>, from: number, to: number) => void;
+  remap: (moved: ReadonlyMap<number, number>) => void;
 }
 
 /**
@@ -201,6 +214,9 @@ export function useSelection(generation: number, rootId: number): Selection {
       },
       prune: (gone: Iterable<number>, from: number, to: number) => {
         update((x) => prune(x, gone, from, to));
+      },
+      remap: (moved: ReadonlyMap<number, number>) => {
+        update((x) => remap(x, moved));
       },
     }),
     [update],

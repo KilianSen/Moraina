@@ -508,6 +508,13 @@ export interface LiveChange {
      */
     "changed": number[] | null;
     "removed": number[] | null;
+
+    /**
+     * Moved maps removed nodes to the nodes they became (a renamed or
+     * moved file or folder, and the folders inside a renamed folder): the
+     * view moves its expanded folders and selection over to them.
+     */
+    "moved": scan$0.Moved[] | null;
 }
 
 /**

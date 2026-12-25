@@ -133,7 +133,7 @@ func (l *Live) loop() {
 			if len(pending) == 0 {
 				continue
 			}
-			res, err := l.s.Refresh(dirtyOf(pending))
+			res, err := l.s.RefreshRenamed(dirtyOf(pending), renamesOf(pending))
 			if err != nil {
 				stopped(nil) // cancelled: replaced by another scan
 				return
@@ -158,6 +158,17 @@ func dirtyOf(events []watch.Event) []Dirty {
 		if !seen[d] {
 			seen[d] = true
 			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// renamesOf returns the renames among the events.
+func renamesOf(events []watch.Event) []Rename {
+	var out []Rename
+	for _, e := range events {
+		if e.From != "" {
+			out = append(out, Rename{From: e.From, To: e.Path})
 		}
 	}
 	return out

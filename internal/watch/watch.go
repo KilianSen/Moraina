@@ -24,6 +24,10 @@ type Event struct {
 	// Overflow: changes below Path were lost, so anything in it may have
 	// changed.
 	Overflow bool
+	// From is set for a rename the system reported as one: the file or
+	// folder now at Path was at From (both below the root). Both paths are
+	// also reported as changed on their own.
+	From string
 }
 
 // Options tune a Watcher.
@@ -47,6 +51,10 @@ func (e *UnavailableError) Error() string { return "live refresh unavailable: " 
 // (Windows: the device notifications of an eject).
 var ErrDriveRemoved = errors.New("the drive was removed")
 
+// ErrMoved is why a watch stopped when the watched folder itself was
+// renamed or moved: what is below it has other paths now than the scan's.
+var ErrMoved = errors.New("the folder was renamed or moved")
+
 // unavailable returns an UnavailableError.
 func unavailable(reason string) error { return &UnavailableError{Reason: reason} }
 
@@ -63,6 +71,10 @@ func IsUnavailable(err error) (string, bool) {
 // listing everything again is about as cheap as following each path.
 const maxPending = 1 << 16
 
+// maxRenames is how many renames a Watcher collects between two Takes;
+// more are reported as plain changes only.
+const maxRenames = 1 << 12
+
 // Watcher watches one folder and everything below it.
 type Watcher struct {
 	root string
@@ -70,6 +82,7 @@ type Watcher struct {
 
 	mu       sync.Mutex
 	pending  map[string]bool // path -> overflow
+	renames  []Event         // renames, in order
 	overflow bool            // the root overflowed: pending is moot
 	err      error
 	stopped  bool
@@ -127,13 +140,16 @@ func (w *Watcher) Take() []Event {
 	if w.overflow {
 		w.overflow = false
 		clear(w.pending)
+		w.renames = nil
 		return []Event{{Path: w.root, Overflow: true}}
 	}
-	out := make([]Event, 0, len(w.pending))
+	out := make([]Event, 0, len(w.pending)+len(w.renames))
 	for p, o := range w.pending {
 		out = append(out, Event{Path: p, Overflow: o})
 	}
+	out = append(out, w.renames...)
 	clear(w.pending)
+	w.renames = nil
 	return out
 }
 
@@ -167,6 +183,18 @@ func (w *Watcher) add(path string, overflow bool) {
 	case w.ready <- struct{}{}:
 	default:
 	}
+}
+
+// renamed records that the file or folder at from was renamed or moved
+// to to, and both paths as changed. Safe for concurrent use.
+func (w *Watcher) renamed(from, to string) {
+	w.mu.Lock()
+	if !w.overflow && len(w.renames) < maxRenames && from != to {
+		w.renames = append(w.renames, Event{Path: to, From: from})
+	}
+	w.mu.Unlock()
+	w.add(from, false)
+	w.add(to, false)
 }
 
 // fail records why watching stopped. The platform code calls it, then

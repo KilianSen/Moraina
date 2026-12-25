@@ -370,6 +370,15 @@ export interface Item {
 }
 
 /**
+ * Moved says that the node From became the node To in a refresh: the
+ * same file or folder under another name or in another folder.
+ */
+export interface Moved {
+    "from": number;
+    "to": number;
+}
+
+/**
  * Origin tells where a scan read back from a snapshot comes from.
  */
 export interface Origin {

@@ -18,6 +18,7 @@ export type {
     InsightItem,
     InsightResult,
     Item,
+    Moved,
     Origin,
     Progress,
     QueryError,

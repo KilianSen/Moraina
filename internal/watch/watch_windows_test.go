@@ -52,11 +52,89 @@ func TestParseNotify(t *testing.T) {
 	}
 	buf := slices.Concat(rec(16, "ab"), rec(0, "a-much-longer-name")[:20])
 	var got []string
-	parseNotify(buf, `C:\r`, func(p string, _ bool) { got = append(got, p) })
+	np := notifyParser{root: `C:\r`, add: func(p string, _ bool) { got = append(got, p) }}
+	np.parse(buf)
 	if len(got) != 1 || got[0] != `C:\r\ab` {
 		t.Fatalf("got %v", got)
 	}
-	parseNotify([]byte{1, 2, 3}, `C:\r`, func(p string, _ bool) { t.Fatalf("parsed %s from garbage", p) })
+	np = notifyParser{root: `C:\r`, add: func(p string, _ bool) { t.Fatalf("parsed %s from garbage", p) }}
+	np.parse([]byte{1, 2, 3})
+}
+
+// A rename comes as two records in a row, the old name and the new: it is
+// reported as one. An old name without its new name is a plain change.
+func TestParseNotifyRename(t *testing.T) {
+	type r struct {
+		action uint32
+		name   string
+	}
+	var buf []byte
+	for i, x := range []r{
+		{fileActionRenamedOldName, "ab"},
+		{fileActionRenamedNewName, "cd"},
+		{fileActionAdded, "ef"},
+		{fileActionRenamedOldName, "gh"}, // no new name follows
+		{fileActionRemoved, "ij"},
+		{fileActionAdded, `x\ij`}, // moved
+		{fileActionRemoved, "kl"},
+		{fileActionAdded, `x\mn`}, // another name: not a move
+	} {
+		b := make([]byte, 12, 12+2*len(x.name))
+		b[4], b[8] = byte(x.action), byte(2*len(x.name))
+		for _, c := range x.name {
+			b = append(b, byte(c), 0)
+		}
+		if i < 7 {
+			b[0] = byte(len(b))
+		}
+		buf = append(buf, b...)
+	}
+	var changed, renamed []string
+	np := notifyParser{
+		root: `C:\r`, add: func(p string, _ bool) { changed = append(changed, p) },
+		rename: func(from, to string) { renamed = append(renamed, from+">"+to) },
+	}
+	// In two reads: a rename may be split between them.
+	np.parse(buf[:16])
+	np.parse(buf[16:])
+	if want := []string{`C:\r\ab>C:\r\cd`, `C:\r\ij>C:\r\x\ij`}; !slices.Equal(renamed, want) {
+		t.Errorf("renamed %v, want %v", renamed, want)
+	}
+	if want := []string{`C:\r\ab`, `C:\r\cd`, `C:\r\ef`, `C:\r\gh`, `C:\r\ij`, `C:\r\x\ij`, `C:\r\kl`, `C:\r\x\mn`}; !slices.Equal(changed, want) {
+		t.Errorf("changed %v, want %v", changed, want)
+	}
+}
+
+// Renaming the watched folder itself (which FILE_SHARE_DELETE allows)
+// stops the watch with ErrMoved: the paths below it are no longer the
+// scan's. Renaming a folder above it is refused while it is watched.
+func TestWatchRootRenamed(t *testing.T) {
+	old := rootCheck
+	rootCheck = 20
+	t.Cleanup(func() { rootCheck = old })
+	parent := t.TempDir()
+	root := filepath.Join(parent, "a", "watched")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := startWatch(t, root)
+	if err := os.Rename(filepath.Join(parent, "a"), filepath.Join(parent, "b")); err == nil {
+		t.Log("a folder above the watched one could be renamed") // not on NTFS so far
+		if err := os.Rename(filepath.Join(parent, "b"), filepath.Join(parent, "a")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(root, root+"2"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-w.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watch goes on after its folder was renamed")
+	}
+	if err := w.Err(); !errors.Is(err, ErrMoved) || !strings.Contains(err.Error(), "watched2") {
+		t.Fatalf("Err = %v, want ErrMoved naming the new path", err)
+	}
 }
 
 // TestDeviceRemoval plays the device notifications of ejecting the drive:

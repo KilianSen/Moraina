@@ -643,6 +643,24 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
   const onLiveChange = (c: LiveChange) => {
     setProgress((prev) => newerProgress(prev, c.progress));
     bump();
+    // Renamed or moved items have new IDs: the expanded folders, the
+    // folder shown and the selection follow them.
+    const moved = new Map((c.moved ?? []).map((m) => [m.from, m.to]));
+    if (moved.size > 0 && generation.current === c.generation) {
+      setExpanded((prev) =>
+        [...prev].some((id) => moved.has(id)) ? new Set([...prev].map((id) => moved.get(id) ?? id)) : prev,
+      );
+      const to = moved.get(view.current.focusId);
+      if (to !== undefined) {
+        setFocusId(to);
+        view.current = { ...view.current, focusId: to };
+      }
+      sel.remap(moved);
+      const cursor = moved.get(view.current.cursor);
+      if (cursor !== undefined) {
+        view.current = { ...view.current, cursor };
+      }
+    }
     const removed = c.removed ?? [];
     if (removed.length === 0) {
       return;
