@@ -29,35 +29,29 @@ mocked UI so far:
 - [ ] **Clones**: the duplicate finder's clone and may-be-a-clone badges on real APFS (`cp -c`) and ReFS (block cloning) volumes; unit-tested only.
 - [ ] Windows: WOF-compressed files, OneDrive placeholders (cloud flags, duplicates skipping them), drivers that reject the fast listing call, ejecting a USB drive while it is watched, the xlsx export in Excel itself.
 - [ ] Performance of Age, TreemapAges and Insights on a 4M-file scan while it is still running.
+- [ ] **Saved scans by double-click**: the NSIS association (`makensis` build; double-click cold, with Moraina running and with an elevated one; Explorer type name and icon; uninstall leaves another program's association alone); macOS after copying to /Applications (cold, running, several files, Dock drop); Linux `xdg-mime query filetype` (also a renamed file, by magic) and opening in the running window over D-Bus.
+- [ ] **Tabs across "Rescan as administrator"**: a mix of scan, saved-scan and empty tabs reopens in order with the right one shown; also "Scan D: as administrator" from drive health.
+- [ ] **Tree columns**: the column chooser and the Owner column in the real app (Windows SIDs, Unix uids, a cloud file not downloaded).
+- [ ] **Cleanup and duplicates**: a real mapped network drive (also `\\localhost\C$`); a pnpm/yarn/npm monorepo; the duplicates hash cache across restarts; reader counts on a real hard disk and a USB enclosure.
+- [ ] **Stuck shares and live rename**: `CancelSynchronousIo` against a hung SMB share and the "not responding" refusal; live rename on macOS (FSEvents pairing) and an Explorer drag-move; the watched folder moved on a share; hard-link probing after `cp -al` on a big tree.
+- [ ] **Drive health**: an unelevated SATA hard disk busy (read) and idle ("Not woken", stays asleep); the Homebrew smartctl advice as root on macOS.
+- [ ] **DMG and small icons**: `task darwin:package:dmg` (arrow and labels on the background); the 16 px icons in a Finder list, the Dock and the Windows taskbar at 100 %.
 
 ## Known issues
 
-- [ ] An elevated Moraina run with another account's credentials (a standard user typing an administrator's password) takes no hand-overs: its private config folder gives it another key, so a normal launch meanwhile is a second instance with its own tray icon (settings, session, history and alerts files are merged under a lock). Run as the same user, it takes them through a named pipe (`internal/handover`).
-
-- [ ] "Rescan as administrator" relaunches with only the current tab's path; the other tabs close.
-- [ ] Each cancelled scan of a stuck share can leave up to `Workers` threads blocked in the OS; repeated rescans pile them up (cap them, or `CancelSynchronousIo`).
-- [ ] Live refresh: a renamed folder gets new IDs (collapses); renaming a parent of a watched folder fails on Windows ("Stop watching" in the Live menu); every removed node keeps its 8-byte ID slot. Hard links: on Unix a new hard link to a file that had one name at the scan is counted in full until the folder of that name is listed again (Windows asks the file for its other names); when the link carrying a file's allocation is deleted and no other link of it is known yet, the allocation comes back only when another link's folder is listed again.
-- [ ] Snapshots saved before format 1.2 do not know which files are further hard links (flagLinked, saved since 1.2): insights of such an old saved scan of hard-linked trees (rsnapshot, `cp -al`) still report them as compressed and their copies as reclaimable; rescan to fix.
-- [ ] Hard links are only deduplicated on local NTFS and Unix filesystems.
-- [ ] Cleanup: a monorepo package without its own lockfile or `.git` gets "review"; subst and mapped drives are not recognized as aliases of rule paths.
-- [ ] The confirm dialog calls folders skipped to avoid a cloud download "not scanned (the scan was stopped)"; it should name the real reason, which needs a reason field from the backend.
-- [ ] The duplicates hash cache is not kept between sessions; reader count doesn't adapt to HDD vs SSD.
-- [ ] Windows 11: "Scan with Moraina" only appears under "Show more options" (the modern menu needs an IExplorerCommand in a sparse package).
-- [ ] Drive health, unelevated on Windows: a hard disk that went to standby by its own timer (APM/EPC, not Windows' power plan) still looks powered on to `GetDevicePowerState`, so the Device Statistics and temperature queries can wake it; only an elevated read (CHECK POWER MODE) or smartctl's `-n standby` sees it.
-- [ ] Drive health as root on macOS: smartctl from Homebrew (`/opt/homebrew`, owned by the user) is not used, by design (only root-owned folders); MacPorts' `/opt/local/sbin` is.
-- [ ] Drive health: a stuck reading (a drive or smartctl that does not return) is abandoned after its deadline, but its goroutine (and smartctl process) stays until the OS lets go; finding the drives (`drive.Of`) is not guarded per device.
+- [ ] An elevated Moraina run with another account's credentials (a standard user typing an administrator's password) takes no hand-overs, so a normal launch meanwhile is a second instance with its own tray icon. Deliberate: any program of the standard user could otherwise make the administrator-account process scan and show folders the user cannot read, or parse a crafted `.moraina` file (see `internal/handover/handover_windows.go`). A safe version would ask in the elevated window before acting on each hand-over.
+- [ ] Live refresh: renaming a parent of a watched folder fails on Windows while watching (NTFS refuses to rename a folder with an open handle anywhere below it, whatever the sharing mode; "Stop watching" in the Live menu is the workaround). A renamed folder keeps its expansion and selection but is rescanned in full. Removed nodes keep their 8-byte ID slot until a rescan (reusing IDs could let a stale ID point at another file).
+- [ ] Hard links are only deduplicated on local NTFS and Unix filesystems: SMB file IDs are the server's own (Samba's collide across filesystems) and link counts would cost a round trip per file; ReFS IDs are 128-bit and untested for hard links; FAT/exFAT have none.
+- [ ] Stuck shares: a cancelled scan's blocked listing calls are capped (64 per volume) and cancelled on Windows (`CancelSynchronousIo`); on Unix a thread blocked on a hard NFS mount cannot be cancelled, only capped.
+- [ ] Windows 11: "Scan with Moraina" only appears under "Show more options". The top-level menu needs package identity: a signed sparse MSIX package registering an out-of-process IExplorerCommand COM server; blocked on code signing.
+- [ ] Drive health, unelevated on Windows: an idle but spinning hard disk shows its last known figures ("Not woken") until it is in use or Moraina runs elevated, so a sleeping disk is never woken.
+- [ ] Drive health as root on macOS: smartctl from Homebrew (`/opt/homebrew`, owned by the user) is not used, by design (only root-owned folders; the advice says so); MacPorts' `/opt/local/sbin` is. A reading stuck in uninterruptible I/O ends only when the OS lets go.
 - [ ] macOS: native notifications need a signed bundle (falls back to osascript, not clickable).
-- [ ] MFT fast scan: a root given with short (8.3) names (`C:\PROGRA~1`) does not match the master file table's long names, so such a scan falls back to listing.
-- [ ] macOS icon: the 16 px image of `icons.icns` is weak (the block and slab barely read at that size).
-- [ ] The DMG assets (`build/darwin/dmg-*`) are still the Wails defaults; no DMG is shipped (the release has a zipped .app).
-- [ ] Screenshots: no "Grew most" shot (it needs a second, older scan of the demo folder); the demo folder's times are relative to now, so the relative dates in the shots change and every release opens a screenshots pull request.
+- [ ] Insights of a saved scan older than format 1.2 may count hard links twice; they say so ("rescan for exact figures").
 
 ## Features
 
-
-- [ ] More columns: owner, attributes, folder count, average file size, compression savings.
-- [ ] Register `.moraina` as a file type (NSIS, Info.plist `CFBundleDocumentTypes`, a shared-mime-info type and the .desktop file), so saved scans open with a double-click; the app already takes a `.moraina` path on its command line, but no installer registers the type.
-- [ ] Keep all tabs across "Rescan as administrator".
+- [ ] Tree columns: read-only, system and encrypted attributes (need new scanner flags); a command-palette entry for the column chooser.
 
 ## Engineering
 
