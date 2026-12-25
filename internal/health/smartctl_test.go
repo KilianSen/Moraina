@@ -239,6 +239,33 @@ func TestFindSmartctlElevated(t *testing.T) {
 	}
 }
 
+// As root, an installed smartctl that fails the ownership check is named
+// (for the advice) unless a trusted one is used instead.
+func TestRefusedSmartctl(t *testing.T) {
+	dir := t.TempDir()
+	brew := filepath.Join(dir, "brew", "smartctl")
+	ports := filepath.Join(dir, "ports", "smartctl")
+	for _, p := range []string{brew, ports} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trusted := func(p string) bool { return p == ports }
+	missing := filepath.Join(dir, "missing", "smartctl")
+	if got := refusedSmartctl(true, []string{missing, brew}, trusted); got != brew {
+		t.Errorf("refused: %q, want %q", got, brew)
+	}
+	if got := refusedSmartctl(true, []string{brew, ports}, trusted); got != "" {
+		t.Errorf("a trusted smartctl is used, nothing refused: %q", got)
+	}
+	if got := refusedSmartctl(false, []string{brew}, trusted); got != "" {
+		t.Errorf("unelevated refuses nothing: %q", got)
+	}
+}
+
 func TestRootOnlyWritable(t *testing.T) {
 	for _, c := range []struct {
 		uid  uint32

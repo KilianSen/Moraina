@@ -163,3 +163,16 @@ func TestAdviceTemperatureBit(t *testing.T) {
 		t.Errorf("reported uncorrectable: %s", titles(got))
 	}
 }
+
+// A disk left unread so as not to wake it, and a smartctl refused as
+// root, are explained rather than met with "install smartmontools".
+func TestAdviceNotWokenAndRefused(t *testing.T) {
+	got := Advise(AdviceInput{Health: Health{Protocol: ProtocolATA, NotWoken: true, NeedsAdmin: true}, Kind: drive.KindHDD, OS: "windows"})
+	if !has(got, LevelInfo, "keep the disk asleep") {
+		t.Errorf("not woken: %s", titles(got))
+	}
+	got = Advise(AdviceInput{Health: Health{Protocol: ProtocolUnknown, SmartctlRefused: "/opt/homebrew/sbin/smartctl"}, OS: "darwin", Elevated: true})
+	if !has(got, LevelInfo, "not used as root") || got[0].Command != "sudo port install smartmontools" || !strings.Contains(got[0].Text, "/opt/homebrew/sbin/smartctl") {
+		t.Errorf("refused smartctl: %+v", got)
+	}
+}

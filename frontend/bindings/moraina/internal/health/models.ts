@@ -135,10 +135,24 @@ export interface Health {
     "smartctl": string;
 
     /**
+     * SmartctlRefused is a smartctl that is installed but was not used
+     * because Moraina runs as root and a user can change it or its folder
+     * (Homebrew's, see FindSmartctl); "" otherwise.
+     */
+    "smartctlRefused": string;
+
+    /**
      * Asleep: the disk was in standby (or the system had powered it
      * down) and was left asleep rather than woken up to read it.
      */
     "asleep": boolean;
+
+    /**
+     * NotWoken: the disk may be in standby and could not be asked without
+     * the risk of waking it, so it was not read: a hard disk, unelevated
+     * on Windows, that showed no recent activity (see readNative).
+     */
+    "notWoken": boolean;
 
     /**
      * StaleAt is set (Unix seconds) when the figures are not from this

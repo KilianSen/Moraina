@@ -80,6 +80,33 @@ func findSmartctl(elevated bool, lookPath func(string) (string, error), candidat
 	return ""
 }
 
+// RefusedSmartctl returns the smartctl FindSmartctl passed over because
+// Moraina runs elevated and the file or its folder is not root's alone
+// (Homebrew's /opt/homebrew/sbin belongs to the user who installed it), if
+// FindSmartctl found none it could use; "" otherwise.
+func RefusedSmartctl() string {
+	return refusedSmartctl(elevate.IsElevated(), smartctlCandidates(), smartctlTrusted)
+}
+
+func refusedSmartctl(elevated bool, candidates []string, trusted func(string) bool) string {
+	if !elevated {
+		return ""
+	}
+	refused := ""
+	for _, c := range candidates {
+		if st, err := os.Stat(c); err != nil || st.IsDir() {
+			continue
+		}
+		if trusted(c) {
+			return "" // FindSmartctl uses this one
+		}
+		if refused == "" {
+			refused = c
+		}
+	}
+	return refused
+}
+
 // rootOnlyWritable reports whether a file or folder with this owner and
 // mode can be changed by root alone: owned by root (uid 0) and writable by
 // neither its group nor others.
@@ -124,13 +151,16 @@ const smartctlWaitDelay = 2 * time.Second
 // Source "smartctl" if smartctl gave data.
 //
 // It returns within SmartctlTimeout plus a few seconds whatever smartctl
-// does: a smartctl stuck in uninterruptible I/O (a dying disk, a hung USB
-// bridge) cannot be killed, and is then left behind rather than waited for.
+// does: at the deadline smartctl is killed (on Unix with its process
+// group); one stuck in uninterruptible I/O (a dying disk, a hung USB
+// bridge) ends only when the OS lets go, and is left behind rather than
+// waited for.
 func RunSmartctl(ctx context.Context, smartctl, dev string) (Health, error) {
 	ctx, cancel := context.WithTimeout(ctx, SmartctlTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, smartctl, "-j", "-a", "-n", "standby", dev) //nolint:gosec // G204: smartctl found by FindSmartctl; the device is one argument, never parsed by a shell
 	hideWindow(cmd)
+	ownProcessGroup(cmd)
 	cmd.Env = appenv.ForChild() // not an AppImage's library paths
 	// Once killed, Wait gives up on output still held open (by a child of
 	// smartctl's) after this long.

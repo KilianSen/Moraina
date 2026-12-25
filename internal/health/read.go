@@ -23,13 +23,18 @@ func Read(ctx context.Context, dev Device, smartctl string) Health {
 	h := readNativeTimeout(ctx, dev)
 	h.Device = dev.Path
 	h.Smartctl = smartctl
+	if smartctl == "" {
+		h.SmartctlRefused = refusedSmartctlOnce()
+	}
 	if IsVirtual(dev) {
 		// Nothing to read: no SMART behind a virtual disk.
 		h.Virtual, h.NeedsAdmin, h.Notes = true, false, nil
 		finish(&h, dev)
 		return h
 	}
-	if !h.complete() && smartctl != "" {
+	// A disk not woken is not handed to smartctl either: unelevated on
+	// Windows it cannot tell standby apart any better.
+	if !h.complete() && smartctl != "" && !h.NotWoken {
 		if sd := SmartctlDevice(runtime.GOOS, dev.Path); sd != "" {
 			s, err := RunSmartctl(ctx, smartctl, sd)
 			switch {
@@ -49,6 +54,10 @@ func Read(ctx context.Context, dev Device, smartctl string) Health {
 	finish(&h, dev)
 	return h
 }
+
+// refusedSmartctlOnce is RefusedSmartctl, looked up once: it can change
+// only with an install, and elevation only with a restart.
+var refusedSmartctlOnce = sync.OnceValue(RefusedSmartctl)
 
 // ReadTimeout bounds a whole Read: the native reader, smartctl, and the
 // time either takes to be given up on.
@@ -128,16 +137,19 @@ func IsVirtual(dev Device) bool {
 }
 
 // readNativeTimeout runs readNative, giving up after NativeTimeout. A
-// query that does not return keeps its goroutine until the OS lets go.
+// query that does not return is cancelled where the OS can (Windows:
+// CancelSynchronousIo, see runNative); otherwise its goroutine stays until
+// the OS lets go.
 func readNativeTimeout(ctx context.Context, dev Device) Health {
 	ctx, cancel := context.WithTimeout(ctx, NativeTimeout)
 	defer cancel()
 	ch := make(chan Health, 1)
-	go func() { ch <- readNative(dev) }()
+	stop := runNative(dev, ch)
 	select {
 	case h := <-ch:
 		return h
 	case <-ctx.Done():
+		stop()
 		h := Health{Device: dev.Path, Protocol: ProtocolUnknown}
 		h.note("The drive did not answer in time.")
 		return h

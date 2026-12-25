@@ -12,3 +12,7 @@ const createNoWindow = 0x08000000
 func hideWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 }
+
+// ownProcessGroup does nothing on Windows: the context's end terminates
+// smartctl.exe (TerminateProcess), which starts no helpers.
+func ownProcessGroup(*exec.Cmd) {}

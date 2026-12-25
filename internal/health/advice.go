@@ -292,6 +292,13 @@ func unreadableAdvice(in AdviceInput) diskmap.Advice {
 			Level: LevelInfo, Title: "The disk is asleep",
 			Text: "It was left in standby rather than woken up just to read its health. Look again while it is in use.",
 		}
+	case h.NotWoken:
+		return diskmap.Advice{
+			Level: LevelInfo, Title: "Not read, to keep the disk asleep",
+			Text: "Without administrator rights Windows cannot tell whether a hard disk that stopped on its own timer is in standby, and reading its health could spin it up. It is read while it is in use (look again then), or at any time as administrator.",
+		}
+	case h.Smartctl == "" && h.SmartctlRefused != "":
+		return refusedSmartctlAdvice(in.OS, h.SmartctlRefused)
 	case h.Smartctl == "" && h.NeedsAdmin && !in.Elevated:
 		hint := smartctlHint(in.OS, "as well: it reads drives the system cannot, such as those behind RAID controllers and USB bridges")
 		hint.Title = "Needs administrator rights"
@@ -319,6 +326,23 @@ func unreadableAdvice(in AdviceInput) diskmap.Advice {
 }
 
 // smartctlHint suggests installing smartmontools.
+// refusedSmartctlAdvice explains why the smartctl at path was not used as
+// root (see FindSmartctl) and what to do instead.
+func refusedSmartctlAdvice(goos, path string) diskmap.Advice {
+	a := diskmap.Advice{
+		Level: LevelInfo, Title: "smartctl not used as root",
+		Text: "smartctl is installed at " + path + ", but Moraina runs as root and does not run it from there: a user account can change that folder, so another program could swap it to run with root rights. Run Moraina without root (smartctl then reads what it can), or install smartmontools to a folder only root can change",
+	}
+	if goos == "darwin" {
+		a.Text += ", with MacPorts (/opt/local/sbin):"
+		a.Command = "sudo port install smartmontools"
+		a.Admin = true
+	} else {
+		a.Text += ", with the system's package manager (/usr/sbin)."
+	}
+	return a
+}
+
 func smartctlHint(goos, purpose string) diskmap.Advice {
 	a := diskmap.Advice{Level: LevelInfo, Title: "Install smartmontools"}
 	switch goos {

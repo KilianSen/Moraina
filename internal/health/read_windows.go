@@ -5,7 +5,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"strings"
+	"time"
 	"unsafe"
+
+	"moraina/internal/drive"
 
 	"golang.org/x/sys/windows"
 )
@@ -85,10 +88,21 @@ func readNative(dev Device) Health {
 	}
 	// From here on, the queries reach the drive: a hard disk in standby
 	// would spin up for them. Leave a sleeping drive alone.
-	if asleep, how := sleeping(dev.Path, hd, bus != "NVMe"); asleep {
-		h.Asleep = true
+	asleep, how, unsure := sleeping(dev.Path, hd, bus != "NVMe")
+	if !asleep && unsure && mayRotate(dev) &&
+		!diskActivity.awake(dev.Path, func() (ioCounters, error) { return diskCounters(hd) }, time.Sleep) {
+		// Unelevated, a hard disk in standby by its own timer cannot be
+		// told from one that is awake: read it only when it is in use.
+		h.NotWoken = true
+		how = "unknown"
+		h.note("Not read: the disk may be in standby, which Windows tells only administrators, and reading it could spin it up. It is read while it is in use, or as administrator.")
+	}
+	if asleep || h.NotWoken {
+		h.Asleep = asleep
 		h.method("power-state(" + how + ")")
-		h.note(ErrAsleep.Error())
+		if asleep {
+			h.note(ErrAsleep.Error())
+		}
 		switch bus {
 		case "NVMe":
 			h.Protocol = ProtocolNVMe
@@ -146,29 +160,40 @@ var procGetDevicePowerState = windows.NewLazySystemDLL("kernel32.dll").NewProc("
 //     that is in D0, so the storage stack has no reason to power it up,
 //     and only to ATA drives (an NVMe drive or USB bridge rejects it).
 //
-// Unelevated, a hard disk asleep by its own timer cannot be told apart
-// and may be woken by the reads that follow; Windows' own power plan, the
-// usual way disks spin down, is seen. An NVMe drive's autonomous low-power
-// states (APST) are left to the drive: the health log page is an admin
-// command, which the NVMe standard lets the controller answer without
-// leaving a non-operational state, and there is nothing to spin up.
-func sleeping(path string, hd windows.Handle, ata bool) (bool, string) {
+// Unelevated, a hard disk asleep by its own timer cannot be told apart;
+// Windows' own power plan, the usual way disks spin down, is seen. An
+// NVMe drive's autonomous low-power states (APST) are left to the drive:
+// the health log page is an admin command, which the NVMe standard lets
+// the controller answer without leaving a non-operational state, and
+// there is nothing to spin up.
+//
+// unsure is true when the drive could not be asked for lack of rights:
+// then readNative reads a hard disk only if its I/O counters show it in
+// use (see activity).
+func sleeping(path string, hd windows.Handle, ata bool) (asleep bool, how string, unsure bool) {
 	if on, ok := devicePowerOn(hd); ok && !on {
-		return true, "device"
+		return true, "device", false
 	}
 	if !ata {
-		return false, ""
+		return false, "", false
 	}
 	rh, err := openDevice(path, rwAccess)
 	if err != nil {
-		return false, ""
+		return false, "", errors.Is(err, windows.ERROR_ACCESS_DENIED)
 	}
 	defer func() { _ = windows.CloseHandle(rh) }()
 	mode, err := ataCheckPowerMode(rh)
 	if err != nil {
-		return false, ""
+		return false, "", false
 	}
-	return ataStandby(mode), "check-power-mode"
+	return ataStandby(mode), "check-power-mode", false
+}
+
+// mayRotate reports whether dev may be a spinning disk: the OS says so, or
+// does not know (USB bridges, some RAID drivers). An SSD has nothing to
+// spin up.
+func mayRotate(dev Device) bool {
+	return dev.Info.Kind != drive.KindSSD
 }
 
 // devicePowerOn asks GetDevicePowerState whether the device is in its
