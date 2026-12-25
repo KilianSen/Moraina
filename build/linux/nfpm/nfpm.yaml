@@ -52,6 +52,12 @@ contents:
     dst: "/usr/share/applications/moraina.desktop"
     file_info:
       mode: 0644
+  # The .moraina file type; postinstall.sh and postremove.sh run
+  # update-mime-database.
+  - src: "./build/linux/moraina-mime.xml"
+    dst: "/usr/share/mime/packages/moraina.xml"
+    file_info:
+      mode: 0644
 
 # Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
 depends:

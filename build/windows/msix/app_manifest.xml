@@ -42,8 +42,16 @@
       
       <Extensions>
         <desktop:Extension Category="windows.fullTrustProcess" Executable="moraina.exe" />
-        
-        
+        <!-- Saved scans: a double-click opens them in Moraina, which gets the file as its argument. -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="moraina.scan">
+            <uap:DisplayName>Moraina scan</uap:DisplayName>
+            <uap:Logo>Assets\Square44x44Logo.png</uap:Logo>
+            <uap:SupportedFileTypes>
+              <uap:FileType ContentType="application/x-moraina-scan">.moraina</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
       </Extensions>
     </Application>
   </Applications>

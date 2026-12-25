@@ -74,6 +74,21 @@ dev_mode:
 
 # File Associations
 # More information at: https://v3.wails.io/noit/done/yet
+#
+# Left empty on purpose: the .moraina file type (saved scans) is registered
+# by hand-maintained files that a list here would override or duplicate when
+# build/set-version.sh regenerates the assets:
+#   - Windows installer: moraina.associate in build/windows/nsis/project.nsi
+#     (the generated wails.associateFiles is not used);
+#   - macOS: CFBundleDocumentTypes and UTExportedTypeDeclarations
+#     (com.kiliansen.moraina.scan) in build/darwin/Info.plist and
+#     Info.dev.plist, which the regeneration keeps (the template would
+#     replace CFBundleDocumentTypes with one without LSItemContentTypes);
+#   - Linux: build/linux/moraina-mime.xml (nfpm.yaml) and MimeType in the
+#     .desktop file (build/linux/Taskfile.yml generate:dotdesktop).
+# The MSIX package (not shipped) generates its manifest from this list, so it
+# has no file type; build/windows/msix/app_manifest.xml shows the entry to
+# use with `wails3 tool msix --manifest`.
 fileAssociations:
 #  - ext: wails
 #    name: Wails
