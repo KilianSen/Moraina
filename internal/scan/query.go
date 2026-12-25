@@ -36,7 +36,10 @@ type Item struct {
 	Excluded bool `json:"excluded,omitempty"`
 	// Followed marks a link (Link is set too) whose target folder was
 	// scanned: its size is the target's.
-	Followed    bool `json:"followed,omitempty"`
+	Followed bool `json:"followed,omitempty"`
+	// Linked marks a file that is a further hard link of data counted on
+	// another node: it allocates nothing here.
+	Linked      bool `json:"linked,omitempty"`
 	HasChildren bool `json:"hasChildren"`
 	// Tag is the cleanup rule that matched the node (see patterns.Rule.Tag),
 	// or 0. It sits in the padding after the flags, so rows do not grow.
@@ -73,6 +76,7 @@ func (t *Tree) item(n *Node) Item {
 		Hidden:      n.has(flagHidden),
 		Excluded:    n.has(flagExcluded),
 		Followed:    n.has(flagFollowed),
+		Linked:      n.has(flagLinked),
 		HasChildren: len(n.children) > 0,
 		Tag:         n.tag(),
 	}
@@ -111,6 +115,12 @@ func (t *Tree) Node(id uint32) (Item, bool) {
 // children of every expanded directory, largest first. At most limit
 // children are listed per directory; the rest become one "More" row.
 func (t *Tree) Rows(expanded map[uint32]bool, m Mode, limit int) []Item {
+	return t.RowsBy(expanded, m, limit, SortSize)
+}
+
+// RowsBy is Rows with the children of each folder ordered by key: the limit
+// largest by key are listed, the others make up the "more items" row.
+func (t *Tree) RowsBy(expanded map[uint32]bool, m Mode, limit int, key SortKey) []Item {
 	r := t.rlock()
 	defer r.unlock()
 	root := t.item(t.Root)
@@ -120,7 +130,13 @@ func (t *Tree) Rows(expanded map[uint32]bool, m Mode, limit int) []Item {
 	keep := t.visible()
 	var walk func(n *Node, depth int)
 	walk = func(n *Node, depth int) {
-		top, rest := topChildren(r, n, m, limit, keep)
+		var top []ranked
+		var rest totals
+		if key == SortSize {
+			top, rest = topChildren(r, n, m, limit, keep)
+		} else {
+			top, rest = topChildrenBy(r, n, m, key, limit, keep)
+		}
 		// The parent is read after its children: the scanner adds to a
 		// directory before its ancestors, so read the other way round a
 		// child could exceed its parent. Clamping to the children's sum

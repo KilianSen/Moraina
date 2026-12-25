@@ -117,7 +117,15 @@ type Display struct {
 	// their folders' totals.
 	ShowHidden bool    `json:"showHidden"`
 	Density    Density `json:"density"`
+	// Columns lists the optional tree columns shown, in TreeColumns
+	// order: none by default.
+	Columns []string `json:"columns"`
 }
+
+// TreeColumns are the optional columns of the tree, in the order shown:
+// the number of folders, the average file size, the space saved on disk,
+// the attributes and the owner.
+var TreeColumns = []string{"folders", "avgSize", "saved", "attributes", "owner"}
 
 // Cleanup settings.
 type Cleanup struct {
@@ -291,6 +299,7 @@ func Defaults() Settings {
 			Units:      UnitsBinary,
 			ShowHidden: true,
 			Density:    DensityComfortable,
+			Columns:    []string{},
 		},
 		Cleanup: Cleanup{
 			DisabledRules: []string{},
@@ -331,6 +340,13 @@ func Normalize(s Settings) Settings {
 	s.Display.SizeMode = oneOf(s.Display.SizeMode, d.Display.SizeMode, SizeOnDisk)
 	s.Display.Units = oneOf(s.Display.Units, d.Display.Units, UnitsDecimal)
 	s.Display.Density = oneOf(s.Display.Density, d.Display.Density, DensityCompact)
+	columns := make([]string, 0, len(TreeColumns))
+	for _, c := range TreeColumns {
+		if slices.Contains(s.Display.Columns, c) {
+			columns = append(columns, c)
+		}
+	}
+	s.Display.Columns = columns
 
 	s.Cleanup.DisabledRules = cleanList(s.Cleanup.DisabledRules, func(string) bool { return true }, false)
 	if s.Cleanup.StaleMonths <= 0 {
