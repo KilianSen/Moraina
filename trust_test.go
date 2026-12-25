@@ -87,6 +87,7 @@ func tamper(t *testing.T, path string, fn func(m map[string]any)) string {
 // or an installation ID proves nothing, and neither does a seal over other
 // content.
 func TestMadeHere(t *testing.T) {
+	skipInServerMode(t) // trash, reveal: errServerMode
 	cfg := t.TempDir()
 	t.Setenv(configdir.EnvOverride, cfg)
 	root := t.TempDir()
@@ -261,6 +262,7 @@ func TestSavedFolderCheck(t *testing.T) {
 // Trash succeeds when live refresh dropped the node while the item was
 // being moved. Nothing is moved: the trash call is faked.
 func TestTrashNodeGoneMeanwhile(t *testing.T) {
+	skipInServerMode(t) // trash, reveal: errServerMode
 	t.Setenv(configdir.EnvOverride, t.TempDir())
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "f.bin"), 10)
@@ -297,6 +299,7 @@ func TestForeignUserTrash(t *testing.T) {
 // A copy edited since the search is no longer a copy: it leaves its group,
 // and a copy whose only other copy was edited is not moved.
 func TestDuplicatesStale(t *testing.T) {
+	skipInServerMode(t) // trash, reveal: errServerMode
 	t.Setenv(configdir.EnvOverride, t.TempDir())
 	root := t.TempDir()
 	data := make([]byte, 64<<10)

@@ -26,6 +26,7 @@ func (s *DiskService) startTestScan(t *testing.T, root string) *scan.Scan {
 }
 
 func TestScansIsolated(t *testing.T) {
+	skipInServerMode(t) // trash, reveal: errServerMode
 	t.Setenv(configdir.EnvOverride, t.TempDir())
 	rootA, rootB := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(rootA, "only-in-a.bin"), 100)

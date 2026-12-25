@@ -47,7 +47,7 @@ describe("ScanMenu", () => {
     fireEvent.click(toggle); // close
     fireEvent.click(toggle); // open again
     await act(async () => {
-      second.resolve([scan("C:\\new.dvscan", Date.UTC(2026, 0, 2))]);
+      second.resolve([scan("C:\\new.moraina", Date.UTC(2026, 0, 2))]);
       await second.promise;
     });
     await act(async () => {

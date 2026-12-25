@@ -145,5 +145,8 @@ func (s *DiskService) relaunchElevated(args []string) error {
 // OpenFullDiskAccess opens the macOS setting that lets Moraina read
 // folders guarded by privacy protection.
 func (s *DiskService) OpenFullDiskAccess() error {
+	if serverMode {
+		return errServerMode
+	}
 	return elevate.OpenFullDiskAccess()
 }

@@ -166,6 +166,16 @@ func (t *Tree) Export(ctx context.Context, fn func(rec *Record) error) error {
 // describe a tree.
 var ErrCorrupt = errors.New("corrupt snapshot")
 
+// MaxDepth caps how deeply the folders of a tree read back (Build) or
+// compared with (NewDiff) may nest. A real file system stays far below it
+// (a Windows path of at most 32,767 characters has fewer than 16,384
+// levels), and it keeps the walks over a tree, many of them recursive,
+// from exhausting the stack on a crafted snapshot.
+const MaxDepth = 1 << 16
+
+// errTooDeep refuses records nested deeper than MaxDepth.
+var errTooDeep = fmt.Errorf("%w: folders nested more than %d levels deep", ErrCorrupt, MaxDepth)
+
 // maxNodes caps the nodes of a tree read back: IDs above it are reserved
 // for the nodes a Diff shows as removed.
 const maxNodes = 1 << 30
@@ -341,6 +351,9 @@ func BuildWith(rootPath string, opts BuildOptions, next func(rec *Record) error)
 		top.n.children = append(top.n.children, n)
 		addLink(n, rec.LinkTarget)
 		if rec.Flags&RecDir != 0 && rec.Children > 0 {
+			if len(stack) >= MaxDepth {
+				return nil, errTooDeep
+			}
 			n.children = make([]*Node, 0, min(rec.Children, 1<<10))
 			stack = append(stack, frame{n: n, left: rec.Children})
 			continue

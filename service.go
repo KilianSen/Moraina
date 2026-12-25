@@ -291,6 +291,9 @@ func (s *DiskService) path(generation int, id uint32) (string, error) {
 
 // Reveal shows the node selected in Explorer, Finder or the file manager.
 func (s *DiskService) Reveal(generation int, id uint32) error {
+	if serverMode {
+		return errServerMode
+	}
 	p, err := s.localPath(generation, id)
 	if err != nil {
 		return err
@@ -300,6 +303,9 @@ func (s *DiskService) Reveal(generation int, id uint32) error {
 
 // Open opens the node with its default application.
 func (s *DiskService) Open(generation int, id uint32) error {
+	if serverMode {
+		return errServerMode
+	}
 	p, err := s.localPath(generation, id)
 	if err != nil {
 		return err
@@ -426,6 +432,9 @@ func (s *DiskService) Trash(generation int, ids []uint32) []TrashResult {
 			results[i] = TrashResult{ID: id, Error: err.Error()}
 		}
 		return results
+	}
+	if serverMode {
+		return fail(errServerMode)
 	}
 	sc, err := s.scanFor(generation)
 	if err != nil {
