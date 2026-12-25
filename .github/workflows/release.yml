@@ -214,6 +214,14 @@ jobs:
           "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Install the Wails CLI (version from go.mod)
         run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+      - name: Refresh the third-party notices
+        # The packages ship THIRD-PARTY-NOTICES.md; regenerate it from the
+        # modules and npm packages this build uses, in case the committed
+        # copy is behind (a dependency update).
+        run: |
+          (cd frontend && npm ci --no-audit --no-fund)
+          go run ./tools/notices
+          git diff --stat -- THIRD-PARTY-NOTICES.md
       - name: Stamp the version into the build assets
         run: |
           bash build/set-version.sh "$PKG_VERSION"
@@ -245,7 +253,8 @@ jobs:
           cp bin/moraina.deb "dist/moraina-$VERSION-linux-amd64.deb"
           cp bin/moraina.rpm "dist/moraina-$VERSION-linux-x86_64.rpm"
           cp bin/moraina.pkg.tar.zst "dist/moraina-$VERSION-linux-x86_64.pkg.tar.zst"
-          tar -C bin -czf "dist/moraina-$VERSION-linux-amd64.tar.gz" moraina moraina-cli
+          tar -czf "dist/moraina-$VERSION-linux-amd64.tar.gz" -C bin moraina moraina-cli \
+            -C .. LICENSE THIRD-PARTY-NOTICES.md
       # Signing: wails3 task linux:sign:packages (needs LINUX_PGP_KEY).
 
       - name: Package (Windows NSIS installer)
