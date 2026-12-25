@@ -117,7 +117,8 @@ each release (see [Screenshots](#screenshots)).</sub>
   hotspots.
 - **Duplicates**: files compared by size, then partial and full SHA-256;
   hard links and cloud files are handled, clones on APFS and ReFS are
-  marked.
+  marked. Hashes are kept between sessions (a file is read again once its
+  size or times change), and a hard disk is read one file at a time.
 
 ### Saved scans, comparison and export
 
@@ -261,8 +262,8 @@ Moraina sends nothing anywhere: no telemetry, no accounts. The only network
 access is the update check described above (which you can turn off), and
 whatever folders you choose to scan.
 
-Settings, saved scans (`scans`), disk history and the window's place live in
-one folder:
+Settings, saved scans (`scans`), disk history, the duplicates' hash cache
+(`duplicates-cache.bin`) and the window's place live in one folder:
 
 | System | Folder |
 | --- | --- |

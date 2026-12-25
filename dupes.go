@@ -4,12 +4,15 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"moraina/internal/configdir"
 	"moraina/internal/dupes"
+	"moraina/internal/elevate"
 	"moraina/internal/scan"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -125,7 +128,26 @@ type duplicates struct {
 
 // dupCache keeps the hashes of files read, for every scan: a rescan or
 // another tab of the same folder reads only what changed.
-var dupCache = sync.OnceValue(dupes.NewCache)
+var dupCache = sync.OnceValue(newDupCache)
+
+// dupCacheFile is the file in the config folder the hashes are kept in
+// between sessions.
+const dupCacheFile = "duplicates-cache.bin"
+
+// newDupCache returns the cache kept in the config folder. Moraina running
+// as administrator keeps hashes for the session only: the file is in the
+// user's profile, where programs without administrator rights could write
+// hashes that make two different files look alike.
+func newDupCache() *dupes.Cache {
+	if elevate.IsElevated() {
+		return dupes.NewCache()
+	}
+	path, err := configdir.File(dupCacheFile)
+	if err != nil {
+		return dupes.NewCache()
+	}
+	return dupes.OpenCache(path)
+}
 
 type dupResult struct {
 	summary DupSummary
@@ -194,6 +216,11 @@ func (s *DiskService) FindDuplicates(ctx context.Context, generation int, rootID
 		}
 	}
 	res, err := dupes.Find(ctx, files, dupes.Options{Cache: cache, Progress: emit, Interval: 250 * time.Millisecond})
+	// Kept for the next session (a moment's work: the file is at most a
+	// few megabytes, and only written if something was hashed).
+	if err := cache.Save(); err != nil {
+		log.Printf("duplicates cache not saved: %v", err)
+	}
 	cancelled := err != nil
 	if cancelled && !errors.Is(err, context.Canceled) {
 		return DupSummary{}, err

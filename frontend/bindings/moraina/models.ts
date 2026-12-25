@@ -743,9 +743,19 @@ export interface TrashCandidate {
 
     /**
      * Unreadable: some folders in it could not be read, so its size and
-     * file count may be too small.
+     * file count may be too small; Denied: at least one for lack of
+     * permission.
      */
     "unreadable": boolean;
+    "denied": boolean;
+
+    /**
+     * Cloud: some folders in it were not read because their contents are
+     * only in the cloud (reading them would download them); Excluded:
+     * some are excluded from scans. Their contents are not counted.
+     */
+    "cloud": boolean;
+    "excluded": boolean;
 
     /**
      * Refused says why the item cannot be moved to the trash; "" if it can.

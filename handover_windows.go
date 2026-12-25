@@ -32,7 +32,19 @@ import (
 // The elevated instance listens only when it runs as the user who
 // launched it: run with another account's credentials it uses a private
 // config folder, so its key differs and no request would open; a normal
-// launch then starts a second instance, as before.
+// launch then starts a second instance, as before. That is on purpose,
+// not only a matter of the key (which the launching instance could pass
+// on the command line, with an access-list entry on this process so that
+// the launch's ownProcess check can see it): every process of the
+// launching user can derive the key, and the pipe cannot tell Explorer's
+// "Scan with Moraina" from any other program of that user. Run as the
+// same user, that crosses no security boundary (Windows does not treat
+// elevation of one's own account as one). Run as another (administrator)
+// account, it would let any program of a standard user make an
+// administrator's process scan folders the user may not read and show
+// them, or parse a .moraina file the program crafted: a way across the
+// boundary the credentials prompt guards. A safe version would ask in the
+// elevated window before acting on each hand-over.
 
 // handoverPurpose names the key requests are sealed with.
 const handoverPurpose = "elevated-handover"

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+
+	"moraina/internal/fsutil"
 )
 
 // HostEnv is the environment of the running process. Under sudo, "~" is
@@ -16,7 +18,7 @@ func HostEnv() Env {
 	if h := sudoHome(); h != "" {
 		home = h
 	}
-	return Env{GOOS: runtime.GOOS, Home: home, Getenv: os.Getenv, Aliases: hostAliases}
+	return Env{GOOS: runtime.GOOS, Home: home, Getenv: os.Getenv, Aliases: hostAliases, DriveAlias: fsutil.DriveAlias}
 }
 
 // sudoHome returns the home of the user who ran sudo, or "".

@@ -321,8 +321,15 @@ type TrashCandidate struct {
 	// its size and file count are too small.
 	Unscanned bool `json:"unscanned"`
 	// Unreadable: some folders in it could not be read, so its size and
-	// file count may be too small.
+	// file count may be too small; Denied: at least one for lack of
+	// permission.
 	Unreadable bool `json:"unreadable"`
+	Denied     bool `json:"denied"`
+	// Cloud: some folders in it were not read because their contents are
+	// only in the cloud (reading them would download them); Excluded:
+	// some are excluded from scans. Their contents are not counted.
+	Cloud    bool `json:"cloud"`
+	Excluded bool `json:"excluded"`
 	// Refused says why the item cannot be moved to the trash; "" if it can.
 	Refused string `json:"refused,omitempty"`
 	// Snapshot is when the saved scan the item comes from was made (unix
@@ -349,7 +356,8 @@ func (s *DiskService) PrepareTrash(generation int, ids []uint32) ([]TrashCandida
 		}
 		c := TrashCandidate{Item: it, Path: sc.Tree.Path(id), Snapshot: takenAtOf(sc)}
 		info, _ := sc.Tree.Subtree(id)
-		c.Unscanned, c.Unreadable = info.Unscanned, info.Unreadable
+		c.Unscanned, c.Unreadable, c.Denied = info.Unscanned, info.Unreadable, info.Denied
+		c.Cloud, c.Excluded = info.Cloud, info.Excluded
 		if err := s.checkProtected(c.Path); err != nil {
 			c.Refused = err.Error()
 		} else if why := allCopies[id]; why != "" {

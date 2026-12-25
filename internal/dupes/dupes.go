@@ -24,23 +24,67 @@ import (
 	"sync/atomic"
 	"time"
 
+	"moraina/internal/drive"
 	"moraina/internal/scan"
 )
 
 // pieceSize is the size of each of the three pieces of the partial hash.
 const pieceSize = 64 << 10
 
-// Readers per volume: enough to keep an SSD's queue busy without making a
-// hard disk seek between too many files; fewer for network drives.
+// Readers per volume, by what the volume is on: enough to keep an SSD's
+// queue busy; one for a hard disk, whose head would otherwise seek between
+// files read at once (and its files are read in path order, which keeps a
+// folder's files, usually near each other, together); a few for network
+// drives and devices the OS does not describe.
 const (
+	ssdReaders     = 8
+	hddReaders     = 1
 	localReaders   = 4
 	networkReaders = 2
 )
 
+// mediaWait bounds how long Find waits to learn what a volume is on.
+const mediaWait = 2 * time.Second
+
+// mediaOf tells what kind of device the file at path is on (drive.Of),
+// KindUnknown if the OS does not say within mediaWait. Tests replace it.
+var mediaOf = func(path string) drive.Kind {
+	ch := make(chan drive.Kind, 1)
+	go func() {
+		info, _ := drive.Of(path)
+		ch <- info.Kind
+	}()
+	select {
+	case k := <-ch:
+		return k
+	case <-time.After(mediaWait):
+		return drive.KindUnknown
+	}
+}
+
+// readersFor returns how many files of the volume of q are read at a time,
+// and orders an HDD's queue by path.
+func readersFor(q *queue) int {
+	if q.network {
+		return networkReaders
+	}
+	switch mediaOf(q.sample) {
+	case drive.KindSSD:
+		return ssdReaders
+	case drive.KindHDD:
+		slices.SortStableFunc(q.jobs[q.head:], func(a, b job) int { return cmp.Compare(a.st.f.Path, b.st.f.Path) })
+		return hddReaders
+	case drive.KindUnknown:
+		// Virtual disks, RAID, some USB bridges: as for most disks.
+	}
+	return localReaders
+}
+
 // Options tune Find.
 type Options struct {
-	// Readers is how many files are read at a time per volume; 0 picks 4
-	// for local disks and 2 for network drives.
+	// Readers is how many files are read at a time per volume; 0 picks
+	// by what the volume is on: 8 for an SSD, 1 for a hard disk, 2 for a
+	// network drive, 4 when the OS does not say.
 	Readers int
 	// Cache keeps hashes between runs; nil for none.
 	Cache *Cache
@@ -119,6 +163,7 @@ type state struct {
 	f       scan.DupFile
 	id      identity
 	mtimeNs int64
+	ctimeNs int64
 	partial [sha256.Size]byte
 	full    [sha256.Size]byte
 	hasFull bool
@@ -205,10 +250,7 @@ func Find(ctx context.Context, files []scan.DupFile, opts Options) (Result, erro
 		for _, q := range f.queues {
 			readers := opts.Readers
 			if readers <= 0 {
-				readers = localReaders
-				if q.network {
-					readers = networkReaders
-				}
+				readers = readersFor(q)
 			}
 			for range readers {
 				wg.Go(func() { f.work(q) })
@@ -255,6 +297,7 @@ func (f *finder) queueFor(path string) *queue {
 	q := f.queues[v]
 	if q == nil {
 		q = newQueue(isNetwork(v))
+		q.sample = path
 		f.queues[v] = q
 	}
 	return q
@@ -364,6 +407,7 @@ type opened struct {
 	file    *os.File
 	id      identity
 	mtimeNs int64
+	ctimeNs int64
 }
 
 // open opens the file and checks that it is what the scan saw: same size,
@@ -386,7 +430,7 @@ func open(st *state) (*opened, error) {
 		_ = file.Close()
 		return nil, errChanged
 	}
-	return &opened{file: file, id: info.id, mtimeNs: info.mtimeNs}, nil
+	return &opened{file: file, id: info.id, mtimeNs: info.mtimeNs, ctimeNs: info.ctimeNs}, nil
 }
 
 // floorDiv divides rounding down, as the scanner turns times into seconds.
@@ -416,7 +460,7 @@ func (f *finder) hashPartial(st *state, buf []byte) error {
 		return err
 	}
 	defer func() { _ = o.file.Close() }()
-	st.id, st.mtimeNs = o.id, o.mtimeNs
+	st.id, st.mtimeNs, st.ctimeNs = o.id, o.mtimeNs, o.ctimeNs
 	st.clone = cloneOf(o.file)
 	key := f.opts.Cache.key(st)
 	if e, ok := f.opts.Cache.get(key); ok {
@@ -461,7 +505,7 @@ func (f *finder) hashFull(st *state, buf []byte) error {
 		return err
 	}
 	defer func() { _ = o.file.Close() }()
-	if o.id != st.id || o.mtimeNs != st.mtimeNs {
+	if o.id != st.id || o.mtimeNs != st.mtimeNs || o.ctimeNs != st.ctimeNs {
 		return errChanged
 	}
 	key := f.opts.Cache.key(st)
@@ -645,6 +689,8 @@ type queue struct {
 	head    int
 	closed  bool
 	network bool
+	// sample is the path of a file on the volume.
+	sample string
 }
 
 func newQueue(network bool) *queue {

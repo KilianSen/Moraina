@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 
 	"moraina/internal/configdir"
 	"moraina/internal/dupes"
+	"moraina/internal/elevate"
 	"moraina/internal/scan"
 	"moraina/internal/settings"
 )
@@ -27,6 +29,9 @@ func writeBytes(t *testing.T, path string, b []byte) {
 
 func TestFindDuplicates(t *testing.T) {
 	t.Setenv(configdir.EnvOverride, t.TempDir())
+	// A cache kept in this test's config folder, forgotten after it.
+	dupCache = sync.OnceValue(newDupCache)
+	t.Cleanup(func() { dupCache = sync.OnceValue(newDupCache) })
 	root := t.TempDir()
 	big := make([]byte, 3<<20)
 	for i := range big {
@@ -70,6 +75,13 @@ func TestFindDuplicates(t *testing.T) {
 	}
 	if sum.Groups != 2 {
 		t.Fatalf("with no minimum: %+v", sum)
+	}
+	// The hashes are kept in the config folder for the next session (not
+	// as administrator: see newDupCache).
+	if path, _ := configdir.File(dupCacheFile); !elevate.IsElevated() {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("duplicates cache not saved: %v", err)
+		}
 	}
 	page, err := s.DuplicateGroups(gen, 0, 1, "size")
 	if err != nil {

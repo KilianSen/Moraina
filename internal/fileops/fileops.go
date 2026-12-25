@@ -9,7 +9,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"moraina/internal/fsutil"
 )
 
 // Reveal shows path selected in the system file manager.
@@ -88,10 +91,11 @@ func CanTrash(path string, want Expect) error {
 		return err
 	}
 	// Checked as given and as the file system sees it: through a link (a
-	// junction to C:\, a symbolic link to /usr) or an 8.3 short name in
-	// its folders, path may be a system or trash folder under another name.
+	// junction to C:\, a symbolic link to /usr), an 8.3 short name in its
+	// folders or a subst or network drive, path may be a system or trash
+	// folder under another name.
 	rules := currentElevatedRules()
-	for _, p := range uniq(path, realPath(path)) {
+	for _, p := range spellings(path) {
 		if err := CheckSystem(p); err != nil {
 			return err
 		}
@@ -120,6 +124,20 @@ func Trash(path string, want Expect, owner uintptr) error {
 		return err
 	}
 	return trash(path, owner)
+}
+
+// spellings returns path as given and as the file system sees it
+// (realPath), and with a drive letter that stands for another place (a
+// subst or network drive, fsutil.DriveAlias) replaced by that place, each
+// once: rules about paths must hold for every name of an item.
+func spellings(path string) []string {
+	out := uniq(path, realPath(path))
+	if a := fsutil.DriveAlias(filepath.Clean(path)); a != "" && !slices.ContainsFunc(out, func(s string) bool {
+		return sameName(filepath.Clean(s), a)
+	}) {
+		out = append(out, a)
+	}
+	return out
 }
 
 // uniq returns a, and b if it is another name.
