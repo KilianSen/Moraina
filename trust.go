@@ -204,7 +204,8 @@ func checkSavedFolder(sc *scan.Scan, id uint32, path string) error {
 // that the administrator's process writes and deletes elsewhere, or (when
 // it runs as another account) feed it settings and saved scans. So it
 // never takes the folder from its command line (an older --config-dir is
-// ignored), and uses:
+// ignored) nor from an inherited $MORAINA_CONFIG_DIR (configdir drops
+// it), and uses:
 //   - its own user's folder (the same as the launching instance's when it
 //     runs as that user), if no folder on the way is a link; it is then
 //     kept open, so that none can be swapped while it runs
@@ -222,7 +223,9 @@ func init() {
 	user, _ := elevate.ParseHandoff(os.Args[1:])
 	elevate.SetLaunchingUser(user)
 	if os.Getenv(configdir.EnvOverride) != "" {
-		return // set for this process itself (a test run)
+		// Only a test binary gets here with it set: an elevated process
+		// drops the variable it inherited (see configdir).
+		return
 	}
 	useElevatedConfig(elevate.ForeignUser())
 }

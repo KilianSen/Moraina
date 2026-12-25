@@ -9,7 +9,8 @@ import (
 
 // EnvOverride names an environment variable that, when set, replaces the
 // config folder. Tests and test runs of the app use it so that they never
-// touch the user's real settings.
+// touch the user's real settings. An elevated process ignores the value
+// it inherits (see override.go).
 const EnvOverride = "MORAINA_CONFIG_DIR"
 
 // Dir returns the config folder: $MORAINA_CONFIG_DIR if set, otherwise
