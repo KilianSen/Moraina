@@ -51,19 +51,28 @@ export function notCountedReasons(
 ): string[] {
   const any = (f: (c: (typeof candidates)[number]) => boolean) => candidates.some(f);
   const out: string[] = [];
-  if (any((c) => c.unscanned)) {out.push("the scan was stopped before all of it was read");}
-  if (any((c) => c.cloud)) {out.push("folders kept only in the cloud were not read, so as not to download them");}
-  if (any((c) => c.excluded)) {out.push("folders excluded from scans (Settings) were not read");}
-  if (any((c) => c.unreadable))
-    {out.push(
+  if (any((c) => c.unscanned)) {
+    out.push("the scan was stopped before all of it was read");
+  }
+  if (any((c) => c.cloud)) {
+    out.push("folders kept only in the cloud were not read, so as not to download them");
+  }
+  if (any((c) => c.excluded)) {
+    out.push("folders excluded from scans (Settings) were not read");
+  }
+  if (any((c) => c.unreadable)) {
+    out.push(
       any((c) => c.denied) ? "some folders could not be read (access denied)" : "some folders could not be read",
-    );}
+    );
+  }
   return out;
 }
 
 /** "a, b and c". */
 function joinReasons(reasons: string[]): string {
-  if (reasons.length < 2) {return reasons[0] ?? "";}
+  if (reasons.length < 2) {
+    return reasons[0] ?? "";
+  }
   return `${reasons.slice(0, -1).join(", ")} and ${reasons[reasons.length - 1] ?? ""}`;
 }
 
