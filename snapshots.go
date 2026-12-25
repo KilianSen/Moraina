@@ -414,6 +414,9 @@ func suggestedName(sc *scan.Scan) string {
 // SaveScan asks where to save the scan of generation and saves it there.
 // It returns the path, or "" if the user cancelled.
 func (s *DiskService) SaveScan(generation int) (string, error) {
+	if serverMode {
+		return "", errServerMode
+	}
 	t, err := s.finishedScan(generation)
 	if err != nil {
 		return "", err

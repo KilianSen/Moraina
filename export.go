@@ -58,6 +58,9 @@ var exportFilter = map[string][2]string{
 // ExportReport asks where to save the report of the node id and writes it
 // there. It returns the path, or "" if the user cancelled.
 func (s *DiskService) ExportReport(generation int, id uint32, opts ExportOptions) (string, error) {
+	if serverMode {
+		return "", errServerMode
+	}
 	sc, err := s.exportScan(generation, id)
 	if err != nil {
 		return "", err

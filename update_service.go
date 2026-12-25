@@ -294,6 +294,9 @@ func (s *UpdateService) RestartToUpdate(active int) error {
 // OpenReleasePage opens the latest release's page (its notes and
 // downloads) in the browser.
 func (s *UpdateService) OpenReleasePage() error {
+	if serverMode {
+		return errServerMode
+	}
 	page := s.u.Status().ReleaseURL
 	if !releasePageOK(page) {
 		return errors.New("no release page is known")

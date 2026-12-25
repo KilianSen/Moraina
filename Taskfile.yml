@@ -56,24 +56,14 @@ tasks:
       - task: common:setup:docker
 
   build:server:
-    summary: Builds the application in server mode (no GUI, HTTP server only)
+    summary: Builds the server build (no window, serves the interface on localhost; for screenshots and tests, not for deployment)
     cmds:
       - task: common:build:server
 
   run:server:
-    summary: Runs the application in server mode
+    summary: Runs the server build on localhost
     cmds:
       - task: common:run:server
-
-  build:docker:
-    summary: Builds a Docker image for server mode deployment
-    cmds:
-      - task: common:build:docker
-
-  run:docker:
-    summary: Builds and runs the Docker image
-    cmds:
-      - task: common:run:docker
 
   screenshots:
     summary: Takes the README screenshots (docs/screenshots) from a server build

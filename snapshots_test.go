@@ -122,6 +122,7 @@ func TestAutosaveAndCompare(t *testing.T) {
 }
 
 func TestOpenScan(t *testing.T) {
+	skipInServerMode(t) // trash, reveal: errServerMode
 	t.Setenv(configdir.EnvOverride, t.TempDir())
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "f.bin"), 100)

@@ -183,6 +183,9 @@ func (s *DiskService) CleanupRules() RulesInfo {
 // OpenRulesFile opens the user's rules file in the default editor,
 // creating it with a commented example first if it does not exist.
 func (s *DiskService) OpenRulesFile() error {
+	if serverMode {
+		return errServerMode
+	}
 	path, err := configdir.File(userRulesFile)
 	if err != nil {
 		return err

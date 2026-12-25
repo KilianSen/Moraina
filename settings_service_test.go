@@ -73,6 +73,7 @@ func TestReopenLastAndCommandLine(t *testing.T) {
 }
 
 func TestProtectedAndIgnored(t *testing.T) {
+	skipInServerMode(t) // trash, reveal: errServerMode
 	s, _ := testService(t)
 	root := t.TempDir()
 	for _, p := range []string{"a", "b"} {
