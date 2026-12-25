@@ -46,6 +46,7 @@ type StartupInfo struct {
 
 // Startup describes how the app was started.
 func (s *DiskService) Startup() StartupInfo {
+	s.addLaunched(s.launches.take())
 	if len(s.startTabs) > 1 {
 		return s.startupTabs()
 	}
@@ -103,11 +104,12 @@ func (s *DiskService) Denied(generation int) (DeniedInfo, error) {
 }
 
 // RescanElevated starts Moraina again as administrator to scan path, and
-// quits this instance once the new one has started. If the user declines
-// the UAC prompt, the error says so and this instance goes on. Windows
-// only.
+// quits this instance once the new one has started. The open tabs go
+// along (see RescanElevatedTabs); path is scanned in the tab shown if it
+// is empty, else in a new tab. If the user declines the UAC prompt, the
+// error says so and this instance goes on. Windows only.
 func (s *DiskService) RescanElevated(path string) error {
-	return s.relaunchElevated([]string{"--scan", path})
+	return s.relaunchElevated(s.elevatedScanArgs(path))
 }
 
 // relaunchElevated starts Moraina again as administrator with args, and

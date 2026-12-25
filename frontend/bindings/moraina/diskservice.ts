@@ -408,9 +408,10 @@ export function RefreshInsights(generation: number, id: number, mode: string): $
 
 /**
  * RescanElevated starts Moraina again as administrator to scan path, and
- * quits this instance once the new one has started. If the user declines
- * the UAC prompt, the error says so and this instance goes on. Windows
- * only.
+ * quits this instance once the new one has started. The open tabs go
+ * along (see RescanElevatedTabs); path is scanned in the tab shown if it
+ * is empty, else in a new tab. If the user declines the UAC prompt, the
+ * error says so and this instance goes on. Windows only.
  */
 export function RescanElevated(path: string): $CancellablePromise<void> {
     return $Call.ByID(4181526498, path);
@@ -421,8 +422,8 @@ export function RescanElevated(path: string): $CancellablePromise<void> {
  * folder of the scan of generation again, and quits this instance once the
  * new one has started, like RescanElevated. The other tabs go along, in
  * their order: each one that has a saved scan (opened from one, or
- * autosaved) reopens from it, the others are scanned again; the rescanned
- * tab is shown.
+ * autosaved) reopens from it, the others are scanned again, and empty tabs
+ * stay empty; the rescanned tab is shown.
  */
 export function RescanElevatedTabs(generation: number): $CancellablePromise<void> {
     return $Call.ByID(3613026262, generation);
@@ -492,6 +493,16 @@ export function Selection(generation: number, ids: number[] | null): $Cancellabl
  */
 export function SetSettings(v: settings$0.Settings): $CancellablePromise<settings$0.Settings> {
     return $Call.ByID(2508532537, v);
+}
+
+/**
+ * SetTabLayout tells every tab in order, by the generation of its scan, 0
+ * for an empty tab, and the index of the tab shown: an elevated or updated
+ * Moraina reopens the empty tabs too, where they were. Tabs whose scan is
+ * starting are left out.
+ */
+export function SetTabLayout(tabs: number[] | null, active: number): $CancellablePromise<void> {
+    return $Call.ByID(851538057, tabs, active);
 }
 
 /**

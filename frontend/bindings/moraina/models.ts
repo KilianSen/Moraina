@@ -483,7 +483,7 @@ export interface LaunchRequest {
  */
 export interface LaunchTab {
     /**
-     * Kind is "scan" or "open".
+     * Kind is "scan", "open" or "new" (an empty tab: no path).
      */
     "kind": string;
     "path": string;

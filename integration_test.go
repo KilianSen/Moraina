@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,18 +20,24 @@ func TestSecondLaunch(t *testing.T) {
 	dir := t.TempDir()
 	cases := []struct {
 		args []string
-		want LaunchRequest
+		want []LaunchRequest
 		show bool
 	}{
-		{[]string{"moraina"}, LaunchRequest{}, true},
-		{[]string{"moraina", "--tray"}, LaunchRequest{}, false},
-		{[]string{"moraina", "--scan", "sub"}, LaunchRequest{ScanPath: filepath.Join(dir, "sub")}, true},
-		{[]string{"moraina", "--tray", "--scan", dir}, LaunchRequest{ScanPath: dir}, true},
-		{[]string{"moraina", "old.moraina"}, LaunchRequest{OpenPath: filepath.Join(dir, "old.moraina")}, true},
+		{[]string{"moraina"}, nil, true},
+		{[]string{"moraina", "--tray"}, nil, false},
+		{[]string{"moraina", "--scan", "sub"}, []LaunchRequest{{ScanPath: filepath.Join(dir, "sub")}}, true},
+		{[]string{"moraina", "--tray", "--scan", dir}, []LaunchRequest{{ScanPath: dir}}, true},
+		{[]string{"moraina", "old.moraina"}, []LaunchRequest{{OpenPath: filepath.Join(dir, "old.moraina")}}, true},
+		// A file manager opening two saved scans with Moraina (%F).
+		{
+			[]string{"moraina", "a.moraina", "b.MORAINA"},
+			[]LaunchRequest{{OpenPath: filepath.Join(dir, "a.moraina")}, {OpenPath: filepath.Join(dir, "b.MORAINA")}},
+			true,
+		},
 	}
 	for _, c := range cases {
 		got, show := secondLaunch(application.SecondInstanceData{Args: c.args, WorkingDir: dir})
-		if got != c.want || show != c.show {
+		if !slices.Equal(got, c.want) || show != c.show {
 			t.Errorf("%q: %+v show=%v, want %+v show=%v", c.args, got, show, c.want, c.show)
 		}
 	}

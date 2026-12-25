@@ -53,6 +53,9 @@ type IntegrationService struct {
 	prefs *settings.Store
 	// launch is the command line this instance was started with.
 	launch launchArgs
+	// launches holds what is to be shown before the frontend has loaded
+	// (launches.go); shared with the DiskService.
+	launches *launchQueue
 
 	integOnce sync.Once
 	integ     *integrate.Integrator
@@ -172,26 +175,26 @@ func (s *IntegrationService) singleInstance() *application.SingleInstanceOptions
 // its command line is shown here; without one, the window comes to the
 // front. A second autostart (--tray alone) changes nothing.
 func (s *IntegrationService) secondInstance(data application.SecondInstanceData) {
-	req, show := secondLaunch(data)
+	reqs, show := secondLaunch(data)
 	if !show {
 		return
 	}
 	s.showWindow()
-	if req != (LaunchRequest{}) {
-		s.emitLaunch(req)
+	for _, r := range reqs {
+		s.deliver(r)
 	}
 }
 
-// secondLaunch reads a second instance's command line: what to show, and
-// whether to show the window at all.
-func secondLaunch(data application.SecondInstanceData) (LaunchRequest, bool) {
+// secondLaunch reads a second instance's command line: what to show, each
+// in a tab, and whether to show the window at all.
+func secondLaunch(data application.SecondInstanceData) ([]LaunchRequest, bool) {
 	args := data.Args
 	if len(args) > 0 {
 		args = args[1:] // the program
 	}
 	l := parseArgsIn(args, data.WorkingDir)
-	req := LaunchRequest{ScanPath: l.scanPath, OpenPath: l.openPath}
-	return req, !l.tray || req != (LaunchRequest{})
+	reqs := launchRequests(l)
+	return reqs, !l.tray || len(reqs) > 0
 }
 
 func (s *IntegrationService) emitLaunch(r LaunchRequest) {

@@ -84,7 +84,7 @@ each release (see [Screenshots](#screenshots)).</sub>
   skipping cloud-only folders (OneDrive, iCloud) so a scan never downloads
   them.
 - **Rescan as administrator** when folders were denied: on Windows Moraina
-  relaunches elevated; on macOS it points to the Full Disk Access setting; on
+  relaunches elevated with all your tabs; on macOS it points to the Full Disk Access setting; on
   Linux it suggests a `sudo moraina-cli scan` command to run in a terminal.
 - **Live refresh**: after a scan, file-system notifications keep the tree up
   to date (new, deleted and growing files) without scanning again
@@ -123,6 +123,9 @@ each release (see [Screenshots](#screenshots)).</sub>
 
 - Finished scans are **saved automatically** (or by hand as `.moraina`
   files) and reopen instantly from the start screen, without scanning again.
+  The installer, the macOS app and the Linux packages register the
+  `.moraina` file type, so a double-click opens one (in the running window,
+  if Moraina is open).
 - **Compare** a scan with an earlier one, a saved scan or another tab: the
   tree and treemap show what changed, and **Grew most** lists what grew or
   is new.
@@ -222,7 +225,8 @@ x86-64:
   package manager, which pulls in GTK 4 and WebKitGTK 6.0. They include
   `moraina-cli`.
 - `moraina-<version>-linux-x86_64.AppImage`: make it executable and run
-  it; it updates itself.
+  it; it updates itself. It does not register the `.moraina` file type:
+  open saved scans from Moraina, or with "Open With" and the AppImage.
 - `moraina-<version>-linux-amd64.tar.gz`: `moraina` and `moraina-cli`;
   needs GTK 4 and WebKitGTK 6.0 installed (`libgtk-4-1 libwebkitgtk-6.0-4`
   on Debian and Ubuntu).
@@ -494,7 +498,6 @@ still needs testing on real systems.
 - Not code-signed or notarized yet: SmartScreen and Gatekeeper warn, and on
   macOS every update loses the Full Disk Access grant.
 - Windows 11 shows "Scan with Moraina" only under "Show more options".
-- "Rescan as administrator" reopens only the current tab.
 - The disk map is not available on macOS; hard links are deduplicated only
   on local NTFS and Unix file systems.
 - Many platform paths (elevated scans, drive health over USB bridges,
