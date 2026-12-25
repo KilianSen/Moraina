@@ -1,0 +1,88 @@
+name: Bug report
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please search the [existing issues](https://github.com/KilianSen/Moraina/issues) and [TODO.md](https://github.com/KilianSen/Moraina/blob/master/TODO.md) first.
+
+        **Security problems** go through private reporting instead, see [SECURITY.md](https://github.com/KilianSen/Moraina/blob/master/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Moraina version
+      description: Settings › Updates, or `moraina-cli --version`.
+      placeholder: "2026.12.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version or distribution
+      placeholder: "Windows 11 24H2, macOS 26.1, Ubuntu 24.04 (GNOME)"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed as
+      options:
+        - Windows installer
+        - Windows portable exe
+        - macOS app
+        - AppImage
+        - deb package
+        - rpm package
+        - Arch package
+        - tar.gz
+        - Command-line tool (moraina-cli)
+        - Built from source
+    validations:
+      required: true
+  - type: dropdown
+    id: elevated
+    attributes:
+      label: Running as administrator or root?
+      options:
+        - "No"
+        - "Yes"
+    validations:
+      required: true
+  - type: input
+    id: scanned
+    attributes:
+      label: What was scanned
+      description: The drive type and file system, if it matters.
+      placeholder: "Internal NVMe SSD, NTFS (C:\\); SMB share; external USB disk, exFAT"
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Screenshots and error messages help.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Scan ...
+        2. Click ...
+        3. ...

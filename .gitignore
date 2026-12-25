@@ -3,7 +3,7 @@
 bin
 frontend/dist
 frontend/node_modules
-.claude/worktrees/
+.claude/
 build/linux/moraina.desktop
 # Wails' desktop entry template, which `update build-assets` (set-version.sh)
 # regenerates; the packages use the generated build/linux/moraina.desktop.
@@ -27,3 +27,11 @@ build/.icon-build/
 
 # The screenshot tool (tools/screenshots) and its browsers.
 tools/screenshots/node_modules
+
+# Local secrets (environment files).
+.env
+.env.*
+# TypeScript's incremental build info (tsc -b).
+*.tsbuildinfo
+# Builds from before the rename.
+/diskvis.exe

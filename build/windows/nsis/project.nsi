@@ -222,6 +222,9 @@ Section
     SetOutPath $INSTDIR
     
     !insertmacro wails.files
+    # The license and the third-party notices (go run ./tools/notices).
+    File "/oname=LICENSE.txt" "..\..\..\LICENSE"
+    File "..\..\..\THIRD-PARTY-NOTICES.md"
 
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     ${If} $firstInstall == 1
@@ -362,6 +365,8 @@ Section "uninstall"
     # Only what the installer put there: the folder may hold other files
     # (it is removed below only if it is empty then).
     Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    Delete "$INSTDIR\LICENSE.txt"
+    Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"

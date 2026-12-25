@@ -1,0 +1,7 @@
+# Generated release notes (`gh release create --generate-notes`), used by
+# release.yml when a release has no release pull request description, e.g.
+# a tag pushed by hand.
+changelog:
+  exclude:
+    authors:
+      - dependabot[bot]

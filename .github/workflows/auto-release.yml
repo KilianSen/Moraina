@@ -80,10 +80,12 @@ jobs:
     needs: tag
     if: needs.tag.outputs.version != ''
     # A called workflow gets at most what its caller grants: the upload job
-    # deletes its handover caches (actions: write).
+    # deletes its handover caches (actions: write), the draft job reads the
+    # release pull request's description for the notes (pull-requests: read).
     permissions:
       contents: write
       actions: write
+      pull-requests: read
     uses: ./.github/workflows/release.yml
     with:
       version: ${{ needs.tag.outputs.version }}
@@ -99,6 +101,13 @@ jobs:
     # Refreshes docs/screenshots from staging and opens a pull request into
     # staging if they changed (screenshots.yml). Called here because the
     # release, published with GITHUB_TOKEN, starts no other workflows.
+    #
+    # It builds staging's code, but a called workflow runs in its caller's
+    # cache scope: master's, which the release builds would otherwise
+    # restore from. Read-only cache access (capped for the whole called
+    # workflow) keeps it from saving anything there; its own cache saves
+    # (the Playwright browser) are skipped, which costs only time.
+    cache-mode: read
     permissions:
       contents: write
       pull-requests: write
