@@ -89,9 +89,7 @@ func flushVolume(device *uint16) {
 // isVolumeRoot reports whether abs is the root of a local volume ("C:\" or
 // a volume mounted in a folder), after resolving junctions.
 func isVolumeRoot(abs string) bool {
-	// Short (8.3) names (C:\PROGRA~1) are made long: the MFT is searched
-	// by the long names.
-	abs = fsutil.LongForm(localFinalPath(abs))
+	abs = localFinalPath(abs)
 	root := volumeRoot(abs)
 	return root != "" && strings.EqualFold(strings.TrimSuffix(abs, `\`), strings.TrimSuffix(root, `\`))
 }
