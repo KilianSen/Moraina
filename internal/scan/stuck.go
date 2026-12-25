@@ -77,10 +77,11 @@ func addStuck(key string, d int) {
 // listCall is the listing call a lister goroutine runs, if any.
 type listCall struct {
 	mu        sync.Mutex
-	key       string    // the volume, for the count of calls left behind
-	thread    *osThread // the OS thread it runs on, to cancel it; nil if it cannot be
-	active    bool      // a call runs
-	abandoned bool      // its scan gave up on it while it ran
+	key       string        // the volume, for the count of calls left behind
+	thread    *osThread     // the OS thread it runs on, to cancel it; nil if it cannot be
+	active    bool          // a call runs
+	abandoned bool          // its scan gave up on it while it ran
+	returned  chan struct{} // closed when a call left behind returns
 }
 
 // begin marks a call started.
@@ -93,8 +94,11 @@ func (c *listCall) begin() {
 // end marks the call returned; a call left behind is no longer counted.
 func (c *listCall) end() {
 	c.mu.Lock()
-	if c.abandoned && c.key != "" {
-		addStuck(c.key, -1)
+	if c.abandoned {
+		if c.key != "" {
+			addStuck(c.key, -1)
+		}
+		close(c.returned)
 	}
 	c.active, c.abandoned = false, false
 	c.mu.Unlock()
@@ -110,26 +114,34 @@ func (c *listCall) abandon() {
 		return
 	}
 	c.abandoned = true
+	c.returned = make(chan struct{})
 	if c.key != "" {
 		addStuck(c.key, 1)
 	}
 	if c.thread != nil {
-		go c.cancelLoop()
+		go c.cancelLoop(c.returned, cancelEvery, cancelTries)
 	}
 }
 
-// cancelLoop cancels the blocking I/O of the call's thread while the call
-// runs. The check and the cancel are under c.mu, which end takes too, so
-// the thread is never cancelled once the call returned.
-func (c *listCall) cancelLoop() {
-	for range cancelTries {
+// cancelLoop cancels the blocking I/O of the call's thread until the call
+// returned (returned is closed), every every, at most tries times. The
+// check and the cancel are under c.mu, which end takes too, so the thread
+// is never cancelled once the call returned.
+func (c *listCall) cancelLoop(returned <-chan struct{}, every time.Duration, tries int) {
+	for range tries {
 		c.mu.Lock()
-		if !c.active {
+		select {
+		case <-returned:
 			c.mu.Unlock()
 			return
+		default:
 		}
 		c.thread.cancelIO()
 		c.mu.Unlock()
-		time.Sleep(cancelEvery)
+		select {
+		case <-returned:
+			return
+		case <-time.After(every):
+		}
 	}
 }
