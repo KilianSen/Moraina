@@ -19,7 +19,7 @@ vi.mock("./api", () => ({
   sizeOf: (x: { size: number; alloc: number }, mode: string) => (mode === "alloc" ? x.alloc : x.size),
 }));
 
-import { useFileActions, type FileActions } from "./fileActions";
+import { notCountedReasons, useFileActions, type FileActions } from "./fileActions";
 
 function item(id: number, over: Partial<Item> = {}): Item {
   return {
@@ -46,7 +46,16 @@ function item(id: number, over: Partial<Item> = {}): Item {
 }
 
 function candidate(id: number, over: Partial<TrashCandidate> = {}, it: Partial<Item> = {}): TrashCandidate {
-  return { item: item(id, it), path: `C:\\root\\item${id}`, unscanned: false, unreadable: false, ...over };
+  return {
+    item: item(id, it),
+    path: `C:\\root\\item${id}`,
+    unscanned: false,
+    unreadable: false,
+    denied: false,
+    cloud: false,
+    excluded: false,
+    ...over,
+  };
 }
 
 /** A promise and the functions that settle it, to decide when the backend answers. */
@@ -325,6 +334,21 @@ describe("what the confirmation says", () => {
     expect(body?.textContent).toMatch(/item2/);
   });
 
+  it("names folders skipped to avoid a cloud download, not a stopped scan", async () => {
+    Disk.Selection.mockResolvedValue({ topIds: [2] });
+    Disk.PrepareTrash.mockResolvedValue([candidate(2, { cloud: true }, { isDir: true })]);
+    render(<Harness />);
+    act(() => {
+      actions.trash([2]);
+    });
+    await settle();
+    const dialog = screen.getByRole("alertdialog");
+    const body = document.getElementById(dialog.getAttribute("aria-describedby") ?? "");
+    expect(body?.textContent).toMatch(/only in the cloud/);
+    expect(body?.textContent).not.toMatch(/stopped/);
+    expect(body?.textContent).toMatch(/At least/);
+  });
+
   it("lists the first items and shows the rest on request", async () => {
     const ids = Array.from({ length: 10 }, (_, i) => i + 2);
     Disk.Selection.mockResolvedValue({ topIds: ids });
@@ -435,5 +459,25 @@ describe("after the move", () => {
     prep.resolve([candidate(2)]);
     await settle();
     expect(latest.current?.preparing).toBe(false);
+  });
+});
+
+describe("notCountedReasons", () => {
+  const none = { unscanned: false, unreadable: false, denied: false, cloud: false, excluded: false };
+  it("names each reason once, in a fixed order", () => {
+    expect(notCountedReasons([])).toEqual([]);
+    expect(notCountedReasons([{ ...none }])).toEqual([]);
+    expect(
+      notCountedReasons([
+        { ...none, excluded: true },
+        { ...none, unreadable: true, denied: true },
+        { ...none, cloud: true, unscanned: true },
+      ]),
+    ).toEqual([
+      "the scan was stopped before all of it was read",
+      "folders kept only in the cloud were not read, so as not to download them",
+      "folders excluded from scans (Settings) were not read",
+      "some folders could not be read (access denied)",
+    ]);
   });
 });

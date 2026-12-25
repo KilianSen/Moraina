@@ -40,6 +40,33 @@ export function movedText(items: Item[], mode: Mode): string {
   return `Moved ${what} (${size}) to the ${trashName}`;
 }
 
+/**
+ * Why part of the chosen items' contents is not counted, one phrase per
+ * reason the backend named ("the scan was stopped before all of it was
+ * read"): folders skipped on purpose (cloud-only, excluded) are not blamed
+ * on a stopped scan.
+ */
+export function notCountedReasons(
+  candidates: Pick<TrashCandidate, "unscanned" | "unreadable" | "denied" | "cloud" | "excluded">[],
+): string[] {
+  const any = (f: (c: (typeof candidates)[number]) => boolean) => candidates.some(f);
+  const out: string[] = [];
+  if (any((c) => c.unscanned)) {out.push("the scan was stopped before all of it was read");}
+  if (any((c) => c.cloud)) {out.push("folders kept only in the cloud were not read, so as not to download them");}
+  if (any((c) => c.excluded)) {out.push("folders excluded from scans (Settings) were not read");}
+  if (any((c) => c.unreadable))
+    {out.push(
+      any((c) => c.denied) ? "some folders could not be read (access denied)" : "some folders could not be read",
+    );}
+  return out;
+}
+
+/** "a, b and c". */
+function joinReasons(reasons: string[]): string {
+  if (reasons.length < 2) {return reasons[0] ?? "";}
+  return `${reasons.slice(0, -1).join(", ")} and ${reasons[reasons.length - 1] ?? ""}`;
+}
+
 interface Options {
   /**
    * Ask before moving a single file (Settings > File actions). Folders and
@@ -417,8 +444,7 @@ export function useFileActions({
 
   const items = confirm?.candidates.map((c) => c.item) ?? [];
   const total = items.reduce((sum, i) => sum + sizeOf(i, mode), 0);
-  const unscanned = confirm?.candidates.some((c) => c.unscanned) ?? false;
-  const unreadable = confirm?.candidates.some((c) => c.unreadable) ?? false;
+  const notCounted = notCountedReasons(confirm?.candidates ?? []);
   const savedAt = confirm?.candidates.find((c) => c.snapshot)?.snapshot ?? 0;
   const path = confirm?.candidates.length === 1 ? (confirm.candidates[0]?.path ?? "") : "";
   const element = (
@@ -483,17 +509,12 @@ export function useFileActions({
               />
             </div>
           )}
-          {(unscanned || unreadable) && (
+          {notCounted.length > 0 && (
             <div className="mt-3 flex gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn-text">
               <TriangleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
               <span>
-                <strong className="font-semibold">Size unknown</strong> —{" "}
-                {unscanned && unreadable
-                  ? "the scan was stopped, and some folders could not be read"
-                  : unscanned
-                    ? "the scan was stopped before all of it was read"
-                    : "some folders in it could not be read"}
-                . It may hold much more than shown.
+                <strong className="font-semibold">Size unknown</strong> — {joinReasons(notCounted)}. It may hold much
+                more than shown.
               </span>
             </div>
           )}
@@ -507,7 +528,7 @@ export function useFileActions({
             </div>
           )}
           <p className="mt-3">
-            {(unscanned || unreadable) && "At least "}
+            {notCounted.length > 0 && "At least "}
             <span className="tabular font-semibold text-fg">{formatBytes(total)}</span>
             {items.some((i) => i.isDir) &&
               ` in ${formatCount(items.reduce((n, i) => n + (i.isDir ? i.files : 1), 0))} files`}
