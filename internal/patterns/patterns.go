@@ -78,9 +78,14 @@ type spec struct {
 	// stores or IDE plugins, which look like projects but are not
 	// rebuildable by the user (see appTree).
 	Project bool `json:"project"`
-	// Gitignored requires the .gitignore beside the directory to list it,
-	// as evidence that it is generated.
+	// Gitignored requires Git to ignore the directory as a whole, as
+	// evidence that it is generated: the .gitignore beside it lists it, or
+	// one up the tree to the repository's root does (ancestorIgnores).
 	Gitignored bool `json:"gitignored"`
+	// Workspace lets Evidence be at the root of a workspace (monorepo)
+	// whose members include the directory's project, up the tree to the
+	// repository's root (inWorkspace).
+	Workspace bool `json:"workspace"`
 	// Paths are absolute paths per OS key (windows, darwin, linux, unix) of
 	// files or directories. "~" is the home directory and ${VAR} expands an
 	// environment variable (the first element of a path list); a path with
@@ -115,6 +120,13 @@ type Env struct {
 	// Aliases, if set, returns other spellings of an absolute path (symlinks
 	// resolved, short names expanded) that are registered too.
 	Aliases func(string) []string
+	// DriveAlias, if set, returns what a Windows drive letter that stands
+	// for another place (a subst or network drive) at the start of an
+	// absolute path is: the path spelled without it, "" if the drive is no
+	// alias. Rule paths are registered in both spellings, and a folder a
+	// scan reads through such a drive is matched as the place it stands
+	// for.
+	DriveAlias func(string) string
 }
 
 // Default returns the built-in rules compiled for this machine.
@@ -135,6 +147,7 @@ type dirRule struct {
 	inside     matchSet
 	project    bool
 	gitignored bool
+	workspace  bool
 }
 
 // fileRule is a file-pattern rule with its optional conditions.
@@ -168,6 +181,11 @@ type Matcher struct {
 	archive   Tag // the extracted-archive heuristic, 0 if absent
 
 	app appTree
+	// alias is Env.DriveAlias, nil if unset or not for Windows.
+	alias func(string) string
+
+	// infos caches what the conditions that look up the tree read.
+	infos dirInfos
 }
 
 // Rules returns the rules in tag order: Rules()[t-1] has tag t.
@@ -199,6 +217,9 @@ func Compile(data []byte, env Env) (*Matcher, error) {
 		childOf:   map[string]Tag{},
 		fileNames: map[string][]fileRule{},
 		fileExts:  map[string][]fileRule{},
+	}
+	if m.os.windows {
+		m.alias = env.DriveAlias
 	}
 	seen := map[string]bool{}
 	for i := range files {
@@ -344,9 +365,12 @@ func (m *Matcher) addDirs(tag Tag, s *spec) error {
 		// listing is read, when its siblings are no longer at hand.
 		return errors.New("inside cannot be combined with evidence or gitignored")
 	}
+	if s.Workspace && len(s.Evidence) == 0 {
+		return errors.New("workspace needs evidence")
+	}
 	var r dirRule
 	var err error
-	r.tag, r.project, r.gitignored = tag, s.Project, s.Gitignored
+	r.tag, r.project, r.gitignored, r.workspace = tag, s.Project, s.Gitignored, s.Workspace
 	if r.markers, err = m.newSet(s.Markers); err != nil {
 		return err
 	}
@@ -453,6 +477,9 @@ func (m *Matcher) expand(p string, env Env) []string {
 		return nil
 	}
 	out := []string{p}
+	if c := m.canonical(p); c != p {
+		out = append(out, c)
+	}
 	if env.Aliases != nil {
 		for _, a := range env.Aliases(p) {
 			if a, abs := m.os.clean(a); abs && !slices.Contains(out, a) {
