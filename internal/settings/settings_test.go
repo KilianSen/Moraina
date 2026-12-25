@@ -462,3 +462,16 @@ func TestTwoStoresOnOneFile(t *testing.T) {
 		t.Errorf("B's settings: %+v, last path %q", got.Display, got.Scan.LastPath)
 	}
 }
+
+func TestNormalizeColumns(t *testing.T) {
+	s := Defaults()
+	s.Display.Columns = []string{"owner", "bogus", "folders", "owner"}
+	got := Normalize(s).Display.Columns
+	if !slices.Equal(got, []string{"folders", "owner"}) {
+		t.Errorf("columns = %v, want [folders owner]: known ones, once, in TreeColumns order", got)
+	}
+	s.Display.Columns = nil
+	if got := Normalize(s).Display.Columns; got == nil || len(got) != 0 {
+		t.Errorf("no columns = %#v, want an empty list (JSON [])", got)
+	}
+}

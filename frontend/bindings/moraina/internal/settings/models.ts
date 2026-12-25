@@ -57,6 +57,12 @@ export interface Display {
      */
     "showHidden": boolean;
     "density": Density;
+
+    /**
+     * Columns lists the optional tree columns shown, in TreeColumns
+     * order: none by default.
+     */
+    "columns": string[] | null;
 }
 
 /**

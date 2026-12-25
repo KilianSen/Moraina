@@ -347,6 +347,12 @@ export interface Item {
      * scanned: its size is the target's.
      */
     "followed"?: boolean;
+
+    /**
+     * Linked marks a file that is a further hard link of data counted on
+     * another node: it allocates nothing here.
+     */
+    "linked"?: boolean;
     "hasChildren": boolean;
 
     /**

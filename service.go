@@ -191,6 +191,13 @@ func (s *DiskService) Progress(generation int) (scan.Progress, error) {
 // Rows returns the visible rows of the tree view for the given expanded
 // directories. mode is "size" or "alloc".
 func (s *DiskService) Rows(generation int, expanded []uint32, mode string) ([]scan.Item, error) {
+	return s.RowsBy(generation, expanded, mode, "")
+}
+
+// RowsBy is Rows with the children of each folder sorted by key: "dirs"
+// (most folders), "avgSize" (largest average file size), "saved" (most
+// space saved on disk), or anything else for the size.
+func (s *DiskService) RowsBy(generation int, expanded []uint32, mode, key string) ([]scan.Item, error) {
 	sc, err := s.scanFor(generation)
 	if err != nil {
 		return nil, err
@@ -199,7 +206,7 @@ func (s *DiskService) Rows(generation int, expanded []uint32, mode string) ([]sc
 	for _, id := range expanded {
 		set[id] = true
 	}
-	return sc.Tree.Rows(set, scan.ParseMode(mode), rowLimit), nil
+	return sc.Tree.RowsBy(set, scan.ParseMode(mode), rowLimit, scan.ParseSortKey(key)), nil
 }
 
 // Node returns one node.

@@ -356,6 +356,18 @@ export function OpenScans(): $CancellablePromise<$models.OpenScanInfo[] | null> 
 }
 
 /**
+ * Owners returns who owns each of the nodes ids of the given scan, by ID:
+ * "DOMAIN\account" on Windows, the user name elsewhere. The owner is read
+ * from the file now, one call per node, so the tree asks only for the rows
+ * it shows (and at most maxOwners at a time). Nodes whose owner cannot be
+ * read are left out, and so is everything of a scan made on another
+ * computer.
+ */
+export function Owners(generation: number, ids: number[] | null): $CancellablePromise<{ [_ in `${number}`]?: string } | null> {
+    return $Call.ByID(8382184, generation, ids);
+}
+
+/**
  * Path returns the absolute path of a node.
  */
 export function Path(generation: number, id: number): $CancellablePromise<string> {
@@ -449,6 +461,15 @@ export function Reveal(generation: number, id: number): $CancellablePromise<void
  */
 export function Rows(generation: number, expanded: number[] | null, mode: string): $CancellablePromise<scan$0.Item[] | null> {
     return $Call.ByID(290369969, generation, expanded, mode);
+}
+
+/**
+ * RowsBy is Rows with the children of each folder sorted by key: "dirs"
+ * (most folders), "avgSize" (largest average file size), "saved" (most
+ * space saved on disk), or anything else for the size.
+ */
+export function RowsBy(generation: number, expanded: number[] | null, mode: string, key: string): $CancellablePromise<scan$0.Item[] | null> {
+    return $Call.ByID(1996188880, generation, expanded, mode, key);
 }
 
 /**
