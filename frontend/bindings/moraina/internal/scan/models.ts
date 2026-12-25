@@ -400,6 +400,14 @@ export interface Origin {
      * the path are refused.
      */
     "remote": boolean;
+
+    /**
+     * LinksUnknown: saved by an older version (snapshot format before
+     * 1.2, or a JSON report), which did not flag a file's further hard
+     * links, and the tree has files that may be such links (see
+     * Tree.MayHideLinks). Their copies may be counted as reclaimable.
+     */
+    "linksUnknown"?: boolean;
 }
 
 /**

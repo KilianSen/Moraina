@@ -118,6 +118,8 @@ export function InsightGroups({ info, mode, rootPath, ...actions }: Props) {
         <span className="text-[12px] text-fg-subtle">
           Worked out from names, sizes and dates; no file was read.
           {info.result?.partial && " The search stopped early on this large folder: some may be missing."}
+          {info.linksUnknown &&
+            " Saved with an older version: hard links may be counted twice (as compressed files and reclaimable copies); rescan for exact figures."}
         </span>
         {info.stale && (
           <span

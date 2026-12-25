@@ -417,6 +417,13 @@ export interface InsightsInfo {
      */
     "stale"?: boolean;
     "result"?: scan$0.InsightResult | null;
+
+    /**
+     * LinksUnknown: the scan was saved by an older version that did not
+     * flag further hard links (scan.Origin.LinksUnknown), so copies made
+     * of hard links may be reported as reclaimable.
+     */
+    "linksUnknown"?: boolean;
 }
 
 /**

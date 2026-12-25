@@ -313,3 +313,37 @@ func TestAddRecentSkipsAutosaves(t *testing.T) {
 		t.Errorf("recent = %v, want %s", got, mine)
 	}
 }
+
+// A scan saved before format 1.2, which did not flag further hard links,
+// says so where its insights may count them twice; a current one does not.
+func TestOpenScanOldLinks(t *testing.T) {
+	t.Setenv(configdir.EnvOverride, t.TempDir())
+	s := &DiskService{}
+	info, err := s.OpenScan(filepath.Join("internal", "snapshot", "testdata", "v1.1.moraina"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Snapshot == nil || !info.Snapshot.LinksUnknown {
+		t.Fatalf("1.1 snapshot: %+v", info.Snapshot)
+	}
+	if in, err := s.Insights(info.Generation, info.RootID, "size"); err != nil || !in.LinksUnknown {
+		t.Fatalf("insights of the 1.1 snapshot %+v, %v", in, err)
+	}
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "f.bin"), 100)
+	sc := s.testScan(t, root)
+	saved := filepath.Join(t.TempDir(), "now"+snapshot.Ext)
+	if err := s.saveScanTo(sc.Generation, saved); err != nil {
+		t.Fatal(err)
+	}
+	info, err = s.OpenScan(saved, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Snapshot.LinksUnknown {
+		t.Fatal("a current snapshot says its hard links are unknown")
+	}
+	if in, err := s.Insights(info.Generation, info.RootID, "size"); err != nil || in.LinksUnknown {
+		t.Fatalf("insights %+v, %v", in, err)
+	}
+}
