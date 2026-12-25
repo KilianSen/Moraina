@@ -56,7 +56,7 @@ func ImportJSON(r io.Reader) (*scan.Tree, Meta, error) {
 	in := &countingReader{r: io.LimitReader(r, maxJSONBytes+1)}
 	if err := json.NewDecoder(bufio.NewReader(in)).Decode(&rep); err != nil {
 		if in.n > maxJSONBytes {
-			return nil, Meta{}, fmt.Errorf("the JSON report is larger than %d MiB; import a snapshot (.dvs) instead", maxJSONBytes>>20)
+			return nil, Meta{}, fmt.Errorf("the JSON report is larger than %d MiB; import a snapshot (.moraina) instead", maxJSONBytes>>20)
 		}
 		return nil, Meta{}, fmt.Errorf("not a moraina-cli JSON report: %w", err)
 	}
@@ -115,7 +115,7 @@ func ImportJSON(r io.Reader) (*scan.Tree, Meta, error) {
 	add(rep.Tree)
 	switch {
 	case tooMany:
-		return nil, Meta{}, fmt.Errorf("the JSON report has more than %d entries; import a snapshot (.dvs) instead", maxJSONRecords)
+		return nil, Meta{}, fmt.Errorf("the JSON report has more than %d entries; import a snapshot (.moraina) instead", maxJSONRecords)
 	case tooLong:
 		return nil, Meta{}, fmt.Errorf("not a moraina-cli JSON report: a name is longer than %d bytes", maxName)
 	}
