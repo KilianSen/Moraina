@@ -102,13 +102,45 @@ func readNative(dev Device) Health {
 		}
 		return h
 	}
+	// A disk behind a USB bridge whose power mode is not known yet is
+	// asked nothing the bridge may pass on to it before satRead's CHECK
+	// POWER MODE says it is awake.
+	gated := usbGated(h.bridge, mayWake)
+	if !gated {
+		readProperties(&h, hd)
+	}
+	if bus == "NVMe" {
+		readNVMeWindows(&h, dev.Path, hd)
+	} else {
+		readATAWindows(&h, dev.Path, hd, mayWake)
+	}
+	if gated && h.HasData() {
+		// satRead found it awake and read it.
+		readProperties(&h, hd)
+	}
+	if h.HasData() {
+		h.Source = SourceNative
+	}
+	return h
+}
+
+// usbGated reports whether a drive behind a USB bridge may be asleep for
+// all that is known (mayWake false): then only satRead, which asks CHECK
+// POWER MODE first, sends it anything.
+func usbGated(b Bridge, mayWake bool) bool {
+	return b.IsUSB() && !mayWake
+}
+
+// readProperties asks the storage stack for the capacity, temperature,
+// unsafe shutdowns and endurance. These queries may reach the drive.
+func readProperties(h *Health, hd windows.Handle) {
 	if b, err := ioctl(hd, ioctlDiskGeometryEx, nil, 256); err == nil && len(b) >= 32 {
 		if n := int64(binary.LittleEndian.Uint64(b[24:])); n > 0 {
 			h.Capacity = n
 		}
 	}
 	if b, err := storageQuery(hd, propDeviceTemperature, 512); err == nil {
-		if applyTemperature(&h, b) {
+		if applyTemperature(h, b) {
 			h.method("temperature-property")
 		}
 	}
@@ -117,20 +149,10 @@ func readNative(dev Device) Health {
 		h.method("unsafe-shutdown-property")
 	}
 	if b, err := storageQuery(hd, propDeviceEndurance, 128); err == nil {
-		if applyEndurance(&h, b) {
+		if applyEndurance(h, b) {
 			h.method("endurance-property")
 		}
 	}
-
-	if bus == "NVMe" {
-		readNVMeWindows(&h, dev.Path, hd)
-	} else {
-		readATAWindows(&h, dev.Path, hd, mayWake)
-	}
-	if h.HasData() {
-		h.Source = SourceNative
-	}
-	return h
 }
 
 var procGetDevicePowerState = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetDevicePowerState")
@@ -225,16 +247,17 @@ func wakeCheck(h *Health, dev Device, hd windows.Handle, ata bool) (asleep bool,
 //
 // Behind a USB bridge, ATA pass-through failing (elevated) says nothing:
 // the bridge takes ATA commands wrapped in SCSI instead, and satRead asks
-// it CHECK POWER MODE that way, sending nothing more while the power mode
-// is unknown (mayWake false). A bridge that takes no ATA commands at all
-// has none to spin the disk up with.
+// it CHECK POWER MODE that way. A disk in use (awake) is read whatever
+// the answer; an idle one only if the answer is "active" (mayWake false:
+// readNative sends nothing else first, see usbGated). A bridge that takes
+// no ATA commands at all has none to spin the disk up with.
 func wakeDecision(h *Health, dev Device, asleep bool, how string, unsure bool, awake func() bool) (bool, string, bool) {
 	mayWake := !mayRotate(dev) || (how == "check-power-mode" && !asleep)
 	if asleep || !unsure || !mayRotate(dev) {
 		return asleep, how, mayWake
 	}
 	if h.bridge.IsUSB() && how != "denied" {
-		return false, how, false
+		return false, how, awake()
 	}
 	if awake() {
 		return false, how, true
@@ -328,6 +351,12 @@ func readNVMeWindows(h *Health, path string, hd windows.Handle) {
 // mayWake: the drive may be asked although its power mode is not known
 // (see satRead).
 func readATAWindows(h *Health, path string, hd windows.Handle, mayWake bool) {
+	if usbGated(h.bridge, mayWake) {
+		// The protocol queries may reach the disk: satRead asks CHECK
+		// POWER MODE first.
+		readATASMARTWindows(h, path, mayWake)
+		return
+	}
 	sectorSize := 512
 	var idb []byte
 	if a, err := withAccess(path, hd, func(x windows.Handle) (err error) {
@@ -383,11 +412,13 @@ func readATASMARTWindows(h *Health, path string, mayWake bool) {
 		return
 	}
 	defer func() { _ = windows.CloseHandle(rh) }()
-	if h.bridge.TriesSAT() && !mayWake {
+	if usbGated(h.bridge, mayWake) {
 		// Its power mode is not known: SMART READ DATA through ATA
 		// pass-through could spin it up, so satRead asks CHECK POWER MODE
-		// first.
-		readSATWindows(h, rh, mayWake)
+		// first. A bridge that takes no SAT is sent nothing.
+		if h.bridge.TriesSAT() {
+			readSATWindows(h, rh, mayWake)
+		}
 		return
 	}
 	data, err := ataSMART(rh, 0xD0)
@@ -421,8 +452,8 @@ func readSATWindows(h *Health, rh windows.Handle, mayWake bool) {
 
 // applySAT reads a drive behind a USB bridge through send (see satRead)
 // and records the outcome in h. A power mode the bridge does not report
-// leaves h.powerUnknown set: Read then lets smartctl, run with -n standby,
-// try, and explains if nothing read the drive.
+// (mayWake false: the disk showed no I/O) leaves h.powerUnknown set: Read
+// then asks it nothing more, smartctl included, and explains.
 func applySAT(h *Health, send satTransport, mayWake bool) {
 	asleep, err := satRead(h, send, mayWake)
 	switch {
@@ -530,6 +561,7 @@ func applyDescriptor(h *Health, b []byte) string {
 	h.Model = cleanString(vendor + " " + product)
 	h.Firmware = str(20)
 	h.Serial = str(24)
+	h.osIdentity()
 	return storageBusTypes[binary.LittleEndian.Uint32(b[28:])]
 }
 

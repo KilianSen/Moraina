@@ -292,10 +292,15 @@ func unreadableAdvice(in AdviceInput) diskmap.Advice {
 			Level: LevelInfo, Title: "The disk is asleep",
 			Text: "It was left in standby rather than woken up just to read its health. Look again while it is in use.",
 		}
-	case h.NotWoken:
+	case h.NotWoken && in.OS == "windows" && !in.Elevated:
 		return diskmap.Advice{
 			Level: LevelInfo, Title: "Not read, to keep the disk asleep",
 			Text: "Without administrator rights Windows cannot tell whether a hard disk that stopped on its own timer is in standby, and reading its health could spin it up. It is read while it is in use (look again then), or at any time as administrator.",
+		}
+	case h.NotWoken:
+		return diskmap.Advice{
+			Level: LevelInfo, Title: "Not read, to keep the disk asleep",
+			Text: "The disk (or its USB bridge or controller) does not tell whether it is in standby, and reading its health could spin it up. It is read while it is in use: look again then.",
 		}
 	case h.Smartctl == "" && h.SmartctlRefused != "":
 		return refusedSmartctlAdvice(in.OS, h.SmartctlRefused)

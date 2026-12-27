@@ -9,6 +9,7 @@ function health(over: Partial<HealthData> = {}): HealthData {
     id: "d0",
     protocol: HealthProtocol.ProtocolNVMe,
     model: "Disk",
+    driveModel: "",
     hasSerial: true,
     firmware: "1",
     capacity: 0,

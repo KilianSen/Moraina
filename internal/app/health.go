@@ -365,7 +365,7 @@ func (s *HealthService) KnownHealth() []DriveVerdict {
 	for _, k := range slices.Sorted(maps.Keys(latest)) {
 		r := s.judged(latest[k], in)
 		out = append(out, DriveVerdict{
-			ID: r.ID, Device: r.Device, Name: cmp.Or(r.Health.Model, r.Drive.Model, r.Device),
+			ID: r.ID, Device: r.Device, Name: cmp.Or(r.Health.Name(), r.Drive.Model, r.Device),
 			Volumes: slices.Clone(r.Volumes), Verdict: r.Verdict, Asleep: r.Health.Asleep, ReadAt: r.ReadAt,
 		})
 	}

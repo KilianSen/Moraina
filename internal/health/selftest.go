@@ -112,10 +112,10 @@ type SelfTestStatus struct {
 	Notes []string `json:"notes"`
 	// ReadAt is when this was read, Unix seconds.
 	ReadAt int64 `json:"readAt"`
-
-	// powerUnknown: the drive's power mode could not be read natively, so
-	// it was not asked (see powerUnknownStatus).
-	powerUnknown bool
+	// PowerUnknown: the drive's power mode could not be read and it showed
+	// no I/O, so it was not asked (see powerUnknownStatus); starting a test
+	// may wake it.
+	PowerUnknown bool `json:"powerUnknown"`
 }
 
 func (s *SelfTestStatus) note(n string) {
@@ -621,7 +621,7 @@ func powerModeOfSense(sense []byte) (mode byte, ok bool) {
 // known) whether a self-test query may read the drive: asleep when it is
 // in standby; proceed false when the mode is not known and the drive may
 // be a spinning disk not known to be awake (mayWake false), which a SMART
-// read could spin up. Then smartctl, run with -n standby, is left to ask.
+// read could spin up. Then nothing more is asked (see powerUnknownStatus).
 func selfTestPowerGate(mode byte, known bool, mayWake func() bool) (asleep, proceed bool) {
 	if known {
 		return ataStandby(mode), !ataStandby(mode)
@@ -630,13 +630,14 @@ func selfTestPowerGate(mode byte, known bool, mayWake func() bool) (asleep, proc
 }
 
 // powerUnknownStatus is the native status of an ATA drive whose power mode
-// could not be read and which may be a spinning disk: it was not asked,
-// as reading SMART could spin it up. smartctl, run with -n standby, is
-// asked next; failing that, a test can still be started natively once the
-// user confirmed waking it (see SelfTester.Start).
+// could not be read and which may be a spinning disk not in use: it was
+// not asked, as reading SMART could spin it up, and smartctl is not asked
+// either (its -n standby relies on the same CHECK POWER MODE, see Read).
+// A test can still be started once the user confirmed it may wake the
+// drive (see SelfTester.Start).
 func powerUnknownStatus(st SelfTestStatus) SelfTestStatus {
 	st.Protocol = ProtocolATA
-	st.powerUnknown = true
+	st.PowerUnknown = true
 	st.note("The drive's power mode could not be read, so its self-test status was not asked, as that could spin it up.")
 	return st
 }

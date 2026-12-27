@@ -362,6 +362,10 @@ export function OpenScans(): $CancellablePromise<$models.OpenScanInfo[] | null> 
  * it shows (and at most maxOwners at a time). Nodes whose owner cannot be
  * read are left out, and so is everything of a scan made on another
  * computer.
+ * 
+ * It returns as soon as ctx is cancelled, with the owners read so far, even
+ * while reads hang (an unreachable share): those finish in the background
+ * into a map nobody reads any more.
  */
 export function Owners(generation: number, ids: number[] | null): $CancellablePromise<{ [_ in `${number}`]?: string } | null> {
     return $Call.ByID(386614386, generation, ids);

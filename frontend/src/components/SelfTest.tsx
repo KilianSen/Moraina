@@ -78,7 +78,8 @@ export function SelfTest({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<SelfTestKind | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // A test asked for on a sleeping drive, waiting for the go-ahead to wake it.
+  // A test asked for on a sleeping drive (or one whose power mode is not
+  // known), waiting for the go-ahead to wake it.
   const [confirmWake, setConfirmWake] = useState<SelfTestKind | null>(null);
   const [now, setNow] = useState(nowSeconds);
   const request = useRef(0);
@@ -153,7 +154,7 @@ export function SelfTest({
   }, [running, load]);
 
   const start = (kind: SelfTestKind, wake: boolean) => {
-    if (st?.asleep && !wake && kind !== SelfTestKind.SelfTestAbort) {
+    if ((st?.asleep || st?.powerUnknown) && !wake && kind !== SelfTestKind.SelfTestAbort) {
       setConfirmWake(kind);
       return;
     }
@@ -176,6 +177,12 @@ export function SelfTest({
           return;
         }
         const msg = errorText(e);
+        if (/may be asleep/i.test(msg) && kind !== SelfTestKind.SelfTestAbort) {
+          // Its power mode could not be read: it may be asleep, or not.
+          setSt((s) => (s ? { ...s, powerUnknown: true } : s));
+          setConfirmWake(kind);
+          return;
+        }
         if (/asleep/i.test(msg) && kind !== SelfTestKind.SelfTestAbort) {
           // It fell asleep since it was last asked.
           setSt((s) => (s ? { ...s, asleep: true } : s));
@@ -295,20 +302,33 @@ function SelfTestBody({
         </Note>
       )}
 
+      {st.powerUnknown && !st.asleep && !confirmWake && (
+        <Note icon={<Moon className="size-3.5" />}>
+          Its power mode could not be read; starting a test may wake it (a hard disk spins up).
+        </Note>
+      )}
+
       {confirmWake && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[12px]">
           <Moon className="size-4 shrink-0 text-warn-text" />
-          <span className="min-w-0 flex-1">
-            The drive is asleep. Starting the {kindLabel(confirmWake).toLowerCase()} test wakes it up
-            {st.protocol === HealthProtocol.ProtocolATA ? " (a hard disk spins up)" : ""}.
-          </span>
+          {st.asleep ? (
+            <span className="min-w-0 flex-1">
+              The drive is asleep. Starting the {kindLabel(confirmWake).toLowerCase()} test wakes it up
+              {st.protocol === HealthProtocol.ProtocolATA ? " (a hard disk spins up)" : ""}.
+            </span>
+          ) : (
+            <span className="min-w-0 flex-1">
+              Its power mode could not be read; starting the {kindLabel(confirmWake).toLowerCase()} test may wake it (a
+              hard disk spins up).
+            </span>
+          )}
           <button
             className={PRIMARY}
             onClick={() => {
               onStart(confirmWake, true);
             }}
           >
-            Wake and start
+            {st.asleep ? "Wake and start" : "Start anyway"}
           </button>
           <button className={BUTTON} onClick={onCancelWake}>
             Cancel

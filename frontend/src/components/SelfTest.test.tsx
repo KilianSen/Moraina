@@ -46,6 +46,7 @@ const status = (over: Partial<SelfTestStatus> = {}): SelfTestStatus => ({
   sudoCommand: "",
   notes: [],
   readAt: 0,
+  powerUnknown: false,
   ...over,
 });
 
@@ -214,6 +215,46 @@ describe("SelfTest", () => {
     fireEvent.click(screen.getByRole("button", { name: "Wake and start" }));
     await flush();
     expect(api.StartSelfTest).toHaveBeenCalledWith(report.device, "short", true);
+  });
+
+  it("says up front that a drive of unknown power mode may be woken, and asks first", async () => {
+    api.SelfTestStatus.mockResolvedValue(
+      status({
+        known: false,
+        powerUnknown: true,
+        notes: ["The drive's power mode could not be read, so its self-test status was not asked."],
+      }),
+    );
+    api.StartSelfTest.mockResolvedValue(
+      status({ running: true, runningKind: SelfTestKind.SelfTestShort, progress: 0 }),
+    );
+    render(<SelfTest report={report} />);
+    await flush();
+    expect(screen.getByText(/power mode could not be read; starting a test may wake it/)).toBeTruthy();
+    expect(screen.queryByText(/is asleep/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Short test/ }));
+    expect(api.StartSelfTest).not.toHaveBeenCalled();
+    expect(screen.getByText(/starting the short test may wake it/)).toBeTruthy();
+    expect(screen.queryByText(/was not asked about its tests/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start anyway" }));
+    await flush();
+    expect(api.StartSelfTest).toHaveBeenCalledWith(report.device, "short", true);
+  });
+
+  it("asks on a may-be-asleep error without calling the drive asleep", async () => {
+    api.SelfTestStatus.mockResolvedValue(status({ known: false }));
+    api.StartSelfTest.mockRejectedValueOnce(
+      new Error("the drive may be asleep: starting a self-test would wake it up, confirm to go ahead"),
+    );
+    render(<SelfTest report={report} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: /Short test/ }));
+    await flush();
+    expect(api.StartSelfTest).toHaveBeenCalledWith(report.device, "short", false);
+    expect(screen.getByText(/starting the short test may wake it/)).toBeTruthy();
+    expect(screen.queryByText(/The drive is asleep/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Start anyway" })).toBeTruthy();
   });
 
   it("offers to restart as administrator when not elevated", async () => {

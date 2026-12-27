@@ -93,16 +93,21 @@ var sdName = regexp.MustCompile(`^sd[a-z]+$`)
 
 // readSATLinux reads a SCSI disk (SATA through libata, a USB bridge)
 // through ATA PASS-THROUGH. It needs root; for others it changes nothing
-// and returns false. A disk that may rotate and whose power mode cannot
-// be read is not asked further (false, h.powerUnknown set): smartctl, run
-// with -n standby, checks it its own way.
-func readSATLinux(h *Health, name string, mayWake bool) bool {
+// and returns false. A disk whose power mode cannot be read is asked
+// further only if awake (it does not rotate, or its I/O counters show it
+// in use); otherwise it is not (false, h.powerUnknown set), and Read
+// leaves it unread, smartctl included.
+func readSATLinux(h *Health, name string, awake func() bool) bool {
 	f, err := os.OpenFile(filepath.Join(devDir, name), os.O_RDONLY|unix.O_NONBLOCK, 0) //nolint:gosec // G304: a disk below /dev named by sysfs
 	if err != nil {
 		return false
 	}
 	defer func() { _ = f.Close() }()
-	asleep, err := satRead(h, sgTransport(f.Fd()), mayWake)
+	send := sgTransport(f.Fd())
+	asleep, err := satRead(h, send, false)
+	if errors.Is(err, errPowerUnknown) && awake() {
+		asleep, err = satRead(h, send, true)
+	}
 	switch {
 	case asleep:
 		h.Asleep = true
@@ -112,7 +117,7 @@ func readSATLinux(h *Health, name string, mayWake bool) bool {
 	case errors.Is(err, unix.EPERM), errors.Is(err, unix.EACCES):
 		return false
 	case errors.Is(err, errPowerUnknown):
-		// Read explains if smartctl does not read it either.
+		// Read explains.
 		h.powerUnknown = true
 		h.method("power-state(unknown)")
 		return false

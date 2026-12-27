@@ -382,8 +382,22 @@ func TestSelfTesterPowerUnknown(t *testing.T) {
 	}
 	tester.native = ops
 	st := tester.Status(context.Background(), testDev)
-	if st.Protocol != ProtocolATA || !st.CanStart || st.StartVia != "native" || st.Asleep || len(st.Notes) != 1 {
+	if st.Protocol != ProtocolATA || !st.CanStart || st.StartVia != "native" || st.Asleep || !st.PowerUnknown || len(st.Notes) != 1 {
 		t.Fatalf("status: %+v", st)
+	}
+	// smartctl is installed but not run: its -n standby would be ignored
+	// where CHECK POWER MODE gets no answer.
+	ran := false
+	tester.smartctl = func() string { return "/usr/sbin/smartctl" }
+	tester.run = func(context.Context, string, []string) ([]byte, int, error) {
+		ran = true
+		return nil, 0, errors.New("must not run")
+	}
+	if st := tester.Status(context.Background(), testDev); ran || !st.PowerUnknown || len(st.Notes) != 1 {
+		t.Fatalf("smartctl ran %v: %+v", ran, st)
+	}
+	tester.run = func(context.Context, string, []string) ([]byte, int, error) {
+		return nil, 0, errors.New("smartctl must not run")
 	}
 	if err := tester.Start(context.Background(), testDev, SelfTestShort, false); !errors.Is(err, ErrSelfTestMayBeAsleep) || len(f.sent) != 0 {
 		t.Fatalf("start unconfirmed: %v, sent %v", err, f.sent)

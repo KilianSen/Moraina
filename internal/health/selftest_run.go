@@ -158,8 +158,10 @@ func (t *SelfTester) status(ctx context.Context, dev Device) SelfTestStatus {
 	}
 	native := st
 	// Unelevated on Windows, smartctl cannot ask a disk whether it is in
-	// standby either (see Read): it is not run then.
-	skip := t.goos == "windows" && native.NeedsAdmin && (t.elevated == nil || !t.elevated())
+	// standby either (see Read): it is not run then. Nor on a disk whose
+	// power mode could not be read and that is not in use: smartctl's
+	// -n standby would be ignored where CHECK POWER MODE gets no answer.
+	skip := (t.goos == "windows" && native.NeedsAdmin && (t.elevated == nil || !t.elevated())) || native.PowerUnknown
 	if sd := SmartctlDevice(t.goos, dev.Path); smartctl != "" && sd != "" && !skip {
 		out, code, rerr := t.run(ctx, smartctl, smartctlStatusArgs(sd))
 		if rerr == nil {
@@ -182,7 +184,7 @@ func (t *SelfTester) status(ctx context.Context, dev Device) SelfTestStatus {
 		}
 	}
 	if native.Log == nil {
-		native = SelfTestStatus{Device: dev.Path, Protocol: native.Protocol, NeedsAdmin: native.NeedsAdmin, Progress: -1, Log: []SelfTestEntry{}, powerUnknown: native.powerUnknown}
+		native = SelfTestStatus{Device: dev.Path, Protocol: native.Protocol, NeedsAdmin: native.NeedsAdmin, Progress: -1, Log: []SelfTestEntry{}, PowerUnknown: native.PowerUnknown}
 	}
 	native.Notes = notes
 	return t.finish(native, dev, smartctl)
@@ -259,7 +261,7 @@ func (t *SelfTester) Start(ctx context.Context, dev Device, kind SelfTestKind, w
 	switch {
 	case st.Asleep && !wake:
 		return ErrSelfTestAsleep
-	case st.powerUnknown && !wake:
+	case st.PowerUnknown && !wake:
 		return ErrSelfTestMayBeAsleep
 	case kind != SelfTestAbort && st.Known && !st.Supported:
 		return ErrSelfTestNoSupport

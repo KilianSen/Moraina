@@ -113,13 +113,110 @@ func TestMayRotate(t *testing.T) {
 // nothing else read, is marked not woken, with a note that is true.
 func TestNotePowerUnknown(t *testing.T) {
 	h := Health{powerUnknown: true}
-	notePowerUnknown(&h, "")
-	if !h.NotWoken || len(h.Notes) != 1 || !strings.Contains(h.Notes[0], "install it") || strings.Contains(h.Notes[0], "USB") {
-		t.Errorf("no smartctl: %+v", h)
+	notePowerUnknown(&h)
+	if !h.NotWoken || len(h.Notes) != 1 || strings.Contains(h.Notes[0], "install") || strings.Contains(h.Notes[0], "USB") || !strings.Contains(h.Notes[0], "in use") {
+		t.Errorf("drive: %+v", h)
 	}
 	h = Health{powerUnknown: true, bridge: Bridge{Kind: BridgeUnknown}}
-	notePowerUnknown(&h, "/usr/sbin/smartctl")
-	if !h.NotWoken || len(h.Notes) != 1 || strings.Contains(h.Notes[0], "install") || !strings.Contains(h.Notes[0], "USB bridge") {
-		t.Errorf("smartctl, bridge: %+v", h)
+	notePowerUnknown(&h)
+	if !h.NotWoken || len(h.Notes) != 1 || !strings.Contains(h.Notes[0], "USB bridge") {
+		t.Errorf("bridge: %+v", h)
+	}
+}
+
+// smartctl is not run on a disk whose power mode is unknown (its -n
+// standby would be ignored) nor on one not woken; it is where the power
+// mode is known.
+func TestAskSmartctl(t *testing.T) {
+	const sc = "/usr/sbin/smartctl"
+	for _, c := range []struct {
+		name string
+		h    Health
+		sc   string
+		want bool
+	}{
+		{"awake", Health{Protocol: ProtocolATA}, sc, true},
+		{"no smartctl", Health{Protocol: ProtocolATA}, "", false},
+		{"power unknown", Health{Protocol: ProtocolATA, powerUnknown: true}, sc, false},
+		{"not woken", Health{Protocol: ProtocolATA, NotWoken: true}, sc, false},
+		{"asleep (smartctl -n standby agrees)", Health{Protocol: ProtocolATA, Asleep: true}, sc, true},
+	} {
+		if got := askSmartctl(&c.h, c.sc); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
+// A disk in a USB enclosure keeps its ID and its last figures when it is
+// read awake (its own model and serial through SAT), then asleep (only
+// the enclosure's identity), then awake again; an internal drive's ID is
+// made the same way.
+func TestUSBIdentityStable(t *testing.T) {
+	dev := Device{Path: `\\.\PhysicalDrive4`, Info: drive.Info{Bus: "USB"}}
+	reading := func(awake bool) Health {
+		h := Health{Device: dev.Path, Protocol: ProtocolUnknown, Model: "JMicron Generic", bridge: Bridge{Kind: BridgeSAT}}
+		h.osIdentity() // the bridge reports no serial
+		if awake {
+			if _, err := satRead(&h, newFakeDrive().send, true); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			h.Asleep = true
+		}
+		finish(&h, dev)
+		return h
+	}
+	a1 := reading(true)
+	if a1.Model != "JMicron Generic" || a1.DriveModel != "WDC WD40EFRX-68N32N0" || a1.Name() != "WDC WD40EFRX-68N32N0" || a1.Serial != "WD-WCC7K0000000" || !a1.HasSerial {
+		t.Fatalf("awake: %+v", a1)
+	}
+	s := reading(false)
+	if s.ID != a1.ID {
+		t.Errorf("asleep ID %s, awake %s", s.ID, a1.ID)
+	}
+	c := CarryOver(s, a1, 100)
+	if !c.HasData() || c.StaleAt != 100 || !c.Asleep || c.ID != a1.ID || c.Name() != a1.DriveModel {
+		t.Errorf("carried: %+v", c)
+	}
+	if a2 := reading(true); a2.ID != a1.ID {
+		t.Errorf("awake again: ID %s, was %s", a2.ID, a1.ID)
+	}
+
+	// An internal drive: the ID is the OS's model and serial, as before.
+	h := Health{Model: "Samsung SSD 870 EVO 1TB", Serial: "S6PX"}
+	h.osIdentity()
+	finish(&h, Device{Path: `\\.\PhysicalDrive0`})
+	if h.ID != DeviceID("Samsung SSD 870 EVO 1TB", "S6PX", `\\.\PhysicalDrive0`) || h.Name() != h.Model {
+		t.Errorf("internal: %+v", h)
+	}
+}
+
+// smartctl's model fills DriveModel only where it differs from the OS's.
+func TestMergeDriveModel(t *testing.T) {
+	h := Health{Model: "WDC WD40EFRX-68N"}
+	merge(&h, Health{Model: "WDC WD40EFRX-68N32N0"})
+	if h.Model != "WDC WD40EFRX-68N" || h.DriveModel != "WDC WD40EFRX-68N32N0" {
+		t.Errorf("%+v", h)
+	}
+	h = Health{Model: "Same"}
+	merge(&h, Health{Model: "Same"})
+	if h.DriveModel != "" {
+		t.Errorf("same: %+v", h)
+	}
+}
+
+func TestParseBlockStat(t *testing.T) {
+	at := time.Unix(5, 0)
+	c, err := parseBlockStat("  1200 30 9600 400 500 10 4000 300 2 700 700 0 0 0 0\n", at)
+	if err != nil || c.reads != 1200 || c.writes != 500 || c.bytesRead != 9600 || c.bytesWrit != 4000 || c.inFlight != 2 || !c.at.Equal(at) {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if _, err := parseBlockStat("1 2 3", at); err == nil {
+		t.Error("short stat accepted")
+	}
+	// Requests under way count as use without an earlier sample.
+	var a activity
+	if !a.awake("sdb", func() (ioCounters, error) { return c, nil }, func(time.Duration) { t.Error("probed") }) {
+		t.Error("in-flight I/O not counted as awake")
 	}
 }
