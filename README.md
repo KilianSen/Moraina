@@ -146,8 +146,12 @@ each release (see [docs/RELEASING.md](docs/RELEASING.md#screenshots)).</sub>
   written, wear, spare blocks, bad sectors and the drive's own verdict, with
   plain-language advice. Read natively where the system allows it without
   administrator rights (NVMe on Windows, sysfs on Linux), otherwise through
-  `smartctl` if smartmontools is installed (the only way on macOS). A
-  sleeping hard disk is not woken up.
+  `smartctl` if smartmontools is installed (macOS itself shares only the
+  overall SMART verdict). Drives in USB enclosures are read through the
+  standard ATA pass-through most USB-to-SATA bridges support, or through
+  smartctl for USB-to-NVMe bridges; the member drives of Linux md RAID and
+  Windows Storage Spaces are listed and read on their own. A sleeping hard
+  disk is not woken up.
 - **Disk map**: where the scanned files lie on the volume, cell by cell,
   with fragmented files marked, how fragmented the drive is, its type (SSD
   or hard disk, bus, TRIM) and what the platform's own tools advise

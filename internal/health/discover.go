@@ -23,8 +23,62 @@ type Disk struct {
 // volumes on it, in the order first seen. Volumes whose device is unknown
 // are left out, and so are volumes whose lookup does not return within
 // LookupTimeout (see Lookups).
+//
+// A volume on several disks (Linux md RAID, LVM across disks, a Storage
+// Spaces virtual disk on Windows) gives each of its disks, marked with
+// Member, so that they are read on their own; a Storage Spaces virtual
+// disk stays listed too.
 func Discover(paths []string) []Disk {
-	return discover(paths, lookups.Of)
+	return expandMembers(discover(paths, lookups.Of), platformMembers)
+}
+
+// expandMembers replaces each disk that lies on several disks by those
+// disks (drive.Info.Members, as found on Linux), and adds after a disk the
+// members members finds for it (Storage Spaces), each device once.
+func expandMembers(disks []Disk, members func(Disk) []Disk) []Disk {
+	out := make([]Disk, 0, len(disks))
+	index := map[string]int{}
+	add := func(d Disk) {
+		key := strings.ToLower(d.Path)
+		if i, ok := index[key]; ok {
+			for _, v := range d.Volumes {
+				if !slices.Contains(out[i].Volumes, v) {
+					out[i].Volumes = append(out[i].Volumes, v)
+				}
+			}
+			return
+		}
+		index[key] = len(out)
+		out = append(out, d)
+	}
+	for i := range disks {
+		d := disks[i]
+		if len(d.Info.Members) > 1 {
+			for j := range d.Info.Members {
+				m := &d.Info.Members[j]
+				if m.Device == "" || skipDevice(m.Device) {
+					continue
+				}
+				add(Disk{Device{Path: m.Device, Info: *m, Member: d.Info.Array}, slices.Clone(d.Volumes)})
+			}
+			continue
+		}
+		var extra []Disk
+		if members != nil {
+			extra = members(d)
+		}
+		if len(extra) > 0 {
+			d.Member = extra[0].Member
+		}
+		add(d)
+		for j := range extra {
+			if extra[j].Volumes == nil {
+				extra[j].Volumes = slices.Clone(d.Volumes)
+			}
+			add(extra[j])
+		}
+	}
+	return out
 }
 
 // LookupTimeout bounds finding the device of one volume.

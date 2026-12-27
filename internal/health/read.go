@@ -29,14 +29,26 @@ func Read(ctx context.Context, dev Device, smartctl string) Health {
 	if IsVirtual(dev) {
 		// Nothing to read: no SMART behind a virtual disk.
 		h.Virtual, h.NeedsAdmin, h.Notes = true, false, nil
+		if strings.EqualFold(dev.Info.Bus, "Storage Spaces") {
+			h.behind = behindSpaces
+			if dev.Member != "" {
+				h.behind = behindSpacesMembers
+			}
+		}
 		finish(&h, dev)
 		return h
+	}
+	if dev.Member != "" {
+		h.note("Part of " + dev.Member + ": the volumes on it lie on all of its drives.")
+	}
+	if !h.complete() && !h.Asleep && !h.NotWoken {
+		readPlatform(ctx, dev, &h)
 	}
 	// A disk not woken is not handed to smartctl either: unelevated on
 	// Windows it cannot tell standby apart any better.
 	if !h.complete() && smartctl != "" && !h.NotWoken {
 		if sd := SmartctlDevice(runtime.GOOS, dev.Path); sd != "" {
-			s, err := RunSmartctl(ctx, smartctl, sd)
+			s, err := RunSmartctlType(ctx, smartctl, sd, h.bridge.SmartctlType())
 			switch {
 			case errors.Is(err, errNeedsAdmin):
 				h.NeedsAdmin = true
@@ -50,6 +62,9 @@ func Read(ctx context.Context, dev Device, smartctl string) Health {
 				merge(&h, s)
 			}
 		}
+	}
+	if !h.HasData() && h.bridge.IsUSB() && !h.Asleep && !h.NotWoken && !h.NeedsAdmin {
+		noteBridge(&h, h.bridge, smartctl)
 	}
 	finish(&h, dev)
 	return h

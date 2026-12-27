@@ -96,6 +96,7 @@ func fromPlist(d map[string]string) Info {
 		info.Bus = bus
 	}
 	info.Model = strings.TrimSpace(d["MediaName"])
+	info.SMARTStatus = strings.TrimSpace(d["SMARTStatus"])
 	info.Removable = d["Removable"] == "true" || d["RemovableMedia"] == "true" || d["Internal"] == "false"
 	if dev := d["ParentWholeDisk"]; dev != "" {
 		info.Device = dev

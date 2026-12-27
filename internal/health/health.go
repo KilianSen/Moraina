@@ -13,11 +13,28 @@
 //   - Linux: sysfs gives model, serial, firmware and capacity, and hwmon
 //     the temperature of NVMe drives (and of SATA drives with the drivetemp
 //     module) to every user; the NVMe log page (NVME_IOCTL_ADMIN_CMD) needs
-//     root. ATA SMART is left to smartctl.
-//   - macOS: smartctl only. The SMART data of internal Apple SSDs is behind
-//     the private IONVMeFamily user client and ATA SMART behind the IOKit
-//     SMARTLib plugin, both COM-style IOKit interfaces that would need cgo;
-//     smartmontools implements both and is one brew install away.
+//     root, and so does ATA SMART, read through SCSI ATA PASS-THROUGH
+//     (SG_IO, see sat.go) from SATA disks (libata translates it) and disks
+//     in USB enclosures.
+//   - USB enclosures: the bridge is named by its USB vendor and product ID
+//     (sysfs; the Plug and Play tree on Windows). USB-to-SATA bridges take
+//     SAT (ATA PASS-THROUGH, sent on Windows through IOCTL_SCSI_PASS_THROUGH
+//     as administrator); USB-to-NVMe bridges (JMicron, Realtek, ASMedia)
+//     pass NVMe commands only through vendor commands, left to smartctl
+//     with the matching -d type (see usbbridge.go).
+//   - RAID and Storage Spaces: the members of a Linux md array (or LVM
+//     across disks) are read one by one; Windows' storage management (WMI)
+//     lists the physical disks of a Storage Spaces virtual disk and gives
+//     its own verdict, and as administrator its reliability counters, for
+//     disks the native reader got little from (see wmi_windows.go). A RAID
+//     controller's volume is reported as such.
+//   - macOS: diskutil's overall SMART verdict, smartctl for the rest. The
+//     SMART data of internal Apple SSDs is behind the IONVMeFamily SMART
+//     plugin and ATA SMART behind the IOKit SMARTLib plugin, COM-style
+//     plugin interfaces called through function tables. Reached without
+//     cgo (purego), a wrong table offset would crash the app, and there is
+//     no Mac to test on; smartmontools implements both and is one brew
+//     install away.
 //
 // Everywhere, smartctl (smartmontools) fills in what the native readers did
 // not get, if it is installed. Nothing here writes to a device.
@@ -167,6 +184,11 @@ type Health struct {
 	// attributes 241 / 242 rather than the Device Statistics, so a value
 	// from smartctl, which knows each vendor's unit, replaces them.
 	dataFromAttrs bool
+	// bridge is the USB bridge the drive sits behind, if any; behind says
+	// what keeps its health from being read (see coverage.go), "" if
+	// nothing known does.
+	bridge Bridge
+	behind string
 }
 
 // Device is a physical device to read.
@@ -175,6 +197,10 @@ type Device struct {
 	Path string
 	// Info is what package drive knows about it.
 	Info drive.Info
+	// Member names the array or pool the device is a member of ("md0",
+	// "Storage Spaces pool Pool1"), "" if none: its volumes lie on all of
+	// that array's members.
+	Member string
 }
 
 // ErrUnsupported is returned where there is no native way to ask.
