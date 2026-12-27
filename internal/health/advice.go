@@ -57,6 +57,9 @@ type AdviceInput struct {
 	Baseline *Sample
 	// Summary is what the history says (rates, estimate), may be zero.
 	Summary Summary
+	// Limits are the user's thresholds; the zero value is the built-in
+	// rules.
+	Limits Limits
 }
 
 // Advise returns the recommendations about a drive's health, the most
@@ -65,11 +68,11 @@ func Advise(in AdviceInput) []diskmap.Advice {
 	h := &in.Health
 	var all []diskmap.Advice
 	all = append(all, verdictAdvice(h)...)
-	if a := wearAdvice(h, in.Summary); a != nil {
+	if a := wearAdvice(h, in.Summary, in.Limits.wear()); a != nil {
 		all = append(all, *a)
 	}
 	all = append(all, sectorAdvice(h, in.Baseline)...)
-	if a := tempAdvice(h, in.Kind); a != nil {
+	if a := tempAdvice(h, in.Kind, in.Limits); a != nil {
 		all = append(all, *a)
 	}
 	warned := slices.ContainsFunc(all, func(a diskmap.Advice) bool { return a.Level == LevelWarn })
@@ -114,7 +117,7 @@ func verdictAdvice(h *Health) []diskmap.Advice {
 	return out
 }
 
-func wearAdvice(h *Health, sum Summary) *diskmap.Advice {
+func wearAdvice(h *Health, sum Summary, high int) *diskmap.Advice {
 	p := h.PercentUsed
 	switch {
 	case p == nil:
@@ -124,7 +127,7 @@ func wearAdvice(h *Health, sum Summary) *diskmap.Advice {
 			Level: LevelWarn, Title: fmt.Sprintf("Rated endurance used up (%d%%)", *p),
 			Text: "The drive has been written as much as its maker rates it for. Many keep working well past this, but keep backups current and watch the error counters.",
 		}
-	case *p >= wearHigh:
+	case *p >= high:
 		return &diskmap.Advice{
 			Level: LevelWarn, Title: fmt.Sprintf("%d%% of rated endurance used", *p),
 			Text: "The drive is nearing the end of its rated life. Keep backups current and plan its replacement.",
@@ -241,7 +244,7 @@ func countersNote(h *Health) string {
 	return ""
 }
 
-func tempAdvice(h *Health, kind drive.Kind) *diskmap.Advice {
+func tempAdvice(h *Health, kind drive.Kind, lim Limits) *diskmap.Advice {
 	bit := h.CriticalWarning != nil && *h.CriticalWarning&NVMeWarnTemperature != 0
 	if h.Temperature == nil {
 		if bit {
@@ -250,13 +253,7 @@ func tempAdvice(h *Health, kind drive.Kind) *diskmap.Advice {
 		return nil
 	}
 	t := *h.Temperature
-	limit, from := tempSSD, "SSDs"
-	if kind == drive.KindHDD {
-		limit, from = tempHDD, "hard disks"
-	}
-	if h.TempWarning != nil && *h.TempWarning > 0 {
-		limit, from = *h.TempWarning, "the drive's warning limit"
-	}
+	limit, from := tempLimit(h, kind, lim)
 	if t < limit && bit {
 		// Its own limits say so (too cold, or a sensor other than the
 		// composite temperature).

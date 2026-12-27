@@ -192,6 +192,18 @@ export enum Protocol {
 };
 
 /**
+ * Reason is one finding behind a verdict.
+ */
+export interface Reason {
+    /**
+     * Level is what the finding alone would make the verdict: replace,
+     * watch, or info for what is fine or only worth knowing.
+     */
+    "level": VerdictLevel;
+    "text": string;
+}
+
+/**
  * Sample is one reading of a drive's health. Fields the drive did not
  * give are nil.
  */
@@ -253,3 +265,45 @@ export interface Summary {
      */
     "baseline": Sample | null;
 }
+
+/**
+ * Verdict is the overall health of a drive.
+ */
+export interface Verdict {
+    "level": VerdictLevel;
+
+    /**
+     * Summary says in a sentence what to do.
+     */
+    "summary": string;
+
+    /**
+     * Reasons are the findings, the most serious first.
+     */
+    "reasons": Reason[] | null;
+
+    /**
+     * StaleAt is set (Unix seconds) when the verdict is of figures carried
+     * over from an earlier reading (Health.StaleAt).
+     */
+    "staleAt": number;
+}
+
+/**
+ * VerdictLevel is a drive's verdict.
+ */
+export enum VerdictLevel {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The verdicts, and the level of a reason that is only information.
+     */
+    VerdictGood = "good",
+    VerdictWatch = "watch",
+    VerdictReplace = "replace",
+    VerdictUnknown = "unknown",
+    ReasonInfo = "info",
+};

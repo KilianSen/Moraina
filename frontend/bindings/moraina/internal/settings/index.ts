@@ -18,6 +18,7 @@ export type {
     Duplicates,
     Elevation,
     FileActions,
+    HealthLimits,
     Integration,
     Scan,
     Settings,
