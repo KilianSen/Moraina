@@ -12,7 +12,7 @@ import (
 func runAdmin(string) error { return errors.ErrUnsupported }
 
 // exeOnPath reports whether the installer's PATH folder (bin next to this
-// executable: moraina.cmd and moraina-cli.exe) or this executable's own
+// executable: the moraina.exe launcher and moraina-cli.exe) or this executable's own
 // folder (a portable Moraina the user put on the PATH) is on the user's or
 // the system's PATH in the registry: what a terminal opened now gets, not
 // the PATH Moraina started with.

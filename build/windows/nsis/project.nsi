@@ -17,7 +17,8 @@ Unicode true
 ## For a installer with both architectures:
 ## > makensis -DARG_WAILS_AMD64_BINARY=..\..\bin\app-amd64.exe -DARG_WAILS_ARM64_BINARY=..\..\bin\app-arm64.exe
 ## Add -DARG_MORAINA_CLI_BINARY=..\..\bin\moraina-cli.exe to bundle the command-line tool
-## (same architecture; build/windows/Taskfile.yml does).
+## (same architecture; build/windows/Taskfile.yml does). -DARG_MORAINA_LAUNCHER_BINARY=..\..\bin\moraina-launcher.exe
+## (cmd/moraina-launcher, same architecture) is required: it becomes bin\moraina.exe and edits the PATH.
 ####
 ## The following information is taken from the wails_tools.nsh file, but they can be overwritten here.
 ####
@@ -141,11 +142,16 @@ Var firstInstall
 
 # The PATH: $INSTDIR\bin is added to the user's PATH (an install for one
 # user) or the system's (for all users). It holds only moraina-cli.exe and
-# moraina.cmd, which starts $INSTDIR\moraina.exe: on the PATH, the install
-# folder itself would make "uninstall" run Moraina's uninstaller.
-# Installers before bin\ added $INSTDIR; applyPath moves that entry.
-# path.ps1 edits the PATH, as NSIS strings would cut a long one at 1024
-# characters.
+# moraina.exe, the launcher (cmd/moraina-launcher), which starts
+# $INSTDIR\moraina.exe: on the PATH, the install folder itself would make
+# "uninstall" run Moraina's uninstaller. Installers before bin\ added
+# $INSTDIR; applyPath moves that entry, and the entries of an earlier
+# install into another folder. The launcher edits the PATH (moraina.path):
+# NSIS strings would cut a long one at 1024 characters, and a PowerShell
+# script can be blocked by Group Policy or Constrained Language Mode.
+!ifndef ARG_MORAINA_LAUNCHER_BINARY
+    !error "Pass -DARG_MORAINA_LAUNCHER_BINARY=<moraina-launcher.exe> (build/windows/Taskfile.yml: build:launcher)."
+!endif
 !if "${WAILS_INSTALL_SCOPE}" == "user"
     !define MORAINA_PATH_SCOPE user
 !else
@@ -160,6 +166,10 @@ Var pathChoice
 # pathDir is the folder moraina.path adds or removes.
 Var pathDir
 
+# oldDir is the folder the uninstall entry named before this install
+# (registeredDir in .onInit), "" if none.
+Var oldDir
+
 # The components page's only choice, ticked unless the last install was
 # told not to; a silent install ignores it. Its work is done at the end of
 # the install (applyPath), which also takes the entry out when it is
@@ -167,18 +177,20 @@ Var pathDir
 Section "Add Moraina to PATH" SecPath
 SectionEnd
 
-# moraina.path runs path.ps1 ACTION (add, remove) for $pathDir and leaves
-# its exit code in $0: 0 changed, 2 nothing to do, else failed. The folder
-# goes in an environment variable, so that no quoting can go wrong.
+# moraina.path runs the launcher in $INSTDIR\bin to ACTION (add, remove)
+# $pathDir and leaves its exit code in $0: 0 changed, 2 nothing to do,
+# else failed (1, or the launcher could not run). The launcher tells
+# Explorer about a change (WM_SETTINGCHANGE). --dir comes last: a folder
+# ending in a backslash would make its closing quote a literal one, which
+# the launcher drops.
 !macro moraina.path ACTION
-    InitPluginsDir
-    File "/oname=$PLUGINSDIR\path.ps1" "path.ps1"
-    System::Call 'kernel32::SetEnvironmentVariable(t "MORAINA_PATH_DIR", t "$pathDir")'
-    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\path.ps1" -Action ${ACTION} -Scope ${MORAINA_PATH_SCOPE}'
-    Pop $0
-    ${If} $0 == 0
-        # Explorer, and the programs it starts, read the new PATH.
-        SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+    StrCpy $0 1
+    ${If} ${FileExists} "$INSTDIR\bin\${PRODUCT_EXECUTABLE}"
+        ClearErrors
+        ExecWait '"$INSTDIR\bin\${PRODUCT_EXECUTABLE}" --moraina-path ${ACTION} --scope ${MORAINA_PATH_SCOPE} --dir "$pathDir"' $0
+        ${If} ${Errors}
+            StrCpy $0 1
+        ${EndIf}
     ${EndIf}
 !macroend
 
@@ -190,14 +202,33 @@ SectionEnd
 # before the option (no AddToPath yet), not after the user took the entry
 # out, and not on a first install either (AddToPath stays unset, so the
 # next interactive install offers the box ticked). The one exception is
-# moving the entry of an installer before bin\, which the user chose.
+# moving an entry the user chose: that of an installer before bin\, or
+# that of an earlier install into another folder, whose copy of Moraina
+# would otherwise still start for "moraina" (it comes first on the PATH).
 Function applyPath
     SetRegView 64
-    StrCpy $1 2
+    StrCpy $1 2 # 0: an entry was removed, it moves to $INSTDIR\bin
     ${If} $pathChoice == 1
         StrCpy $pathDir "$INSTDIR"
         !insertmacro moraina.path remove
-        StrCpy $1 $0 # 0: $INSTDIR was on the PATH, its entry moves to bin
+        ${If} $0 == 0
+            StrCpy $1 0
+        ${EndIf}
+        ${If} $oldDir != ""
+        ${AndIf} $oldDir != $INSTDIR # NSIS compares ignoring case
+            StrCpy $pathDir "$oldDir\bin"
+            !insertmacro moraina.path remove
+            ${If} $0 == 0
+                StrCpy $1 0
+                DetailPrint "Removed $pathDir (an earlier install) from the PATH."
+            ${EndIf}
+            StrCpy $pathDir "$oldDir"
+            !insertmacro moraina.path remove
+            ${If} $0 == 0
+                StrCpy $1 0
+                DetailPrint "Removed $pathDir (an earlier install) from the PATH."
+            ${EndIf}
+        ${EndIf}
     ${EndIf}
     StrCpy $pathDir "$INSTDIR\bin"
     ${If} ${Silent}
@@ -294,6 +325,7 @@ Function .onInit
    !insertmacro wails.checkArchitecture
 
    Call registeredDir
+   StrCpy $oldDir $1
    ${If} $1 == ""
        StrCpy $firstInstall 1
    ${Else}
@@ -332,7 +364,10 @@ Section
     !ifdef ARG_MORAINA_CLI_BINARY
         File "/oname=moraina-cli.exe" "${ARG_MORAINA_CLI_BINARY}"
     !endif
-    File "moraina.cmd"
+    # The launcher (cmd/moraina-launcher); installers before it put
+    # moraina.cmd here.
+    File "/oname=${PRODUCT_EXECUTABLE}" "${ARG_MORAINA_LAUNCHER_BINARY}"
+    Delete "$INSTDIR\bin\moraina.cmd"
     SetOutPath $INSTDIR
     # The license and the third-party notices (go run ./tools/notices).
     File "/oname=LICENSE.txt" "..\..\..\LICENSE"
@@ -476,20 +511,25 @@ FunctionEnd
 Section "uninstall" 
     !insertmacro wails.setShellContext
 
+    # The PATH entry, if there is one (applyPath; installers before bin\
+    # added $INSTDIR itself), while the launcher that removes it is there.
+    StrCpy $pathDir "$INSTDIR\bin"
+    !insertmacro moraina.path remove
+    ${If} $0 != 0
+    ${AndIf} $0 != 2
+        DetailPrint "Could not remove $pathDir from the PATH ($0)."
+    ${EndIf}
+    StrCpy $pathDir "$INSTDIR"
+    !insertmacro moraina.path remove
+
     # Only what the installer put there: the folder may hold other files
     # (it is removed below only if it is empty then).
     Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
     Delete "$INSTDIR\moraina-cli.exe"
     Delete "$INSTDIR\bin\moraina-cli.exe"
+    Delete "$INSTDIR\bin\${PRODUCT_EXECUTABLE}"
     Delete "$INSTDIR\bin\moraina.cmd"
     RMDir "$INSTDIR\bin"
-
-    # The PATH entry, if there is one (applyPath; installers before bin\
-    # added $INSTDIR itself).
-    StrCpy $pathDir "$INSTDIR\bin"
-    !insertmacro moraina.path remove
-    StrCpy $pathDir "$INSTDIR"
-    !insertmacro moraina.path remove
     Delete "$INSTDIR\LICENSE.txt"
     Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
 
