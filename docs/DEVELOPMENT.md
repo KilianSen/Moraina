@@ -90,6 +90,7 @@ The main packages; the smaller ones (`settings`, `history`, `volumes`,
 | `internal/report` | HTML, Excel, CSV and text export |
 | `frontend/src` | React UI |
 | `cmd/moraina-cli` | Command-line scanner and benchmark |
+| `cmd/moraina-launcher` | The Windows installer's `bin\moraina.exe`: starts Moraina from the PATH; edits the PATH for the installer |
 | `tools/` | `demofs` and `screenshots` (README screenshots), `nextversion` (CalVer), `updatekey` (release signing key), `notices` (THIRD-PARTY-NOTICES.md) |
 | `build/` | Icons, packaging (NSIS, Info.plist, nfpm) and the platform Taskfiles |
 

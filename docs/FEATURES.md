@@ -111,12 +111,14 @@ release (see [RELEASING.md](RELEASING.md#screenshots)).
   standard ATA pass-through most USB-to-SATA bridges support, or through
   smartctl for USB-to-NVMe bridges; the member drives of Linux md RAID and
   Windows Storage Spaces are listed and read on their own. The drives are
-  read once about 10 seconds after the start (a sleeping hard disk is not
-  woken up), then every 6 hours while the disk history or health alerts are
+  read once about 10 seconds after the start (Moraina avoids waking a
+  sleeping hard disk), then every 6 hours while the disk history or health alerts are
   on. The Drives menu and the drive cards of a new tab mark each drive
   (amber for watch, red for replace soon, a quiet check when it is fine; a
   volume on several drives shows the worst), and the Drives button carries
   a dot while any drive needs attention; the marks show what was read.
+- **Self-tests and trends**: start, follow and abort a drive's SMART
+  self-test; charts of each drive's readings over time with a wear forecast.
 - **Disk map**: where the scanned files lie on the volume, cell by cell,
   with fragmented files marked, how fragmented the drive is, its type (SSD
   or hard disk, bus, TRIM) and what the platform's own tools advise
