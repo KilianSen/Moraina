@@ -29,9 +29,6 @@ func resolveDir(path string) (string, fileID, error) {
 	return resolved, fileID{uint64(st.Dev), uint64(st.Ino)}, nil
 }
 
-// cloudDir is false: listDir reports no folder whose listing is elsewhere.
-func cloudDir(string) bool { return false }
-
 // stdHidden reports whether a directory entry is hidden: a dot name.
 func stdHidden(name string, _ os.FileInfo) bool { return isDotHidden(name) }
 

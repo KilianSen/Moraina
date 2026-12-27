@@ -72,6 +72,7 @@ func listDir(path string, _ *volInfo) ([]entry, error) {
 		e.mtime = int64(st.Mtim.Sec)
 		e.dev = uint64(st.Dev)
 		e.ino, e.nlink = st.Ino, uint64(st.Nlink)
+		e.cloud = dataless(&st)
 		switch st.Mode & unix.S_IFMT {
 		case unix.S_IFLNK:
 			e.link = true
