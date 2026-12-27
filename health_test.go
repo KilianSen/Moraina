@@ -250,3 +250,45 @@ func TestHealthTrendsUseUserTempLimit(t *testing.T) {
 		t.Errorf("user SSD limit %d, want 52", got)
 	}
 }
+
+// KnownHealth reports the verdicts of the drives read so far without ever
+// reading a drive: empty before the first reading, then the latest reading
+// of each drive, of any age, judged with the limits now set.
+func TestKnownHealthNeverReads(t *testing.T) {
+	s, reads := testHealthService(t, settings.Integration{})
+	if got := s.KnownHealth(); len(got) != 0 || reads.Load() != 0 {
+		t.Fatalf("before any reading: %+v, %d reads", got, reads.Load())
+	}
+	s.RefreshHealth()
+	// An old reading is still known, and asking does not read again.
+	s.mu.Lock()
+	s.cachedAt = s.cachedAt.Add(-24 * time.Hour)
+	s.mu.Unlock()
+	got := s.KnownHealth()
+	if reads.Load() != 1 {
+		t.Errorf("%d reads, want 1", reads.Load())
+	}
+	if len(got) != 1 || got[0].ID != "dTEST" || got[0].Name != "Test SSD" || !slices.Equal(got[0].Volumes, []string{"/"}) {
+		t.Fatalf("known: %+v", got)
+	}
+	if got[0].Verdict.Level != health.VerdictGood {
+		t.Errorf("verdict %q, want good", got[0].Verdict.Level)
+	}
+	// A lower wear limit shows at once, without a reading.
+	if _, err := s.prefs.Update(func(st *settings.Settings) { st.Integration.Health.WearPercent = 10 }); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.KnownHealth(); got[0].Verdict.Level != health.VerdictWatch || reads.Load() != 1 {
+		t.Errorf("after the limit changed: %q, %d reads", got[0].Verdict.Level, reads.Load())
+	}
+	// A newer single-drive reading of the same device wins.
+	s.mu.Lock()
+	r := s.cache[0]
+	r.ReadAt += 60
+	r.Health.Asleep = true
+	s.one[deviceKey(r.Device)] = r
+	s.mu.Unlock()
+	if got := s.KnownHealth(); len(got) != 1 || !got[0].Asleep {
+		t.Errorf("single-drive reading not preferred: %+v", got)
+	}
+}

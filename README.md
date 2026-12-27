@@ -153,7 +153,11 @@ each release (see [docs/RELEASING.md](docs/RELEASING.md#screenshots)).</sub>
   standard ATA pass-through most USB-to-SATA bridges support, or through
   smartctl for USB-to-NVMe bridges; the member drives of Linux md RAID and
   Windows Storage Spaces are listed and read on their own. A sleeping hard
-  disk is not woken up.
+  disk is not woken up. Once a drive has been read, the Drives menu and the
+  drive cards of a new tab mark it (amber for watch, red for replace soon,
+  a quiet check when it is fine; a volume on several drives shows the
+  worst), and the Drives button carries a dot while any drive needs
+  attention; the marks only show what was read, they never read a drive.
 - **Disk map**: where the scanned files lie on the volume, cell by cell,
   with fragmented files marked, how fragmented the drive is, its type (SSD
   or hard disk, bus, TRIM) and what the platform's own tools advise

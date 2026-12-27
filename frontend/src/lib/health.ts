@@ -1,4 +1,4 @@
-import type { HealthSample, HealthSummary } from "./api";
+import { type DriveVerdict, type HealthSample, type HealthSummary, VerdictLevel } from "./api";
 import { formatBytes } from "./format";
 
 /**
@@ -222,4 +222,102 @@ export function protocolLabel(p: string): string {
     default:
       return "";
   }
+}
+
+/** How serious each verdict is, the most serious first. */
+const VERDICT_RANK: Record<VerdictKey, number> = { replace: 0, watch: 1, good: 2, unknown: 3 };
+
+/**
+ * A volume path compared across lists: "C:\\" and "c:" are one, "/home/"
+ * and "/home" too (only drive letters ignore case).
+ */
+export function volumeKey(path: string): string {
+  const p = path.replace(/[\\/]+$/, "") || path;
+  return /^[a-z]:/i.test(p) ? p.toLowerCase() : p;
+}
+
+/** What the drive lists show of a volume's health: the worst verdict of the drives it lies on. */
+export interface VolumeHealth {
+  level: VerdictKey;
+  /** The drives the volume lies on (several for Storage Spaces, RAID, md), the worst first. */
+  drives: DriveVerdict[];
+}
+
+/**
+ * The health of the volume from the verdicts known (HealthService.KnownHealth),
+ * null when none of its drives has a known verdict: nothing is shown then.
+ */
+export function volumeHealth(path: string, known: readonly DriveVerdict[]): VolumeHealth | null {
+  const key = volumeKey(path);
+  const drives = known
+    .filter((d) => (d.volumes ?? []).some((v) => volumeKey(v) === key))
+    .sort((a, b) => VERDICT_RANK[verdictKey(a.verdict.level)] - VERDICT_RANK[verdictKey(b.verdict.level)]);
+  const worst = drives[0];
+  if (!worst) {
+    return null;
+  }
+  const level = verdictKey(worst.verdict.level);
+  return level === "unknown" ? null : { level, drives };
+}
+
+/** The finding behind a verdict worth naming: its most serious reason that is not only a note. */
+export function verdictReason(d: DriveVerdict): string {
+  return (d.verdict.reasons ?? []).find((r) => r.level !== VerdictLevel.ReasonInfo)?.text ?? "";
+}
+
+/** "last known, read 3 days ago, the disk was asleep" for a verdict of an earlier reading; "" otherwise. */
+function staleText(d: DriveVerdict, now: number): string {
+  const at = d.verdict.staleAt;
+  if (!at) {
+    return "";
+  }
+  return `last known, ${formatReadAgo(at, now)}${d.asleep ? ", the disk was asleep" : ""}`;
+}
+
+/**
+ * A volume's health in words, for a tooltip and an accessible name:
+ * "Health: Replace soon — 4 sectors waiting to be remapped", with the
+ * drives it lies on when there are several.
+ */
+export function volumeHealthText(h: VolumeHealth, now: number): string {
+  const [worst] = h.drives;
+  if (!worst) {
+    return "";
+  }
+  const reason = h.level === "good" ? "" : verdictReason(worst);
+  const stale = staleText(worst, now);
+  let text = `Health: ${VERDICT_LABEL[h.level]}${reason ? ` — ${reason}` : ""}${stale ? ` (${stale})` : ""}`;
+  if (h.drives.length > 1) {
+    const members = h.drives.map((d) => `${d.name}: ${VERDICT_LABEL[verdictKey(d.verdict.level)]}`).join("; ");
+    text += `. On ${h.drives.length} drives: ${members}`;
+  }
+  return text;
+}
+
+/** The drive Drive health opens at for a volume: its worst drive. */
+export function volumeHealthId(h: VolumeHealth): string {
+  const [worst] = h.drives;
+  return worst ? worst.id || worst.device : "";
+}
+
+/**
+ * The volumes listed whose health asks for attention (watch or replace
+ * soon), the most serious first; with the level of the most serious, for
+ * the Drives button's badge.
+ */
+export function healthAlerts<V extends { path: string }>(
+  vols: readonly V[],
+  known: readonly DriveVerdict[],
+): { level: "watch" | "replace"; volumes: { volume: V; health: VolumeHealth }[] } | null {
+  const out = vols
+    .map((volume) => ({ volume, health: volumeHealth(volume.path, known) }))
+    .filter(
+      (x): x is { volume: V; health: VolumeHealth } => x.health?.level === "watch" || x.health?.level === "replace",
+    )
+    .sort((a, b) => VERDICT_RANK[a.health.level] - VERDICT_RANK[b.health.level]);
+  const first = out[0];
+  if (!first) {
+    return null;
+  }
+  return { level: first.health.level === "replace" ? "replace" : "watch", volumes: out };
 }

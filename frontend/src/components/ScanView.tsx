@@ -25,6 +25,7 @@ import {
   type Change,
   type CompareInfo,
   Disk,
+  type DriveVerdict,
   Elevation,
   type Item,
   type LiveChange,
@@ -223,6 +224,8 @@ export interface ScanViewProps {
   onOpenSettings?: (section: SectionId) => void;
   /** Opens "Drive health", at a drive if its health ID is given. */
   onHealth: (id: string) => void;
+  /** The drive health verdicts known (lib/knownHealth.ts), for the drive cards' marks. */
+  knownHealth?: readonly DriveVerdict[];
   /** The folders scans are compared by: case-insensitive on Windows and macOS. */
   sameRoot: (a: string, b: string) => boolean;
   /** How many tabs are open (empty ones included): they share the title bar with the location. */
@@ -1568,6 +1571,8 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
               onPickFolder={pickFolder}
               recent={<RecentScansSection scans={p.recentScans} onOpen={onOpenInNewTab} onOpenFile={pickAndOpenScan} />}
               volumeExtra={(v) => <Sparkline samples={p.histories.get(v.path)} />}
+              knownHealth={p.knownHealth}
+              onHealth={p.onHealth}
               drivesAction={
                 <>
                   <button

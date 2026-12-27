@@ -63,6 +63,16 @@ export function HealthTrends(deviceID: string, days: number, maxPoints: number):
 }
 
 /**
+ * KnownHealth returns the verdict of each drive read so far (by Drive
+ * health, the disk map's badge or the background sampler), from its latest
+ * reading of any age, judged with the limits now set. It never reads a
+ * drive, so it never wakes one: before the first reading it is empty.
+ */
+export function KnownHealth(): $CancellablePromise<$models.DriveVerdict[] | null> {
+    return $Call.ByID(2231315548);
+}
+
+/**
  * RefreshHealth reads the drives again, like DrivesHealth without the
  * cache.
  */
