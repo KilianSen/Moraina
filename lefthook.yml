@@ -1,6 +1,6 @@
 # Git hooks, run by lefthook (pinned as a Go tool in go.mod).
 # Install once per clone:  go tool lefthook install
-# Needs golangci-lint v2 on PATH (see README) and `npm ci` in frontend/.
+# Needs golangci-lint v2 on PATH (see docs/DEVELOPMENT.md) and `npm ci` in frontend/.
 #
 # Go lint commands first create frontend/dist/.keep: main.go embeds
 # frontend/dist, which only exists after a frontend build, so a fresh clone

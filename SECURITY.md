@@ -52,6 +52,6 @@ In scope, for example:
 Out of scope:
 
 - Missing code signing or notarization (a known gap, see
-  [Known issues](README.md#known-issues)).
+  [Known limitations](README.md#known-limitations)).
 - Attacks that need an already compromised administrator or root account.
 - Denial of service by scanning very large or very slow folders.
