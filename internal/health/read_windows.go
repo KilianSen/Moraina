@@ -566,8 +566,9 @@ func registersReturned(tf [8]byte, command byte) bool {
 
 // ataCommand sends an ATA command with the given features, sector count
 // and LBA low, mid and high registers (regs); it reads one sector if
-// dataIn. Only read commands are ever sent: SMART READ DATA / THRESHOLDS
-// / RETURN STATUS and CHECK POWER MODE.
+// dataIn. Only these are ever sent: SMART READ DATA / THRESHOLDS /
+// RETURN STATUS / READ LOG, CHECK POWER MODE, and SMART EXECUTE OFF-LINE
+// IMMEDIATE in its background modes (selftest_windows.go).
 func ataCommand(h windows.Handle, command byte, regs [5]byte, dataIn bool) ([]byte, [8]byte, error) {
 	var tf [8]byte
 	dataLen := 0

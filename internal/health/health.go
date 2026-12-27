@@ -20,7 +20,9 @@
 //     smartmontools implements both and is one brew install away.
 //
 // Everywhere, smartctl (smartmontools) fills in what the native readers did
-// not get, if it is installed. Nothing here writes to a device.
+// not get, if it is installed. Nothing here writes data to a device: the
+// only commands that are not reads start or abort a drive's own self-test
+// (selftest.go), and only when the user asks.
 package health
 
 import (

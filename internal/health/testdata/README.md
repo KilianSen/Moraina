@@ -14,3 +14,15 @@ rules (Samsung's attribute 177) are exercised; serial numbers are made up.
 - `smartctl-open-failed.json`: smartctl could not open the device
   (permission denied), exit status 2.
 - `smartctl-standby.json`: the disk was asleep and `-n standby` left it so.
+
+Self-tests (`smartctl -j -c -A -l selftest`), synthetic in the same way:
+
+- `smartctl-selftest-ata-running.json`: a hard disk running an extended
+  test, 60% remaining; one earlier short test passed.
+- `smartctl-selftest-ata-failed.json`: a hard disk older than 65,536 hours
+  (the log's hours wrap) whose last short test failed with a read failure
+  at an LBA; exit status 0x80 (errors in the self-test log).
+- `smartctl-selftest-nvme.json`: an NVMe SSD running an extended test, 40%
+  done; an earlier extended test failed in segment 3.
+- `smartctl-selftest-standby.json`: the disk was asleep, `-n standby` left
+  it so.
