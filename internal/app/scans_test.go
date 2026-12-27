@@ -229,6 +229,7 @@ func TestCompareWithScan(t *testing.T) {
 }
 
 func TestSessionRestore(t *testing.T) {
+	skipInServerMode(t) // it writes nothing to the config folder
 	cfg := t.TempDir()
 	t.Setenv(configdir.EnvOverride, cfg)
 	root := t.TempDir()
@@ -267,6 +268,7 @@ func TestSessionRestore(t *testing.T) {
 // Two Moraina processes on one config folder (a normal one and one running
 // as administrator) keep each other's tabs in the session.
 func TestSessionTwoInstances(t *testing.T) {
+	skipInServerMode(t) // it writes nothing to the config folder
 	t.Setenv(configdir.EnvOverride, t.TempDir())
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "f.bin"), 100)
