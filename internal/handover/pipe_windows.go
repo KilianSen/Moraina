@@ -139,7 +139,7 @@ func (s *Server) stopped() bool {
 }
 
 // create makes an instance of the pipe; first: the first one, which fails
-// if the name exists.
+// if the name exists. It returns 0 with the error if it fails.
 func (s *Server) create(first bool) (windows.Handle, error) {
 	name, err := windows.UTF16PtrFromString(s.name)
 	if err != nil {
@@ -151,10 +151,19 @@ func (s *Server) create(first bool) (windows.Handle, error) {
 	}
 	// Two instances: the next one is made while a client is served, so
 	// that the name is never free for another process to take.
-	return windows.CreateNamedPipe(name, flags,
+	h, err := createNamedPipe(name, flags,
 		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
 		2, 512, 64<<10, 0, s.sa)
+	if err != nil {
+		// CreateNamedPipe returns INVALID_HANDLE_VALUE, not 0: serve would
+		// go on listening on it, failing every 100 ms.
+		return 0, err
+	}
+	return h, nil
 }
+
+// createNamedPipe is windows.CreateNamedPipe (a test replaces it).
+var createNamedPipe = windows.CreateNamedPipe
 
 func (s *Server) serve(h windows.Handle) {
 	defer func() {
@@ -170,6 +179,7 @@ func (s *Server) serve(h windows.Handle) {
 			_ = windows.CloseHandle(h)
 			return
 		}
+		// Without a next instance the server stops after this client.
 		next, err := s.create(false)
 		if err != nil {
 			log.Printf("hand-over pipe: %v", err)

@@ -246,3 +246,39 @@ func TestPipeCloseWithClient(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// When the next instance cannot be made, the server serves the client it
+// has and stops, rather than listening on INVALID_HANDLE_VALUE (failing
+// every 100 ms until it is closed).
+func TestPipeNextInstanceFails(t *testing.T) {
+	calls := 0
+	createNamedPipe = func(name *uint16, flags, pipeMode, maxInstances, outSize, inSize, timeout uint32, sa *windows.SecurityAttributes) (windows.Handle, error) {
+		calls++
+		if calls > 1 {
+			return windows.InvalidHandle, windows.ERROR_PIPE_BUSY
+		}
+		return windows.CreateNamedPipe(name, flags, pipeMode, maxInstances, outSize, inSize, timeout, sa)
+	}
+	t.Cleanup(func() { createNamedPipe = windows.CreateNamedPipe })
+	name := testPipe(t)
+	sid := selfSID(t)
+	got := make(chan Request, 1)
+	s, err := Listen(name, testKey, SDDL(sid, sid), func(r Request) { got <- r })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	if err := Send(name, testKey, testRequest(time.Now()), isSelf); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request not handled")
+	}
+	select {
+	case <-s.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the server goes on without a pipe instance")
+	}
+}
