@@ -1205,7 +1205,7 @@ function HistorySection({ s, update, platform }: SectionProps & { platform: stri
         {v.alerts && drives.length > 0 && <DriveThresholds drives={drives} s={s} set={set} />}
         <SwitchRow
           label="Notify when a drive’s health gets worse"
-          description="Checked every 6 hours while Moraina runs: when a drive reports that it is failing, runs out of spare blocks, finds more bad sectors, or passes 80, 90 or 100% of its rated endurance. Each change is told once. Clicking “Drive health” on the start screen shows the details."
+          description="Checked every 6 hours while Moraina runs: when a drive reports that it is failing, runs out of spare blocks, finds more bad sectors, gets too hot, or passes the wear limit below (then every further 10%). Each change is told once. Clicking “Drive health” on the start screen shows the details."
           checked={v.healthAlerts}
           onChange={(healthAlerts) => set({ healthAlerts })}
         />
@@ -1239,7 +1239,133 @@ function HistorySection({ s, update, platform }: SectionProps & { platform: stri
           </p>
         )}
       </Group>
+      <HealthLimitsGroup s={s} set={set} />
     </>
+  );
+}
+
+/** Built-in temperature limits without one of the user's or the drive's, °C (as the backend). */
+const TEMP_DEFAULT = { hdd: 50, ssd: 60 } as const;
+
+/**
+ * The limits of the drive health verdict and its alerts: when a drive
+ * counts as hot or worn, and which changes are notified.
+ */
+function HealthLimitsGroup({ s, set }: { s: Settings; set: (patch: Partial<Settings["integration"]>) => unknown }) {
+  const v = s.integration;
+  const lim = v.health;
+  const setLim = (patch: Partial<typeof lim>) => {
+    void set({ health: { ...lim, ...patch } });
+  };
+  return (
+    <Group title="Drive health limits">
+      <Row
+        label="Running hot from"
+        description={`Automatic uses the drive’s own warning limit if it has one, else ${TEMP_DEFAULT.hdd} °C for hard disks and ${TEMP_DEFAULT.ssd} °C for SSDs. A drive at or above it is marked “Watch”, and notified about when health alerts are on.`}
+      >
+        <span className="flex flex-col items-end gap-2">
+          <TempLimitInput
+            label="Hard disks"
+            value={lim.tempHDD}
+            fallback={TEMP_DEFAULT.hdd}
+            onChange={(tempHDD) => {
+              setLim({ tempHDD });
+            }}
+          />
+          <TempLimitInput
+            label="SSDs"
+            value={lim.tempSSD}
+            fallback={TEMP_DEFAULT.ssd}
+            onChange={(tempSSD) => {
+              setLim({ tempSSD });
+            }}
+          />
+        </span>
+      </Row>
+      <Row
+        label="Worn from"
+        description="The share of its rated endurance an SSD has used from which it is marked “Watch”, and notified about (then again at every further 10%). At 100% it is marked “Replace soon”."
+      >
+        <NumberInput
+          label="Rated endurance used"
+          value={lim.wearPercent}
+          min={10}
+          max={100}
+          suffix="%"
+          onChange={(wearPercent) => {
+            setLim({ wearPercent });
+          }}
+        />
+      </Row>
+      <SwitchRow
+        label="Notify about every new bad sector"
+        description={
+          v.healthAlerts
+            ? "Reallocated, pending and uncorrectable sectors and media errors: each rise is told, as bad sectors often come before a failure."
+            : "Needs the drive health notifications above."
+        }
+        checked={lim.newSectors}
+        disabled={!v.healthAlerts}
+        onChange={(newSectors) => {
+          setLim({ newSectors });
+        }}
+      />
+      <SwitchRow
+        label="Notify when a drive’s verdict changes"
+        description={
+          v.healthAlerts
+            ? "When a drive goes from “Good” to “Watch” or “Replace soon”, or back. A drive that could not be read does not count as a change."
+            : "Needs the drive health notifications above."
+        }
+        checked={lim.verdictChange}
+        disabled={!v.healthAlerts}
+        onChange={(verdictChange) => {
+          setLim({ verdictChange });
+        }}
+      />
+    </Group>
+  );
+}
+
+/** A temperature limit: automatic (0), or a number of °C. */
+function TempLimitInput({
+  label,
+  value,
+  fallback,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  fallback: number;
+  onChange: (v: number) => unknown;
+}) {
+  const auto = value === 0;
+  const id = useId();
+  return (
+    <span className="flex items-center gap-3">
+      <span className="w-20 text-right text-fg-muted">{label}</span>
+      <span className="flex items-center gap-1.5">
+        <input
+          id={id}
+          type="checkbox"
+          className="size-4 accent-(--color-accent)"
+          checked={auto}
+          onChange={(e) => {
+            void onChange(e.target.checked ? 0 : fallback);
+          }}
+        />
+        <label htmlFor={id}>Automatic</label>
+      </span>
+      <NumberInput
+        label={`${label}: running hot from`}
+        value={auto ? fallback : value}
+        min={30}
+        max={90}
+        suffix="°C"
+        disabled={auto}
+        onChange={onChange}
+      />
+    </span>
   );
 }
 

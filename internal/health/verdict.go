@@ -202,7 +202,7 @@ func sectorReasons(h *Health, baseline *Sample, add addFunc) {
 	if p := h.Pending; p != nil && *p > 0 {
 		level, extra := VerdictWatch, ""
 		if b, ok := grew(p, func(s *Sample) *int64 { return s.Pending }); ok {
-			level, extra = VerdictReplace, fmt.Sprintf(" There were %d a month ago or less: it is getting worse.", b)
+			level, extra = VerdictReplace, fmt.Sprintf(" Up from %d within the last month: it is getting worse.", b)
 		} else if *p >= manyPending {
 			level = VerdictReplace
 		}
@@ -211,7 +211,7 @@ func sectorReasons(h *Health, baseline *Sample, add addFunc) {
 	if r := h.Reallocated; r != nil && *r > 0 {
 		level, extra := VerdictWatch, ""
 		if b, ok := grew(r, func(s *Sample) *int64 { return s.Reallocated }); ok {
-			level, extra = VerdictReplace, fmt.Sprintf(" There were %d a month ago or less: it is getting worse.", b)
+			level, extra = VerdictReplace, fmt.Sprintf(" Up from %d within the last month: it is getting worse.", b)
 		} else if *r >= manyReallocated {
 			level = VerdictReplace
 		}

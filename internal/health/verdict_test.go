@@ -51,7 +51,7 @@ func TestJudge(t *testing.T) {
 			"pending grew", AdviceInput{
 				Health:   hdd(func(h *Health) { h.Pending = new(int64(4)) }),
 				Baseline: &Sample{Pending: new(int64(1))},
-			}, VerdictReplace, "There were 1 a month ago",
+			}, VerdictReplace, "Up from 1 within the last month",
 		},
 		{"reallocated", AdviceInput{Health: hdd(func(h *Health) { h.Reallocated = new(int64(8)) })}, VerdictWatch, "8 sectors went bad and were replaced"},
 		{"many reallocated", AdviceInput{Health: hdd(func(h *Health) { h.Reallocated = new(int64(150)) })}, VerdictReplace, "150 sectors"},

@@ -1,41 +1,59 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  ChevronDown,
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
   CircleCheck,
   CircleHelp,
+  Clock,
   Eye,
   EyeOff,
+  Gauge,
   HardDrive,
   HeartPulse,
+  Info,
   LoaderCircle,
+  MemoryStick,
   OctagonAlert,
   RefreshCw,
   ShieldAlert,
+  Thermometer,
   TriangleAlert,
+  Usb,
   X,
 } from "lucide-react";
-import { DriveKind, Health, type HealthReport, type HealthSample, type SmartAttribute } from "../lib/api";
+import {
+  DriveKind,
+  Health,
+  HealthProtocol,
+  type HealthReport,
+  type HealthSample,
+  type SmartAttribute,
+  VerdictLevel,
+  type VerdictReason,
+} from "../lib/api";
 import { niceRange, niceTicks } from "../lib/chart";
 import { formatBytes, formatCount } from "../lib/format";
 import {
-  type HealthStatus,
   type Point,
-  STATUS_LABEL,
+  VERDICT_LABEL,
+  type VerdictKey,
   formatPowerOn,
   formatReadAgo,
   formatWearRate,
   formatWriteRate,
-  healthStatus,
   lifeText,
   protocolLabel,
   seriesOf,
   sourceLabel,
   tempLevel,
+  verdictKey,
   wearSourceLabel,
   writesPerDay,
 } from "../lib/health";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
+import { ATA_ATTRS, BETTER_TEXT, type Better, formatHours, formatRaw, nvmeFields, rawWarns } from "../lib/smartInfo";
 import { AdviceList, Chip } from "./Advice";
 import { TimeChart } from "./TimeChart";
 
@@ -64,50 +82,65 @@ const dayTime = new Intl.DateTimeFormat(undefined, {
 /** What restarting as administrator would do, for a drive's volume; null where it is not offered. */
 export type ElevateOffer = (volume: string) => { label: string; hint: string; run: () => Promise<void> } | null;
 
-const STATUS_STYLE: Record<HealthStatus, { chip: string; icon: React.ReactNode; small: React.ReactNode }> = {
+/** The look of each verdict: chip colors, its icon, the edge of its panel. */
+const VERDICT_STYLE: Record<VerdictKey, { chip: string; panel: string; text: string; Icon: typeof CircleCheck }> = {
   good: {
-    chip: "border-emerald-600/30 bg-emerald-600/10 text-emerald-700 dark:text-emerald-400",
-    icon: <CircleCheck className="size-4" strokeWidth={2} />,
-    small: <CircleCheck className="size-3" strokeWidth={2} />,
+    chip: "border-emerald-600/30 bg-emerald-600/10 text-emerald-800 dark:text-emerald-300",
+    panel: "border-emerald-600/30 bg-emerald-600/5",
+    text: "text-emerald-800 dark:text-emerald-300",
+    Icon: CircleCheck,
   },
-  warning: {
+  watch: {
     chip: "border-warn/40 bg-warn/10 text-warn-text",
-    icon: <TriangleAlert className="size-4" strokeWidth={2} />,
-    small: <TriangleAlert className="size-3" strokeWidth={2} />,
+    panel: "border-warn/40 bg-warn/5",
+    text: "text-warn-text",
+    Icon: TriangleAlert,
   },
-  failing: {
+  replace: {
     chip: "border-danger/40 bg-danger/10 text-danger-text",
-    icon: <OctagonAlert className="size-4" strokeWidth={2} />,
-    small: <OctagonAlert className="size-3" strokeWidth={2} />,
+    panel: "border-danger/40 bg-danger/5",
+    text: "text-danger-text",
+    Icon: OctagonAlert,
   },
   unknown: {
     chip: "border-line-strong bg-sunken text-fg-muted",
-    icon: <CircleHelp className="size-4" strokeWidth={2} />,
-    small: <CircleHelp className="size-3" strokeWidth={2} />,
+    panel: "border-line-strong bg-sunken/60",
+    text: "text-fg-muted",
+    Icon: CircleHelp,
   },
 };
 
-const STATUS_HINT: Record<HealthStatus, string> = {
-  good: "The drive reports no problems",
-  warning: "Something needs attention: see the advice",
-  failing: "The drive reports that it is failing or about to",
-  unknown: "Its health data could not be read",
-};
-
-function StatusBadge({ status }: { status: HealthStatus }) {
+function VerdictChip({ verdict, title }: { verdict: VerdictKey; title?: string }) {
+  const { chip, Icon } = VERDICT_STYLE[verdict];
   return (
     <span
-      title={STATUS_HINT[status]}
-      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] font-semibold ${STATUS_STYLE[status].chip}`}
+      title={title}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] font-semibold whitespace-nowrap ${chip}`}
     >
-      {STATUS_STYLE[status].small}
-      {STATUS_LABEL[status]}
+      <Icon className="size-3" strokeWidth={2} aria-hidden />
+      {VERDICT_LABEL[verdict]}
     </span>
   );
 }
 
 /** A drive's name: its model, or its device. */
 const driveTitle = (r: HealthReport) => r.health.model || r.drive.model || r.device || "Drive";
+
+/** The drive's volumes, short: "C:, D:" or "/, /home". */
+const volumeText = (r: HealthReport) => (r.volumes ?? []).map((v) => v.replace(/\\$/, "")).join(", ");
+
+/** The key of a drive in lists. */
+const driveKey = (r: HealthReport) => r.id || r.device;
+
+/** The interface as shown: the bus, else the protocol. */
+function interfaceText(r: HealthReport): string {
+  return r.drive.bus || protocolLabel(r.health.protocol);
+}
+
+/** "SSD", "HDD" or null. */
+function kindText(r: HealthReport): string | null {
+  return r.drive.kind === DriveKind.KindSSD ? "SSD" : r.drive.kind === DriveKind.KindHDD ? "HDD" : null;
+}
 
 /**
  * The disk map's compact health badge for the drive a scan is on: read in
@@ -158,20 +191,20 @@ export function DriveHealthBadge({
   if (!r) {
     return null;
   }
-  const status = healthStatus(r.health, r.advice);
+  const verdict = verdictKey(r.verdict.level);
   const h = r.health;
   const facts = [
     h.temperature !== null && `${h.temperature} °C`,
     h.percentUsed !== null && `${h.percentUsed}% of rated endurance used`,
   ].filter(Boolean);
-  const title = `Drive health: ${STATUS_LABEL[status]} (${driveTitle(r)})${facts.length ? `\n${facts.join(" · ")}` : ""}${
-    onOpen ? "\nClick for the details" : ""
-  }`;
-  const className = `inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[12px] font-medium ${STATUS_STYLE[status].chip}`;
+  const title = `Drive health: ${VERDICT_LABEL[verdict]} (${driveTitle(r)})\n${r.verdict.summary}${
+    facts.length ? `\n${facts.join(" · ")}` : ""
+  }${onOpen ? "\nClick for the details" : ""}`;
+  const className = `inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[12px] font-medium ${VERDICT_STYLE[verdict].chip}`;
   const body = (
     <>
       <HeartPulse className="size-3.5" strokeWidth={2} />
-      Health: {STATUS_LABEL[status]}
+      Health: {VERDICT_LABEL[verdict]}
     </>
   );
   return onOpen ? (
@@ -192,9 +225,11 @@ export function DriveHealthBadge({
 }
 
 /**
- * "Drive health": a dialog with every physical drive, what it says about
- * itself, advice, its SMART attributes and the history of its wear.
- * initialId, a drive's ID, opens with that drive expanded.
+ * "Drive health": a dialog with every physical drive. At the top, one card
+ * per drive with its verdict and key figures (a tab list); below, the
+ * selected drive in detail: why the verdict, its figures, what to do, the
+ * attribute table with explanations, its history, and its identity.
+ * initialId, a drive's ID, opens with that drive selected.
  */
 export function HealthSheet({
   initialId,
@@ -204,7 +239,7 @@ export function HealthSheet({
 }: {
   initialId?: string;
   elevate: ElevateOffer | null;
-  /** Opens Settings > Integration, where the disk history is turned on. */
+  /** Opens Settings > Disk history & alerts: the history and the health limits. */
   onOpenSettings: () => void;
   onClose: () => void;
 }) {
@@ -213,7 +248,7 @@ export function HealthSheet({
   const [reports, setReports] = useState<HealthReport[] | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<Set<string>>(() => new Set(initialId ? [initialId] : []));
+  const [selected, setSelected] = useState<string | null>(initialId ?? null);
   const [now, setNow] = useState(nowSeconds);
 
   const load = (fresh: boolean) => {
@@ -221,14 +256,8 @@ export function HealthSheet({
     setError(null);
     (fresh ? Health.RefreshHealth() : Health.DrivesHealth())
       .then((list) => {
-        const rs = list ?? [];
-        setReports(rs);
+        setReports(list ?? []);
         setNow(nowSeconds());
-        // A single drive is shown with its details.
-        const only = rs.length === 1 ? rs[0] : undefined;
-        if (only) {
-          setOpen((o) => (o.has(only.id) ? o : new Set([...o, only.id])));
-        }
       })
       .catch((e: unknown) => {
         setError(errorText(e));
@@ -251,22 +280,15 @@ export function HealthSheet({
     };
   }, []);
 
-  // Bring the drive asked for into view once it is listed.
-  const scrolled = useRef(false);
-  useEffect(() => {
-    if (!initialId || !reports || scrolled.current) {
-      return;
-    }
-    scrolled.current = true;
-    document.getElementById(`${titleId}-${initialId}`)?.scrollIntoView({ block: "start" });
-  }, [initialId, reports, titleId]);
-
-  const readAt = reports && reports.length > 0 ? Math.min(...reports.map((r) => r.readAt)) : 0;
+  const list = reports ?? [];
+  // The drive shown: the one picked, else the first.
+  const current = list.find((r) => driveKey(r) === selected) ?? list[0];
+  const readAt = list.length > 0 ? Math.min(...list.map((r) => r.readAt)) : 0;
 
   return createPortal(
     <div
       ref={modalRef}
-      className={`${MODAL_OVERLAY} flex items-center justify-center bg-black/25 p-6 dark:bg-black/45`}
+      className={`${MODAL_OVERLAY} flex items-center justify-center bg-black/25 p-3 sm:p-6 dark:bg-black/45`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -278,19 +300,29 @@ export function HealthSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-full w-[min(860px,100%)] flex-col overflow-hidden rounded-xl border border-line bg-canvas shadow-[0_8px_48px_rgb(0_0_0/0.25)]"
+        className="flex h-full w-[min(1120px,100%)] flex-col overflow-hidden rounded-xl border border-line bg-canvas shadow-[0_8px_48px_rgb(0_0_0/0.25)]"
       >
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-4">
-          <HeartPulse className="size-4 text-fg-muted" />
+          <HeartPulse className="size-4 text-fg-muted" aria-hidden />
           <h2 id={titleId} className="text-[15px] font-semibold">
             Drive health
           </h2>
           {readAt > 0 && (
-            <span className="tabular ml-1 text-[12px] text-fg-subtle" title={dayTime.format(new Date(readAt * 1000))}>
+            <span
+              className="tabular ml-1 hidden text-[12px] text-fg-subtle sm:inline"
+              title={dayTime.format(new Date(readAt * 1000))}
+            >
               {formatReadAgo(readAt, now)}
             </span>
           )}
           <div className="flex-1" />
+          <button
+            onClick={onOpenSettings}
+            title="Temperature and wear limits, health notifications (Settings › Disk history & alerts)"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 font-medium text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
+          >
+            Limits…
+          </button>
           <button
             disabled={busy}
             onClick={() => {
@@ -311,9 +343,9 @@ export function HealthSheet({
             <X className="size-4" />
           </button>
         </header>
-        <div className="min-h-0 space-y-3 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto">
           {error && (
-            <div role="alert" className="flex items-center gap-1.5 text-[12px] font-medium text-danger-text">
+            <div role="alert" className="flex items-center gap-1.5 px-5 pt-3 text-[12px] font-medium text-danger-text">
               <TriangleAlert className="size-3.5 shrink-0" /> {error}
             </div>
           )}
@@ -322,42 +354,241 @@ export function HealthSheet({
               {busy && <LoaderCircle className="size-5 animate-spin text-fg-subtle" />}
               <span>{busy ? "Reading the drives… this can take a few seconds." : "The drives could not be read."}</span>
             </div>
-          ) : reports.length === 0 ? (
+          ) : list.length === 0 || !current ? (
             <div className="flex h-48 items-center justify-center text-center text-fg-muted">
               No local drive whose health can be read was found.
             </div>
           ) : (
-            reports.map((r) => (
-              <DriveCard
-                key={r.id || r.device}
-                anchor={`${titleId}-${r.id}`}
-                report={r}
+            <>
+              <DriveOverview idBase={titleId} reports={list} selected={driveKey(current)} onSelect={setSelected} />
+              <DriveDetail
+                key={driveKey(current)}
+                id={`${titleId}-panel`}
+                labelledBy={`${titleId}-tab-${driveKey(current)}`}
+                report={current}
                 now={now}
-                expanded={open.has(r.id)}
-                onToggle={() => {
-                  setOpen((o) => {
-                    const next = new Set(o);
-                    if (!next.delete(r.id)) {
-                      next.add(r.id);
-                    }
-                    return next;
-                  });
-                }}
                 elevate={elevate}
                 onOpenSettings={onOpenSettings}
                 onError={setError}
               />
-            ))
-          )}
-          {reports && reports.length > 0 && (
-            <p className="pt-1 text-[11px] text-fg-subtle">
-              Moraina only reads what the drives say about themselves; it never writes to them.
-            </p>
+            </>
           )}
         </div>
       </div>
     </div>,
     document.body,
+  );
+}
+
+const VERDICT_ORDER: VerdictKey[] = ["replace", "watch", "good", "unknown"];
+
+/**
+ * The summary of all drives: how many of each verdict, and one card per
+ * drive. The cards are a tab list (arrow keys, Home and End move between
+ * them); the selected drive's details follow below.
+ */
+function DriveOverview({
+  idBase,
+  reports,
+  selected,
+  onSelect,
+}: {
+  idBase: string;
+  reports: HealthReport[];
+  selected: string;
+  onSelect: (key: string) => void;
+}) {
+  const refs = useRef(new Map<string, HTMLButtonElement>());
+  const counts = new Map<VerdictKey, number>();
+  for (const r of reports) {
+    const v = verdictKey(r.verdict.level);
+    counts.set(v, (counts.get(v) ?? 0) + 1);
+  }
+  const move = (to: number) => {
+    const r = reports[(to + reports.length) % reports.length];
+    if (r) {
+      onSelect(driveKey(r));
+      refs.current.get(driveKey(r))?.focus();
+    }
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const i = reports.findIndex((r) => driveKey(r) === selected);
+    const keys: Record<string, number> = {
+      ArrowRight: i + 1,
+      ArrowDown: i + 1,
+      ArrowLeft: i - 1,
+      ArrowUp: i - 1,
+      Home: 0,
+      End: reports.length - 1,
+    };
+    const to = keys[e.key];
+    if (to !== undefined) {
+      e.preventDefault();
+      move(to);
+    }
+  };
+  return (
+    <section aria-label="All drives" className="space-y-2 border-b border-line bg-surface/60 px-5 pt-3 pb-4">
+      <p className="text-[12px] text-fg-muted">
+        {reports.length === 1 ? "1 drive" : `${formatCount(reports.length)} drives`}
+        {VERDICT_ORDER.filter((v) => counts.has(v)).map((v) => (
+          <Fragment key={v}>
+            <span aria-hidden> · </span>
+            <span className={v === "good" || v === "unknown" ? undefined : `font-medium ${VERDICT_STYLE[v].text}`}>
+              {formatCount(counts.get(v) ?? 0)} {VERDICT_LABEL[v].toLowerCase()}
+            </span>
+          </Fragment>
+        ))}
+      </p>
+      <div
+        role="tablist"
+        aria-label="Drives"
+        onKeyDown={onKeyDown}
+        className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,168px),1fr))] gap-2"
+      >
+        {reports.map((r) => (
+          <DriveCard
+            key={driveKey(r)}
+            ref={(el) => {
+              if (el) {
+                refs.current.set(driveKey(r), el);
+              } else {
+                refs.current.delete(driveKey(r));
+              }
+            }}
+            id={`${idBase}-tab-${driveKey(r)}`}
+            panel={`${idBase}-panel`}
+            report={r}
+            selected={driveKey(r) === selected}
+            onSelect={() => {
+              onSelect(driveKey(r));
+            }}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** A small figure on a drive's card: an icon and a value. */
+function CardFact({
+  icon,
+  label,
+  children,
+  tone,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  children: React.ReactNode;
+  tone?: Tone;
+}) {
+  return (
+    <span
+      className={`inline-flex min-w-0 items-center gap-1 ${tone && tone !== "ok" ? TONE_TEXT[tone] : ""}`}
+      title={label}
+    >
+      <span className="shrink-0 text-fg-subtle" aria-hidden>
+        {icon}
+      </span>
+      <span className="sr-only">{label}: </span>
+      <span className="truncate">{children}</span>
+    </span>
+  );
+}
+
+function DriveIcon({ report: r, className }: { report: HealthReport; className: string }) {
+  if (r.drive.bus === "USB" || r.drive.removable) {
+    return <Usb className={className} strokeWidth={1.5} aria-hidden />;
+  }
+  if (r.health.protocol === HealthProtocol.ProtocolNVMe || r.drive.kind === DriveKind.KindSSD) {
+    return <MemoryStick className={className} strokeWidth={1.5} aria-hidden />;
+  }
+  return <HardDrive className={className} strokeWidth={1.5} aria-hidden />;
+}
+
+/** One drive in the overview: where it is, what it is, its verdict and key figures. */
+function DriveCard({
+  ref,
+  id,
+  panel,
+  report: r,
+  selected,
+  onSelect,
+}: {
+  ref: React.Ref<HTMLButtonElement>;
+  id: string;
+  panel: string;
+  report: HealthReport;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const h = r.health;
+  const verdict = verdictKey(r.verdict.level);
+  const vols = volumeText(r);
+  const kind = kindText(r);
+  const iface = interfaceText(r);
+  const hdd = r.drive.kind === DriveKind.KindHDD;
+  const temp = h.temperature;
+  const tLevel = temp !== null ? tempLevel(temp, h.tempWarning, h.tempCritical, hdd) : "ok";
+  const stale = h.staleAt > 0;
+  const facts = [h.capacity > 0 ? formatBytes(h.capacity) : null, iface || null, kind].filter((x): x is string => !!x);
+  return (
+    <button
+      ref={ref}
+      id={id}
+      role="tab"
+      aria-selected={selected}
+      aria-controls={panel}
+      tabIndex={selected ? 0 : -1}
+      onClick={onSelect}
+      className={`flex max-w-80 min-w-0 flex-col gap-1 rounded-lg border px-3 py-2.5 text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+        selected
+          ? "border-accent bg-select-focus shadow-[inset_0_0_0_1px_var(--color-accent)]"
+          : "border-line bg-raised hover:border-line-strong hover:bg-hover"
+      }`}
+    >
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <DriveIcon report={r} className="size-4 shrink-0 text-fg-muted" />
+        <span className="min-w-8 flex-1 truncate font-semibold">{vols || h.device || r.device}</span>
+        <VerdictChip verdict={verdict} />
+      </span>
+      <span className="truncate text-[12px] text-fg" title={driveTitle(r)}>
+        {driveTitle(r)}
+      </span>
+      <span className="truncate text-[11px] text-fg-muted">{facts.join(" · ") || "Unknown interface"}</span>
+      <span className="tabular flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px]">
+        {temp !== null && (
+          <CardFact
+            icon={<Thermometer className="size-3.5" />}
+            label="Temperature"
+            tone={tLevel === "critical" ? "danger" : tLevel === "warn" ? "warn" : "ok"}
+          >
+            {temp} °C
+          </CardFact>
+        )}
+        {h.percentUsed !== null && (
+          <CardFact
+            icon={<Gauge className="size-3.5" />}
+            label="Rated endurance used"
+            tone={h.percentUsed >= 100 ? "danger" : h.percentUsed >= 80 ? "warn" : "ok"}
+          >
+            {h.percentUsed}% used
+          </CardFact>
+        )}
+        {h.powerOnHours !== null && (
+          <CardFact icon={<Clock className="size-3.5" />} label="Powered on">
+            {formatPowerOn(h.powerOnHours)}
+          </CardFact>
+        )}
+        {h.notWoken && !stale && <span className="text-fg-muted">Not woken</span>}
+        {h.asleep && !stale && <span className="text-fg-muted">Asleep</span>}
+        {stale && (
+          <span className="text-fg-muted" title={`Figures from ${dayTime.format(new Date(h.staleAt * 1000))}`}>
+            {h.notWoken ? "Not woken · last known" : "Last known"}
+          </span>
+        )}
+      </span>
+    </button>
   );
 }
 
@@ -383,10 +614,10 @@ function Figure({
 }) {
   return (
     <div title={title} className="min-w-0 rounded-md border border-line bg-surface px-3 py-2">
-      <div className="truncate text-[11px] font-medium text-fg-subtle">{label}</div>
+      <div className="truncate text-[11px] font-medium text-fg-muted">{label}</div>
       <div className={`tabular truncate text-[15px] font-semibold ${TONE_TEXT[tone]}`}>{value}</div>
       {children}
-      {sub && <div className="truncate text-[11px] text-fg-muted">{sub}</div>}
+      {sub && <div className="text-[11px] leading-snug text-fg-muted">{sub}</div>}
     </div>
   );
 }
@@ -399,40 +630,16 @@ function counterFigure(label: string, v: number | null, hint: string, tone: Tone
   return <Figure key={label} label={label} value={formatCount(v)} tone={v > 0 ? tone : "ok"} title={hint} />;
 }
 
-function DriveCard({
-  anchor,
-  report: r,
-  now,
-  expanded,
-  onToggle,
-  elevate,
-  onOpenSettings,
-  onError,
-}: {
-  anchor: string;
-  report: HealthReport;
-  now: number;
-  expanded: boolean;
-  onToggle: () => void;
-  elevate: ElevateOffer | null;
-  onOpenSettings: () => void;
-  onError: (message: string) => void;
-}) {
+/** The key figures of a drive, those it told. */
+function keyFigures(r: HealthReport): React.ReactNode[] {
   const h = r.health;
-  const status = healthStatus(h, r.advice);
   const hdd = r.drive.kind === DriveKind.KindHDD;
-  const kind = r.drive.kind === DriveKind.KindSSD ? "SSD" : hdd ? "HDD" : null;
-  const proto = protocolLabel(h.protocol);
-  const volumes = r.volumes ?? [];
-  const attrs = h.attributes ?? [];
-  const detailsId = `${anchor}-details`;
-
   const figures: React.ReactNode[] = [];
   if (h.temperature !== null) {
     const level = tempLevel(h.temperature, h.tempWarning, h.tempCritical, hdd);
     const limits = [
-      h.tempWarning !== null && h.tempWarning > 0 && `warning at ${h.tempWarning} °C`,
-      h.tempCritical !== null && h.tempCritical > 0 && `critical at ${h.tempCritical} °C`,
+      h.tempWarning !== null && h.tempWarning > 0 && `warning ${h.tempWarning}`,
+      h.tempCritical !== null && h.tempCritical > 0 && `critical ${h.tempCritical}`,
     ].filter(Boolean);
     figures.push(
       <Figure
@@ -440,33 +647,9 @@ function DriveCard({
         label="Temperature"
         value={`${h.temperature} °C`}
         tone={level === "critical" ? "danger" : level === "warn" ? "warn" : "ok"}
-        sub={limits.length > 0 ? limits.join(" · ") : undefined}
+        sub={limits.length > 0 ? `${limits.join(" · ")} °C` : undefined}
       />,
     );
-  }
-  if (h.powerOnHours !== null) {
-    figures.push(
-      <Figure
-        key="poh"
-        label="Powered on"
-        value={formatPowerOn(h.powerOnHours)}
-        title={`${formatCount(h.powerOnHours)} hours`}
-        sub={h.powerCycles !== null ? `${formatCount(h.powerCycles)} power cycles` : undefined}
-      />,
-    );
-  }
-  if (h.dataWritten !== null) {
-    figures.push(
-      <Figure
-        key="written"
-        label="Data written"
-        value={formatBytes(h.dataWritten)}
-        sub={r.summary.writeRate !== null ? formatWriteRate(r.summary.writeRate) : undefined}
-      />,
-    );
-  }
-  if (h.dataRead !== null) {
-    figures.push(<Figure key="read" label="Data read" value={formatBytes(h.dataRead)} />);
   }
   if (h.percentUsed !== null) {
     const p = h.percentUsed;
@@ -496,6 +679,30 @@ function DriveCard({
       </Figure>,
     );
   }
+  if (h.powerOnHours !== null) {
+    figures.push(
+      <Figure
+        key="poh"
+        label="Powered on"
+        value={formatPowerOn(h.powerOnHours)}
+        title={formatHours(h.powerOnHours)}
+        sub={h.powerCycles !== null ? `${formatCount(h.powerCycles)} power cycles` : undefined}
+      />,
+    );
+  }
+  if (h.dataWritten !== null) {
+    figures.push(
+      <Figure
+        key="written"
+        label="Data written"
+        value={formatBytes(h.dataWritten)}
+        sub={r.summary.writeRate !== null ? formatWriteRate(r.summary.writeRate) : undefined}
+      />,
+    );
+  }
+  if (h.dataRead !== null) {
+    figures.push(<Figure key="read" label="Data read" value={formatBytes(h.dataRead)} />);
+  }
   if (h.availableSpare !== null) {
     const t = h.availableSpareThreshold;
     figures.push(
@@ -522,28 +729,104 @@ function DriveCard({
     counterFigure("CRC errors", h.crcErrors, "Data garbled in the cable or connector (SMART 199)", "ok"),
     counterFigure("Unsafe shutdowns", h.unsafeShutdowns, "Power lost without the drive being told first", "ok"),
   );
-  const shownFigures = figures.filter(Boolean);
+  return figures.filter(Boolean);
+}
 
+const REASON_ICON: Record<string, React.ReactNode> = {
+  replace: <OctagonAlert className="size-4 text-danger-text" strokeWidth={1.75} aria-hidden />,
+  watch: <TriangleAlert className="size-4 text-warn-text" strokeWidth={1.75} aria-hidden />,
+  info: <Info className="size-4 text-fg-subtle" strokeWidth={1.75} aria-hidden />,
+};
+
+const REASON_LABEL: Record<string, string> = { replace: "Serious", watch: "Worth watching", info: "Note" };
+
+/** The verdict in large, what to do, and each reason. */
+function VerdictPanel({ report: r }: { report: HealthReport }) {
+  const v = r.verdict;
+  const key = verdictKey(v.level);
+  const { panel, text, Icon } = VERDICT_STYLE[key];
+  const reasons: VerdictReason[] = v.reasons ?? [];
+  return (
+    <section aria-label="Verdict" className={`rounded-lg border px-4 py-3 ${panel}`}>
+      <div className="flex items-start gap-3">
+        <Icon className={`mt-0.5 size-6 shrink-0 ${text}`} strokeWidth={1.75} aria-hidden />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className={`text-[16px] font-semibold ${text}`}>{VERDICT_LABEL[key]}</span>
+            <span className="text-[13px] text-fg">{v.summary}</span>
+          </div>
+          {reasons.length > 0 && (
+            <ul className="mt-2 space-y-1.5">
+              {reasons.map((x) => (
+                <li key={x.text} className="flex gap-2 text-[13px] leading-snug">
+                  <span className="mt-px shrink-0" title={REASON_LABEL[x.level]}>
+                    {REASON_ICON[x.level] ?? REASON_ICON.info}
+                  </span>
+                  <span className="sr-only">{REASON_LABEL[x.level] ?? "Note"}: </span>
+                  <span className={x.level === VerdictLevel.ReasonInfo ? "text-fg-muted" : "text-fg"}>{x.text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {v.staleAt > 0 && (
+            <p className="mt-2 text-[12px] text-fg-muted">
+              Last known figures, from {dayTime.format(new Date(v.staleAt * 1000))}.
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** A heading of a part of the details. */
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return <h4 className="text-[12px] font-semibold text-fg-muted">{children}</h4>;
+}
+
+/**
+ * The selected drive in detail: the tab panel of the overview. Each other
+ * feature drops in at its slot below with one line.
+ */
+function DriveDetail({
+  id,
+  labelledBy,
+  report: r,
+  now,
+  elevate,
+  onOpenSettings,
+  onError,
+}: {
+  id: string;
+  labelledBy: string;
+  report: HealthReport;
+  now: number;
+  elevate: ElevateOffer | null;
+  onOpenSettings: () => void;
+  onError: (message: string) => void;
+}) {
+  const h = r.health;
+  const volumes = r.volumes ?? [];
+  const attrs = h.attributes ?? [];
+  const nvme = nvmeFields(h);
+  const figures = keyFigures(r);
+  const kind = kindText(r);
+  const iface = interfaceText(r);
   const offer = h.needsAdmin && !r.elevated && elevate && volumes[0] ? elevate(volumes[0]) : null;
+  // What the verdict's reasons do not already say: steps with a command to run.
+  const tips = (r.advice ?? []).filter((a) => !!a.command || a.admin);
 
   return (
-    <article
-      id={anchor}
-      aria-label={driveTitle(r)}
-      className="scroll-mt-2 space-y-3 rounded-lg border border-line bg-raised px-4 py-3"
-    >
-      <div className="flex items-start gap-3">
-        <HardDrive className="mt-0.5 size-6 shrink-0 text-fg-muted" strokeWidth={1.5} />
+    <div id={id} role="tabpanel" aria-labelledby={labelledBy} className="space-y-4 px-5 py-4">
+      <div className="flex min-w-0 items-start gap-3">
+        <DriveIcon report={r} className="mt-0.5 size-6 shrink-0 text-fg-muted" />
         <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="min-w-0 truncate text-[14px] font-semibold">{driveTitle(r)}</span>
-            {h.capacity > 0 && <span className="tabular text-fg-muted">{formatBytes(h.capacity)}</span>}
-            <StatusBadge status={status} />
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <h3 className="truncate text-[15px] font-semibold">{driveTitle(r)}</h3>
+          <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-fg-muted">
+            {volumes.length > 0 && <span className="font-medium text-fg">{volumeText(r)}</span>}
+            {h.capacity > 0 && <span className="tabular">{formatBytes(h.capacity)}</span>}
             {kind && <Chip strong>{kind}</Chip>}
-            {r.drive.bus && <Chip>{r.drive.bus}</Chip>}
-            {proto && proto.toLowerCase() !== r.drive.bus.toLowerCase() && <Chip>{proto}</Chip>}
+            {iface && <Chip>{iface}</Chip>}
             {r.drive.removable && <Chip>Removable</Chip>}
             {h.virtual && <Chip>Virtual</Chip>}
             {h.asleep && <Chip title="Left in standby rather than woken up">Asleep</Chip>}
@@ -559,56 +842,55 @@ function DriveCard({
                 Last known
               </Chip>
             )}
-            {volumes.length > 0 && (
-              <span className="text-[12px] text-fg-subtle">{volumes.map((v) => v.replace(/\\$/, "")).join(", ")}</span>
-            )}
           </div>
         </div>
-        <button
-          aria-expanded={expanded}
-          aria-controls={detailsId}
-          onClick={onToggle}
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-fg-muted focus-ring hover:bg-hover hover:text-fg active:bg-pressed"
-        >
-          {expanded ? "Less" : "Details"}
-          <ChevronDown className={`size-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
-        </button>
       </div>
 
-      {shownFigures.length > 0 && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{shownFigures}</div>}
-
-      <SourceLine report={r} />
+      <VerdictPanel report={r} />
 
       {offer && (
-        <div className="flex items-start gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-fg">
-          <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warn-text" />
+        <div className="flex flex-wrap items-start gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-fg">
+          <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warn-text" aria-hidden />
           <span className="min-w-0 flex-1">
             <span className="font-medium">More can be read as administrator.</span>{" "}
-            <span className="opacity-80">{offer.hint}</span>
+            <span className="text-fg-muted">{offer.hint}</span>
           </span>
           <ElevateButton label={offer.label} run={offer.run} onError={onError} />
         </div>
       )}
 
-      <AdviceList advice={r.advice ?? []} onError={onError} />
-
-      {expanded && (
-        <div id={detailsId} className="space-y-3 border-t border-line pt-3">
-          <HistorySection report={r} now={now} onOpenSettings={onOpenSettings} onError={onError} />
-          {attrs.length > 0 && <AttributeTable attrs={attrs} />}
-          {(h.notes ?? []).length > 0 && (
-            <section aria-label="Notes" className="space-y-1">
-              <h3 className="text-[12px] font-semibold text-fg-muted">Notes</h3>
-              <ul className="list-disc space-y-0.5 pl-5 text-[12px] text-fg-muted">
-                {(h.notes ?? []).map((n) => (
-                  <li key={n}>{n}</li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </div>
+      {figures.length > 0 && (
+        <section aria-label="Key figures" className="space-y-2">
+          <SectionTitle>Key figures</SectionTitle>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,150px),1fr))] gap-2">{figures}</div>
+        </section>
       )}
-    </article>
+
+      <AdviceList advice={tips} onError={onError} title="What you can do" />
+
+      {nvme.length > 0 && <NVMeTable drive={r} />}
+      {attrs.length > 0 && <AttributeTable attrs={attrs} health={h} />}
+
+      {/* slot: trends */}
+      <HistorySection report={r} now={now} onOpenSettings={onOpenSettings} onError={onError} />
+
+      {/* slot: selftest */}
+
+      <section aria-label="About this drive" className="space-y-1.5 border-t border-line pt-3">
+        <SectionTitle>About this drive</SectionTitle>
+        <SourceLine report={r} />
+        {(h.notes ?? []).length > 0 && (
+          <ul className="list-disc space-y-0.5 pl-5 text-[12px] text-fg-muted">
+            {(h.notes ?? []).map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        )}
+        <p className="text-[11px] text-fg-muted">
+          Moraina only reads what the drives say about themselves; it never writes to them.
+        </p>
+      </section>
+    </div>
   );
 }
 
@@ -725,49 +1007,241 @@ function SourceLine({ report: r }: { report: HealthReport }) {
   );
 }
 
-/** The ATA SMART attribute table, collapsed; failing rows highlighted. */
-function AttributeTable({ attrs }: { attrs: SmartAttribute[] }) {
-  const failing = attrs.filter((a) => a.failing).length;
+/** "Lower is better" with an arrow. */
+function BetterHint({ better }: { better: Better }) {
   return (
-    <details className="text-[12px]">
-      <summary className="cursor-default font-semibold text-fg-muted focus-ring hover:text-fg">
-        SMART attributes ({formatCount(attrs.length)})
-        {failing > 0 && <span className="ml-2 font-medium text-danger-text">{formatCount(failing)} failing</span>}
-      </summary>
-      <div className="mt-2 max-h-72 overflow-y-auto rounded-md border border-line">
-        <table className="w-full">
-          <thead className="sticky top-0 bg-sunken text-left text-fg-muted">
+    <span className="inline-flex items-center gap-1 text-fg-muted">
+      {better === "lower" ? (
+        <ArrowDown className="size-3" aria-hidden />
+      ) : better === "higher" ? (
+        <ArrowUp className="size-3" aria-hidden />
+      ) : null}
+      {BETTER_TEXT[better]}
+    </span>
+  );
+}
+
+/** A row of an explained table: its cells, and the explanation shown when it is opened. */
+interface ExplainedRow {
+  key: string;
+  cells: React.ReactNode[];
+  explanation: React.ReactNode;
+  tone?: Tone;
+  /** Says why the row is highlighted. */
+  toneHint?: string;
+}
+
+/**
+ * A table whose rows open to explain themselves: the first cell holds the
+ * button that opens the row (aria-expanded), the explanation spans the row
+ * below.
+ */
+function ExplainedTable({
+  label,
+  title,
+  intro,
+  columns,
+  rows,
+}: {
+  label: string;
+  /** The heading, shown beside the button that opens every row. */
+  title: React.ReactNode;
+  /** A line under the heading. */
+  intro?: string;
+  /** The column headers, and whether each is aligned right. */
+  columns: { title: string; right?: boolean; className?: string }[];
+  rows: ExplainedRow[];
+}) {
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const allOpen = rows.length > 0 && rows.every((r) => open.has(r.key));
+  const toggle = (key: string) => {
+    setOpen((o) => {
+      const next = new Set(o);
+      if (!next.delete(key)) {
+        next.add(key);
+      }
+      return next;
+    });
+  };
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-end justify-between gap-3">
+        {title}
+        <button
+          onClick={() => {
+            setOpen(allOpen ? new Set() : new Set(rows.map((r) => r.key)));
+          }}
+          className="shrink-0 rounded px-1.5 text-[12px] font-medium text-accent-text focus-ring hover:underline"
+        >
+          {allOpen ? "Hide all explanations" : "Explain all"}
+        </button>
+      </div>
+      {intro && <p className="text-[12px] text-fg-muted">{intro}</p>}
+      <div className="overflow-x-auto rounded-md border border-line bg-surface">
+        <table className="w-full min-w-[520px] text-[12px]" aria-label={label}>
+          <thead className="bg-sunken text-left text-fg-muted">
             <tr>
-              <th className="px-3 py-1 text-right font-medium">ID</th>
-              <th className="px-3 py-1 font-medium">Attribute</th>
-              <th className="px-3 py-1 text-right font-medium">Value</th>
-              <th className="px-3 py-1 text-right font-medium">Worst</th>
-              <th className="px-3 py-1 text-right font-medium">Threshold</th>
-              <th className="px-3 py-1 text-right font-medium">Raw</th>
+              {columns.map((c) => (
+                <th
+                  key={c.title}
+                  scope="col"
+                  className={`px-3 py-1.5 font-medium whitespace-nowrap ${c.right ? "w-px text-right" : ""} ${c.className ?? ""}`}
+                >
+                  {c.title}
+                </th>
+              ))}
             </tr>
           </thead>
-          <tbody className="tabular divide-y divide-line select-text">
-            {attrs.map((a) => (
-              <tr
-                key={a.id}
-                className={a.failing ? "bg-danger/10 text-danger-text" : undefined}
-                title={a.failing ? "At or below its threshold: the drive counts this as failing" : undefined}
-              >
-                <td className="px-3 py-1 text-right">{a.id}</td>
-                <td className="px-3 py-1">
-                  {a.name || "Unknown"}
-                  {a.failing && <span className="ml-1.5 font-semibold">failing</span>}
-                </td>
-                <td className="px-3 py-1 text-right">{a.value}</td>
-                <td className="px-3 py-1 text-right">{a.worst}</td>
-                <td className="px-3 py-1 text-right">{a.thresh}</td>
-                <td className="px-3 py-1 text-right">{a.rawString?.length ? a.rawString : formatCount(a.raw)}</td>
-              </tr>
-            ))}
+          <tbody className="tabular select-text">
+            {rows.map((r) => {
+              const isOpen = open.has(r.key);
+              const tone =
+                r.tone === "danger"
+                  ? "bg-danger/10 text-danger-text"
+                  : r.tone === "warn"
+                    ? "text-warn-text"
+                    : undefined;
+              return (
+                <Fragment key={r.key}>
+                  <tr className={`border-t border-line ${tone ?? ""}`} title={r.toneHint}>
+                    {columns.map((col, i) => (
+                      <td
+                        key={col.title}
+                        className={`px-3 py-1 align-top ${col.right ? "text-right whitespace-nowrap" : ""} ${col.className ?? ""}`}
+                      >
+                        {i === 0 ? (
+                          <button
+                            aria-expanded={isOpen}
+                            onClick={() => {
+                              toggle(r.key);
+                            }}
+                            className="-mx-1 inline-flex items-center gap-1 rounded px-1 text-left focus-ring hover:underline"
+                          >
+                            <ChevronRight
+                              className={`size-3 shrink-0 text-fg-subtle transition-transform ${isOpen ? "rotate-90" : ""}`}
+                              aria-hidden
+                            />
+                            {r.cells[i]}
+                          </button>
+                        ) : (
+                          r.cells[i]
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                  {isOpen && (
+                    <tr className="bg-sunken/50">
+                      <td colSpan={columns.length} className="px-3 pt-1 pb-2 pl-8 text-[12px] leading-relaxed text-fg">
+                        {r.explanation}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
-    </details>
+    </div>
+  );
+}
+
+/** The ATA SMART attribute table, each row explained; failing rows and bad counts highlighted. */
+function AttributeTable({ attrs, health: h }: { attrs: SmartAttribute[]; health: HealthReport["health"] }) {
+  const failing = attrs.filter((a) => a.failing).length;
+  const rows: ExplainedRow[] = attrs.map((a) => {
+    const info = ATA_ATTRS[a.id];
+    const warns = rawWarns(a);
+    return {
+      key: String(a.id),
+      tone: a.failing ? "danger" : warns ? "warn" : undefined,
+      toneHint: a.failing
+        ? "At or below its threshold: the drive counts this as failing"
+        : warns
+          ? "A count that should be 0"
+          : undefined,
+      cells: [
+        <span key="n" className="inline-flex flex-col">
+          <span className="font-medium">
+            {info?.name ?? (a.name ? a.name.replace(/_/g, " ") : "Unknown attribute")}
+            {a.failing && <span className="ml-1.5 font-semibold">failing</span>}
+          </span>
+          {a.name && <span className="text-[11px] text-fg-muted">{a.name}</span>}
+        </span>,
+        a.id,
+        a.value,
+        a.worst,
+        a.thresh,
+        formatRaw(a, h),
+      ],
+      explanation: (
+        <span className="block space-y-1">
+          <span className="block">
+            {info?.what ?? "A vendor-specific attribute: its maker does not say what it means."}
+          </span>
+          <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-fg-muted">
+            {info && <BetterHint better={info.better} />}
+            <span>
+              {`Normalized ${a.value} (worst ${a.worst}), ${a.thresh > 0 ? `failing at or below ${a.thresh}` : "no failure threshold"}: the drive’s own scale, where lower is worse.`}
+            </span>
+          </span>
+          {info?.caveat && <span className="block text-fg-muted">{info.caveat}</span>}
+        </span>
+      ),
+    };
+  });
+  return (
+    <section aria-label="SMART attributes">
+      <ExplainedTable
+        intro="The normalized value is the drive’s own score (usually 100 or 200 when new, failing at or below the threshold); the raw value is the actual count, hours or degrees. Open a row to see what it means."
+        label="SMART attributes"
+        title={
+          <SectionTitle>
+            SMART attributes ({formatCount(attrs.length)})
+            {failing > 0 && <span className="ml-2 font-medium text-danger-text">{formatCount(failing)} failing</span>}
+          </SectionTitle>
+        }
+        columns={[
+          { title: "Attribute" },
+          { title: "ID", right: true },
+          { title: "Value", right: true },
+          { title: "Worst", right: true },
+          { title: "Threshold", right: true },
+          { title: "Raw", right: true },
+        ]}
+        rows={rows}
+      />
+    </section>
+  );
+}
+
+/** The NVMe health log, each field explained. */
+function NVMeTable({ drive: r }: { drive: HealthReport }) {
+  const rows: ExplainedRow[] = nvmeFields(r.health).map((f) => ({
+    key: f.key,
+    tone: f.bad ? "danger" : undefined,
+    cells: [
+      <span key="n" className="font-medium">
+        {f.name}
+      </span>,
+      f.value,
+    ],
+    explanation: (
+      <span className="block space-y-1">
+        <span className="block">{f.what}</span>
+        <BetterHint better={f.better} />
+      </span>
+    ),
+  }));
+  return (
+    <section aria-label="NVMe health log">
+      <ExplainedTable
+        label="NVMe health log"
+        title={<SectionTitle>NVMe health log</SectionTitle>}
+        columns={[{ title: "Field" }, { title: "Value", right: true }]}
+        rows={rows}
+      />
+    </section>
   );
 }
 
@@ -822,14 +1296,14 @@ function HistorySection({
 
   return (
     <section aria-label="History" className="space-y-2">
-      <h3 className="text-[12px] font-semibold text-fg-muted">History</h3>
+      <h4 className="text-[12px] font-semibold text-fg-muted">History</h4>
       {facts.length > 0 && <p className="text-[13px]">{facts.join(" · ")}</p>}
       {!on && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-dashed border-line-strong px-3 py-2 text-[12px] text-fg-muted">
           <span className="min-w-0 flex-1">
             The health history is off{(samples?.length ?? 0) > 0 ? ": what is shown was recorded before" : ""}. It is
             recorded along with the free space, every 6 hours while Moraina runs, when Disk history is on (Settings ›
-            Integration).
+            Disk history & alerts).
           </span>
           <button
             onClick={onOpenSettings}
