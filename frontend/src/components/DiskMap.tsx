@@ -1019,6 +1019,14 @@ export function FileList({
   const uid = useId();
   const selectable = rows.filter((r) => r.id !== NO_NODE);
   const cursor = selectable.find((r) => r.id === sel.cursor);
+  // A cursor moved by the keyboard is scrolled into view; a clicked one is in view already.
+  const keyed = useRef(false);
+  useEffect(() => {
+    if (keyed.current) {
+      keyed.current = false;
+      document.getElementById(`${uid}row-${sel.cursor}`)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [sel.cursor, uid]);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (isUpLevelKey(e)) {
       return; // not the list's: the scan view goes up a folder
@@ -1030,6 +1038,7 @@ export function FileList({
     e.preventDefault();
     const i = selectable.findIndex((r) => r.id === sel.cursor);
     const next = selectable[i < 0 ? 0 : Math.max(0, Math.min(selectable.length - 1, i + step))];
+    keyed.current = next !== undefined && next.id !== sel.cursor;
     if (
       next &&
       !arrowTo(

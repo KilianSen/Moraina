@@ -28,3 +28,12 @@ func TestDropInheritedOverride(t *testing.T) {
 		t.Fatal("reported a drop with nothing set")
 	}
 }
+
+func TestDropsOverride(t *testing.T) {
+	if dropsOverride(false, false) || dropsOverride(true, true) {
+		t.Error("dropped when not elevated or in a test binary")
+	}
+	if got := dropsOverride(true, false); got == keepOverride {
+		t.Errorf("elevated: dropsOverride = %v, keepOverride = %v", got, keepOverride)
+	}
+}

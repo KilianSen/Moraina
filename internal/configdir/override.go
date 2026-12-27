@@ -14,10 +14,17 @@ import (
 // controls, and its links would then lead the administrator's process to
 // read, write and delete elsewhere. The elevated instance chooses its
 // folder itself (and may set the variable for itself afterwards: this
-// runs first, when the package is initialised). Test binaries keep it, so
-// that tests run as administrator never touch the real folder.
+// runs first, when the package is initialised). Test binaries and server
+// builds keep it, so that they never touch the real folder.
 func init() {
-	dropInheritedOverride(processElevated() && !testing.Testing())
+	dropInheritedOverride(dropsOverride(processElevated(), testing.Testing()))
+}
+
+// dropsOverride reports whether this process drops an inherited
+// $MORAINA_CONFIG_DIR: elevated, and neither a test binary nor a server
+// build (keepOverride).
+func dropsOverride(elevated, test bool) bool {
+	return elevated && !test && !keepOverride
 }
 
 // droppedOverride: init dropped an inherited $MORAINA_CONFIG_DIR.

@@ -112,8 +112,9 @@ release (see [RELEASING.md](RELEASING.md#screenshots)).
   smartctl for USB-to-NVMe bridges; the member drives of Linux md RAID and
   Windows Storage Spaces are listed and read on their own. The drives are
   read once about 10 seconds after the start (Moraina avoids waking a
-  sleeping hard disk), then every 6 hours while the disk history or health alerts are
-  on. The Drives menu and the drive cards of a new tab mark each drive
+  sleeping hard disk), then every 6 hours while the disk history or health
+  alerts are on; a disk that can't say whether it is asleep is read only
+  while it is in use. The Drives menu and the drive cards of a new tab mark each drive
   (amber for watch, red for replace soon, a quiet check when it is fine; a
   volume on several drives shows the worst), and the Drives button carries
   a dot while any drive needs attention; the marks show what was read.
