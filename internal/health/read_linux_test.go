@@ -3,7 +3,9 @@ package health
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"moraina/internal/drive"
 )
@@ -74,7 +76,7 @@ func TestLinuxSysfsNVMe(t *testing.T) {
 
 func TestLinuxSysfsATA(t *testing.T) {
 	fakeSys(t)
-	h := readNative(Device{Path: "/dev/sda", Info: drive.Info{Bus: "SATA"}})
+	h := readNative(Device{Path: "/dev/sda", Info: drive.Info{Bus: "SATA", Kind: drive.KindSSD}})
 	if h.Model != "Samsung SSD 870" || h.Serial != "S6PT999" || h.Firmware != "2B6Q" || h.Protocol != ProtocolATA {
 		t.Errorf("identity: %+v", h)
 	}
@@ -83,6 +85,61 @@ func TestLinuxSysfsATA(t *testing.T) {
 	}
 	if h.NeedsAdmin != (os.Geteuid() != 0) {
 		t.Errorf("needs admin %v", h.NeedsAdmin)
+	}
+}
+
+// fakeActivity starts the disks' I/O history afresh and has the probe's
+// wait call during instead of sleeping.
+func fakeActivity(t *testing.T, during func()) {
+	t.Helper()
+	oldSleep := activitySleep
+	t.Cleanup(func() { activitySleep = oldSleep })
+	activitySleep = func(time.Duration) { during() }
+	diskActivity.mu.Lock()
+	diskActivity.last = nil
+	diskActivity.mu.Unlock()
+}
+
+const idleStat = "  100 0 800 10 50 0 400 5 0 15 15 0 0 0 0 0 0\n"
+
+// A hard disk that may be in standby by its own timer gets no hwmon read
+// (drivetemp would ask the drive) unless its I/O counters show it in use.
+func TestLinuxHwmonRotatingIdle(t *testing.T) {
+	fakeSys(t)
+	stat := filepath.Join(sysBlock, "sda", "stat")
+	writeFile(t, stat, idleStat)
+	fakeActivity(t, func() {})
+	h := readNative(Device{Path: "/dev/sda", Info: drive.Info{Bus: "SATA", Kind: drive.KindHDD}})
+	if h.Temperature != nil || slices.Contains(h.Methods, "hwmon") {
+		t.Errorf("idle hard disk: temperature %v methods %v", h.Temperature, h.Methods)
+	}
+	// No counters at all: not known to be awake either.
+	fakeSys(t)
+	fakeActivity(t, func() {})
+	h = readNative(Device{Path: "/dev/sda", Info: drive.Info{Bus: "SATA"}})
+	if h.Temperature != nil {
+		t.Errorf("disk of unknown kind without counters: temperature %v", h.Temperature)
+	}
+}
+
+func TestLinuxHwmonRotatingInUse(t *testing.T) {
+	fakeSys(t)
+	stat := filepath.Join(sysBlock, "sda", "stat")
+	writeFile(t, stat, idleStat)
+	fakeActivity(t, func() { writeFile(t, stat, "  108 0 864 11 50 0 400 5 0 16 16 0 0 0 0 0 0\n") })
+	h := readNative(Device{Path: "/dev/sda", Info: drive.Info{Bus: "SATA", Kind: drive.KindHDD}})
+	if h.Temperature == nil || *h.Temperature != 34 {
+		t.Errorf("hard disk in use: temperature %v", h.Temperature)
+	}
+}
+
+// An NVMe drive's hwmon is read without a power check.
+func TestLinuxHwmonNVMeUngated(t *testing.T) {
+	fakeSys(t)
+	fakeActivity(t, func() { t.Error("an NVMe drive was probed for activity") })
+	h := readNative(Device{Path: "/dev/nvme0n1"})
+	if h.Temperature == nil {
+		t.Error("no NVMe temperature")
 	}
 }
 
