@@ -28,7 +28,9 @@ const EventSettings = "settings:changed"
 const userRulesFile = "cleanup-rules.json"
 
 // openSettings opens the settings store at its usual place. Problems are
-// logged: Moraina then runs with the defaults.
+// logged: Moraina then runs with the defaults. A server build reads the
+// file but keeps its settings in memory: it writes nothing to the config
+// folder of whoever runs it.
 func openSettings() *settings.Store {
 	path, err := settings.DefaultPath()
 	if err != nil {
@@ -38,7 +40,18 @@ func openSettings() *settings.Store {
 	if err != nil {
 		log.Printf("settings: %v; using the defaults", err)
 	}
+	if serverMode {
+		return inMemory(store)
+	}
 	return store
+}
+
+// inMemory returns a store holding the settings of store in memory only.
+func inMemory(store *settings.Store) *settings.Store {
+	mem, _ := settings.Open("")
+	v := store.Get()
+	_, _ = mem.Update(func(cur *settings.Settings) { *cur = v })
+	return mem
 }
 
 // store returns the settings store; a service made without one gets an

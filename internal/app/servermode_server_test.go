@@ -3,9 +3,12 @@
 package app
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -16,7 +19,8 @@ import (
 // single instance lock and changes no system integration: each is refused
 // before it does anything (go test -tags server).
 func TestServerModeOff(t *testing.T) {
-	t.Setenv("MORAINA_CONFIG_DIR", t.TempDir())
+	cfgDir := t.TempDir()
+	t.Setenv("MORAINA_CONFIG_DIR", cfgDir)
 	prefs, _ := settings.Open("")
 	s := newIntegrationService(prefs, launchArgs{active: -1})
 	if updatesDisabled("o/r", "2026.11.0", nil) == "" {
@@ -59,10 +63,71 @@ func TestServerModeOff(t *testing.T) {
 		"OpenReleasePage":    (&UpdateService{}).OpenReleasePage(),
 		"RestartToUpdate":    (&UpdateService{}).RestartToUpdate(0),
 		"StartSelfTest":      selfTestErr,
+		"autosave":           autosaveErr(disk),
 	} {
 		if !errors.Is(err, errServerMode) {
 			t.Errorf("%s in a server build: %v, want errServerMode", name, err)
 		}
+	}
+}
+
+func autosaveErr(disk *DiskService) error {
+	_, err := disk.autosave(context.Background(), nil)
+	return err
+}
+
+// A server build reads the settings file but writes nothing to the config
+// folder: not the settings, the session nor autosaves, and it deletes no
+// leftover temporary file there.
+func TestServerModeConfigReadOnly(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("MORAINA_CONFIG_DIR", cfgDir)
+	file := filepath.Join(cfgDir, settings.FileName)
+	orig := []byte(`{"snapshots":{"autosave":false,"restoreTabs":true}}`)
+	if err := os.WriteFile(file, orig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(cfgDir, autosaveSubdir, ".moraina-1.tmp")
+	if err := os.MkdirAll(filepath.Dir(tmp), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmp, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * staleTempAge)
+	_ = os.Chtimes(tmp, old, old)
+
+	prefs := openSettings()
+	if prefs.Path() != "" {
+		t.Errorf("settings kept in %q", prefs.Path())
+	}
+	if v := prefs.Get(); v.Snapshots.Autosave || !v.Snapshots.RestoreTabs {
+		t.Errorf("the settings file was not read: %+v", v.Snapshots)
+	}
+	disk := &DiskService{prefs: prefs}
+	v := prefs.Get()
+	v.Display.ShowHidden = !v.Display.ShowHidden
+	if _, err := disk.SetSettings(v); err != nil {
+		t.Fatal(err)
+	}
+	if got := disk.GetSettings(); got.Display.ShowHidden != v.Display.ShowHidden {
+		t.Error("the change was not kept in memory")
+	}
+	if _, err := disk.ResetSettings(); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = prefs.Update(func(v *settings.Settings) { v.Snapshots.RestoreTabs = true })
+	disk.saveSession()
+	sweepAutosaveTemps()
+
+	if data, _ := os.ReadFile(file); !bytes.Equal(data, orig) {
+		t.Errorf("the settings file was written: %s", data)
+	}
+	if _, err := os.Stat(filepath.Join(cfgDir, sessionName)); err == nil {
+		t.Error("the session file was written")
+	}
+	if _, err := os.Stat(tmp); err != nil {
+		t.Errorf("a temporary file in the autosave folder was deleted: %v", err)
 	}
 }
 
