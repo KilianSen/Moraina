@@ -211,8 +211,9 @@ func checkSavedFolder(sc *scan.Scan, id uint32, path string) error {
 //     kept open, so that none can be swapped while it runs
 //     (configdir.Guard);
 //   - otherwise, and always when it runs as another account (an
-//     administrator's credentials typed for a standard user), a new
-//     private folder that is deleted when it quits: settings start from
+//     administrator's credentials typed for a standard user) or inherited
+//     $MORAINA_CONFIG_DIR (which asked for another folder than the
+//     user's, or was planted), a new private folder that is deleted when it quits: settings start from
 //     the defaults, nothing is written into anyone's profile, and the
 //     user's saved scans, opened from there, are not trusted (they are
 //     not sealed with this folder's key).
@@ -227,7 +228,15 @@ func init() {
 		// drops the variable it inherited (see configdir).
 		return
 	}
-	useElevatedConfig(elevate.ForeignUser())
+	useElevatedConfig(elevatedPrivate(configdir.DroppedOverride(), elevate.ForeignUser))
+}
+
+// elevatedPrivate reports whether an elevated instance uses a private
+// config folder rather than its user's own: when it dropped an inherited
+// $MORAINA_CONFIG_DIR, or runs as another account (foreign, asked only
+// then).
+func elevatedPrivate(dropped bool, foreign func() bool) bool {
+	return dropped || foreign()
 }
 
 // privateConfig is the private config folder of an elevated instance, ""

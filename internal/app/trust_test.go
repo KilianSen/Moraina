@@ -411,6 +411,25 @@ func TestElevatedConfig(t *testing.T) {
 	removePrivateConfig()
 }
 
+// An elevated instance that dropped an inherited $MORAINA_CONFIG_DIR uses
+// a private folder, like one running as another account; only then does
+// its user's own folder come in.
+func TestElevatedPrivate(t *testing.T) {
+	asked := false
+	foreign := func(v bool) func() bool {
+		return func() bool { asked = true; return v }
+	}
+	if !elevatedPrivate(true, foreign(false)) || asked {
+		t.Error("dropped override: not private")
+	}
+	if !elevatedPrivate(false, foreign(true)) {
+		t.Error("another account: not private")
+	}
+	if elevatedPrivate(false, foreign(false)) {
+		t.Error("own account, no override: private")
+	}
+}
+
 // linkDir makes link point to the folder target: a junction on Windows,
 // as any program of the user could make, a symbolic link elsewhere.
 func linkDir(t *testing.T, target, link string) ([]byte, error) {
