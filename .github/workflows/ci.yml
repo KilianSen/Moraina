@@ -75,9 +75,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The root package (the Wails app) needs cgo with GTK/WebKitGTK
-        # headers on Linux; the purego tag builds Wails without them, and
-        # cgo stays on for -race. Windows and macOS only for master.
+        # The Wails app (internal/app, built by the root package) needs cgo
+        # with GTK/WebKitGTK headers on Linux; the purego tag builds Wails
+        # without them, and cgo stays on for -race. Windows and macOS only for master.
         include: >-
           ${{ fromJSON(github.base_ref == 'staging'
             && '[{"os":"ubuntu-24.04","tags":"-tags=purego"}]'
@@ -89,7 +89,7 @@ jobs:
           go-version-file: go.mod
       - name: Placeholder for the embedded frontend
         # main.go embeds frontend/dist, which only exists after a frontend
-        # build; the root package's tests do not need its contents.
+        # build; the tests do not need its contents.
         shell: bash
         run: mkdir -p frontend/dist && touch frontend/dist/.keep
       - name: go test

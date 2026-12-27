@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { RecentScan } from "../../bindings/moraina/models";
+import type { RecentScan } from "../../bindings/moraina/internal/app/models";
 
 const Disk = vi.hoisted(() => ({ Baselines: vi.fn() }));
 vi.mock("../lib/api", () => ({ Disk }));

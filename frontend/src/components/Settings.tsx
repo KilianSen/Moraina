@@ -29,7 +29,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Disk, Integration, type IntegrationStatus, type Rule, Updates, type Volume } from "../lib/api";
-import type { RulesInfo } from "../../bindings/moraina/models";
+import type { RulesInfo } from "../../bindings/moraina/internal/app/models";
 import { SAFETY } from "../lib/safety";
 import type { DriveAlert } from "../../bindings/moraina/internal/settings/models";
 import {

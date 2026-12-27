@@ -192,7 +192,7 @@ tasks:
       - mkdir -p {{.ROOT_DIR}}/build/linux/appimage
       - wails3 generate .desktop -name "{{.DISPLAY_NAME}}" -exec "{{.EXEC}}" -icon "{{.ICON}}" -outputfile "{{.ROOT_DIR}}/build/linux/{{.APP_NAME}}.desktop" -categories "{{.CATEGORIES}}" -comment "{{.COMMENT}}" -keywords "{{.KEYWORDS}}" -mimetype "{{.MIMETYPE}}"
       # Window and launcher are one dock icon: the window's class (X11) and
-      # app_id (Wayland) come from Linux.ProgramName in main.go.
+      # app_id (Wayland) come from Linux.ProgramName in internal/app/app.go.
       - echo "StartupWMClass={{.APP_NAME}}" >> "{{.ROOT_DIR}}/build/linux/{{.APP_NAME}}.desktop"
     vars:
       APP_NAME: '{{.APP_NAME}}'

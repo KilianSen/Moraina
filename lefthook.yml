@@ -44,7 +44,8 @@ pre-commit:
 pre-push:
   parallel: true
   # Cross-OS lint runs without cgo; the purego tag lets Wails type-check
-  # without it (otherwise the root package is silently skipped). CI does the same.
+  # without it (otherwise the app packages are silently skipped). CI does
+  # the same.
   jobs:
     - name: go test
       run: mkdir -p frontend/dist && touch frontend/dist/.keep && go test ./internal/... ./cmd/... ./tools/... .
