@@ -11,6 +11,10 @@ export {
   Protocol as HealthProtocol,
   type Sample as HealthSample,
   type Summary as HealthSummary,
+  type Trends as HealthTrendsData,
+  type Forecast as WearForecast,
+  type ETA as WearETA,
+  type TrendWarning,
 } from "../../bindings/moraina/internal/health/models";
 export type { IntegrationStatus, LaunchRequest } from "../../bindings/moraina/models";
 export type { Sample, Series } from "../../bindings/moraina/internal/history/models";
