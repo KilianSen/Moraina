@@ -194,8 +194,41 @@ SectionEnd
     ${EndIf}
 !macroend
 
+# removeOldPath takes out the entries an earlier install chose: that of
+# an installer before bin\ ($INSTDIR) and those of an install into another
+# folder ($oldDir\bin, $oldDir). It sets $1 to 0 if it removed one, 2 if
+# there was none.
+Function removeOldPath
+    StrCpy $1 2
+    StrCpy $pathDir "$INSTDIR"
+    !insertmacro moraina.path remove
+    ${If} $0 == 0
+        StrCpy $1 0
+        DetailPrint "Removed $pathDir (an earlier install) from the PATH."
+    ${EndIf}
+    ${If} $oldDir != ""
+    ${AndIf} $oldDir != $INSTDIR # NSIS compares ignoring case
+        StrCpy $pathDir "$oldDir\bin"
+        !insertmacro moraina.path remove
+        ${If} $0 == 0
+            StrCpy $1 0
+            DetailPrint "Removed $pathDir (an earlier install) from the PATH."
+        ${EndIf}
+        StrCpy $pathDir "$oldDir"
+        !insertmacro moraina.path remove
+        ${If} $0 == 0
+            StrCpy $1 0
+            DetailPrint "Removed $pathDir (an earlier install) from the PATH."
+        ${EndIf}
+    ${EndIf}
+    StrCpy $pathDir "$INSTDIR\bin"
+FunctionEnd
+
 # applyPath adds $INSTDIR\bin to the PATH or takes it out, as the
 # components page says, and keeps the choice for the next install.
+# Entries of an earlier install (removeOldPath) move to $INSTDIR\bin: they
+# go only once it is on the PATH, so that a failed add leaves "moraina"
+# working from the old entry rather than from none.
 #
 # A silent install (/S: the updater, or a scripted install) never adds the
 # entry, as nobody saw the box: not on an update of an install from
@@ -205,36 +238,29 @@ SectionEnd
 # moving an entry the user chose: that of an installer before bin\, or
 # that of an earlier install into another folder, whose copy of Moraina
 # would otherwise still start for "moraina" (it comes first on the PATH).
+# Whether there is one is only known by removing it (the launcher edits
+# the PATH, which NSIS strings may be too short for), so the entry is
+# added first and taken out again if nothing moved to it.
 Function applyPath
     SetRegView 64
-    StrCpy $1 2 # 0: an entry was removed, it moves to $INSTDIR\bin
-    ${If} $pathChoice == 1
-        StrCpy $pathDir "$INSTDIR"
-        !insertmacro moraina.path remove
-        ${If} $0 == 0
-            StrCpy $1 0
-        ${EndIf}
-        ${If} $oldDir != ""
-        ${AndIf} $oldDir != $INSTDIR # NSIS compares ignoring case
-            StrCpy $pathDir "$oldDir\bin"
-            !insertmacro moraina.path remove
-            ${If} $0 == 0
-                StrCpy $1 0
-                DetailPrint "Removed $pathDir (an earlier install) from the PATH."
-            ${EndIf}
-            StrCpy $pathDir "$oldDir"
-            !insertmacro moraina.path remove
-            ${If} $0 == 0
-                StrCpy $1 0
-                DetailPrint "Removed $pathDir (an earlier install) from the PATH."
-            ${EndIf}
-        ${EndIf}
-    ${EndIf}
     StrCpy $pathDir "$INSTDIR\bin"
     ${If} ${Silent}
+        ${If} $pathChoice != 1
+            Return
+        ${EndIf}
+        !insertmacro moraina.path add
+        StrCpy $2 $0 # 0 added, 2 on the PATH already
+        ${If} $2 != 0
+        ${AndIf} $2 != 2
+            DetailPrint "Could not add $pathDir to the PATH ($2): earlier entries are kept."
+            Return
+        ${EndIf}
+        Call removeOldPath
         ${If} $1 == 0
-            !insertmacro moraina.path add
-            DetailPrint "Moved the PATH entry to $pathDir ($0)."
+            DetailPrint "Moved the PATH entry to $pathDir."
+        ${ElseIf} $2 == 0
+            # Nothing moved: the user had taken the entry out.
+            !insertmacro moraina.path remove
         ${EndIf}
         Return
     ${EndIf}
@@ -245,12 +271,16 @@ Function applyPath
         ${ElseIf} $0 == 2
             DetailPrint "$pathDir is on the PATH already."
         ${Else}
-            DetailPrint "Could not add $pathDir to the PATH ($0)."
+            DetailPrint "Could not add $pathDir to the PATH ($0): earlier entries are kept."
             Return
+        ${EndIf}
+        ${If} $pathChoice == 1
+            Call removeOldPath
         ${EndIf}
         WriteRegStr ${MORAINA_UNINST_ROOT} "${UNINST_KEY}" "AddToPath" "1"
     ${Else}
         ${If} $pathChoice == 1
+            Call removeOldPath
             !insertmacro moraina.path remove
             ${If} $0 == 0
                 DetailPrint "Removed $pathDir from the PATH."
