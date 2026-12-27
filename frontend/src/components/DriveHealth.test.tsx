@@ -9,14 +9,21 @@ const Health = vi.hoisted(() => ({
   HealthHistory: vi.fn(),
   DriveSerial: vi.fn(),
   DriveHealth: vi.fn(),
+  HealthTrends: vi.fn(),
+  SelfTestStatus: vi.fn(),
 }));
-vi.mock("../lib/api", async () => ({
-  Health,
-  DriveKind: (await import("../../bindings/moraina/internal/drive/models")).Kind,
-  HealthProtocol: (await import("../../bindings/moraina/internal/health/models")).Protocol,
-  VerdictLevel: (await import("../../bindings/moraina/internal/health/models")).VerdictLevel,
-  Safety: (await import("../../bindings/moraina/internal/patterns/models")).Safety,
-}));
+vi.mock("../lib/api", async () => {
+  const models = await import("../../bindings/moraina/internal/health/models");
+  return {
+    Health,
+    DriveKind: (await import("../../bindings/moraina/internal/drive/models")).Kind,
+    HealthProtocol: models.Protocol,
+    VerdictLevel: models.VerdictLevel,
+    SelfTestKind: models.SelfTestKind,
+    SelfTestResult: models.SelfTestResult,
+    Safety: (await import("../../bindings/moraina/internal/patterns/models")).Safety,
+  };
+});
 
 import { HealthSheet } from "./DriveHealth";
 
@@ -118,6 +125,20 @@ const drives = [
 beforeEach(() => {
   Health.DrivesHealth.mockResolvedValue(drives);
   Health.HealthHistory.mockResolvedValue([]);
+  Health.HealthTrends.mockReturnValue(new Promise(() => undefined));
+  Health.SelfTestStatus.mockResolvedValue({
+    device: "/dev/b",
+    protocol: "ata",
+    supported: true,
+    known: true,
+    running: false,
+    runningKind: "",
+    progress: 0,
+    shortMinutes: 2,
+    extendedMinutes: 300,
+    log: [{ kind: "short", result: "failed", text: "", powerOnHours: 10, at: 0, failingLBA: 1234, segment: 0 }],
+    powerOnHours: 10,
+  });
 });
 afterEach(() => {
   cleanup();
@@ -163,6 +184,13 @@ describe("HealthSheet", () => {
     expect(screen.getAllByRole("tab")[0]?.getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(tab(0), { key: "End" });
     expect(screen.getAllByRole("tab")[1]?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("shows the last self-test on the card of the drive shown", async () => {
+    sheet("b");
+    const card = await screen.findByRole("tab", { name: /Last test: failed/ });
+    expect(card.getAttribute("aria-selected")).toBe("true");
+    expect(Health.SelfTestStatus).toHaveBeenCalledTimes(1);
   });
 
   it("explains an attribute when its row is opened", async () => {

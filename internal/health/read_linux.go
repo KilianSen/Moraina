@@ -97,13 +97,31 @@ func readNative(dev Device) Health {
 		if strings.EqualFold(dev.Info.Bus, "SATA") {
 			h.Protocol = ProtocolATA
 		}
-		h.note("SMART attributes are read through smartctl, which needs root.")
-		h.NeedsAdmin = os.Geteuid() != 0
+		readSCSIDiskLinux(&h, dev, name, dir)
 	}
 	if h.HasData() {
 		h.Source = SourceNative
 	}
 	return h
+}
+
+// readSCSIDiskLinux reads a SCSI disk (SATA through libata, a drive in a
+// USB enclosure) through ATA PASS-THROUGH as root; others are left to
+// smartctl, which needs root too.
+func readSCSIDiskLinux(h *Health, dev Device, name, dir string) {
+	if !sdName.MatchString(name) || IsVirtual(dev) {
+		h.note("SMART attributes are read through smartctl, which needs root.")
+		h.NeedsAdmin = os.Geteuid() != 0
+		return
+	}
+	h.bridge = usbBridgeLinux(dir)
+	if (!h.bridge.IsUSB() || h.bridge.TriesSAT()) && readSATLinux(h, name) {
+		return
+	}
+	if os.Geteuid() != 0 {
+		h.note("SMART attributes are read through smartctl, which needs root.")
+		h.NeedsAdmin = true
+	}
 }
 
 // readNVMeLinux asks the controller (/dev/nvme0, else the namespace) for

@@ -1,0 +1,26 @@
+{
+  "json_format_version": [1, 0],
+  "smartctl": { "version": [7, 4], "exit_status": 0 },
+  "device": { "name": "/dev/sda", "type": "sat", "protocol": "ATA" },
+  "model_name": "WDC WD40EFRX-68N32N0",
+  "power_on_time": { "hours": 20000 },
+  "ata_smart_data": {
+    "self_test": {
+      "status": { "value": 246, "string": "in progress, 60% of test remaining", "remaining_percent": 60 },
+      "polling_minutes": { "short": 2, "extended": 470, "conveyance": 5 }
+    },
+    "capabilities": { "exec_offline_immediate_supported": true, "self_tests_supported": true }
+  },
+  "ata_smart_self_test_log": {
+    "standard": {
+      "revision": 1,
+      "table": [
+        { "type": { "value": 2, "string": "Extended offline" }, "status": { "value": 246, "string": "Self-test routine in progress", "remaining_percent": 60 }, "lifetime_hours": 20000 },
+        { "type": { "value": 1, "string": "Short offline" }, "status": { "value": 0, "string": "Completed without error", "passed": true }, "lifetime_hours": 19832 }
+      ],
+      "count": 2,
+      "error_count_total": 0,
+      "error_count_outdated": 0
+    }
+  }
+}

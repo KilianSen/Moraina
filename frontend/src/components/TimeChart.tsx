@@ -24,6 +24,16 @@ interface Margin {
   left: number;
 }
 
+/** The scales of a plot, for drawing over it. */
+export interface ChartScales {
+  x: (t: number) => number;
+  y: (v: number) => number;
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
 const DEFAULT_MARGIN: Margin = { top: 12, right: 16, bottom: 28, left: 72 };
 const TIP_WIDTH = 190;
 
@@ -48,6 +58,9 @@ export function TimeChart({
   refLines = [],
   minGap,
   area = false,
+  step = false,
+  color = "var(--color-accent)",
+  overlay,
 }: {
   points: readonly ChartPoint[];
   /** The time range shown, Unix seconds. */
@@ -73,6 +86,12 @@ export function TimeChart({
    * a gap reads as "not recorded", not as the end of the data).
    */
   area?: boolean;
+  /** Steps rather than slopes between points: for counters, which jump. */
+  step?: boolean;
+  /** The line's color (a CSS color or variable). */
+  color?: string;
+  /** Drawn under the line: a band, a projection. */
+  overlay?: (s: ChartScales) => ReactNode;
 }) {
   const M = margin;
   const [ref, { width }] = useSize<HTMLDivElement>();
@@ -97,8 +116,9 @@ export function TimeChart({
     const joinsNext = !!next && next.t - p.t <= gap;
     const px = x(p.t).toFixed(1);
     const py = y(p.v).toFixed(1);
-    d += `${joinsPrev ? "L" : "M"}${px},${py}`;
-    fill += joinsPrev ? `L${px},${py}` : `M${px},${bottom}L${px},${py}`;
+    const stepTo = step && prev && joinsPrev ? `H${px}` : "";
+    d += `${joinsPrev ? `${stepTo}L` : "M"}${px},${py}`;
+    fill += joinsPrev ? `${stepTo}L${px},${py}` : `M${px},${bottom}L${px},${py}`;
     if (!joinsNext) {
       fill += `L${px},${bottom}Z`;
     }
@@ -179,27 +199,14 @@ export function TimeChart({
             {xLabel(t)}
           </text>
         ))}
-        {area && <path d={fill} fill="var(--color-accent)" fillOpacity={0.08} stroke="none" />}
+        {overlay?.({ x, y, top: M.top, bottom: M.top + plotH, left: M.left, right: w - M.right })}
+        {area && <path d={fill} fill={color} fillOpacity={0.08} stroke="none" />}
         {area && gaps && (
-          <path
-            d={gaps}
-            fill="none"
-            stroke="var(--color-accent)"
-            strokeOpacity={0.55}
-            strokeWidth={1.25}
-            strokeDasharray="3 4"
-          />
+          <path d={gaps} fill="none" stroke={color} strokeOpacity={0.55} strokeWidth={1.25} strokeDasharray="3 4" />
         )}
-        <path
-          d={d}
-          fill="none"
-          stroke="var(--color-accent)"
-          strokeWidth={2}
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
+        <path d={d} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
         {dots.map((p) => (
-          <circle key={p.t} cx={x(p.t)} cy={y(p.v)} r={3} fill="var(--color-accent)" />
+          <circle key={p.t} cx={x(p.t)} cy={y(p.v)} r={3} fill={color} />
         ))}
         {hovered && (
           <g pointerEvents="none">
@@ -215,7 +222,7 @@ export function TimeChart({
               cx={x(hovered.t)}
               cy={y(hovered.v)}
               r={4.5}
-              fill="var(--color-accent)"
+              fill={color}
               stroke="var(--color-surface)"
               strokeWidth={2}
             />

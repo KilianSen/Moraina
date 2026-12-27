@@ -278,6 +278,9 @@ func tempAdvice(h *Health, kind drive.Kind, lim Limits) *diskmap.Advice {
 // unreadableAdvice explains why nothing could be read, and what would help.
 func unreadableAdvice(in AdviceInput) diskmap.Advice {
 	h := in.Health
+	if a, ok := coverageAdvice(in); ok {
+		return a
+	}
 	switch {
 	case h.Virtual:
 		return diskmap.Advice{
@@ -347,7 +350,7 @@ func smartctlHint(goos, purpose string) diskmap.Advice {
 		a.Text = "Install smartmontools " + purpose + " (Moraina uses its smartctl when it is there; it then needs Moraina to run as administrator for most drives):"
 		a.Command = "winget install smartmontools.smartmontools"
 	case "darwin":
-		a.Text = "macOS shares drive health only with tools such as smartctl. Install smartmontools " + purpose + ":"
+		a.Text = "macOS itself shares only the drive's overall SMART verdict; the full health data takes a tool such as smartctl. Install smartmontools " + purpose + " with Homebrew (or with MacPorts: sudo port install smartmontools):"
 		a.Command = "brew install smartmontools"
 	case "linux":
 		a.Text = "Install smartmontools " + purpose + " (on Fedora: sudo dnf install smartmontools); reading most drives then needs Moraina to run as root:"

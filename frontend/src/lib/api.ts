@@ -14,6 +14,14 @@ export {
   type Verdict as HealthVerdict,
   type Reason as VerdictReason,
   VerdictLevel,
+  type SelfTestEntry,
+  SelfTestKind,
+  SelfTestResult,
+  type SelfTestStatus,
+  type Trends as HealthTrendsData,
+  type Forecast as WearForecast,
+  type ETA as WearETA,
+  type TrendWarning,
 } from "../../bindings/moraina/internal/health/models";
 export type { IntegrationStatus, LaunchRequest } from "../../bindings/moraina/models";
 export type { Sample, Series } from "../../bindings/moraina/internal/history/models";

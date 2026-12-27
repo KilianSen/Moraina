@@ -3,14 +3,22 @@
 
 export {
     Protocol,
+    SelfTestKind,
+    SelfTestResult,
     VerdictLevel
 } from "./models.js";
 
 export type {
     Attribute,
+    ETA,
+    Forecast,
     Health,
     Reason,
     Sample,
+    SelfTestEntry,
+    SelfTestStatus,
     Summary,
+    TrendWarning,
+    Trends,
     Verdict
 } from "./models.js";

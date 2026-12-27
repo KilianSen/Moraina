@@ -236,3 +236,17 @@ func TestHealthVerdictFollowsLimits(t *testing.T) {
 		t.Errorf("advice does not warn: %+v", r[0].Advice)
 	}
 }
+
+func TestHealthTrendsUseUserTempLimit(t *testing.T) {
+	s, _ := testHealthService(t, settings.Integration{})
+	s.DrivesHealth()
+	if got := s.HealthTrends("dTEST", 0, 0).TempLimit; got != 60 {
+		t.Errorf("default SSD limit %d, want 60", got)
+	}
+	if _, err := s.prefs.Update(func(p *settings.Settings) { p.Integration.Health.TempSSD = 52 }); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.HealthTrends("dTEST", 0, 0).TempLimit; got != 52 {
+		t.Errorf("user SSD limit %d, want 52", got)
+	}
+}
