@@ -17,6 +17,8 @@ export {
 } from "./models.js";
 
 export type {
+    CLILink,
+    CommandLine,
     CompareInfo,
     DeniedInfo,
     DiskMapCell,

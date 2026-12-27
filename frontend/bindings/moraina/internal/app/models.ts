@@ -24,6 +24,72 @@ import * as patterns$0 from "../patterns/models.js";
 import * as scan$0 from "../scan/models.js";
 
 /**
+ * CLILink is one link in CommandLine.Dir.
+ */
+export interface CLILink {
+    /**
+     * Name is the command, "moraina" or "moraina-cli".
+     */
+    "name": string;
+
+    /**
+     * Path is the link.
+     */
+    "path": string;
+
+    /**
+     * Target is what it should point to.
+     */
+    "target": string;
+
+    /**
+     * State is "installed", "other", "elsewhere" or "missing".
+     */
+    "state": string;
+
+    /**
+     * Points is what the link points to now, if it is a link.
+     */
+    "points"?: string;
+}
+
+/**
+ * CommandLine describes Moraina on the command line, for the settings.
+ */
+export interface CommandLine {
+    /**
+     * Supported: Moraina can link itself into Dir (macOS, Moraina.app).
+     */
+    "supported": boolean;
+
+    /**
+     * Dir is where the links go.
+     */
+    "dir"?: string;
+
+    /**
+     * Links lists the links, moraina and moraina-cli.
+     */
+    "links": CLILink[] | null;
+
+    /**
+     * Note explains why the links cannot be made.
+     */
+    "note"?: string;
+
+    /**
+     * PathChecked: OnPath was looked up (Windows).
+     */
+    "pathChecked": boolean;
+
+    /**
+     * OnPath: Moraina's folder is on the user's or the system's PATH, as
+     * the installer's option adds it (Windows).
+     */
+    "onPath": boolean;
+}
+
+/**
  * CompareInfo describes the comparison of a scan with a baseline.
  */
 export interface CompareInfo {
@@ -509,6 +575,11 @@ export interface IntegrationStatus {
      * HistoryPath is the history file.
      */
     "historyPath": string;
+
+    /**
+     * CommandLine: moraina and moraina-cli on the PATH (clitools.go).
+     */
+    "commandLine": CommandLine;
 }
 
 /**

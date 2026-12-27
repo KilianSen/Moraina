@@ -12,7 +12,9 @@ Windows 10 or 11, x64 (runs emulated on Arm).
 
 - `moraina-<version>-windows-amd64-setup.exe`: installer, into Program
   Files for all users (asks for administrator rights). It installs the
-  WebView2 runtime if it is missing.
+  WebView2 runtime if it is missing, and `moraina-cli.exe` next to
+  Moraina; **Add Moraina to PATH** (ticked by default) puts both on the
+  PATH. Updates keep your choice.
 - `moraina-<version>-windows-amd64-portable.exe`: a single exe, nothing to
   install (needs the WebView2 runtime, which Windows 11 and up-to-date
   Windows 10 have).
@@ -35,6 +37,10 @@ once, then go to **System Settings › Privacy & Security** and choose
 xattr -dr com.apple.quarantine /Applications/Moraina.app
 ```
 
+To use `moraina` and `moraina-cli` in Terminal: **Settings › Integration ›
+Command line › Install** (links them into `/usr/local/bin`; asks for an
+administrator password).
+
 ### Full Disk Access
 
 To scan the whole disk, give Moraina **Full Disk Access** (Moraina links
@@ -50,13 +56,13 @@ x86-64:
 - `moraina-<version>-linux-amd64.deb` (Debian 13, Ubuntu 24.04 or newer),
   `moraina-<version>-linux-x86_64.rpm` (Fedora and others),
   `moraina-<version>-linux-x86_64.pkg.tar.zst` (Arch): install with your
-  package manager, which pulls in GTK 4 and WebKitGTK 6.0. They include
-  `moraina-cli`.
+  package manager, which pulls in GTK 4 and WebKitGTK 6.0. They install
+  `moraina` and `moraina-cli` in `/usr/bin`.
 - `moraina-<version>-linux-x86_64.AppImage`: make it executable and run
   it; it updates itself. It does not register the `.moraina` file type:
   open saved scans from Moraina, or with "Open With" and the AppImage.
-- `moraina-<version>-linux-amd64.tar.gz`: `moraina` and `moraina-cli`;
-  needs GTK 4 and WebKitGTK 6.0 installed (`libgtk-4-1 libwebkitgtk-6.0-4`
+- `moraina-<version>-linux-amd64.tar.gz`: `moraina` and `moraina-cli`
+  (put them on your PATH, e.g. `~/.local/bin`); needs GTK 4 and WebKitGTK 6.0 installed (`libgtk-4-1 libwebkitgtk-6.0-4`
   on Debian and Ubuntu).
 
 ## Command-line tool only

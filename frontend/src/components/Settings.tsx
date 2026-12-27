@@ -29,7 +29,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Disk, Integration, type IntegrationStatus, type Rule, Updates, type Volume } from "../lib/api";
-import type { RulesInfo } from "../../bindings/moraina/internal/app/models";
+import type { CommandLine, RulesInfo } from "../../bindings/moraina/internal/app/models";
 import { SAFETY } from "../lib/safety";
 import type { DriveAlert } from "../../bindings/moraina/internal/settings/models";
 import {
@@ -985,9 +985,9 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
   const set = (patch: Partial<Settings["integration"]>) =>
     update((cur) => ({ ...cur, integration: { ...cur.integration, ...patch } }));
   const [status, setStatus] = useState<IntegrationStatus | null>(null);
-  const [busy, setBusy] = useState<"autostart" | "menu" | null>(null);
+  const [busy, setBusy] = useState<IntegrationAction | null>(null);
   // The outcome of the last action, shown under its row.
-  const [result, setResult] = useState<{ what: "autostart" | "menu"; ok: boolean; text: string } | null>(null);
+  const [result, setResult] = useState<{ what: IntegrationAction; ok: boolean; text: string } | null>(null);
   useEffect(() => {
     Integration.Status().then(setStatus, (e: unknown) => {
       console.error(e);
@@ -997,7 +997,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
   const trayName = platform === "darwin" ? "menu bar" : "notification area";
   const tray = platform === "darwin" ? "menu bar" : "tray";
 
-  const act = (what: "autostart" | "menu", call: () => Promise<IntegrationStatus>, done: string) => {
+  const act = (what: IntegrationAction, call: () => Promise<IntegrationStatus>, done: string) => {
     setBusy(what);
     setResult(null);
     call()
@@ -1017,7 +1017,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
   const autostart = status?.autostart;
   const menu = status?.contextMenu;
   const readOnly = !!status?.elevated && platform === "windows";
-  const resultFor = (what: "autostart" | "menu") =>
+  const resultFor = (what: IntegrationAction) =>
     result?.what === what && (
       <p role="status" className={`mt-1.5 text-[12px] ${result.ok ? "text-fg-muted" : "text-danger-text"}`}>
         {result.text}
@@ -1123,7 +1123,103 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
         )}
         {resultFor("menu")}
       </Group>
+      {platform === "darwin" && status && (
+        <CommandLineGroup
+          cli={status.commandLine}
+          busy={busy === "cli"}
+          onInstall={() => {
+            act("cli", () => Integration.InstallCommandLine(), "Installed. Open a new terminal window to use them.");
+          }}
+          onUninstall={() => {
+            act("cli", () => Integration.UninstallCommandLine(), "Removed.");
+          }}
+          result={resultFor("cli")}
+        />
+      )}
+      {platform === "windows" && status?.commandLine.pathChecked && (
+        <Group title="Command line">
+          <Row
+            label="Moraina on the PATH"
+            description={
+              status.commandLine.onPath ? (
+                <>
+                  Yes: <Code>moraina D:\</Code> opens Moraina on a folder, <Code>moraina-cli</Code> scans.
+                </>
+              ) : (
+                "No. The installer adds it if “Add Moraina to PATH” is ticked."
+              )
+            }
+          />
+        </Group>
+      )}
     </>
+  );
+}
+
+type IntegrationAction = "autostart" | "menu" | "cli";
+
+/** macOS: links moraina and moraina-cli into /usr/local/bin. */
+function CommandLineGroup({
+  cli,
+  busy,
+  onInstall,
+  onUninstall,
+  result,
+}: {
+  cli: CommandLine;
+  busy: boolean;
+  onInstall: () => void;
+  onUninstall: () => void;
+  result: ReactNode;
+}) {
+  const links = cli.links ?? [];
+  const foreign = links.find((l) => l.state === "elsewhere");
+  const ours = links.filter((l) => l.state === "installed" || l.state === "other");
+  let state: string;
+  if (!cli.supported) {
+    state = cli.note ?? "Not available.";
+  } else if (foreign) {
+    state = `${foreign.path} belongs to another program.`;
+  } else if (links.length > 0 && links.every((l) => l.state === "installed")) {
+    state = "Installed.";
+  } else if (ours.length > 0) {
+    state = "Installed for another copy of Moraina: install again to use this one.";
+  } else {
+    state = "Not installed.";
+  }
+  return (
+    <Group title="Command line">
+      <Row
+        label="Install command-line tools"
+        description={
+          <>
+            Links <Code>moraina</Code> and <Code>moraina-cli</Code> into {cli.dir ?? "/usr/local/bin"} (asks for an
+            administrator password). {state}
+          </>
+        }
+      >
+        <span className="flex gap-2">
+          <SmallButton disabled={!cli.supported || busy || !!foreign} onClick={onInstall}>
+            {ours.length > 0 ? "Reinstall" : "Install"}
+          </SmallButton>
+          <SmallButton disabled={!cli.supported || busy || ours.length === 0} onClick={onUninstall}>
+            Uninstall
+          </SmallButton>
+        </span>
+      </Row>
+      {links.some((l) => l.points) && (
+        <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-fg-subtle select-text">
+          {links
+            .filter((l) => l.points)
+            .map((l) => (
+              <li key={l.name} className="truncate" title={`${l.path} → ${l.points ?? ""}`}>
+                {l.path} → {l.points}
+              </li>
+            ))}
+        </ul>
+      )}
+      {result}
+    </Group>
   );
 }
 
@@ -1478,7 +1574,7 @@ function Code({ children }: { children: ReactNode }) {
  * label and described by its description, so a screen reader reads both when
  * focus enters one of the controls.
  */
-function Row({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
+function Row({ label, description, children }: { label: string; description?: ReactNode; children?: ReactNode }) {
   const id = useId();
   return (
     <div
