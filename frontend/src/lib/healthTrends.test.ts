@@ -12,6 +12,7 @@ import {
   projectionDays,
   spanText,
   tempBand,
+  wearAxis,
 } from "./healthTrends";
 
 const DAY = 86400;
@@ -199,5 +200,23 @@ describe("intRange", () => {
     expect(intRange(0, 7, 3).ticks.every((t) => Number.isInteger(t))).toBe(true);
     expect(intRange(42, 46, 3).ticks.every((t) => Number.isInteger(t))).toBe(true);
     expect(intRange(0, 40, 3).ticks).toEqual([0, 20, 40]);
+  });
+});
+
+describe("wearAxis", () => {
+  const fits = (a: { lo: number; hi: number }, lo: number, hi: number) => {
+    expect(a.lo).toBeLessThanOrEqual(lo);
+    expect(a.hi).toBeGreaterThanOrEqual(hi);
+    expect(a.hi).toBeGreaterThan(a.lo);
+  };
+  it("cuts a far forecast off at 110%", () => {
+    const a = wearAxis([40, 50], 400);
+    fits(a, 40, 50);
+    expect(a.hi).toBeLessThan(150); // 110, rounded up to a whole tick
+  });
+  it("fits readings past 108% (NVMe goes up to 255)", () => {
+    fits(wearAxis([120]), 120, 120);
+    fits(wearAxis([255]), 255, 255);
+    fits(wearAxis([100, 130], 150), 100, 130);
   });
 });

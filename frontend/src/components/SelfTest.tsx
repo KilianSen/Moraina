@@ -87,9 +87,9 @@ export function SelfTest({
     statusRef.current = onStatus;
   });
 
-  const load = useCallback(() => {
+  const load = useCallback((): Promise<void> => {
     const id = ++request.current;
-    Health.SelfTestStatus(device)
+    return Health.SelfTestStatus(device)
       .then((s) => {
         if (id === request.current) {
           setSt(s);
@@ -112,7 +112,7 @@ export function SelfTest({
 
   useEffect(() => {
     const req = request;
-    load();
+    void load();
     return () => {
       // Answers for a drive left meanwhile are dropped.
       req.current++;
@@ -120,34 +120,37 @@ export function SelfTest({
   }, [load]);
 
   // While a test runs, ask for its progress now and then; not while the
-  // window is hidden, and not once it is done.
+  // window is hidden, and not once it is done. The next ask is set after
+  // each answer, a failed one too, so one lost read does not end the polling.
   const running = st?.running ?? false;
   useEffect(() => {
     if (!running) {
       return;
     }
     let timer = 0;
+    let stopped = false;
     const schedule = () => {
       window.clearTimeout(timer);
-      if (!document.hidden) {
+      if (!stopped && !document.hidden) {
         timer = window.setTimeout(() => {
-          load();
+          void load().finally(schedule);
         }, SELFTEST_POLL_MS);
       }
     };
     const onVisible = () => {
+      window.clearTimeout(timer);
       if (!document.hidden) {
-        load();
+        void load().finally(schedule);
       }
-      schedule();
     };
     schedule();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      stopped = true;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [running, st, load]);
+  }, [running, load]);
 
   const start = (kind: SelfTestKind, wake: boolean) => {
     if (st?.asleep && !wake && kind !== SelfTestKind.SelfTestAbort) {
@@ -157,13 +160,21 @@ export function SelfTest({
     setConfirmWake(null);
     setBusy(kind);
     setError(null);
-    request.current++; // a status asked for before this is out of date
+    // A status asked for before this is out of date; so is this answer once
+    // a newer read (or another drive) has been asked for.
+    const id = ++request.current;
     Health.StartSelfTest(device, kind, wake)
       .then((s) => {
-        setSt(s);
-        setNow(nowSeconds());
+        if (id === request.current) {
+          setSt(s);
+          statusRef.current?.(s);
+          setNow(nowSeconds());
+        }
       })
       .catch((e: unknown) => {
+        if (id !== request.current) {
+          return;
+        }
         const msg = errorText(e);
         if (/asleep/i.test(msg) && kind !== SelfTestKind.SelfTestAbort) {
           // It fell asleep since it was last asked.

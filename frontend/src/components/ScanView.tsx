@@ -69,7 +69,7 @@ import { type ViewTab, ViewTabs } from "./ViewTabs";
 import { altKey } from "../lib/platform";
 import { Patterns } from "./Insights";
 import { Segmented } from "./Segmented";
-import { modsOf, useSelection } from "../lib/selection";
+import { isUpLevelKey, modsOf, useSelection } from "../lib/selection";
 import { Density, ElevationOffer, type SettingsState, TreemapColoring, modeOf, unitsOf } from "../lib/settings";
 import { type OpenTabBaseline, ScanMenu } from "./ScanMenu";
 import { RecentScansSection } from "./RecentScans";
@@ -1055,7 +1055,7 @@ export const ScanView = memo(function ScanView(p: ScanViewProps) {
       } else if (ctrl && !e.shiftKey && !e.altKey && key === "o" && inItems) {
         e.preventDefault();
         fa.open(s.cursor);
-      } else if (e.key === "ArrowUp" && (isMac ? e.metaKey && !e.altKey : e.altKey && !e.ctrlKey) && !e.shiftKey) {
+      } else if (isUpLevelKey(e)) {
         if (parent) {
           e.preventDefault();
           up(parent);

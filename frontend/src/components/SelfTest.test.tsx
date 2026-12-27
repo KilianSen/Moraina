@@ -122,6 +122,59 @@ describe("SelfTest", () => {
     expect(api.SelfTestStatus.mock.calls.length).toBe(calls);
   });
 
+  it("keeps polling after a failed status read", async () => {
+    vi.useFakeTimers();
+    const run = status({ running: true, runningKind: SelfTestKind.SelfTestShort, progress: 10 });
+    api.SelfTestStatus.mockResolvedValueOnce(run);
+    render(<SelfTest report={report} />);
+    await flush();
+    api.SelfTestStatus.mockRejectedValueOnce(new Error("busy"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(api.SelfTestStatus).toHaveBeenCalledTimes(2);
+    api.SelfTestStatus.mockResolvedValueOnce({ ...run, progress: 60 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(api.SelfTestStatus).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("60");
+  });
+
+  it("tells the overview what starting a test returned", async () => {
+    api.SelfTestStatus.mockResolvedValue(status());
+    const started = status({ running: true, runningKind: SelfTestKind.SelfTestShort, progress: 0 });
+    api.StartSelfTest.mockResolvedValue(started);
+    const onStatus = vi.fn();
+    render(<SelfTest report={report} onStatus={onStatus} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: /Short test/ }));
+    await flush();
+    expect(onStatus).toHaveBeenLastCalledWith(started);
+  });
+
+  it("drops a start answer that arrives after another drive was opened", async () => {
+    api.SelfTestStatus.mockResolvedValue(status());
+    let resolve: (s: SelfTestStatus) => void = () => undefined;
+    api.StartSelfTest.mockReturnValue(
+      new Promise<SelfTestStatus>((r) => {
+        resolve = r;
+      }),
+    );
+    const onStatus = vi.fn();
+    const { rerender } = render(<SelfTest report={report} onStatus={onStatus} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: /Short test/ }));
+    const other = { device: "\\\\.\\PhysicalDrive1", volumes: ["D:\\"] } as unknown as HealthReport;
+    rerender(<SelfTest report={other} onStatus={onStatus} />);
+    await flush();
+    onStatus.mockClear();
+    resolve(status({ running: true, runningKind: SelfTestKind.SelfTestShort, progress: 0 }));
+    await flush();
+    expect(onStatus).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /Abort test/ })).toBeNull();
+  });
+
   it("aborts a running test", async () => {
     api.SelfTestStatus.mockResolvedValue(
       status({ running: true, runningKind: SelfTestKind.SelfTestShort, progress: 50 }),

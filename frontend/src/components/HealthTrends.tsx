@@ -19,6 +19,7 @@ import {
   pointsOf,
   projection,
   projectionDays,
+  wearAxis,
 } from "../lib/healthTrends";
 import { Segmented } from "./Segmented";
 import { type ChartScales, TimeChart } from "./TimeChart";
@@ -132,7 +133,7 @@ export function HealthTrends({
           <span className="min-w-0 flex-1">
             The health history is off{(data?.total ?? 0) > 0 ? ": what is shown was recorded before" : ""}. It is
             recorded along with the free space, every 6 hours while Moraina runs, when Disk history is on (Settings ›
-            Integration).
+            Disk history &amp; alerts).
           </span>
           <button
             onClick={onOpenSettings}
@@ -293,8 +294,10 @@ function TrendCharts({
   }
   if (wear.length > 0) {
     const lo = Math.min(...wear.map((p) => p.v));
-    const top = Math.max(...wear.map((p) => p.v), proj?.mid[proj.mid.length - 1]?.v ?? 0);
-    const axis = intRange(Math.max(0, lo - 2), Math.min(Math.max(top + 2, lo + 4), 110), 3);
+    const axis = wearAxis(
+      wear.map((p) => p.v),
+      proj?.mid[proj.mid.length - 1]?.v ?? 0,
+    );
     const wearLines: RefLine[] = [
       { v: WEAR_LOW, label: "10% left", tone: "warn" },
       { v: 100, label: "rated endurance", tone: "danger" },

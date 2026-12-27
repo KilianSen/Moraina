@@ -53,7 +53,8 @@ export function shortcutGroups(mac = isMac): { title: string; items: Shortcut[] 
       title: "Selecting",
       items: [
         { keys: ["Shift+↑", "Shift+↓", "Shift+click"], does: "Select a range" },
-        { keys: [`${mod}↑`, `${mod}↓`], does: "Move without changing the selection" },
+        // Option on macOS: ⌘↑ is up one level there, as in Finder.
+        { keys: mac ? ["⌥↑", "⌥↓"] : [`${mod}↑`, `${mod}↓`], does: "Move without changing the selection" },
         { keys: ["Space", `${mod}click`], does: "Add or remove the item" },
         { keys: [`${mod}A`], does: "Select everything in the list" },
         { keys: ["Esc"], does: "Keep only the current item selected" },
