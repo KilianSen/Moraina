@@ -370,3 +370,28 @@ func TestShellWord(t *testing.T) {
 		}
 	}
 }
+
+// A drive whose power mode could not be read natively (powerUnknownStatus)
+// can still be started natively, once the user confirmed waking it.
+func TestSelfTesterPowerUnknown(t *testing.T) {
+	f := &fakeDrive{}
+	tester := newTestTester(f, true, ProtocolATA, true)
+	ops := tester.native
+	ops.status = func(Device) (SelfTestStatus, error) {
+		return powerUnknownStatus(SelfTestStatus{Progress: -1}), nil
+	}
+	tester.native = ops
+	st := tester.Status(context.Background(), testDev)
+	if st.Protocol != ProtocolATA || !st.CanStart || st.StartVia != "native" || st.Asleep || len(st.Notes) != 1 {
+		t.Fatalf("status: %+v", st)
+	}
+	if err := tester.Start(context.Background(), testDev, SelfTestShort, false); !errors.Is(err, ErrSelfTestMayBeAsleep) || len(f.sent) != 0 {
+		t.Fatalf("start unconfirmed: %v, sent %v", err, f.sent)
+	}
+	if !strings.Contains(ErrSelfTestMayBeAsleep.Error(), "asleep") {
+		t.Error("the app asks to confirm waking on errors that say asleep")
+	}
+	if err := tester.Start(context.Background(), testDev, SelfTestShort, true); err != nil || len(f.sent) != 1 {
+		t.Fatalf("start confirmed: %v, sent %v", err, f.sent)
+	}
+}

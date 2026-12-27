@@ -43,11 +43,15 @@ func Read(ctx context.Context, dev Device, smartctl string) Health {
 	if dev.Member != "" {
 		h.note("Part of " + dev.Member + ": the volumes on it lie on all of its drives.")
 	}
-	if !h.complete() && !h.Asleep && !h.NotWoken {
+	// Windows' storage management may send SMART to the drive: not while
+	// its power mode is unknown.
+	if !h.complete() && !h.Asleep && !h.NotWoken && !h.powerUnknown {
 		readPlatform(ctx, dev, &h)
 	}
 	// A disk not woken is not handed to smartctl either: unelevated on
-	// Windows it cannot tell standby apart any better.
+	// Windows it cannot tell standby apart any better. One whose power
+	// mode the native reader could not learn is: smartctl, run with
+	// -n standby, asks in its own ways.
 	if !h.complete() && smartctl != "" && !h.NotWoken {
 		if sd := SmartctlDevice(runtime.GOOS, dev.Path); sd != "" {
 			s, err := RunSmartctlType(ctx, smartctl, sd, h.bridge.SmartctlType())
@@ -65,11 +69,32 @@ func Read(ctx context.Context, dev Device, smartctl string) Health {
 			}
 		}
 	}
-	if !h.HasData() && h.bridge.IsUSB() && !h.Asleep && !h.NotWoken && !h.NeedsAdmin {
+	switch {
+	case h.HasData() || h.Asleep || h.NotWoken || h.NeedsAdmin:
+	case h.powerUnknown:
+		notePowerUnknown(&h, smartctl)
+	case h.bridge.IsUSB():
 		noteBridge(&h, h.bridge, smartctl)
 	}
 	finish(&h, dev)
 	return h
+}
+
+// notePowerUnknown marks a drive not read because the native reader could
+// not learn its power mode and nothing else read it: like a disk not
+// woken, it keeps its last figures and is read when its power mode can be
+// told.
+func notePowerUnknown(h *Health, smartctl string) {
+	h.NotWoken = true
+	why := "the drive does not report whether it is spinning"
+	if h.bridge.IsUSB() {
+		why = "the USB bridge does not report whether the disk is spinning"
+	}
+	n := "Not read: " + why + ", and reading it could spin it up."
+	if smartctl == "" {
+		n += " smartctl (smartmontools) can check without waking it: install it to read this drive."
+	}
+	h.note(n)
 }
 
 // refusedSmartctlOnce is RefusedSmartctl, looked up once: it can change

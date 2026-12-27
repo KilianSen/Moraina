@@ -191,6 +191,9 @@ type Health struct {
 	// nothing known does.
 	bridge Bridge
 	behind string
+	// powerUnknown: the native reader could not learn the drive's power
+	// mode, so it sent nothing that could spin it up (see satRead).
+	powerUnknown bool
 }
 
 // Device is a physical device to read.

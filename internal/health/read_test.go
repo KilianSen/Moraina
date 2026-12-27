@@ -2,6 +2,7 @@ package health
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,5 +106,20 @@ func TestMayRotate(t *testing.T) {
 		if got := mayRotate(Device{Info: drive.Info{Kind: kind}}); got != want {
 			t.Errorf("mayRotate(%q) = %v", kind, got)
 		}
+	}
+}
+
+// A drive the native reader could not learn the power mode of, and that
+// nothing else read, is marked not woken, with a note that is true.
+func TestNotePowerUnknown(t *testing.T) {
+	h := Health{powerUnknown: true}
+	notePowerUnknown(&h, "")
+	if !h.NotWoken || len(h.Notes) != 1 || !strings.Contains(h.Notes[0], "install it") || strings.Contains(h.Notes[0], "USB") {
+		t.Errorf("no smartctl: %+v", h)
+	}
+	h = Health{powerUnknown: true, bridge: Bridge{Kind: BridgeUnknown}}
+	notePowerUnknown(&h, "/usr/sbin/smartctl")
+	if !h.NotWoken || len(h.Notes) != 1 || strings.Contains(h.Notes[0], "install") || !strings.Contains(h.Notes[0], "USB bridge") {
+		t.Errorf("smartctl, bridge: %+v", h)
 	}
 }

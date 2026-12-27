@@ -159,8 +159,8 @@ func ataSelfTestLinux(st SelfTestStatus, dev Device) (SelfTestStatus, error) {
 	}
 	if !proceed {
 		// Not a known answer from a disk that may rotate: SMART READ DATA
-		// could spin it up. smartctl -n standby asks instead.
-		return st, errSelfTestUnsupported
+		// could spin it up.
+		return powerUnknownStatus(st), nil
 	}
 	data := make([]byte, ataSectorSize)
 	if err := sgATA(fd, satCDB(sgCmdSMART, [5]byte{ataSMARTReadData, 1, 1, ataSMARTSignatureMid, ataSMARTSignatureHi}, true, false), data, nil); err != nil {
