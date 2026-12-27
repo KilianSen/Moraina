@@ -76,6 +76,20 @@ func TestUpdatesDisabled(t *testing.T) {
 	}
 }
 
+// An instance running as administrator skips no version: it would write
+// its user's update state.
+func TestSkipVersionElevated(t *testing.T) {
+	dir := t.TempDir()
+	s := &UpdateService{u: update.New(update.Config{Repo: "o/r", Current: "2026.12.0", Dir: dir})}
+	setElevated(t, true)
+	if st := s.SkipVersion("2026.12.3"); st.Skipped {
+		t.Errorf("elevated skip: %+v", st)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state.json")); err == nil {
+		t.Error("an elevated instance saved the update state")
+	}
+}
+
 func TestUpdateTabArgs(t *testing.T) {
 	t.Setenv(configdir.EnvOverride, t.TempDir())
 	rootA, rootB := t.TempDir(), t.TempDir()

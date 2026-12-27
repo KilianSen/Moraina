@@ -519,8 +519,12 @@ func (u *Updater) fetchSmall(ctx context.Context, rel *Release, name string) ([]
 	return io.ReadAll(io.LimitReader(f, maxSumsSize))
 }
 
-// Skip skips version v ("" to skip none): it is no longer announced.
+// Skip skips version v ("" to skip none): it is no longer announced. A
+// disabled updater skips nothing and saves nothing.
 func (u *Updater) Skip(v string) Status {
+	if u.Disabled() {
+		return u.Status()
+	}
 	u.mu.Lock()
 	u.st.Skipped = v
 	u.saveLocked()

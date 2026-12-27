@@ -251,8 +251,12 @@ func (s *UpdateService) Download() update.Status {
 }
 
 // SkipVersion stops announcing version ("" to announce every version
-// again).
+// again). A server build or an instance running as administrator (whose
+// updater is disabled anyway) saves nothing.
 func (s *UpdateService) SkipVersion(version string) update.Status {
+	if serverMode || updatesElevated() {
+		return s.u.Status()
+	}
 	return s.u.Skip(version)
 }
 

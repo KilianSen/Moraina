@@ -394,6 +394,19 @@ func TestUpToDateAndDisabled(t *testing.T) {
 	}
 }
 
+// A disabled updater skips nothing and writes no state.
+func TestSkipDisabled(t *testing.T) {
+	dir := t.TempDir()
+	d := New(Config{Disabled: "server build", Current: "2026.12.0", Dir: dir})
+	before := d.Status()
+	if s := d.Skip("2026.12.3"); s != before {
+		t.Errorf("skip changed the status: %+v, was %+v", s, before)
+	}
+	if _, err := os.Stat(filepath.Join(dir, stateFile)); err == nil {
+		t.Error("a disabled updater saved its state")
+	}
+}
+
 func TestReplaceFileRollback(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "moraina")
