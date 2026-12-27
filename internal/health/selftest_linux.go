@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -24,37 +23,9 @@ import (
 // would resume it), and an ATA disk is asked CHECK POWER MODE, which the
 // standard has it answer without spinning up, before anything else.
 
-// sgIOHdr is struct sg_io_hdr (scsi/sg.h); Go lays it out as C does.
-type sgIOHdr struct {
-	InterfaceID    int32
-	DxferDirection int32
-	CmdLen         uint8
-	MxSbLen        uint8
-	IovecCount     uint16
-	DxferLen       uint32
-	Dxferp         uintptr
-	Cmdp           uintptr
-	Sbp            uintptr
-	Timeout        uint32
-	Flags          uint32
-	PackID         int32
-	UsrPtr         uintptr
-	Status         uint8
-	MaskedStatus   uint8
-	MsgStatus      uint8
-	SbLenWr        uint8
-	HostStatus     uint16
-	DriverStatus   uint16
-	Resid          int32
-	Duration       uint32
-	Info           uint32
-}
+// sgIOHdr, sgIO and the transfer constants: sat_linux.go.
 
 const (
-	sgIO          = 0x2285
-	sgDxferNone   = -1
-	sgDxferFromDv = -3
-	sgTimeoutMs   = 10000
 	// SCSI status CHECK CONDITION: with CK_COND, how the registers come
 	// back.
 	scsiCheckCondition = 0x02
@@ -76,7 +47,7 @@ func sgStandby(count byte) bool {
 	return count == 0x00 || count == 0x01 || count == 0x40 || count == 0x41
 }
 
-var sdName = regexp.MustCompile(`^sd[a-z]+$`)
+// sdName: sat_linux.go.
 
 func nativeSelfTestOps() selfTestOps {
 	return selfTestOps{status: selfTestStatusLinux, canStart: canStartLinux, start: selfTestStartLinux}
@@ -183,7 +154,7 @@ func ataSelfTestLinux(st SelfTestStatus, path string) (SelfTestStatus, error) {
 	fd := f.Fd()
 	sense := make([]byte, 32)
 	if err := sgATA(fd, satCDB(sgCmdCheckPowerMode, [5]byte{0, sgPowerModeSeed}, false, true), nil, sense); err == nil {
-		if count, _, ok := satRegisters(sense); ok && count != sgPowerModeSeed && sgStandby(count) {
+		if count, _, ok := selfTestRegisters(sense); ok && count != sgPowerModeSeed && sgStandby(count) {
 			st.Asleep = true
 			st.note(ErrAsleep.Error())
 			return st, nil
@@ -294,7 +265,7 @@ func sgATA(fd uintptr, cdb [16]byte, data, sense []byte) error {
 		return nil
 	case scsiCheckCondition:
 		if cdb[2]&satCkCond != 0 {
-			if _, status, ok := satRegisters(sense[:min(int(hdr.SbLenWr), len(sense))]); ok && status&0x01 == 0 {
+			if _, status, ok := selfTestRegisters(sense[:min(int(hdr.SbLenWr), len(sense))]); ok && status&0x01 == 0 {
 				return nil
 			}
 		}

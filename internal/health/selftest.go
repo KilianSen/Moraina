@@ -556,12 +556,10 @@ func applyATASelfTestLog(st *SelfTestStatus, b []byte) {
 // command through a SCSI layer (libata, SAT bridges).
 const (
 	satPassThrough16  = 0x85
-	satProtoNonData   = 3
-	satProtoPIODataIn = 4
+	satProtoPIODataIn = 4 // satProtoNonData and satCkCond: sat.go
 	// Byte 2: CK_COND (return the registers), T_DIR from the device,
 	// BYT_BLOK (count in blocks), T_LENGTH 2 (the count is in the sector
 	// count field).
-	satCkCond        = 1 << 5
 	satDirIn         = 1 << 3
 	satBytBlok       = 1 << 2
 	satLengthInCount = 2
@@ -592,11 +590,11 @@ func satCDB(command byte, regs [5]byte, dataIn, ckCond bool) [16]byte {
 	return c
 }
 
-// satRegisters reads the ATA registers a CK_COND command returns in its
+// selfTestRegisters reads the ATA registers a CK_COND command returns in its
 // sense data: the ATA Status Return descriptor (09h) of descriptor-format
 // sense, or the fixed-format information fields. It returns the sector
 // count and status registers; ok is false when the sense has neither.
-func satRegisters(sense []byte) (count, status byte, ok bool) {
+func selfTestRegisters(sense []byte) (count, status byte, ok bool) {
 	if len(sense) < 8 {
 		return 0, 0, false
 	}

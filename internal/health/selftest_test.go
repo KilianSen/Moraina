@@ -335,24 +335,24 @@ func TestSatRegisters(t *testing.T) {
 	d := make([]byte, 32)
 	d[0], d[7] = 0x72, 14
 	copy(d[8:], []byte{0x09, 0x0C, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0, 0, 0xA0, 0x50})
-	if count, status, ok := satRegisters(d); !ok || count != 0xFF || status != 0x50 {
+	if count, status, ok := selfTestRegisters(d); !ok || count != 0xFF || status != 0x50 {
 		t.Errorf("descriptor: %#x %#x %v", count, status, ok)
 	}
 	// Fixed format.
 	f := make([]byte, 18)
 	f[0], f[4], f[6] = 0x70, 0x51, 0x00
-	if count, status, ok := satRegisters(f); !ok || count != 0 || status != 0x51 {
+	if count, status, ok := selfTestRegisters(f); !ok || count != 0 || status != 0x51 {
 		t.Errorf("fixed: %#x %#x %v", count, status, ok)
 	}
 	// A descriptor length beyond the buffer is not read past it.
 	d2 := slices.Clone(d[:12])
 	d2[7] = 200
-	if _, _, ok := satRegisters(d2); ok {
+	if _, _, ok := selfTestRegisters(d2); ok {
 		t.Error("truncated descriptor read")
 	}
 	for _, b := range [][]byte{nil, {0x72}, make([]byte, 8)} {
-		if _, _, ok := satRegisters(b); ok {
-			t.Errorf("satRegisters(% x) ok", b)
+		if _, _, ok := selfTestRegisters(b); ok {
+			t.Errorf("selfTestRegisters(% x) ok", b)
 		}
 	}
 }
@@ -372,7 +372,7 @@ func TestSelfTestParsersFuzz(t *testing.T) {
 		_, _ = parseATASelfTestLog(b)
 		_, _ = parseNVMeSelfTestLog(b)
 		_, _, _ = nvmeSelfTestCaps(b)
-		_, _, _ = satRegisters(b)
+		_, _, _ = selfTestRegisters(b)
 		var st SelfTestStatus
 		_ = applyATASelfTestData(&st, b)
 		applyATASelfTestLog(&st, b)
