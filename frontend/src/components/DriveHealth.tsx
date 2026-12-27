@@ -37,6 +37,7 @@ import {
 } from "../lib/health";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
 import { AdviceList, Chip } from "./Advice";
+import { SelfTest } from "./SelfTest";
 import { TimeChart } from "./TimeChart";
 
 /** How many days of history the charts cover, and at most how many samples. */
@@ -595,6 +596,7 @@ function DriveCard({
       {expanded && (
         <div id={detailsId} className="space-y-3 border-t border-line pt-3">
           <HistorySection report={r} now={now} onOpenSettings={onOpenSettings} onError={onError} />
+          {!h.virtual && <SelfTest report={r} elevate={elevate} onError={onError} />}
           {attrs.length > 0 && <AttributeTable attrs={attrs} />}
           {(h.notes ?? []).length > 0 && (
             <section aria-label="Notes" className="space-y-1">

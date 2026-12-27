@@ -98,6 +98,8 @@ type HealthService struct {
 	recordMu sync.Mutex
 	// reader reads each drive, one read per drive at a time.
 	reader health.Reader
+	// selftest runs the drives' self-tests (health_selftest.go).
+	selftest selfTester
 
 	wake chan struct{}
 	// read replaces reading the drives in tests; readDisk reading one

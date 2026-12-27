@@ -60,3 +60,22 @@ export function HealthHistory(deviceID: string, days: number, maxPoints: number)
 export function RefreshHealth(): $CancellablePromise<$models.HealthReport[] | null> {
     return $Call.ByID(2324097000);
 }
+
+/**
+ * SelfTestStatus returns the self-test status and log of a drive, by the
+ * device its health report names. A drive in standby is not woken: the
+ * status says it is asleep.
+ */
+export function SelfTestStatus(device: string): $CancellablePromise<health$0.SelfTestStatus> {
+    return $Call.ByID(2823695083, device);
+}
+
+/**
+ * StartSelfTest starts a self-test ("short" or "extended") on a drive, or
+ * aborts the one running ("abort"), and returns the status after. It
+ * needs administrator (root) rights. A drive in standby is woken only with
+ * wake set (the user confirmed); otherwise the error says it is asleep.
+ */
+export function StartSelfTest(device: string, kind: string, wake: boolean): $CancellablePromise<health$0.SelfTestStatus> {
+    return $Call.ByID(2513157139, device, kind, wake);
+}

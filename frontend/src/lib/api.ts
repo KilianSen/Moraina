@@ -11,6 +11,10 @@ export {
   Protocol as HealthProtocol,
   type Sample as HealthSample,
   type Summary as HealthSummary,
+  type SelfTestEntry,
+  SelfTestKind,
+  SelfTestResult,
+  type SelfTestStatus,
 } from "../../bindings/moraina/internal/health/models";
 export type { IntegrationStatus, LaunchRequest } from "../../bindings/moraina/models";
 export type { Sample, Series } from "../../bindings/moraina/internal/history/models";

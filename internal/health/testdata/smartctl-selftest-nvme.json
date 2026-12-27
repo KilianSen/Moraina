@@ -1,0 +1,17 @@
+{
+  "json_format_version": [1, 0],
+  "smartctl": { "version": [7, 4], "exit_status": 0 },
+  "device": { "name": "/dev/nvme0", "type": "nvme", "protocol": "NVMe" },
+  "model_name": "Samsung SSD 980 PRO 1TB",
+  "power_on_time": { "hours": 1200 },
+  "nvme_optional_admin_commands": { "value": 23, "self_test": true },
+  "nvme_self_test_log": {
+    "nsid": -1,
+    "current_self_test_operation": { "value": 2, "string": "Extended self-test in progress" },
+    "current_self_test_completion_percent": 40,
+    "table": [
+      { "self_test_code": { "value": 1, "string": "Short" }, "self_test_result": { "value": 0, "string": "Completed without error" }, "power_on_hours": 1100 },
+      { "self_test_code": { "value": 2, "string": "Extended" }, "self_test_result": { "value": 7, "string": "Completed: failed segments" }, "power_on_hours": 900, "lba": 5000, "segment": 3 }
+    ]
+  }
+}
