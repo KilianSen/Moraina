@@ -1,24 +1,26 @@
-import type { Advice, HealthData, HealthSample, HealthSummary } from "./api";
+import type { HealthSample, HealthSummary } from "./api";
 import { formatBytes } from "./format";
 
 /**
  * Pure helpers for the drive health views (DriveHealth.tsx and the disk
- * map's health badge): the overall status of a drive, its figures as text,
+ * map's health badge): the verdict's labels, a drive's figures as text,
  * and what its history says.
  */
 
-/** NVMe critical warning bit 1: the temperature is outside the drive's limits (health.NVMeWarnTemperature). */
-export const NVME_WARN_TEMPERATURE = 1 << 1;
+/** A drive's verdict, computed by the backend (health.Judge). */
+export type VerdictKey = "good" | "watch" | "replace" | "unknown";
 
-/** A drive's overall status, as its badge shows it. */
-export type HealthStatus = "good" | "warning" | "failing" | "unknown";
-
-export const STATUS_LABEL: Record<HealthStatus, string> = {
+export const VERDICT_LABEL: Record<VerdictKey, string> = {
   good: "Good",
-  warning: "Warning",
-  failing: "Failing",
+  watch: "Watch",
+  replace: "Replace soon",
   unknown: "Unknown",
 };
+
+/** The verdict's level as a key, unknown for anything else. */
+export function verdictKey(level: string | undefined): VerdictKey {
+  return level === "good" || level === "watch" || level === "replace" ? level : "unknown";
+}
 
 /** How long the history must span before a wear rate is estimated (as the backend). */
 export const MIN_WEAR_DAYS = 14;
@@ -26,44 +28,6 @@ export const MIN_WEAR_DAYS = 14;
 /** Temperature limits without a limit from the drive, °C (as the backend's advice). */
 const TEMP_SSD = 60;
 const TEMP_HDD = 50;
-
-/** Whether anything beyond the drive's identity was read (Health.HasData in Go). */
-export function hasData(h: HealthData): boolean {
-  return (
-    h.temperature !== null ||
-    h.powerOnHours !== null ||
-    h.percentUsed !== null ||
-    h.smartPassed !== null ||
-    (h.attributes?.length ?? 0) > 0 ||
-    h.dataWritten !== null
-  );
-}
-
-/**
- * The overall status of a drive: failing when it says so itself (SMART
- * failed, an NVMe critical warning other than the temperature, spare
- * blocks below their threshold), a
- * warning when any advice warns, unknown when nothing could be read, else
- * good.
- */
-export function healthStatus(h: HealthData, advice: readonly Advice[] | null): HealthStatus {
-  if (h.smartPassed === false) {
-    return "failing";
-  }
-  // The temperature bit is not a failing drive: the temperature advice warns about it.
-  if (h.criticalWarning !== null && (h.criticalWarning & ~NVME_WARN_TEMPERATURE) !== 0) {
-    return "failing";
-  }
-  const spare = h.availableSpare;
-  const limit = h.availableSpareThreshold;
-  if (spare !== null && limit !== null && limit > 0 && spare < limit) {
-    return "failing";
-  }
-  if ((advice ?? []).some((a) => a.level === "warn")) {
-    return "warning";
-  }
-  return hasData(h) ? "good" : "unknown";
-}
 
 /** Power-on time from hours: "17 h", "41 d", "3 y 41 d". */
 export function formatPowerOn(hours: number): string {

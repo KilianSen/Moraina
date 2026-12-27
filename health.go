@@ -62,6 +62,9 @@ type HealthReport struct {
 	Drive   drive.Info       `json:"drive"`
 	Health  health.Health    `json:"health"`
 	Advice  []diskmap.Advice `json:"advice"`
+	// Verdict is the overall health: good, watch, replace soon, unknown,
+	// with its reasons.
+	Verdict health.Verdict `json:"verdict"`
 	// Summary is what the history says: write rate, wear rate, estimate.
 	Summary health.Summary `json:"summary"`
 	// Recent are the latest history samples, oldest first.
@@ -211,13 +214,13 @@ func (s *HealthService) sampler(ctx context.Context) {
 // listed volumes, each drive once with its volumes. A reading less than a
 // minute old is reused.
 func (s *HealthService) DrivesHealth() []HealthReport {
-	return s.reports(false)
+	return s.judgeAll(s.reports(false))
 }
 
 // RefreshHealth reads the drives again, like DrivesHealth without the
 // cache.
 func (s *HealthService) RefreshHealth() []HealthReport {
-	return s.reports(true)
+	return s.judgeAll(s.reports(true))
 }
 
 // errNoDrive is returned for a path on no physical drive Moraina can ask.
@@ -227,6 +230,14 @@ var errNoDrive = errors.New("this folder is not on a local drive whose health ca
 // that drive only (a fresh reading of all drives is reused), and reuses a
 // reading less than a minute old.
 func (s *HealthService) DriveHealth(path string) (HealthReport, error) {
+	r, err := s.driveHealth(path)
+	if err != nil {
+		return r, err
+	}
+	return s.judged(r, s.prefs.Get().Integration), nil
+}
+
+func (s *HealthService) driveHealth(path string) (HealthReport, error) {
 	target := path
 	if v, ok := volumeOf(path); ok {
 		if v.Network {
@@ -335,7 +346,7 @@ func (s *HealthService) HealthTrends(deviceID string, days, maxPoints int) healt
 	kind, warning := s.tempLimitOf(deviceID)
 	return s.hist.Trends(deviceID, time.Now(), health.TrendOptions{
 		Since: since(days), MaxPoints: clampPoints(maxPoints),
-		TempLimit: health.DefaultTempLimit(kind, warning),
+		TempLimit: health.TempLimitFor(kind, warning, healthLimits(s.prefs.Get().Integration)),
 	})
 }
 
@@ -471,12 +482,44 @@ func (s *HealthService) withHistory(r HealthReport, now time.Time) HealthReport 
 	if n := len(r.Recent); n > healthRecentSamples {
 		r.Recent = r.Recent[n-healthRecentSamples:]
 	}
-	r.HistoryOn = s.prefs.Get().Integration.HistoryMinutes > 0
-	r.Advice = health.Advise(health.AdviceInput{
+	in := s.prefs.Get().Integration
+	r.HistoryOn = in.HistoryMinutes > 0
+	return s.judged(r, in)
+}
+
+// healthLimits are the user's health limits from the settings.
+func healthLimits(in settings.Integration) health.Limits {
+	l := in.Health
+	return health.Limits{
+		TempHDD: l.TempHDD, TempSSD: l.TempSSD, Wear: l.WearPercent,
+		NewSectors: l.NewSectors, VerdictChange: l.VerdictChange,
+	}
+}
+
+// adviceInput is what the advice and the verdict about r depend on.
+func adviceInput(r *HealthReport, in settings.Integration) health.AdviceInput {
+	return health.AdviceInput{
 		Health: r.Health, Kind: r.Drive.Kind, OS: runtime.GOOS, Elevated: r.Elevated,
-		Baseline: r.Summary.Baseline, Summary: r.Summary,
-	})
+		Baseline: r.Summary.Baseline, Summary: r.Summary, Limits: healthLimits(in),
+	}
+}
+
+// judged sets the advice and the verdict of r, with the limits now set:
+// cached reports are judged again, so that a changed limit shows at once.
+func (s *HealthService) judged(r HealthReport, in settings.Integration) HealthReport {
+	ai := adviceInput(&r, in)
+	r.Advice = health.Advise(ai)
+	r.Verdict = health.Judge(ai)
 	return r
+}
+
+// judgeAll is judged for each report.
+func (s *HealthService) judgeAll(rs []HealthReport) []HealthReport {
+	in := s.prefs.Get().Integration
+	for i := range rs {
+		rs[i] = s.judged(rs[i], in)
+	}
+	return rs
 }
 
 // record adds a history sample for each drive whose last one is old
@@ -511,7 +554,10 @@ func (s *HealthService) record(now time.Time, rs []HealthReport) {
 		if r.Health.StaleAt != 0 {
 			continue
 		}
-		for _, a := range s.alerts.Check(&r.Health, now) {
+		ai := adviceInput(r, in)
+		ai.Baseline = s.hist.Summarize(r.ID, now).Baseline
+		check := health.AlertInput{Kind: r.Drive.Kind, Limits: ai.Limits, Verdict: health.Judge(ai).Level}
+		for _, a := range s.alerts.CheckWith(&r.Health, check, now) {
 			body := a.Text
 			if len(r.Volumes) > 0 {
 				body += " (" + strings.Join(r.Volumes, ", ") + ")"

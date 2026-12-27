@@ -858,7 +858,7 @@ export default function App() {
           elevate={elevateOffer}
           onOpenSettings={() => {
             setHealthFor(null);
-            setSettingsSection("integration");
+            setSettingsSection("history");
             setSettingsOpen(true);
           }}
           onClose={() => {

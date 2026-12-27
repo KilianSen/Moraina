@@ -64,10 +64,13 @@ export function SelfTest({
   report,
   elevate,
   onError,
+  onStatus,
 }: {
   report: HealthReport;
   elevate?: ElevateOffer | null;
   onError?: (message: string) => void;
+  /** Told each status read, for the drive's card in the overview. */
+  onStatus?: (st: SelfTestStatus) => void;
 }) {
   const device = report.device;
   const headingId = useId();
@@ -79,6 +82,10 @@ export function SelfTest({
   const [confirmWake, setConfirmWake] = useState<SelfTestKind | null>(null);
   const [now, setNow] = useState(nowSeconds);
   const request = useRef(0);
+  const statusRef = useRef(onStatus);
+  useEffect(() => {
+    statusRef.current = onStatus;
+  });
 
   const load = useCallback(() => {
     const id = ++request.current;
@@ -86,6 +93,7 @@ export function SelfTest({
       .then((s) => {
         if (id === request.current) {
           setSt(s);
+          statusRef.current?.(s);
           setNow(nowSeconds());
           setError(null);
         }

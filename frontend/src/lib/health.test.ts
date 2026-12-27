@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { type Advice, type HealthData, HealthProtocol, type HealthSample, type HealthSummary } from "./api";
+import type { HealthSample, HealthSummary } from "./api";
 import { setUnits } from "./format";
 import {
   formatDays,
@@ -7,95 +7,25 @@ import {
   formatReadAgo,
   formatWearRate,
   formatWriteRate,
-  healthStatus,
   lifeText,
   seriesOf,
   sourceLabel,
   tempLevel,
   wearSourceLabel,
+  verdictKey,
   writesPerDay,
 } from "./health";
 
-function health(over: Partial<HealthData> = {}): HealthData {
-  return {
-    device: "\\\\.\\PhysicalDrive0",
-    id: "d0",
-    protocol: HealthProtocol.ProtocolNVMe,
-    model: "Disk",
-    hasSerial: true,
-    firmware: "1",
-    capacity: 0,
-    temperature: null,
-    tempWarning: null,
-    tempCritical: null,
-    powerOnHours: null,
-    powerCycles: null,
-    unsafeShutdowns: null,
-    dataRead: null,
-    dataWritten: null,
-    percentUsed: null,
-    wearSource: "",
-    availableSpare: null,
-    availableSpareThreshold: null,
-    criticalWarning: null,
-    mediaErrors: null,
-    errorLogEntries: null,
-    reallocated: null,
-    pending: null,
-    uncorrectable: null,
-    crcErrors: null,
-    reportedUncorrectable: null,
-    smartPassed: null,
-    source: "",
-    attributes: null,
-    virtual: false,
-    needsAdmin: false,
-    smartctl: "",
-    smartctlRefused: "",
-    asleep: false,
-    notWoken: false,
-    staleAt: 0,
-    notes: null,
-    methods: null,
-    ...over,
-  };
-}
-
-const warn: Advice = { level: "warn", title: "Hot", text: "" };
-const ok: Advice = { level: "ok", title: "Fine", text: "" };
-
-describe("healthStatus", () => {
-  it("is unknown when nothing beyond the identity was read", () => {
-    expect(healthStatus(health(), [])).toBe("unknown");
+describe("verdictKey", () => {
+  it("keeps the verdicts it knows", () => {
+    expect(verdictKey("good")).toBe("good");
+    expect(verdictKey("watch")).toBe("watch");
+    expect(verdictKey("replace")).toBe("replace");
   });
-  it("is good with data and no warnings", () => {
-    expect(healthStatus(health({ temperature: 35, smartPassed: true }), [ok])).toBe("good");
-  });
-  it("is a warning when any advice warns", () => {
-    expect(healthStatus(health({ temperature: 70 }), [ok, warn])).toBe("warning");
-  });
-  it("is a warning even without data if advice warns", () => {
-    expect(healthStatus(health(), [warn])).toBe("warning");
-  });
-  it("is failing when SMART failed", () => {
-    expect(healthStatus(health({ smartPassed: false }), [])).toBe("failing");
-  });
-  it("is not failing on the NVMe temperature bit alone", () => {
-    expect(healthStatus(health({ criticalWarning: 2, percentUsed: 3, smartPassed: true }), [ok])).toBe("good");
-    expect(healthStatus(health({ criticalWarning: 2, percentUsed: 3, smartPassed: true }), [warn])).toBe("warning");
-    expect(healthStatus(health({ criticalWarning: 6, percentUsed: 3 }), [])).toBe("failing");
-  });
-  it("is failing on an NVMe critical warning", () => {
-    expect(healthStatus(health({ criticalWarning: 4, percentUsed: 3 }), null)).toBe("failing");
-  });
-  it("is not failing on a zero critical warning", () => {
-    expect(healthStatus(health({ criticalWarning: 0, percentUsed: 3 }), null)).toBe("good");
-  });
-  it("is failing with the spare below its threshold", () => {
-    expect(healthStatus(health({ availableSpare: 5, availableSpareThreshold: 10, percentUsed: 1 }), [])).toBe(
-      "failing",
-    );
-    expect(healthStatus(health({ availableSpare: 100, availableSpareThreshold: 10, percentUsed: 1 }), [])).toBe("good");
+  it("treats anything else as unknown", () => {
+    expect(verdictKey("unknown")).toBe("unknown");
+    expect(verdictKey("")).toBe("unknown");
+    expect(verdictKey(undefined)).toBe("unknown");
   });
 });
 

@@ -143,8 +143,10 @@ each release (see [docs/RELEASING.md](docs/RELEASING.md#screenshots)).</sub>
 
 - **Drive health**: what each physical drive reports about itself (SMART
   for SATA, the NVMe health log): temperature, power-on hours, data
-  written, wear, spare blocks, bad sectors and the drive's own verdict, with
-  plain-language advice. Read natively where the system allows it without
+  written, wear, spare blocks, bad sectors and the drive's own verdict. An
+  overview gives each drive a verdict (good, watch, replace soon or unknown)
+  with the reasons in plain language, and every SMART attribute and NVMe
+  field is explained. Read natively where the system allows it without
   administrator rights (NVMe on Windows, sysfs on Linux), otherwise through
   `smartctl` if smartmontools is installed (macOS itself shares only the
   overall SMART verdict). Drives in USB enclosures are read through the
@@ -159,7 +161,8 @@ each release (see [docs/RELEASING.md](docs/RELEASING.md#screenshots)).</sub>
   Windows and Linux (macOS offers no way to ask where files lie).
 - **Disk history and alerts** (optional): free space over time per drive,
   low-space notifications, drive health history with a rough estimate of a
-  drive's remaining life, and a notification when a drive gets worse.
+  drive's remaining life, and a notification when a drive gets worse (with
+  temperature and wear limits of your own).
 
 ### Working with files
 

@@ -136,19 +136,19 @@ type TrendOptions struct {
 	TempLimit int
 }
 
-// DefaultTempLimit is the temperature above which a drive counts as hot:
-// its own warning limit if it has one, else 60 °C for SSDs and 50 °C for
-// hard disks (as the advice).
-//
-// TODO: use the user's temperature threshold once the settings have one.
+// DefaultTempLimit is the temperature above which a drive counts as hot
+// without limits of the user's: its own warning limit if it has one, else
+// 60 °C for SSDs and 50 °C for hard disks (as the advice).
 func DefaultTempLimit(kind drive.Kind, warning *int) int {
-	if warning != nil && *warning > 0 {
-		return *warning
-	}
-	if kind == drive.KindHDD {
-		return tempHDD
-	}
-	return tempSSD
+	return TempLimitFor(kind, warning, Limits{})
+}
+
+// TempLimitFor is the temperature above which a drive counts as hot with
+// the user's limits: the user's limit for its kind, else DefaultTempLimit.
+// The verdict and the advice use the same rule.
+func TempLimitFor(kind drive.Kind, warning *int, lim Limits) int {
+	limit, _ := tempLimit(&Health{TempWarning: warning}, kind, lim)
+	return limit
 }
 
 // Trends returns the drive's history, forecast and warnings as of now.

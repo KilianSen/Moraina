@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"moraina/internal/diskmap"
 	"moraina/internal/drive"
 	"moraina/internal/health"
 	"moraina/internal/settings"
@@ -214,5 +215,38 @@ func TestHealthReadDeadline(t *testing.T) {
 	r := s.RefreshHealth()
 	if time.Since(start) > 5*time.Second || len(r) != 1 || r[0].Health.StaleAt == 0 {
 		t.Errorf("after %v: %+v", time.Since(start), r)
+	}
+}
+
+func TestHealthVerdictFollowsLimits(t *testing.T) {
+	s, _ := testHealthService(t, settings.Integration{})
+	r := s.DrivesHealth()
+	if r[0].Verdict.Level != health.VerdictGood {
+		t.Fatalf("verdict %+v", r[0].Verdict)
+	}
+	// A lower wear limit shows at once, without reading the drives again.
+	if _, err := s.prefs.Update(func(p *settings.Settings) { p.Integration.Health.WearPercent = 10 }); err != nil {
+		t.Fatal(err)
+	}
+	r = s.DrivesHealth()
+	if r[0].Verdict.Level != health.VerdictWatch {
+		t.Errorf("verdict with a wear limit of 10%%: %+v", r[0].Verdict)
+	}
+	if !slices.ContainsFunc(r[0].Advice, func(a diskmap.Advice) bool { return a.Level == health.LevelWarn }) {
+		t.Errorf("advice does not warn: %+v", r[0].Advice)
+	}
+}
+
+func TestHealthTrendsUseUserTempLimit(t *testing.T) {
+	s, _ := testHealthService(t, settings.Integration{})
+	s.DrivesHealth()
+	if got := s.HealthTrends("dTEST", 0, 0).TempLimit; got != 60 {
+		t.Errorf("default SSD limit %d, want 60", got)
+	}
+	if _, err := s.prefs.Update(func(p *settings.Settings) { p.Integration.Health.TempSSD = 52 }); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.HealthTrends("dTEST", 0, 0).TempLimit; got != 52 {
+		t.Errorf("user SSD limit %d, want 52", got)
 	}
 }

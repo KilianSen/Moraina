@@ -200,3 +200,11 @@ func TestDefaultTempLimit(t *testing.T) {
 		t.Error("limits")
 	}
 }
+
+func TestTempLimitForUser(t *testing.T) {
+	lim := Limits{TempHDD: 45, TempSSD: 55}
+	if TempLimitFor(drive.KindHDD, new(60), lim) != 45 || TempLimitFor(drive.KindSSD, new(70), lim) != 55 ||
+		TempLimitFor(drive.KindSSD, new(70), Limits{TempHDD: 45}) != 70 || TempLimitFor(drive.KindHDD, nil, Limits{TempSSD: 55}) != tempHDD {
+		t.Error("user limits not applied per kind")
+	}
+}

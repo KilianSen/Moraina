@@ -52,6 +52,7 @@ const settings = (): Settings =>
       alertGB: 20,
       drives: [],
       healthAlerts: true,
+      health: { tempHDD: 0, tempSSD: 0, wearPercent: 80, newSectors: true, verdictChange: false },
     },
     duplicates: { minSize: 1024 },
     updates: { mode: "notify" },

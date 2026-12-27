@@ -377,6 +377,12 @@ export interface HealthReport {
     "advice": diskmap$0.Advice[] | null;
 
     /**
+     * Verdict is the overall health: good, watch, replace soon, unknown,
+     * with its reasons.
+     */
+    "verdict": health$0.Verdict;
+
+    /**
      * Summary is what the history says: write rate, wear rate, estimate.
      */
     "summary": health$0.Summary;
