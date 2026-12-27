@@ -1,0 +1,49 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type * as Platform from "../lib/platform";
+import { afterEach, describe, it, vi } from "vitest";
+
+vi.mock("@wailsio/runtime", () => ({
+  Call: { ByID: () => Promise.resolve(null), ByName: () => Promise.resolve(null) },
+  CancellablePromise: Promise,
+  Create: new Proxy({}, { get: () => () => (x: unknown) => x }),
+  Events: { On: () => () => undefined },
+}));
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock("../lib/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof Platform>()),
+  get isMac() {
+    return platform.mac;
+  },
+}));
+
+import { useSelection } from "../lib/selection";
+import { expectArrowKeys } from "../test/arrowKeys";
+import { FileList } from "./DiskMap";
+
+afterEach(() => {
+  cleanup();
+  platform.mac = false;
+});
+
+const ROWS = [1, 2, 3].map((id) => ({ id, path: `C:\\data\\f${id}`, right: null }));
+
+function View() {
+  const sel = useSelection(1, 99);
+  return (
+    <FileList rows={ROWS} rootPath="C:\data" label="Files" sel={sel} onSelect={sel.only} onContextMenu={vi.fn()} />
+  );
+}
+
+describe("DiskMap file list", () => {
+  it.each([false, true])("takes arrow keys with modifiers, the platform's way (macOS: %s)", (mac) => {
+    platform.mac = mac;
+    render(<View />);
+    const list = screen.getByRole("listbox", { name: "Files" });
+    const rows = within(list).getAllByRole("option");
+    const [a] = rows as [HTMLElement];
+    fireEvent.click(a);
+    list.focus();
+    expectArrowKeys(mac, rows, () => list);
+  });
+});

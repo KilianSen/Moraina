@@ -27,7 +27,7 @@ import {
   type Keep,
 } from "../lib/duplicates";
 import { formatBytes, formatCount, formatDate, formatDuration } from "../lib/format";
-import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
+import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
 import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
@@ -745,13 +745,8 @@ function Group({ group: g, open, onToggle, chooseAll, rootPath, sel, onSelect, o
                         return;
                       }
                       const id = Number(next.dataset.id);
-                      const mods = modsOf(e);
                       next.focus();
-                      if (mods.range) {
-                        sel.extend(order, id);
-                      } else if (mods.toggle) {
-                        sel.moveCursor(id);
-                      } else {
+                      if (!arrowTo(e, sel, order, id)) {
                         onSelect(id);
                       }
                     } else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) {

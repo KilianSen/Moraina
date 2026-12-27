@@ -15,7 +15,7 @@ import {
 import { type CleanupGroup, type Mode, sizeOf } from "../lib/api";
 import { formatAge, formatAgo, formatBytes, formatCount } from "../lib/format";
 import { SAFETY } from "../lib/safety";
-import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
+import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 import { EmptyState } from "./EmptyState";
 import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
@@ -333,17 +333,12 @@ function Group({
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                     e.preventDefault();
                     const next = sibling(e.currentTarget, e.key === "ArrowDown");
-                    const id = Number(next?.dataset.id);
-                    const mods = modsOf(e);
                     if (!next) {
                       return;
                     }
+                    const id = Number(next.dataset.id);
                     next.focus();
-                    if (mods.range) {
-                      sel.extend(order, id);
-                    } else if (mods.toggle) {
-                      sel.moveCursor(id);
-                    } else {
+                    if (!arrowTo(e, sel, order, id)) {
                       onSelect(id);
                     }
                   } else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) {

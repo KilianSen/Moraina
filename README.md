@@ -41,8 +41,7 @@ All features and more screenshots: [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Install
 
-Download from the [latest release](https://github.com/KilianSen/Moraina/releases/latest)
-(`<version>` is e.g. `2026.12.3`):
+Download from the [latest release](https://github.com/KilianSen/Moraina/releases/latest):
 
 | System | File |
 | --- | --- |
@@ -52,7 +51,7 @@ Download from the [latest release](https://github.com/KilianSen/Moraina/releases
 | Fedora and others | `moraina-<version>-linux-x86_64.rpm` |
 | Arch | `moraina-<version>-linux-x86_64.pkg.tar.zst` |
 | Any Linux x86-64 | `moraina-<version>-linux-x86_64.AppImage` or `…-linux-amd64.tar.gz` |
-| CLI only | `moraina-cli-<version>-<os>-<arch>` (x64 and Arm64) |
+| CLI only | `moraina-cli-<version>-<os>-<arch>`: `<os>` is `windows` (`.exe`), `linux` or `darwin` (macOS), `<arch>` `amd64` (x64) or `arm64` |
 
 Not signed yet — see [docs/INSTALL.md](docs/INSTALL.md) for the first start.
 
