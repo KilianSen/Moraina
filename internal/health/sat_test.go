@@ -2,6 +2,7 @@ package health
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"testing"
 )
@@ -112,6 +113,15 @@ func TestSATCheck(t *testing.T) {
 	if _, err := satCheck(satSMARTStatus, 0, nil); !errors.Is(err, errSATNoRegisters) {
 		t.Errorf("no-data without sense: %v", err)
 	}
+	// Registers without DRDY (or with BSY) are not the drive's answer.
+	for _, st := range []byte{0x00, 0x10, 0xD0} {
+		if _, err := satCheck(satCheckPower, scsiStatusCheckCondition, descSense(ataRegs{Count: 0xFF, Status: st})); !errors.Is(err, errSATNoRegisters) {
+			t.Errorf("status %#x: %v", st, err)
+		}
+	}
+	if r, err := satCheck(satCheckPower, scsiStatusCheckCondition, descSense(ataRegs{Count: 0xFF, Status: 0x50})); err != nil || r.Count != 0xFF {
+		t.Errorf("ready: %+v, %v", r, err)
+	}
 	rejected := descSense(ataRegs{Error: 0x04, Status: 0x51})
 	if _, err := satCheck(satSMARTStatus, scsiStatusCheckCondition, rejected); err == nil {
 		t.Error("ERR bit not seen")
@@ -122,6 +132,8 @@ func TestSATCheck(t *testing.T) {
 type fakeSATDrive struct {
 	identify, smart, thresh []byte
 	power                   byte // CHECK POWER MODE's answer
+	powerStatus             byte // its status register (0 for 50h)
+	noPowerRegs             bool // the bridge returns no registers for it
 	failing                 bool
 	only12                  bool // the bridge knows only ATA PASS-THROUGH (12)
 	sent                    [][]byte
@@ -142,7 +154,10 @@ func (d *fakeSATDrive) send(cdb, data []byte) (byte, []byte, error) {
 	}
 	switch {
 	case cmd == ataCmdCheckPowerMode:
-		return scsiStatusCheckCondition, descSense(ataRegs{Count: d.power, Status: 0x50}), nil
+		if d.noPowerRegs {
+			return 0, nil, nil
+		}
+		return scsiStatusCheckCondition, descSense(ataRegs{Count: d.power, Status: cmp.Or(d.powerStatus, 0x50)}), nil
 	case cmd == ataCmdIdentify:
 		copy(data, d.identify)
 	case cmd == ataCmdSMART && feat == smartReadData:
@@ -186,7 +201,7 @@ func newFakeDrive() *fakeSATDrive {
 func TestSATRead(t *testing.T) {
 	d := newFakeDrive()
 	h := Health{Model: "JMicron Generic"}
-	asleep, err := satRead(&h, d.send)
+	asleep, err := satRead(&h, d.send, true)
 	if err != nil || asleep {
 		t.Fatalf("satRead: %v, asleep %v", err, asleep)
 	}
@@ -208,7 +223,7 @@ func TestSATRead(t *testing.T) {
 	d = newFakeDrive()
 	d.failing = true
 	h = Health{}
-	if _, err := satRead(&h, d.send); err != nil || h.SmartPassed == nil || *h.SmartPassed {
+	if _, err := satRead(&h, d.send, true); err != nil || h.SmartPassed == nil || *h.SmartPassed {
 		t.Errorf("failing drive: %v, %v", err, h.SmartPassed)
 	}
 }
@@ -218,9 +233,43 @@ func TestSATReadAsleep(t *testing.T) {
 	d := newFakeDrive()
 	d.power = 0x00
 	h := Health{}
-	asleep, err := satRead(&h, d.send)
+	asleep, err := satRead(&h, d.send, true)
 	if err != nil || !asleep || len(d.sent) != 1 || h.HasData() {
 		t.Errorf("asleep %v, err %v, sent %d", asleep, err, len(d.sent))
+	}
+}
+
+// A drive whose power mode cannot be read (no registers, the seed echoed,
+// no DRDY, a failed transfer) is asked nothing more unless it may be woken.
+func TestSATReadPowerUnknown(t *testing.T) {
+	cases := map[string]func(d *fakeSATDrive) satTransport{
+		"no registers": func(d *fakeSATDrive) satTransport { d.noPowerRegs = true; return d.send },
+		"echo":         func(d *fakeSATDrive) satTransport { d.power = powerModeSeed; return d.send },
+		"no DRDY":      func(d *fakeSATDrive) satTransport { d.power, d.powerStatus = 0x00, 0x01<<4; return d.send },
+		"transport": func(d *fakeSATDrive) satTransport {
+			return func(cdb, data []byte) (byte, []byte, error) {
+				if cdb[14] == ataCmdCheckPowerMode {
+					d.sent = append(d.sent, cdb)
+					return 0, nil, errors.New("I/O error")
+				}
+				return d.send(cdb, data)
+			}
+		},
+	}
+	for name, mk := range cases {
+		d := newFakeDrive()
+		send := mk(d)
+		h := Health{}
+		asleep, err := satRead(&h, send, false)
+		if !errors.Is(err, errPowerUnknown) || asleep || len(d.sent) != 1 || h.HasData() {
+			t.Errorf("%s: asleep %v, err %v, sent %d", name, asleep, err, len(d.sent))
+		}
+		d = newFakeDrive()
+		send = mk(d)
+		h = Health{}
+		if asleep, err := satRead(&h, send, true); err != nil || asleep || h.PowerOnHours == nil {
+			t.Errorf("%s, may wake: asleep %v, err %v", name, asleep, err)
+		}
 	}
 }
 
@@ -229,7 +278,7 @@ func TestSATReadFallsBackTo12(t *testing.T) {
 	d := newFakeDrive()
 	d.only12 = true
 	h := Health{}
-	if _, err := satRead(&h, d.send); err != nil || h.PowerOnHours == nil {
+	if _, err := satRead(&h, d.send, true); err != nil || h.PowerOnHours == nil {
 		t.Fatalf("satRead: %v", err)
 	}
 	n16 := 0
@@ -249,13 +298,13 @@ func TestSATReadUnsupported(t *testing.T) {
 		return scsiStatusCheckCondition, []byte{0x72, senseIllegalRequest, ascInvalidOpcode, 0, 0, 0, 0, 0}, nil
 	}
 	h := Health{Model: "ASMT 2115"}
-	if _, err := satRead(&h, refuse); !errors.Is(err, errSATUnsupported) || h.Model != "ASMT 2115" || h.HasData() {
+	if _, err := satRead(&h, refuse, true); !errors.Is(err, errSATUnsupported) || h.Model != "ASMT 2115" || h.HasData() {
 		t.Errorf("err %v, health %+v", err, h)
 	}
 	// One answering with zeros (no drive identity) counts as unsupported.
 	zeros := func([]byte, []byte) (byte, []byte, error) { return 0, nil, nil }
 	h = Health{}
-	if _, err := satRead(&h, zeros); !errors.Is(err, errSATUnsupported) {
+	if _, err := satRead(&h, zeros, true); !errors.Is(err, errSATUnsupported) {
 		t.Errorf("zeros: %v", err)
 	}
 }

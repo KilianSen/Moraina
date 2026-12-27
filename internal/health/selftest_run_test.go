@@ -314,6 +314,37 @@ func TestSelfTesterTimeout(t *testing.T) {
 	}
 }
 
+// A native call given up on keeps the drive busy until it returns: nothing
+// more is sent to it meanwhile.
+func TestSelfTesterStuckStaysBusy(t *testing.T) {
+	tt := newTestTester(&fakeDrive{}, true, ProtocolATA, true)
+	release := make(chan struct{})
+	done := make(chan struct{})
+	tt.bounded = func(_ context.Context, fn func()) bool {
+		go func() {
+			<-release
+			fn()
+			close(done)
+		}()
+		return false
+	}
+	if st := tt.Status(context.Background(), testDev); !strings.Contains(strings.Join(st.Notes, " "), "in time") {
+		t.Fatalf("status = %+v", st)
+	}
+	tt.bounded = func(_ context.Context, fn func()) bool { fn(); return true }
+	if err := tt.Start(context.Background(), testDev, SelfTestShort, false); !errors.Is(err, ErrSelfTestBusy) {
+		t.Fatalf("start while the last call is stuck: %v", err)
+	}
+	if st := tt.Status(context.Background(), testDev); !strings.Contains(strings.Join(st.Notes, " "), "earlier request") {
+		t.Fatalf("status while stuck = %+v", st)
+	}
+	close(release)
+	<-done
+	if st := tt.Status(context.Background(), testDev); !st.Known {
+		t.Fatalf("status after the stuck call returned = %+v", st)
+	}
+}
+
 func TestRunBounded(t *testing.T) {
 	if !runBounded(context.Background(), func() {}) {
 		t.Fatal("quick call given up on")

@@ -1,6 +1,7 @@
 package health
 
 import (
+	"errors"
 	"testing"
 
 	"moraina/internal/volumes"
@@ -73,5 +74,21 @@ func TestATAEchoedRegisters(t *testing.T) {
 	}
 	if registersReturned([8]byte{0, 0, 0, 0, 0, 0xA0, ataCmdCheckPowerMode}, ataCmdCheckPowerMode) {
 		t.Error("echoed CHECK POWER MODE command byte accepted as status")
+	}
+}
+
+// A CHECK POWER MODE that gives no usable answer leaves the power mode
+// unknown, never "awake".
+func TestPowerAnswer(t *testing.T) {
+	for _, err := range []error{errNoRegisters, windows.ERROR_INVALID_FUNCTION, errors.New("the drive rejected the command")} {
+		if asleep, _, unsure := powerAnswer(0xFF, err); asleep || !unsure {
+			t.Errorf("%v: asleep %v, unsure %v", err, asleep, unsure)
+		}
+	}
+	if asleep, how, unsure := powerAnswer(0x00, nil); !asleep || unsure || how != "check-power-mode" {
+		t.Errorf("standby: %v %q %v", asleep, how, unsure)
+	}
+	if asleep, _, unsure := powerAnswer(0xFF, nil); asleep || unsure {
+		t.Errorf("active: %v %v", asleep, unsure)
 	}
 }

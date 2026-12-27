@@ -194,3 +194,31 @@ func TestThinMerge(t *testing.T) {
 		t.Error("no thinning")
 	}
 }
+
+// A sample stamped more than a day ahead (a clock that was wrong) does not
+// hold recording up; one within the interval does.
+func TestHistoryDueIgnoresFuture(t *testing.T) {
+	h, err := OpenHistory("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_800_000_000, 0)
+	if !h.Due("d", now, time.Hour) {
+		t.Error("no samples: not due")
+	}
+	if err := h.Append(now.Add(30*24*time.Hour), map[string]Sample{"d": {Temperature: new(30)}}); err != nil {
+		t.Fatal(err)
+	}
+	if !h.Due("d", now, time.Hour) {
+		t.Error("a sample a month ahead holds recording up")
+	}
+	if err := h.Append(now.Add(-10*time.Minute), map[string]Sample{"d": {Temperature: new(31)}}); err != nil {
+		t.Fatal(err)
+	}
+	if h.Due("d", now, time.Hour) {
+		t.Error("due 10 minutes after a sample")
+	}
+	if !h.Due("d", now.Add(time.Hour), time.Hour) {
+		t.Error("not due an hour later")
+	}
+}

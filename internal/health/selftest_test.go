@@ -338,11 +338,22 @@ func TestSatRegisters(t *testing.T) {
 	if count, status, ok := selfTestRegisters(d); !ok || count != 0xFF || status != 0x50 {
 		t.Errorf("descriptor: %#x %#x %v", count, status, ok)
 	}
-	// Fixed format.
+	// Fixed format: RECOVERED ERROR, ATA PASS-THROUGH INFORMATION
+	// AVAILABLE (00h/1Dh).
 	f := make([]byte, 18)
-	f[0], f[4], f[6] = 0x70, 0x51, 0x00
+	f[0], f[2], f[7], f[12], f[13] = 0x70, senseRecovered, 10, ascATAInfo, ascqATAInfo
+	f[4], f[6] = 0x51, 0x00
 	if count, status, ok := selfTestRegisters(f); !ok || count != 0 || status != 0x51 {
 		t.Errorf("fixed: %#x %#x %v", count, status, ok)
+	}
+	// Fixed-format sense of another kind (ILLEGAL REQUEST, or no ASC) holds
+	// no registers: its information bytes are not read as them.
+	for _, key := range []byte{0, senseIllegalRequest, senseAbortedCommand} {
+		g := slices.Clone(f)
+		g[2], g[12], g[13] = key, 0x24, 0
+		if _, _, ok := selfTestRegisters(g); ok {
+			t.Errorf("sense key %#x read as registers", key)
+		}
 	}
 	// A descriptor length beyond the buffer is not read past it.
 	d2 := slices.Clone(d[:12])
@@ -354,6 +365,47 @@ func TestSatRegisters(t *testing.T) {
 		if _, _, ok := selfTestRegisters(b); ok {
 			t.Errorf("selfTestRegisters(% x) ok", b)
 		}
+	}
+}
+
+// CHECK POWER MODE's answer counts only with DRDY set and not the seed.
+func TestPowerModeOfSense(t *testing.T) {
+	for _, c := range []struct {
+		r    ataRegs
+		ok   bool
+		mode byte
+	}{
+		{ataRegs{Count: 0xFF, Status: 0x50}, true, 0xFF},
+		{ataRegs{Count: 0x00, Status: 0x50}, true, 0x00},
+		{ataRegs{Count: 0x00, Status: 0x00}, false, 0},          // no DRDY: zeros from the bridge
+		{ataRegs{Count: 0x00, Status: 0xD0}, false, 0},          // BSY
+		{ataRegs{Count: powerModeSeed, Status: 0x50}, false, 0}, // the input echoed
+	} {
+		mode, ok := powerModeOfSense(descSense(c.r))
+		if ok != c.ok || mode != c.mode {
+			t.Errorf("%+v: %#x %v", c.r, mode, ok)
+		}
+	}
+	if _, ok := powerModeOfSense(make([]byte, 32)); ok {
+		t.Error("empty sense read as a power mode")
+	}
+}
+
+// A self-test query reads the drive only if its power mode is known to be
+// active, or it cannot spin up (or is known to be awake).
+func TestSelfTestPowerGate(t *testing.T) {
+	never := func() bool { t.Error("asked whether it may wake although the mode is known"); return false }
+	if asleep, proceed := selfTestPowerGate(0x00, true, never); !asleep || proceed {
+		t.Errorf("standby: %v %v", asleep, proceed)
+	}
+	if asleep, proceed := selfTestPowerGate(0xFF, true, never); asleep || !proceed {
+		t.Errorf("active: %v %v", asleep, proceed)
+	}
+	if asleep, proceed := selfTestPowerGate(0, false, func() bool { return false }); asleep || proceed {
+		t.Errorf("unknown, may rotate: %v %v", asleep, proceed)
+	}
+	if asleep, proceed := selfTestPowerGate(0, false, func() bool { return true }); asleep || !proceed {
+		t.Errorf("unknown, may wake: %v %v", asleep, proceed)
 	}
 }
 

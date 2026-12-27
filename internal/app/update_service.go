@@ -260,8 +260,12 @@ func (s *UpdateService) SkipVersion(version string) update.Status {
 // the open tabs, showing the tab of the scan of generation active (0 for
 // none). It is refused while a scan, a search for duplicates or moving to
 // the trash runs. On Windows, an installer that installs for all users
-// asks for administrator rights once.
+// asks for administrator rights once. A server build updates nothing
+// (errServerMode).
 func (s *UpdateService) RestartToUpdate(active int) error {
+	if serverMode {
+		return errServerMode
+	}
 	if updatesElevated() {
 		return errors.New("Moraina runs as administrator: start it normally to update") //nolint:staticcheck // ST1005: shown to the user, starts with the product name
 	}

@@ -3,6 +3,7 @@ package health
 import (
 	"errors"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -71,7 +72,7 @@ func selfTestStatusWindows(dev Device) (SelfTestStatus, error) {
 	if bus == "NVMe" {
 		return nvmeSelfTestWindows(st, dev.Path, hd)
 	}
-	return ataSelfTestWindows(st, dev.Path)
+	return ataSelfTestWindows(st, dev, hd)
 }
 
 func nvmeSelfTestWindows(st SelfTestStatus, path string, hd windows.Handle) (SelfTestStatus, error) {
@@ -116,8 +117,8 @@ func nvmeSelfTestWindows(st SelfTestStatus, path string, hd windows.Handle) (Sel
 	return st, nil
 }
 
-func ataSelfTestWindows(st SelfTestStatus, path string) (SelfTestStatus, error) {
-	rh, err := openDevice(path, rwAccess)
+func ataSelfTestWindows(st SelfTestStatus, dev Device, hd windows.Handle) (SelfTestStatus, error) {
+	rh, err := openDevice(dev.Path, rwAccess)
 	if err != nil {
 		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			// Nothing else is asked: unelevated, a disk in standby could
@@ -128,11 +129,21 @@ func ataSelfTestWindows(st SelfTestStatus, path string) (SelfTestStatus, error) 
 		return st, err
 	}
 	defer func() { _ = windows.CloseHandle(rh) }()
-	if mode, err := ataCheckPowerMode(rh); err == nil && ataStandby(mode) {
+	mode, err := ataCheckPowerMode(rh)
+	asleep, proceed := selfTestPowerGate(mode, err == nil, func() bool {
+		// The driver gave no usable answer (RST or RAID echoing the
+		// input, a bridge): a hard disk is read only while in use.
+		return !mayRotate(dev) || diskActivity.awake(dev.Path, func() (ioCounters, error) { return diskCounters(hd) }, time.Sleep)
+	})
+	if asleep {
 		st.Protocol = ProtocolATA
 		st.Asleep = true
 		st.note(ErrAsleep.Error())
 		return st, nil
+	}
+	if !proceed {
+		// smartctl, run with -n standby, is asked instead.
+		return st, errSelfTestUnsupported
 	}
 	data, _, err := ataCommand(rh, ataCmdSMART, [5]byte{ataSMARTReadData, 1, 1, ataSMARTSignatureMid, ataSMARTSignatureHi}, true)
 	if err != nil {

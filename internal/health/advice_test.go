@@ -105,6 +105,13 @@ func TestAdviceTemperature(t *testing.T) {
 		{Health{Temperature: new(49)}, drive.KindHDD, false},
 		{Health{Temperature: new(70), TempWarning: new(82)}, drive.KindSSD, false},
 		{Health{Temperature: new(83), TempWarning: new(82)}, drive.KindSSD, true},
+		// A drive of unknown kind (a USB hard disk) is held to the hard
+		// disk default, or its own limit.
+		{Health{Temperature: new(52)}, drive.KindUnknown, true},
+		{Health{Temperature: new(52)}, "", true},
+		{Health{Temperature: new(49)}, drive.KindUnknown, false},
+		{Health{Temperature: new(52), TempWarning: new(55)}, drive.KindUnknown, false},
+		{Health{Temperature: new(56), TempWarning: new(55)}, drive.KindUnknown, true},
 	}
 	for _, c := range cases {
 		got := Advise(AdviceInput{Health: c.h, Kind: c.kind})

@@ -46,7 +46,7 @@ func TestSelfTestOnlyKnownDrives(t *testing.T) {
 		if _, err := s.SelfTestStatus(bad); !errors.Is(err, errUnknownDrive) {
 			t.Errorf("status of %q: %v", bad, err)
 		}
-		if _, err := s.StartSelfTest(bad, "short", false); !errors.Is(err, errUnknownDrive) {
+		if _, err := s.StartSelfTest(bad, "short", false); !errors.Is(err, errUnknownDrive) && !serverMode {
 			t.Errorf("start on %q: %v", bad, err)
 		}
 	}
@@ -56,6 +56,9 @@ func TestSelfTestOnlyKnownDrives(t *testing.T) {
 }
 
 func TestStartSelfTest(t *testing.T) {
+	if serverMode {
+		t.Skip("a server build starts no self-test (TestServerModeOff)")
+	}
 	s, _ := testHealthService(t, settings.Integration{})
 	f := &fakeTester{}
 	s.selftest = f
