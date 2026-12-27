@@ -303,13 +303,15 @@ export function volumeHealthId(h: VolumeHealth): string {
 /**
  * The volumes listed whose health asks for attention (watch or replace
  * soon), the most serious first; with the level of the most serious, for
- * the Drives button's badge.
+ * the Drives button's badge. Unavailable volumes are left out, as the
+ * menu's marks leave them out.
  */
-export function healthAlerts<V extends { path: string }>(
+export function healthAlerts<V extends { path: string; available?: boolean }>(
   vols: readonly V[],
   known: readonly DriveVerdict[],
 ): { level: "watch" | "replace"; volumes: { volume: V; health: VolumeHealth }[] } | null {
   const out = vols
+    .filter((volume) => volume.available !== false)
     .map((volume) => ({ volume, health: volumeHealth(volume.path, known) }))
     .filter(
       (x): x is { volume: V; health: VolumeHealth } => x.health?.level === "watch" || x.health?.level === "replace",

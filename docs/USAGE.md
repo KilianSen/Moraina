@@ -12,8 +12,8 @@ Scans menu.
 
 ## Keyboard shortcuts
 
-On macOS, ⌘ replaces Ctrl and ⌥ replaces Alt. Press `?` in the app for the
-full list.
+On macOS, ⌘ replaces Ctrl (tab switching keeps Ctrl) and ⌥ replaces Alt.
+Press `?` in the app for the full list.
 
 | Keys | Does |
 | --- | --- |
@@ -29,6 +29,7 @@ full list.
 | F6 | Move between the tree and the view |
 | ← / → | In the tree: collapse / expand, go to the parent / into the folder |
 | Shift+↑↓, Shift+click | Select a range |
+| Ctrl+↑↓ (⌥↑↓ on macOS) | Move without changing the selection |
 | Space, Ctrl+click | Add or remove the item from the selection |
 | Ctrl+A | Select everything in the list |
 | Ctrl+O / Ctrl+C | Open the item / copy its path |

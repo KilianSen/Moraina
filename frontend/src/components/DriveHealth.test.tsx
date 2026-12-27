@@ -25,7 +25,7 @@ vi.mock("../lib/api", async () => {
   };
 });
 
-import { HealthSheet } from "./DriveHealth";
+import { DriveHealthBadge, HealthSheet } from "./DriveHealth";
 
 const empty = {
   temperature: null,
@@ -156,6 +156,20 @@ function tab(i: number): HTMLElement {
 
 const sheet = (initialId?: string) =>
   render(<HealthSheet initialId={initialId} elevate={null} onOpenSettings={vi.fn()} onClose={vi.fn()} />);
+
+describe("DriveHealthBadge", () => {
+  it("opens a drive with no ID by its device", async () => {
+    const first = drives[0];
+    if (!first) {
+      throw new Error("no drive");
+    }
+    Health.DriveHealth.mockResolvedValue({ ...first, id: "" });
+    const onOpen = vi.fn();
+    render(<DriveHealthBadge path="C:\\" active onOpen={onOpen} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Health:/ }));
+    expect(onOpen).toHaveBeenCalledWith("/dev/a");
+  });
+});
 
 describe("HealthSheet", () => {
   it("lists every drive with its verdict and shows the first in detail", async () => {

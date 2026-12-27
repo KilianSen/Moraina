@@ -62,8 +62,8 @@ x86-64:
   it; it updates itself. It does not register the `.moraina` file type:
   open saved scans from Moraina, or with "Open With" and the AppImage.
 - `moraina-<version>-linux-amd64.tar.gz`: `moraina` and `moraina-cli`
-  (put them on your PATH, e.g. `~/.local/bin`); needs GTK 4 and WebKitGTK 6.0 installed (`libgtk-4-1 libwebkitgtk-6.0-4`
-  on Debian and Ubuntu).
+  (put them on your PATH, e.g. `~/.local/bin`); needs GTK 4 and WebKitGTK
+  6.0 installed (`libgtk-4-1 libwebkitgtk-6.0-4` on Debian and Ubuntu).
 
 ## Command-line tool only
 
@@ -97,7 +97,7 @@ Moraina sends nothing anywhere: no telemetry, no accounts. The only network
 access is the update check and download described above (which you can turn
 off), and both go to GitHub only: its API (`api.github.com`) and its release
 download servers. Beyond that, Moraina reads only the folders you choose to
-scan.
+scan and, locally, the health your drives report about themselves (SMART).
 
 Settings, saved scans (`scans`), disk history, the duplicates' hash cache
 (`duplicates-cache.bin`) and the window's place live in one folder:

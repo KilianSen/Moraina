@@ -67,6 +67,9 @@ golangci-lint fmt ./... && golangci-lint run ./...
 
 ## Project layout
 
+The main packages; the smaller ones (`settings`, `history`, `volumes`,
+`integrate` and helpers) say what they do in their package comment.
+
 | Path | What |
 | --- | --- |
 | `main.go` | Entry point: embeds the frontend and tray icons, holds the version set at build time |

@@ -325,6 +325,20 @@ export function projectionDays(f: WearForecast, spanDays: number): number {
   return base;
 }
 
+/**
+ * The wear chart's axis: from just under the lowest reading to just over the
+ * highest reading or forecast point. A forecast is cut off at 110% so it does
+ * not squash the readings, but readings past that (NVMe "Percentage Used"
+ * goes up to 255) always fit.
+ */
+export function wearAxis(readings: number[], forecastEnd = 0): { lo: number; hi: number; ticks: number[] } {
+  const lo = Math.min(...readings);
+  const hiRead = Math.max(...readings);
+  const top = Math.max(hiRead, forecastEnd);
+  const hi = Math.max(Math.min(Math.max(top + 2, lo + 4), 110), hiRead + 2, lo + 4);
+  return intRange(Math.max(0, lo - 2), hi, 3);
+}
+
 /** Like niceRange, but whole numbers only: for percents and counts. */
 export function intRange(lo: number, hi: number, count: number): { lo: number; hi: number; ticks: number[] } {
   const r = niceRange(lo, hi, count);

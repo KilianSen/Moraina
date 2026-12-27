@@ -255,4 +255,18 @@ describe("healthAlerts", () => {
     expect(a?.volumes.map((x) => x.volume.path)).toEqual(["E:\\", "C:\\"]);
     expect(healthAlerts(vols, [known("b", ["D:\\"], VerdictLevel.VerdictGood)])).toBeNull();
   });
+
+  it("leaves out unavailable volumes, as the menu's marks do", () => {
+    const list = [known("a", ["C:\\"], VerdictLevel.VerdictWatch), known("c", ["E:\\"], VerdictLevel.VerdictReplace)];
+    const a = healthAlerts(
+      [
+        { path: "C:\\", available: true },
+        { path: "E:\\", available: false },
+      ],
+      list,
+    );
+    expect(a?.level).toBe("watch");
+    expect(a?.volumes.map((x) => x.volume.path)).toEqual(["C:\\"]);
+    expect(healthAlerts([{ path: "E:\\", available: false }], list)).toBeNull();
+  });
 });

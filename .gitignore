@@ -33,5 +33,3 @@ tools/screenshots/node_modules
 .env.*
 # TypeScript's incremental build info (tsc -b).
 *.tsbuildinfo
-# Builds from before the rename.
-/diskvis.exe

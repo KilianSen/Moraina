@@ -174,7 +174,7 @@ export function DriveHealthBadge({
       title={title}
       className={`${className} focus-ring hover:brightness-95 active:brightness-90`}
       onClick={() => {
-        onOpen(r.id);
+        onOpen(driveKey(r));
       }}
     >
       {body}

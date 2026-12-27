@@ -19,8 +19,16 @@ Back to the [README](../README.md).
   (Wails), a small download, and the same features on Windows, macOS and
   Linux, plus a command-line scanner for servers.
 
-The screenshots in the README show a generated demo folder; CI retakes them
-after each release (see [RELEASING.md](RELEASING.md#screenshots)).
+<table>
+  <tr>
+    <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/file-types-dark.png"><img alt="File types" src="screenshots/file-types-light.png"></picture><br><sub>File types</sub></td>
+    <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/age-dark.png"><img alt="Age of the files" src="screenshots/age-light.png"></picture><br><sub>Age</sub></td>
+    <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/command-palette-dark.png"><img alt="Command palette" src="screenshots/command-palette-light.png"></picture><br><sub>Command palette</sub></td>
+  </tr>
+</table>
+
+The screenshots show a generated demo folder; CI retakes them after each
+release (see [RELEASING.md](RELEASING.md#screenshots)).
 
 ## Scanning
 
@@ -102,12 +110,13 @@ after each release (see [RELEASING.md](RELEASING.md#screenshots)).
   overall SMART verdict). Drives in USB enclosures are read through the
   standard ATA pass-through most USB-to-SATA bridges support, or through
   smartctl for USB-to-NVMe bridges; the member drives of Linux md RAID and
-  Windows Storage Spaces are listed and read on their own. A sleeping hard
-  disk is not woken up. Once a drive has been read, the Drives menu and the
-  drive cards of a new tab mark it (amber for watch, red for replace soon,
-  a quiet check when it is fine; a volume on several drives shows the
-  worst), and the Drives button carries a dot while any drive needs
-  attention; the marks only show what was read, they never read a drive.
+  Windows Storage Spaces are listed and read on their own. The drives are
+  read once about 10 seconds after the start (a sleeping hard disk is not
+  woken up), then every 6 hours while the disk history or health alerts are
+  on. The Drives menu and the drive cards of a new tab mark each drive
+  (amber for watch, red for replace soon, a quiet check when it is fine; a
+  volume on several drives shows the worst), and the Drives button carries
+  a dot while any drive needs attention; the marks show what was read.
 - **Disk map**: where the scanned files lie on the volume, cell by cell,
   with fragmented files marked, how fragmented the drive is, its type (SSD
   or hard disk, bus, TRIM) and what the platform's own tools advise
