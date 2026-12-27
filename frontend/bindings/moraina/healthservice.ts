@@ -54,6 +54,15 @@ export function HealthHistory(deviceID: string, days: number, maxPoints: number)
 }
 
 /**
+ * HealthTrends returns the drive's history from the last days (0 for all),
+ * merged down to at most maxPoints samples, with the wear forecast and what
+ * is getting worse, both from its whole history.
+ */
+export function HealthTrends(deviceID: string, days: number, maxPoints: number): $CancellablePromise<health$0.Trends> {
+    return $Call.ByID(1034591661, deviceID, days, maxPoints);
+}
+
+/**
  * RefreshHealth reads the drives again, like DrivesHealth without the
  * cache.
  */

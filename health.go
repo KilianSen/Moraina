@@ -328,6 +328,32 @@ func (s *HealthService) HealthHistory(deviceID string, days, maxPoints int) []he
 	return s.hist.Get(deviceID, since(days), clampPoints(maxPoints))
 }
 
+// HealthTrends returns the drive's history from the last days (0 for all),
+// merged down to at most maxPoints samples, with the wear forecast and what
+// is getting worse, both from its whole history.
+func (s *HealthService) HealthTrends(deviceID string, days, maxPoints int) health.Trends {
+	kind, warning := s.tempLimitOf(deviceID)
+	return s.hist.Trends(deviceID, time.Now(), health.TrendOptions{
+		Since: since(days), MaxPoints: clampPoints(maxPoints),
+		TempLimit: health.DefaultTempLimit(kind, warning),
+	})
+}
+
+// tempLimitOf returns what the temperature limit of the drive with this ID
+// depends on, from its last reading.
+func (s *HealthService) tempLimitOf(id string) (drive.Kind, *int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rs := range [][]HealthReport{s.cache, slices.Collect(maps.Values(s.one)), slices.Collect(maps.Values(s.last))} {
+		for i := range rs {
+			if rs[i].ID == id && id != "" {
+				return rs[i].Drive.Kind, rs[i].Health.TempWarning
+			}
+		}
+	}
+	return drive.KindUnknown, nil
+}
+
 // reports returns the cached reports, or reads the drives (once, however
 // many callers wait) if the cache is stale or fresh is set.
 func (s *HealthService) reports(fresh bool) []HealthReport {

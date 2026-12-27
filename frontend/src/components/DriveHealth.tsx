@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ChevronDown,
@@ -15,38 +15,27 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { DriveKind, Health, type HealthReport, type HealthSample, type SmartAttribute } from "../lib/api";
-import { niceRange, niceTicks } from "../lib/chart";
+import { DriveKind, Health, type HealthReport, type SmartAttribute } from "../lib/api";
 import { formatBytes, formatCount } from "../lib/format";
 import {
   type HealthStatus,
-  type Point,
   STATUS_LABEL,
   formatPowerOn,
   formatReadAgo,
-  formatWearRate,
   formatWriteRate,
   healthStatus,
-  lifeText,
   protocolLabel,
-  seriesOf,
   sourceLabel,
   tempLevel,
   wearSourceLabel,
-  writesPerDay,
 } from "../lib/health";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
 import { AdviceList, Chip } from "./Advice";
+import { HealthTrends } from "./HealthTrends";
 import { SelfTest } from "./SelfTest";
-import { TimeChart } from "./TimeChart";
 
-/** How many days of history the charts cover, and at most how many samples. */
-const HISTORY_DAYS = 90;
-const HISTORY_POINTS = 200;
 /** How often "read N min ago" is brought up to date. */
 const TICK_MS = 30_000;
-const CHART_H = 150;
-const CHART_MARGIN = { top: 10, right: 16, bottom: 26, left: 64 };
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -54,7 +43,6 @@ function errorText(e: unknown): string {
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
-const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const dayTime = new Intl.DateTimeFormat(undefined, {
   month: "short",
   day: "numeric",
@@ -595,7 +583,7 @@ function DriveCard({
 
       {expanded && (
         <div id={detailsId} className="space-y-3 border-t border-line pt-3">
-          <HistorySection report={r} now={now} onOpenSettings={onOpenSettings} onError={onError} />
+          <HealthTrends report={r} now={now} onOpenSettings={onOpenSettings} onError={onError} />
           {!h.virtual && <SelfTest report={r} elevate={elevate} onError={onError} />}
           {attrs.length > 0 && <AttributeTable attrs={attrs} />}
           {(h.notes ?? []).length > 0 && (
@@ -770,207 +758,5 @@ function AttributeTable({ attrs }: { attrs: SmartAttribute[] }) {
         </table>
       </div>
     </details>
-  );
-}
-
-/** The history of a drive: rates, the life estimate and charts, fetched when shown. */
-function HistorySection({
-  report: r,
-  now,
-  onOpenSettings,
-  onError,
-}: {
-  report: HealthReport;
-  now: number;
-  onOpenSettings: () => void;
-  onError: (message: string) => void;
-}) {
-  const [loaded, setLoaded] = useState<HealthSample[] | null>(null);
-  const id = r.id;
-  const on = r.historyOn;
-  const readAt = r.readAt;
-  useEffect(() => {
-    if (!id) {
-      return;
-    }
-    let live = true;
-    Health.HealthHistory(id, HISTORY_DAYS, HISTORY_POINTS)
-      .then((s) => {
-        if (live) {
-          setLoaded(s ?? []);
-        }
-      })
-      .catch((e: unknown) => {
-        if (live) {
-          setLoaded([]);
-          onError(errorText(e));
-        }
-      });
-    return () => {
-      live = false;
-    };
-    // Again after a refresh: a new sample may have been taken.
-  }, [id, readAt, onError]);
-
-  // A drive without an ID (no model nor serial) has no history.
-  const samples = id ? loaded : [];
-  const s = r.summary;
-  const life = lifeText(s, r.health.percentUsed, now);
-  const facts = [
-    s.writeRate !== null && `${formatWriteRate(s.writeRate)} written`,
-    s.wearRate !== null && `wear ${formatWearRate(s.wearRate)}`,
-    life,
-  ].filter((x): x is string => !!x);
-
-  return (
-    <section aria-label="History" className="space-y-2">
-      <h3 className="text-[12px] font-semibold text-fg-muted">History</h3>
-      {facts.length > 0 && <p className="text-[13px]">{facts.join(" · ")}</p>}
-      {!on && (
-        <div className="flex flex-wrap items-center gap-3 rounded-md border border-dashed border-line-strong px-3 py-2 text-[12px] text-fg-muted">
-          <span className="min-w-0 flex-1">
-            The health history is off{(samples?.length ?? 0) > 0 ? ": what is shown was recorded before" : ""}. It is
-            recorded along with the free space, every 6 hours while Moraina runs, when Disk history is on (Settings ›
-            Integration).
-          </span>
-          <button
-            onClick={onOpenSettings}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 font-medium text-fg focus-ring hover:bg-sunken active:bg-pressed"
-          >
-            Turn it on in Settings
-          </button>
-        </div>
-      )}
-      {samples === null ? (
-        <div className="py-4 text-center text-[12px] text-fg-muted">Loading…</div>
-      ) : samples.length < 2 ? (
-        on && (
-          <div className="text-[12px] text-fg-muted">
-            Recorded every 6 hours while Moraina runs: the charts appear after a few readings.
-          </div>
-        )
-      ) : (
-        <HealthCharts samples={samples} report={r} />
-      )}
-    </section>
-  );
-}
-
-function HealthCharts({ samples, report: r }: { samples: HealthSample[]; report: HealthReport }) {
-  const writes = useMemo(() => writesPerDay(samples), [samples]);
-  const wear = useMemo(() => seriesOf(samples, "u"), [samples]);
-  const temp = useMemo(() => seriesOf(samples, "c"), [samples]);
-  const first = samples[0]?.t ?? 0;
-  const t1 = Math.max(samples[samples.length - 1]?.t ?? 0, r.readAt);
-  const t0 = Math.min(first, t1 - 86400);
-  const h = r.health;
-  const tempLines = [
-    h.tempWarning !== null && h.tempWarning > 0
-      ? { v: h.tempWarning, label: `warning ${h.tempWarning} °C`, tone: "warn" as const }
-      : null,
-    h.tempCritical !== null && h.tempCritical > 0
-      ? { v: h.tempCritical, label: `critical ${h.tempCritical} °C`, tone: "danger" as const }
-      : null,
-  ].filter((x): x is { v: number; label: string; tone: "warn" | "danger" } => x !== null);
-
-  return (
-    <div className="space-y-3">
-      {writes.length > 0 && (
-        <SmallChart
-          title="Data written per day"
-          points={writes}
-          t0={t0}
-          t1={t1}
-          axis={(_lo, hi) => niceTicks(0, Math.max(hi * 1.1, 1), 3)}
-          formatY={(v) => formatBytes(v)}
-          tipValue={(v) => `${formatBytes(v)} per day`}
-        />
-      )}
-      {wear.length > 0 && (
-        <SmallChart
-          title="Wear (rated endurance used)"
-          points={wear}
-          t0={t0}
-          t1={t1}
-          axis={(lo, hi) => niceRange(Math.max(0, lo - 1), hi + 1, 3)}
-          formatY={(v) => `${v}%`}
-          tipValue={(v) => `${v}% used`}
-        />
-      )}
-      {temp.length > 0 && (
-        <SmallChart
-          title="Temperature"
-          points={temp}
-          t0={t0}
-          t1={t1}
-          axis={(lo, hi) => niceRange(lo - 3, hi + 3, 3)}
-          formatY={(v) => `${v} °C`}
-          tipValue={(v) => `${v} °C`}
-          refLines={tempLines}
-        />
-      )}
-    </div>
-  );
-}
-
-function SmallChart({
-  title,
-  points,
-  t0,
-  t1,
-  axis,
-  formatY,
-  tipValue,
-  refLines,
-}: {
-  title: string;
-  points: Point[];
-  t0: number;
-  t1: number;
-  axis: (lo: number, hi: number) => { lo: number; hi: number; ticks: number[] };
-  formatY: (v: number) => string;
-  tipValue: (v: number) => string;
-  refLines?: { v: number; label: string; tone: "warn" | "danger" }[];
-}) {
-  let min = Infinity;
-  let max = -Infinity;
-  for (const p of points) {
-    min = Math.min(min, p.v);
-    max = Math.max(max, p.v);
-  }
-  const { lo, hi, ticks } = axis(min, max);
-  return (
-    <div>
-      <div className="mb-1 text-[12px] font-medium text-fg-muted">{title}</div>
-      <div className="rounded-lg border border-line bg-surface py-1">
-        <TimeChart
-          points={points}
-          t0={t0}
-          t1={t1}
-          height={CHART_H}
-          lo={lo}
-          hi={hi}
-          ticks={ticks}
-          formatY={formatY}
-          xLabel={(t) => day.format(new Date(t * 1000))}
-          label={title}
-          margin={CHART_MARGIN}
-          refLines={refLines}
-          // Samples are taken every 6 hours: a day without one is a gap.
-          minGap={36 * 3600}
-          tip={(i) => {
-            const p = points[i];
-            return (
-              p && (
-                <>
-                  <div className="text-fg-muted">{dayTime.format(new Date(p.t * 1000))}</div>
-                  <div className="tabular font-semibold">{tipValue(p.v)}</div>
-                </>
-              )
-            );
-          }}
-        />
-      </div>
-    </div>
   );
 }

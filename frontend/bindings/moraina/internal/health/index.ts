@@ -9,9 +9,13 @@ export {
 
 export type {
     Attribute,
+    ETA,
+    Forecast,
     Health,
     Sample,
     SelfTestEntry,
     SelfTestStatus,
-    Summary
+    Summary,
+    TrendWarning,
+    Trends
 } from "./models.js";
