@@ -4,10 +4,7 @@
 
 <h1 align="center">Moraina</h1>
 
-<p align="center">
-  See what takes up space on your disks.<br>
-  A fast, cross-platform disk space analyzer for Windows, macOS and Linux.
-</p>
+<p align="center">A fast disk space analyzer for Windows, macOS and Linux.</p>
 
 <p align="center">
   <a href="https://github.com/KilianSen/Moraina/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/KilianSen/Moraina"></a>
@@ -29,22 +26,18 @@
 - **Remembers**: saved scans reopen instantly; compare with an earlier scan to see what grew.
 - **Drive health**: SMART verdicts, trends, self-tests, alerts; plus a disk map and free-space history.
 - **Exports** to HTML, Excel, CSV or text; `moraina-cli` scans servers over SSH.
-
-Full feature list: [docs/FEATURES.md](docs/FEATURES.md).
+- **Private**: no telemetry, no accounts; the only network access is the update check (to GitHub, can be turned off).
 
 <table>
   <tr>
     <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/largest-files-dark.png"><img alt="Largest files" src="docs/screenshots/largest-files-light.png"></picture><br><sub>Largest files</sub></td>
-    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/file-types-dark.png"><img alt="File types" src="docs/screenshots/file-types-light.png"></picture><br><sub>File types</sub></td>
-    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/age-dark.png"><img alt="Age of the files" src="docs/screenshots/age-light.png"></picture><br><sub>Age</sub></td>
     <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/grew-most-dark.png"><img alt="What grew since an earlier scan" src="docs/screenshots/grew-most-light.png"></picture><br><sub>Grew most</sub></td>
-  </tr>
-  <tr>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/duplicates-dark.png"><img alt="Duplicate files" src="docs/screenshots/duplicates-light.png"></picture><br><sub>Duplicates</sub></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/cleanup-dark.png"><img alt="Cleanup insights" src="docs/screenshots/cleanup-light.png"></picture><br><sub>Cleanup</sub></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/command-palette-dark.png"><img alt="Command palette" src="docs/screenshots/command-palette-light.png"></picture><br><sub>Command palette</sub></td>
+    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/duplicates-dark.png"><img alt="Duplicate files" src="docs/screenshots/duplicates-light.png"></picture><br><sub>Duplicates</sub></td>
+    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/cleanup-dark.png"><img alt="Cleanup insights" src="docs/screenshots/cleanup-light.png"></picture><br><sub>Cleanup</sub></td>
   </tr>
 </table>
+
+All features and more screenshots: [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Install
 
@@ -61,64 +54,26 @@ Download from the [latest release](https://github.com/KilianSen/Moraina/releases
 | Any Linux x86-64 | `moraina-<version>-linux-x86_64.AppImage` or `…-linux-amd64.tar.gz` |
 | CLI only | `moraina-cli-<version>-<os>-<arch>` (x64 and Arm64) |
 
-- **Windows**: not code-signed yet; on a SmartScreen warning choose **More info › Run anyway**.
-- **macOS**: not notarized yet; after the first blocked start choose **Open Anyway** in System Settings › Privacy & Security.
-- **Linux**: packages pull in GTK 4 and WebKitGTK 6.0; for the tarball install `libgtk-4-1 libwebkitgtk-6.0-4`.
-
-Details (Full Disk Access, checksums, updates, where data is stored):
-[docs/INSTALL.md](docs/INSTALL.md).
+Not signed yet — see [docs/INSTALL.md](docs/INSTALL.md) for the first start.
 
 ## Usage
 
-Pick a drive or folder on the start screen, drop one on the window, or use
-"Scan with Moraina" in the file manager. The tree fills while the scan runs;
-the view beside it follows the selected folder. Right-click for actions,
-Ctrl+K (⌘K) for the command palette, `?` for all shortcuts.
-
-Shortcuts and search syntax: [docs/USAGE.md](docs/USAGE.md).
-Command-line tool: [docs/CLI.md](docs/CLI.md).
-
-## Privacy
-
-No telemetry, no accounts. The only network access is the update check and
-download, both to GitHub, and it can be turned off.
-
-## Development
-
-Built with [Wails v3](https://v3.wails.io) (Go) and React 19, TypeScript and
-Tailwind CSS v4. Needs Go (version in `go.mod`), Node.js 22.12+ and the
-`wails3` CLI.
-
-```sh
-wails3 dev                                       # run with hot reload
-go test ./internal/... ./cmd/... ./tools/... .   # Go tests
-(cd frontend && npm ci && npm run check)         # typecheck, lint, format, unit tests
-go tool lefthook install                         # git hooks run all of the above
-```
-
-Setup, build, lint and project layout: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
-CI and releases: [docs/RELEASING.md](docs/RELEASING.md).
+Pick a drive or folder; Ctrl+K (⌘K) opens the command palette, `?` lists the shortcuts. More in [docs/USAGE.md](docs/USAGE.md) and [docs/CLI.md](docs/CLI.md).
 
 ## Known limitations
 
-- Not code-signed or notarized yet: SmartScreen and Gatekeeper warn, and on
-  macOS every update loses the Full Disk Access grant.
-- No disk map on macOS.
+- On macOS every update loses the Full Disk Access grant; there is no disk map on macOS.
 - Elevated scans, drive health over USB bridges, network shares and macOS in
   general have had little testing on real hardware. Reports are welcome.
 
 More in [TODO.md](TODO.md).
 
-## Contributing
+## Development and contributing
 
-Issues and pull requests are welcome; open pull requests against **staging**
-(see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#contributing)).
-Security problems: please report privately, see [SECURITY.md](SECURITY.md).
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (setup, build, layout) and [docs/RELEASING.md](docs/RELEASING.md) (CI, releases).
+Pull requests go against **staging**; security problems privately, see [SECURITY.md](SECURITY.md).
 
 ## License
 
 MIT © 2026 KilianSen, see [LICENSE](LICENSE); bundled libraries in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-Moraina was developed under the working name DiskVis.
-Windows, macOS and other names are trademarks of their respective owners;
-Moraina is not affiliated with or endorsed by them.
