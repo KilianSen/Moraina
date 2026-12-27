@@ -1,8 +1,8 @@
 # Releasing
 
 Notes for maintainers: how CI, versions, releases and the README
-screenshots work. Contributors only need the
-[Development](../README.md#development) section of the README.
+screenshots work. Contributors only need
+[DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## CI and releases
 
@@ -22,7 +22,7 @@ screenshots work. Contributors only need the
 - **On every push to master** `auto-release.yml` tags the commit
   `vYYYY.M.N` and calls `release.yml`. It stamps the version into the
   packages (`build/set-version.sh`) and binaries, builds the installers and
-  packages listed under [Install](../README.md#install) and the CLI for six
+  packages listed under [INSTALL.md](INSTALL.md) and the CLI for six
   platforms, and publishes them as the latest release. The notes are the
   description of the staging-to-master pull request (attribution lines
   removed); a release without one gets GitHub's generated notes
