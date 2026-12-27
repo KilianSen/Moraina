@@ -116,7 +116,7 @@ func (a *Alerts) CheckWith(h *Health, in AlertInput, now time.Time) []Alert {
 	defer a.mu.Unlock()
 	old := a.state[h.ID]
 	cur := alertState{At: now.Unix()}
-	name := h.Model
+	name := h.Name()
 	if name == "" {
 		name = h.Device
 	}

@@ -104,6 +104,16 @@ func TestWakeDecisionUSBBridge(t *testing.T) {
 	if asleep, _, mayWake := wakeDecision(&h, hdd, false, "", true, idle); asleep || mayWake || h.NotWoken || len(h.Notes) != 0 {
 		t.Fatalf("bridge: asleep %v, mayWake %v, %+v", asleep, mayWake, h)
 	}
+	// In use: read natively, even without smartctl (satRead still asks
+	// CHECK POWER MODE first).
+	h = Health{bridge: Bridge{Kind: BridgeUnknown}}
+	if asleep, _, mayWake := wakeDecision(&h, hdd, false, "", true, func() bool { return true }); asleep || !mayWake || h.NotWoken {
+		t.Fatalf("bridge in use: asleep %v, mayWake %v, %+v", asleep, mayWake, h)
+	}
+	// Idle, only the SAT path is taken; in use, everything.
+	if !usbGated(Bridge{Kind: BridgeUnknown}, false) || usbGated(Bridge{Kind: BridgeUnknown}, true) || usbGated(Bridge{}, false) {
+		t.Error("usbGated")
+	}
 	// Unelevated it cannot be asked any way: not woken, as before.
 	h = Health{bridge: Bridge{Kind: BridgeUnknown}}
 	if _, _, mayWake := wakeDecision(&h, hdd, false, "denied", true, idle); mayWake || !h.NotWoken {

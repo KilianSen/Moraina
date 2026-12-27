@@ -100,7 +100,20 @@ export interface Health {
      */
     "id": string;
     "protocol": Protocol;
+
+    /**
+     * Model is the model the OS reports, read without reaching the drive:
+     * for a disk in a USB enclosure, often the enclosure's. It names the
+     * drive in its ID, so that the ID stays the same asleep and awake.
+     */
     "model": string;
+
+    /**
+     * DriveModel is the drive's own model, from IDENTIFY DEVICE or
+     * smartctl, when the drive was read; "" otherwise. It is the better
+     * name to show.
+     */
+    "driveModel": string;
 
     /**
      * HasSerial says there is a serial number to ask for.
@@ -482,6 +495,13 @@ export interface SelfTestStatus {
      * ReadAt is when this was read, Unix seconds.
      */
     "readAt": number;
+
+    /**
+     * PowerUnknown: the drive's power mode could not be read and it showed
+     * no I/O, so it was not asked (see powerUnknownStatus); starting a test
+     * may wake it.
+     */
+    "powerUnknown": boolean;
 }
 
 /**

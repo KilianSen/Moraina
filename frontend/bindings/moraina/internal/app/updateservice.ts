@@ -45,7 +45,8 @@ export function OpenReleasePage(): $CancellablePromise<void> {
  * the open tabs, showing the tab of the scan of generation active (0 for
  * none). It is refused while a scan, a search for duplicates or moving to
  * the trash runs. On Windows, an installer that installs for all users
- * asks for administrator rights once.
+ * asks for administrator rights once. A server build updates nothing
+ * (errServerMode).
  */
 export function RestartToUpdate(active: number): $CancellablePromise<void> {
     return $Call.ByID(3084145113, active);
@@ -53,7 +54,8 @@ export function RestartToUpdate(active: number): $CancellablePromise<void> {
 
 /**
  * SkipVersion stops announcing version ("" to announce every version
- * again).
+ * again). A server build or an instance running as administrator (whose
+ * updater is disabled anyway) saves nothing.
  */
 export function SkipVersion(version: string): $CancellablePromise<update$0.Status> {
     return $Call.ByID(1676734911, version);

@@ -96,7 +96,14 @@ type Health struct {
 	// hash of its model and serial number (see DeviceID).
 	ID       string   `json:"id"`
 	Protocol Protocol `json:"protocol"`
-	Model    string   `json:"model"`
+	// Model is the model the OS reports, read without reaching the drive:
+	// for a disk in a USB enclosure, often the enclosure's. It names the
+	// drive in its ID, so that the ID stays the same asleep and awake.
+	Model string `json:"model"`
+	// DriveModel is the drive's own model, from IDENTIFY DEVICE or
+	// smartctl, when the drive was read; "" otherwise. It is the better
+	// name to show.
+	DriveModel string `json:"driveModel"`
 	// Serial is the serial number. It is never logged nor written to a
 	// file, and not sent to the frontend with the rest: the user asks for
 	// it (DriveSerial) when they want to see it.
@@ -194,6 +201,26 @@ type Health struct {
 	// powerUnknown: the native reader could not learn the drive's power
 	// mode, so it sent nothing that could spin it up (see satRead).
 	powerUnknown bool
+	// osSerial is the serial number the OS reported without reaching the
+	// drive, if hasOSIdentity: the one the ID is made from (see finish),
+	// as Serial may be the drive's own, read only while it is awake.
+	osSerial      string
+	hasOSIdentity bool
+}
+
+// osIdentity records Model and Serial, just read from the OS without
+// reaching the drive, as the drive's identity.
+func (h *Health) osIdentity() {
+	h.osSerial, h.hasOSIdentity = h.Serial, true
+}
+
+// Name is the name to show for the drive: its own model if it was read,
+// else the OS's.
+func (h *Health) Name() string {
+	if h.DriveModel != "" {
+		return h.DriveModel
+	}
+	return h.Model
 }
 
 // Device is a physical device to read.
@@ -243,8 +270,8 @@ const methodDeviceStats = "ata-device-statistics"
 // for a drive that gave none now (cur: asleep, not woken, or it did not
 // answer), so that its figures stay on screen marked as stale (StaleAt is
 // when prev was read, Unix seconds). cur's state (Asleep, NotWoken, notes,
-// the smartctl used) is kept. If cur has figures, or prev is of another drive (another
-// model), cur is returned as it is.
+// the smartctl used) is kept. If cur has figures, or prev is of another
+// drive (another model as the OS reports it), cur is returned as it is.
 func CarryOver(cur, prev Health, prevAt int64) Health {
 	if cur.HasData() || !prev.HasData() || (cur.Model != "" && prev.Model != "" && cur.Model != prev.Model) {
 		return cur

@@ -178,6 +178,11 @@ func TestAdviceNotWokenAndRefused(t *testing.T) {
 	if !has(got, LevelInfo, "keep the disk asleep") {
 		t.Errorf("not woken: %s", titles(got))
 	}
+	// Elevated, a USB disk whose power mode is unknown: not "administrator".
+	got = Advise(AdviceInput{Health: Health{Protocol: ProtocolATA, NotWoken: true}, Kind: drive.KindHDD, OS: "linux", Elevated: true})
+	if !has(got, LevelInfo, "keep the disk asleep") || strings.Contains(got[0].Text, "administrator") {
+		t.Errorf("not woken, elevated: %+v", got)
+	}
 	got = Advise(AdviceInput{Health: Health{Protocol: ProtocolUnknown, SmartctlRefused: "/opt/homebrew/sbin/smartctl"}, OS: "darwin", Elevated: true})
 	if !has(got, LevelInfo, "not used as root") || got[0].Command != "sudo port install smartmontools" || !strings.Contains(got[0].Text, "/opt/homebrew/sbin/smartctl") {
 		t.Errorf("refused smartctl: %+v", got)

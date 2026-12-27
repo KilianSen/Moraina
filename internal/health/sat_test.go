@@ -205,8 +205,8 @@ func TestSATRead(t *testing.T) {
 	if err != nil || asleep {
 		t.Fatalf("satRead: %v, asleep %v", err, asleep)
 	}
-	if h.Model != "WDC WD40EFRX-68N32N0" || h.Serial != "WD-WCC7K0000000" || h.Protocol != ProtocolATA {
-		t.Errorf("identity: %q %q %v", h.Model, h.Serial, h.Protocol)
+	if h.Model != "JMicron Generic" || h.DriveModel != "WDC WD40EFRX-68N32N0" || h.Serial != "WD-WCC7K0000000" || h.Protocol != ProtocolATA {
+		t.Errorf("identity: %q %q %q %v", h.Model, h.DriveModel, h.Serial, h.Protocol)
 	}
 	if h.PowerOnHours == nil || *h.PowerOnHours != 12345 || h.Temperature == nil || *h.Temperature != 31 {
 		t.Errorf("attributes: hours %v temp %v", h.PowerOnHours, h.Temperature)

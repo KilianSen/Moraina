@@ -85,8 +85,8 @@ function VerdictChip({ verdict, title }: { verdict: VerdictKey; title?: string }
   );
 }
 
-/** A drive's name: its model, or its device. */
-const driveTitle = (r: HealthReport) => r.health.model || r.drive.model || r.device || "Drive";
+/** A drive's name: its own model if it was read, the OS's, or its device. */
+const driveTitle = (r: HealthReport) => r.health.driveModel || r.health.model || r.drive.model || r.device || "Drive";
 
 /** The drive's volumes, short: "C:, D:" or "/, /home". */
 const volumeText = (r: HealthReport) => (r.volumes ?? []).map((v) => v.replace(/\\$/, "")).join(", ");

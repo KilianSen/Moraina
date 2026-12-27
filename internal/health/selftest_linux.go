@@ -151,15 +151,18 @@ func ataSelfTestLinux(st SelfTestStatus, dev Device) (SelfTestStatus, error) {
 		st.NeedsAdmin = true
 		return st, nil
 	}
-	asleep, proceed := selfTestPowerGate(mode, known, func() bool { return !mayRotate(dev) })
+	asleep, proceed := selfTestPowerGate(mode, known, func() bool {
+		// A hard disk is read only while in use (see activity).
+		return !mayRotate(dev) || blockAwake(filepath.Base(dev.Path))
+	})
 	if asleep {
 		st.Asleep = true
 		st.note(ErrAsleep.Error())
 		return st, nil
 	}
 	if !proceed {
-		// Not a known answer from a disk that may rotate: SMART READ DATA
-		// could spin it up.
+		// Not a known answer from a disk that may rotate and is not in
+		// use: SMART READ DATA could spin it up.
 		return powerUnknownStatus(st), nil
 	}
 	data := make([]byte, ataSectorSize)

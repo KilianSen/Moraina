@@ -381,8 +381,9 @@ func satRead(h *Health, send satTransport, mayWake bool) (asleep bool, err error
 		h.Serial = id.Serial
 	}
 	// The drive's own model, not the enclosure's (sysfs also cuts it to
-	// 16 characters).
-	h.Model = id.Model
+	// 16 characters). Model stays the OS's: it names the drive in its ID
+	// also while it is asleep.
+	h.DriveModel = id.Model
 	h.method("sat-identify")
 	satSMART(h, s)
 	return false, nil

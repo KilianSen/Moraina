@@ -23,6 +23,7 @@ const status = (over: Partial<SelfTestStatus> = {}): SelfTestStatus => ({
   sudoCommand: "",
   notes: [],
   readAt: 0,
+  powerUnknown: false,
   ...over,
 });
 

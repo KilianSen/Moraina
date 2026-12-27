@@ -71,11 +71,12 @@ func readNative(dev Device) Health {
 	}
 	h.Firmware = cleanString(firstNonEmpty(readSys(dir, "device/firmware_rev"), readSys(dir, "device/rev")))
 	h.Serial = cleanString(firstNonEmpty(readSys(dir, "device/serial"), vpdSerial(dir), byIDSerial(name, h.Model)))
+	h.osIdentity()
 	// A disk the kernel has runtime-suspended would be resumed (spun up)
 	// by the reads below, the hwmon temperature included (drivetemp asks
 	// the drive): leave it alone. A disk in standby by its own timer or
-	// hdparm -y is not seen here; only smartctl, with -n standby, is
-	// asked anything ATA, and it checks the power mode itself.
+	// hdparm -y is not seen here; the ATA commands below are sent only
+	// after CHECK POWER MODE (see readSATLinux).
 	if readSys(dir, "device/power/runtime_status") == "suspended" {
 		h.Asleep = true
 		h.method("runtime-pm")
@@ -115,7 +116,8 @@ func readSCSIDiskLinux(h *Health, dev Device, name, dir string) {
 		return
 	}
 	h.bridge = usbBridgeLinux(dir)
-	if (!h.bridge.IsUSB() || h.bridge.TriesSAT()) && readSATLinux(h, name, !mayRotate(dev)) {
+	awake := func() bool { return !mayRotate(dev) || blockAwake(name) }
+	if (!h.bridge.IsUSB() || h.bridge.TriesSAT()) && readSATLinux(h, name, awake) {
 		return
 	}
 	if os.Geteuid() != 0 {

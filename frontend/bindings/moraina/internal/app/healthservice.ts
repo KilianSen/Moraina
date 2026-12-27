@@ -94,6 +94,7 @@ export function SelfTestStatus(device: string): $CancellablePromise<health$0.Sel
  * aborts the one running ("abort"), and returns the status after. It
  * needs administrator (root) rights. A drive in standby is woken only with
  * wake set (the user confirmed); otherwise the error says it is asleep.
+ * A server build starts none (errServerMode).
  */
 export function StartSelfTest(device: string, kind: string, wake: boolean): $CancellablePromise<health$0.SelfTestStatus> {
     return $Call.ByID(3548866241, device, kind, wake);

@@ -72,7 +72,7 @@ func selfTestStatusWindows(dev Device) (SelfTestStatus, error) {
 	if bus == "NVMe" {
 		return nvmeSelfTestWindows(st, dev.Path, hd)
 	}
-	return ataSelfTestWindows(st, dev, hd)
+	return ataSelfTestWindows(st, dev, hd, bus == "USB")
 }
 
 func nvmeSelfTestWindows(st SelfTestStatus, path string, hd windows.Handle) (SelfTestStatus, error) {
@@ -117,7 +117,7 @@ func nvmeSelfTestWindows(st SelfTestStatus, path string, hd windows.Handle) (Sel
 	return st, nil
 }
 
-func ataSelfTestWindows(st SelfTestStatus, dev Device, hd windows.Handle) (SelfTestStatus, error) {
+func ataSelfTestWindows(st SelfTestStatus, dev Device, hd windows.Handle, usb bool) (SelfTestStatus, error) {
 	rh, err := openDevice(dev.Path, rwAccess)
 	if err != nil {
 		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
@@ -130,7 +130,12 @@ func ataSelfTestWindows(st SelfTestStatus, dev Device, hd windows.Handle) (SelfT
 	}
 	defer func() { _ = windows.CloseHandle(rh) }()
 	mode, err := ataCheckPowerMode(rh)
-	asleep, proceed := selfTestPowerGate(mode, err == nil, func() bool {
+	known := err == nil
+	if !known && usb {
+		// A USB bridge takes ATA commands wrapped in SCSI (SAT) instead.
+		mode, known = satPowerMode(scsiTransport(rh))
+	}
+	asleep, proceed := selfTestPowerGate(mode, known, func() bool {
 		// The driver gave no usable answer (RST or RAID echoing the
 		// input, a bridge): a hard disk is read only while in use.
 		return !mayRotate(dev) || diskActivity.awake(dev.Path, func() (ioCounters, error) { return diskCounters(hd) }, time.Sleep)
@@ -194,4 +199,15 @@ func selfTestStartWindows(dev Device, kind SelfTestKind) error {
 		return nil
 	}
 	return err
+}
+
+// satPowerMode asks the drive behind send CHECK POWER MODE through SAT;
+// ok is false when no usable answer came back.
+func satPowerMode(send satTransport) (mode byte, ok bool) {
+	s := &satSession{send: send}
+	_, regs, err := s.do(satCheckPower)
+	if err != nil {
+		return 0, false
+	}
+	return powerModeOfRegs(regs)
 }

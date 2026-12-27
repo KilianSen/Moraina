@@ -48,11 +48,7 @@ func Read(ctx context.Context, dev Device, smartctl string) Health {
 	if !h.complete() && !h.Asleep && !h.NotWoken && !h.powerUnknown {
 		readPlatform(ctx, dev, &h)
 	}
-	// A disk not woken is not handed to smartctl either: unelevated on
-	// Windows it cannot tell standby apart any better. One whose power
-	// mode the native reader could not learn is: smartctl, run with
-	// -n standby, asks in its own ways.
-	if !h.complete() && smartctl != "" && !h.NotWoken {
+	if askSmartctl(&h, smartctl) {
 		if sd := SmartctlDevice(runtime.GOOS, dev.Path); sd != "" {
 			s, err := RunSmartctlType(ctx, smartctl, sd, h.bridge.SmartctlType())
 			switch {
@@ -72,7 +68,7 @@ func Read(ctx context.Context, dev Device, smartctl string) Health {
 	switch {
 	case h.HasData() || h.Asleep || h.NotWoken || h.NeedsAdmin:
 	case h.powerUnknown:
-		notePowerUnknown(&h, smartctl)
+		notePowerUnknown(&h)
 	case h.bridge.IsUSB():
 		noteBridge(&h, h.bridge, smartctl)
 	}
@@ -80,21 +76,30 @@ func Read(ctx context.Context, dev Device, smartctl string) Health {
 	return h
 }
 
-// notePowerUnknown marks a drive not read because the native reader could
-// not learn its power mode and nothing else read it: like a disk not
-// woken, it keeps its last figures and is read when its power mode can be
-// told.
-func notePowerUnknown(h *Health, smartctl string) {
+// askSmartctl reports whether smartctl is to read the drive after the
+// native reader: it got less than everything, and the drive is not left
+// alone. A disk not woken, or whose power mode the native reader could
+// not learn while it is not in use, is not handed to smartctl: its
+// -n standby relies on CHECK POWER MODE too, and where that gets no
+// answer smartctl prints "CHECK POWER MODE not implemented, ignoring -n
+// option" (or "returned unknown value") and reads the drive anyway,
+// spinning it up. Where the power mode is known, -n standby is what keeps
+// smartctl off a disk that went to sleep since.
+func askSmartctl(h *Health, smartctl string) bool {
+	return !h.complete() && smartctl != "" && !h.NotWoken && !h.powerUnknown
+}
+
+// notePowerUnknown marks a drive not read because its power mode could not
+// be learned and it showed no I/O: like a disk not woken, it keeps its
+// last figures and is read while it is in use. smartctl is not asked
+// either (see Read).
+func notePowerUnknown(h *Health) {
 	h.NotWoken = true
 	why := "the drive does not report whether it is spinning"
 	if h.bridge.IsUSB() {
 		why = "the USB bridge does not report whether the disk is spinning"
 	}
-	n := "Not read: " + why + ", and reading it could spin it up."
-	if smartctl == "" {
-		n += " smartctl (smartmontools) can check without waking it: install it to read this drive."
-	}
-	h.note(n)
+	h.note("Not read: " + why + ", and reading it, smartctl included, could spin it up. It is read while it is in use.")
 }
 
 // refusedSmartctlOnce is RefusedSmartctl, looked up once: it can change
@@ -213,6 +218,9 @@ func merge(h *Health, s Health) {
 		}
 	}
 	str(&h.Model, s.Model)
+	if s.Model != h.Model {
+		str(&h.DriveModel, s.Model)
+	}
 	str(&h.Serial, s.Serial)
 	str(&h.Firmware, s.Firmware)
 	if h.Protocol == ProtocolUnknown || h.Protocol == "" || (h.Protocol == ProtocolSCSI && s.Protocol != ProtocolUnknown) {
@@ -304,7 +312,13 @@ func finish(h *Health, dev Device) {
 			h.Protocol = ProtocolUnknown
 		}
 	}
-	h.ID = DeviceID(h.Model, h.Serial, dev.Path)
+	// The ID is made from what the OS reports, which a sleeping drive
+	// reports too: not from what only the drive tells while awake.
+	serial := h.Serial
+	if h.hasOSIdentity {
+		serial = h.osSerial
+	}
+	h.ID = DeviceID(h.Model, serial, dev.Path)
 	h.HasSerial = h.Serial != ""
 	if h.Attributes == nil {
 		h.Attributes = []Attribute{}
