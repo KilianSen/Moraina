@@ -11,8 +11,9 @@ import (
 )
 
 // Moraina on the command line. The Linux packages install moraina and
-// moraina-cli in /usr/bin; the Windows installer puts moraina-cli.exe next
-// to moraina.exe and can add that folder to the PATH. On macOS the .app
+// moraina-cli in /usr/bin; the Windows installer puts moraina-cli.exe and
+// moraina.cmd (which starts moraina.exe) in a bin folder next to
+// moraina.exe and can add that folder to the PATH. On macOS the .app
 // carries moraina-cli in Contents/MacOS, and Settings › Integration links
 // both into /usr/local/bin (InstallCommandLine), with an administrator
 // prompt.

@@ -6,15 +6,16 @@ import (
 )
 
 func TestDropInheritedOverride(t *testing.T) {
+	t.Cleanup(func() { droppedOverride = false })
 	dir := t.TempDir()
 	t.Setenv(EnvOverride, dir)
-	if dropInheritedOverride(false) {
+	if dropInheritedOverride(false) || DroppedOverride() {
 		t.Fatal("dropped in a normal process")
 	}
 	if got, _ := Dir(); got != dir {
 		t.Fatalf("normal process: Dir() = %q, want %q", got, dir)
 	}
-	if !dropInheritedOverride(true) {
+	if !dropInheritedOverride(true) || !DroppedOverride() {
 		t.Fatal("kept in an elevated process")
 	}
 	if _, ok := os.LookupEnv(EnvOverride); ok {

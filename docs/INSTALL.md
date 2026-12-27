@@ -12,9 +12,9 @@ Windows 10 or 11, x64 (runs emulated on Arm).
 
 - `moraina-<version>-windows-amd64-setup.exe`: installer, into Program
   Files for all users (asks for administrator rights). It installs the
-  WebView2 runtime if it is missing, and `moraina-cli.exe` next to
-  Moraina; **Add Moraina to PATH** (ticked by default) puts both on the
-  PATH. Updates keep your choice.
+  WebView2 runtime if it is missing, and `moraina-cli.exe`; **Add
+  Moraina to PATH** (ticked by default) puts `moraina` and `moraina-cli`
+  on the PATH (its `bin` folder). Updates keep your choice.
 - `moraina-<version>-windows-amd64-portable.exe`: a single exe, nothing to
   install (needs the WebView2 runtime, which Windows 11 and up-to-date
   Windows 10 have).

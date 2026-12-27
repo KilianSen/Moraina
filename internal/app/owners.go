@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"maps"
 	"sync"
 
 	"moraina/internal/owner"
@@ -14,23 +15,30 @@ const maxOwners = 256
 // each read is a round trip.
 const ownerWorkers = 8
 
+// ownerOf reads a file's owner (a variable for the tests).
+var ownerOf = owner.Of
+
 // Owners returns who owns each of the nodes ids of the given scan, by ID:
 // "DOMAIN\account" on Windows, the user name elsewhere. The owner is read
 // from the file now, one call per node, so the tree asks only for the rows
 // it shows (and at most maxOwners at a time). Nodes whose owner cannot be
 // read are left out, and so is everything of a scan made on another
 // computer.
+//
+// It returns as soon as ctx is cancelled, with the owners read so far, even
+// while reads hang (an unreachable share): those finish in the background
+// into a map nobody reads any more.
 func (s *DiskService) Owners(ctx context.Context, generation int, ids []uint32) (map[uint32]string, error) {
 	sc, err := s.scanFor(generation)
 	if err != nil {
 		return nil, err
 	}
-	out := map[uint32]string{}
 	if sc.Origin() != nil && sc.Origin().Remote {
-		return out, nil // its paths name no files here
+		return map[uint32]string{}, nil // its paths name no files here
 	}
 	ids = ids[:min(len(ids), maxOwners)]
 	var mu sync.Mutex
+	found := map[uint32]string{}
 	var wg sync.WaitGroup
 	next := make(chan uint32)
 	for range min(ownerWorkers, len(ids)) {
@@ -40,14 +48,19 @@ func (s *DiskService) Owners(ctx context.Context, generation int, ids []uint32) 
 				if err != nil {
 					continue
 				}
-				if name, err := owner.Of(path); err == nil {
+				if name, err := ownerOf(path); err == nil {
 					mu.Lock()
-					out[id] = name
+					found[id] = name
 					mu.Unlock()
 				}
 			}
 		})
 	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
 feed:
 	for _, id := range ids {
 		select {
@@ -57,6 +70,11 @@ feed:
 		}
 	}
 	close(next)
-	wg.Wait()
-	return out, ctx.Err()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return maps.Clone(found), ctx.Err()
 }
