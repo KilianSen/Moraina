@@ -31,6 +31,7 @@ import { displayName } from "./lib/display";
 import { errorText } from "./lib/errors";
 import { NoteAnnouncer } from "./components/NoteAnnouncer";
 import { SPARK_DAYS, useHistories } from "./lib/history";
+import { useKnownHealth } from "./lib/knownHealth";
 
 /** A tab: its key, and what it was last asked to show. */
 interface TabEntry {
@@ -124,6 +125,9 @@ export default function App() {
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   // "Drive health" (DriveHealth.tsx), open at a drive's health ID ("" for none).
   const [healthFor, setHealthFor] = useState<string | null>(null);
+  // The drive health verdicts known, for the drive lists' marks: never a
+  // reading of their own (lib/knownHealth.ts).
+  const { known: knownHealth, refresh: refreshHealth } = useKnownHealth(settings?.integration.health);
   const mode = modeOf(settings);
   const setMode = useCallback(
     (m: Mode) => {
@@ -673,7 +677,12 @@ export default function App() {
         rootPath={activeState && activeState.rootPath !== "" ? activeState.rootPath : null}
         mode={mode}
         onMode={setMode}
-        onRefreshVolumes={refreshVolumes}
+        onRefreshVolumes={() => {
+          refreshVolumes();
+          refreshHealth();
+        }}
+        knownHealth={knownHealth}
+        onHealth={onHealth}
         onScan={(path, inNewTab) => {
           const request = makeRequest("scan", path);
           if (inNewTab) {
@@ -814,6 +823,7 @@ export default function App() {
                 onOpenInNewTab={onOpenInNewTab}
                 onHistory={onHistory}
                 onHealth={onHealth}
+                knownHealth={knownHealth}
                 onOpenSettings={onOpenSettings}
                 sameRoot={sameRoot}
                 openTabs={tabs.length}

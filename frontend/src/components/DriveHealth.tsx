@@ -4,8 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronRight,
-  CircleCheck,
-  CircleHelp,
   Clock,
   Eye,
   EyeOff,
@@ -48,6 +46,7 @@ import {
   wearSourceLabel,
 } from "../lib/health";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
+import { VERDICT_STYLE } from "../lib/verdictStyle";
 import { lastFinished, summaryLine } from "../lib/selftest";
 import { ATA_ATTRS, BETTER_TEXT, type Better, formatHours, formatRaw, nvmeFields, rawWarns } from "../lib/smartInfo";
 import { AdviceList, Chip } from "./Advice";
@@ -72,34 +71,6 @@ const dayTime = new Intl.DateTimeFormat(undefined, {
 
 /** What restarting as administrator would do, for a drive's volume; null where it is not offered. */
 export type ElevateOffer = (volume: string) => { label: string; hint: string; run: () => Promise<void> } | null;
-
-/** The look of each verdict: chip colors, its icon, the edge of its panel. */
-const VERDICT_STYLE: Record<VerdictKey, { chip: string; panel: string; text: string; Icon: typeof CircleCheck }> = {
-  good: {
-    chip: "border-emerald-600/30 bg-emerald-600/10 text-emerald-800 dark:text-emerald-300",
-    panel: "border-emerald-600/30 bg-emerald-600/5",
-    text: "text-emerald-800 dark:text-emerald-300",
-    Icon: CircleCheck,
-  },
-  watch: {
-    chip: "border-warn/40 bg-warn/10 text-warn-text",
-    panel: "border-warn/40 bg-warn/5",
-    text: "text-warn-text",
-    Icon: TriangleAlert,
-  },
-  replace: {
-    chip: "border-danger/40 bg-danger/10 text-danger-text",
-    panel: "border-danger/40 bg-danger/5",
-    text: "text-danger-text",
-    Icon: OctagonAlert,
-  },
-  unknown: {
-    chip: "border-line-strong bg-sunken text-fg-muted",
-    panel: "border-line-strong bg-sunken/60",
-    text: "text-fg-muted",
-    Icon: CircleHelp,
-  },
-};
 
 function VerdictChip({ verdict, title }: { verdict: VerdictKey; title?: string }) {
   const { chip, Icon } = VERDICT_STYLE[verdict];

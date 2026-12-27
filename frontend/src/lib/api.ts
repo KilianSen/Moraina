@@ -4,7 +4,7 @@ export {
   IntegrationService as Integration,
   UpdateService as Updates,
 } from "../../bindings/moraina";
-export type { HealthReport } from "../../bindings/moraina/models";
+export type { DriveVerdict, HealthReport } from "../../bindings/moraina/models";
 export {
   type Attribute as SmartAttribute,
   type Health as HealthData,
@@ -48,6 +48,7 @@ export type { Volume };
 export {
   AppLaunch,
   DiskmapProgress,
+  HealthChanged,
   ScanChanged,
   ScanInsights,
   ScanLive,

@@ -24,6 +24,7 @@ declare module "@wailsio/runtime" {
             "app:launch": main$0.LaunchRequest;
             "diskmap:progress": main$0.DiskMapProgress;
             "dupes:progress": main$0.DupProgress;
+            "health:changed": main$0.DriveVerdict[] | null;
             "scan:changed": main$0.LiveChange;
             "scan:insights": number;
             "scan:live": main$0.LiveStatus;

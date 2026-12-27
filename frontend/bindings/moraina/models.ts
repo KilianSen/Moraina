@@ -185,6 +185,41 @@ export interface DiskMapStatus {
 }
 
 /**
+ * DriveVerdict is a drive's verdict from its last reading, for the health
+ * indicators of the drive lists (KnownHealth).
+ */
+export interface DriveVerdict {
+    /**
+     * ID is the drive's health ID ("" if it gave none), Device its OS
+     * device; Drive health opens at either.
+     */
+    "id": string;
+    "device": string;
+
+    /**
+     * Name is the drive's model, else its device.
+     */
+    "name": string;
+
+    /**
+     * Volumes are the drives or mount points on it.
+     */
+    "volumes": string[] | null;
+    "verdict": health$0.Verdict;
+
+    /**
+     * Asleep: the drive was left asleep at its last reading; the verdict
+     * is then of the figures before (Verdict.StaleAt), if any.
+     */
+    "asleep": boolean;
+
+    /**
+     * ReadAt is when the drive was last read, Unix seconds.
+     */
+    "readAt": number;
+}
+
+/**
  * DupFile is one copy in a group.
  */
 export interface DupFile {

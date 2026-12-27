@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { HealthSample, HealthSummary } from "./api";
+import { type DriveVerdict, type HealthSample, type HealthSummary, VerdictLevel } from "./api";
 import { setUnits } from "./format";
 import {
   formatDays,
@@ -7,12 +7,17 @@ import {
   formatReadAgo,
   formatWearRate,
   formatWriteRate,
+  healthAlerts,
   lifeText,
   seriesOf,
   sourceLabel,
   tempLevel,
   wearSourceLabel,
   verdictKey,
+  volumeHealth,
+  volumeHealthId,
+  volumeHealthText,
+  volumeKey,
   writesPerDay,
 } from "./health";
 
@@ -174,5 +179,80 @@ describe("labels", () => {
     expect(formatReadAgo(1000, 1000 + 5 * 60)).toBe("read 5 min ago");
     expect(formatReadAgo(1000, 1000 + 3 * H)).toBe("read 3 h ago");
     expect(formatReadAgo(1000, 1000 + 72 * H)).toBe("read 3 days ago");
+  });
+});
+
+const known = (id: string, volumes: string[], level: VerdictLevel, reason = "", staleAt = 0): DriveVerdict => ({
+  id,
+  device: `dev${id}`,
+  name: `Disk ${id}`,
+  volumes,
+  verdict: {
+    level: level,
+    summary: "",
+    reasons: reason
+      ? [
+          { level: VerdictLevel.ReasonInfo, text: "fine" },
+          { level: level, text: reason },
+        ]
+      : [],
+    staleAt,
+  },
+  asleep: staleAt > 0,
+  readAt: 1,
+});
+
+describe("volumeKey", () => {
+  it("compares drive letters without case or trailing separators", () => {
+    expect(volumeKey("C:\\")).toBe(volumeKey("c:"));
+    expect(volumeKey("/home/")).toBe("/home");
+    expect(volumeKey("/")).toBe("/");
+    expect(volumeKey("/Home")).not.toBe(volumeKey("/home"));
+  });
+});
+
+describe("volumeHealth", () => {
+  it("is the worst verdict of the drives a volume lies on, with each of them", () => {
+    const list = [
+      known("a", ["D:\\"], VerdictLevel.VerdictGood),
+      known("b", ["d:"], VerdictLevel.VerdictReplace, "Bad sectors"),
+      known("c", ["E:\\"], VerdictLevel.VerdictWatch),
+    ];
+    const h = volumeHealth("D:\\", list);
+    expect(h?.level).toBe("replace");
+    expect(h?.drives.map((d) => d.id)).toEqual(["b", "a"]);
+    expect(h && volumeHealthId(h)).toBe("b");
+    expect(h && volumeHealthText(h, 10)).toBe(
+      "Health: Replace soon — Bad sectors. On 2 drives: Disk b: Replace soon; Disk a: Good",
+    );
+  });
+  it("is null for a volume on no drive known, or of unknown health", () => {
+    expect(volumeHealth("F:\\", [known("a", ["D:\\"], VerdictLevel.VerdictGood)])).toBeNull();
+    expect(volumeHealth("D:\\", [known("a", ["D:\\"], VerdictLevel.VerdictUnknown)])).toBeNull();
+  });
+  it("says when the verdict is of an earlier reading", () => {
+    const h = volumeHealth("/", [known("a", ["/"], VerdictLevel.VerdictWatch, "Hot", 1000)]);
+    expect(h && volumeHealthText(h, 1000 + 3 * 86400)).toBe(
+      "Health: Watch — Hot (last known, read 3 days ago, the disk was asleep)",
+    );
+  });
+  it("opens Drive health at the device of a drive without an ID", () => {
+    const h = volumeHealth("/", [{ ...known("", ["/"], VerdictLevel.VerdictGood), device: "/dev/sda" }]);
+    expect(h && volumeHealthId(h)).toBe("/dev/sda");
+  });
+});
+
+describe("healthAlerts", () => {
+  it("lists the volumes to watch or replace, the most serious first", () => {
+    const vols = [{ path: "C:\\" }, { path: "D:\\" }, { path: "E:\\" }];
+    const list = [
+      known("a", ["C:\\"], VerdictLevel.VerdictWatch),
+      known("b", ["D:\\"], VerdictLevel.VerdictGood),
+      known("c", ["E:\\"], VerdictLevel.VerdictReplace),
+    ];
+    const a = healthAlerts(vols, list);
+    expect(a?.level).toBe("replace");
+    expect(a?.volumes.map((x) => x.volume.path)).toEqual(["E:\\", "C:\\"]);
+    expect(healthAlerts(vols, [known("b", ["D:\\"], VerdictLevel.VerdictGood)])).toBeNull();
   });
 });

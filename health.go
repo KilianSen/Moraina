@@ -50,6 +50,15 @@ const (
 	healthRecentSamples = 20
 )
 
+// EventHealth is emitted with KnownHealth's verdicts whenever drives have
+// been read, so that the drive lists' health indicators follow without
+// asking for a reading themselves.
+const EventHealth = "health:changed"
+
+func init() {
+	application.RegisterEvent[[]DriveVerdict](EventHealth)
+}
+
 // HealthReport is the health of one physical drive.
 type HealthReport struct {
 	// ID identifies the drive across restarts (a hash of model and
@@ -270,6 +279,7 @@ func (s *HealthService) driveHealth(path string) (HealthReport, error) {
 	s.mu.Lock()
 	s.one[key] = r
 	s.mu.Unlock()
+	s.announce()
 	return r, nil
 }
 
@@ -303,6 +313,66 @@ func (s *HealthService) DriveSerial(id string) (string, error) {
 		}
 	}
 	return "", errors.New("the drive has not been read: open its health again")
+}
+
+// DriveVerdict is a drive's verdict from its last reading, for the health
+// indicators of the drive lists (KnownHealth).
+type DriveVerdict struct {
+	// ID is the drive's health ID ("" if it gave none), Device its OS
+	// device; Drive health opens at either.
+	ID     string `json:"id"`
+	Device string `json:"device"`
+	// Name is the drive's model, else its device.
+	Name string `json:"name"`
+	// Volumes are the drives or mount points on it.
+	Volumes []string       `json:"volumes"`
+	Verdict health.Verdict `json:"verdict"`
+	// Asleep: the drive was left asleep at its last reading; the verdict
+	// is then of the figures before (Verdict.StaleAt), if any.
+	Asleep bool `json:"asleep"`
+	// ReadAt is when the drive was last read, Unix seconds.
+	ReadAt int64 `json:"readAt"`
+}
+
+// KnownHealth returns the verdict of each drive read so far (by Drive
+// health, the disk map's badge or the background sampler), from its latest
+// reading of any age, judged with the limits now set. It never reads a
+// drive, so it never wakes one: before the first reading it is empty.
+func (s *HealthService) KnownHealth() []DriveVerdict {
+	s.mu.Lock()
+	latest := map[string]HealthReport{}
+	keep := func(r *HealthReport) {
+		k := deviceKey(r.Device)
+		if old, ok := latest[k]; !ok || r.ReadAt >= old.ReadAt {
+			latest[k] = *r
+		}
+	}
+	for i := range s.cache {
+		keep(&s.cache[i])
+	}
+	for k := range s.one {
+		r := s.one[k]
+		keep(&r)
+	}
+	s.mu.Unlock()
+
+	in := s.prefs.Get().Integration
+	out := make([]DriveVerdict, 0, len(latest))
+	for _, k := range slices.Sorted(maps.Keys(latest)) {
+		r := s.judged(latest[k], in)
+		out = append(out, DriveVerdict{
+			ID: r.ID, Device: r.Device, Name: cmp.Or(r.Health.Model, r.Drive.Model, r.Device),
+			Volumes: slices.Clone(r.Volumes), Verdict: r.Verdict, Asleep: r.Health.Asleep, ReadAt: r.ReadAt,
+		})
+	}
+	return out
+}
+
+// announce tells the frontend the verdicts known now (EventHealth).
+func (s *HealthService) announce() {
+	if app := application.Get(); app != nil {
+		app.Event.Emit(EventHealth, s.KnownHealth())
+	}
 }
 
 // deviceKey is a device's key in the per-device maps.
@@ -400,6 +470,7 @@ func (s *HealthService) reports(fresh bool) []HealthReport {
 	s.cache, s.cachedAt, s.reading = out, now, nil
 	s.mu.Unlock()
 	close(ch)
+	s.announce()
 	return slices.Clone(out)
 }
 

@@ -23,6 +23,7 @@ export type {
     DiskMapCells,
     DiskMapProgress,
     DiskMapStatus,
+    DriveVerdict,
     DupFile,
     DupGroup,
     DupOptions,
