@@ -11,7 +11,9 @@ import (
 // runAdmin is for macOS.
 func runAdmin(string) error { return errors.ErrUnsupported }
 
-// exeOnPath reports whether this executable's folder is on the user's or
+// exeOnPath reports whether the installer's PATH folder (bin next to this
+// executable: moraina.cmd and moraina-cli.exe) or this executable's own
+// folder (a portable Moraina the user put on the PATH) is on the user's or
 // the system's PATH in the registry: what a terminal opened now gets, not
 // the PATH Moraina started with.
 func exeOnPath() (checked, on bool) {
@@ -40,7 +42,7 @@ func exeOnPath() (checked, on bool) {
 		if x, err := registry.ExpandString(v); err == nil {
 			v = x
 		}
-		if pathListHas(v, dir) {
+		if pathListHas(v, filepath.Join(dir, "bin")) || pathListHas(v, dir) {
 			return true, true
 		}
 	}

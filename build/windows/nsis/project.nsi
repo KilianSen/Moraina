@@ -139,9 +139,13 @@ ShowInstDetails show # This will always show the installation details.
 # back a shortcut the user deleted.
 Var firstInstall
 
-# The PATH: the install folder is added to the user's PATH (an install for
-# one user) or the system's (for all users). path.ps1 edits it, as NSIS
-# strings would cut a long PATH at 1024 characters.
+# The PATH: $INSTDIR\bin is added to the user's PATH (an install for one
+# user) or the system's (for all users). It holds only moraina-cli.exe and
+# moraina.cmd, which starts $INSTDIR\moraina.exe: on the PATH, the install
+# folder itself would make "uninstall" run Moraina's uninstaller.
+# Installers before bin\ added $INSTDIR; applyPath moves that entry.
+# path.ps1 edits the PATH, as NSIS strings would cut a long one at 1024
+# characters.
 !if "${WAILS_INSTALL_SCOPE}" == "user"
     !define MORAINA_PATH_SCOPE user
 !else
@@ -153,19 +157,23 @@ Var firstInstall
 # from before the option).
 Var pathChoice
 
+# pathDir is the folder moraina.path adds or removes.
+Var pathDir
+
 # The components page's only choice, ticked unless the last install was
-# told not to. Its work is done at the end of the install (applyPath),
-# which also takes the entry out when it is unticked.
+# told not to; a silent install ignores it. Its work is done at the end of
+# the install (applyPath), which also takes the entry out when it is
+# unticked.
 Section "Add Moraina to PATH" SecPath
 SectionEnd
 
-# moraina.path runs path.ps1 ACTION (add, remove) for $INSTDIR and leaves
+# moraina.path runs path.ps1 ACTION (add, remove) for $pathDir and leaves
 # its exit code in $0: 0 changed, 2 nothing to do, else failed. The folder
 # goes in an environment variable, so that no quoting can go wrong.
 !macro moraina.path ACTION
     InitPluginsDir
     File "/oname=$PLUGINSDIR\path.ps1" "path.ps1"
-    System::Call 'kernel32::SetEnvironmentVariable(t "MORAINA_PATH_DIR", t "$INSTDIR")'
+    System::Call 'kernel32::SetEnvironmentVariable(t "MORAINA_PATH_DIR", t "$pathDir")'
     nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\path.ps1" -Action ${ACTION} -Scope ${MORAINA_PATH_SCOPE}'
     Pop $0
     ${If} $0 == 0
@@ -174,24 +182,39 @@ SectionEnd
     ${EndIf}
 !macroend
 
-# applyPath adds $INSTDIR to the PATH or takes it out, as the components
-# page says, and keeps the choice for the next install. An update (the
-# updater runs the installer with /S) changes nothing once the folder was
-# added: the entry is there, or the user took it out and it stays out.
+# applyPath adds $INSTDIR\bin to the PATH or takes it out, as the
+# components page says, and keeps the choice for the next install.
+#
+# A silent install (/S: the updater, or a scripted install) never adds the
+# entry, as nobody saw the box: not on an update of an install from
+# before the option (no AddToPath yet), not after the user took the entry
+# out, and not on a first install either (AddToPath stays unset, so the
+# next interactive install offers the box ticked). The one exception is
+# moving the entry of an installer before bin\, which the user chose.
 Function applyPath
     SetRegView 64
-    ${If} ${SectionIsSelected} ${SecPath}
-        ${If} ${Silent}
-        ${AndIf} $pathChoice == 1
-            Return
+    StrCpy $1 2
+    ${If} $pathChoice == 1
+        StrCpy $pathDir "$INSTDIR"
+        !insertmacro moraina.path remove
+        StrCpy $1 $0 # 0: $INSTDIR was on the PATH, its entry moves to bin
+    ${EndIf}
+    StrCpy $pathDir "$INSTDIR\bin"
+    ${If} ${Silent}
+        ${If} $1 == 0
+            !insertmacro moraina.path add
+            DetailPrint "Moved the PATH entry to $pathDir ($0)."
         ${EndIf}
+        Return
+    ${EndIf}
+    ${If} ${SectionIsSelected} ${SecPath}
         !insertmacro moraina.path add
         ${If} $0 == 0
-            DetailPrint "Added $INSTDIR to the PATH."
+            DetailPrint "Added $pathDir to the PATH."
         ${ElseIf} $0 == 2
-            DetailPrint "$INSTDIR is on the PATH already."
+            DetailPrint "$pathDir is on the PATH already."
         ${Else}
-            DetailPrint "Could not add $INSTDIR to the PATH ($0)."
+            DetailPrint "Could not add $pathDir to the PATH ($0)."
             Return
         ${EndIf}
         WriteRegStr ${MORAINA_UNINST_ROOT} "${UNINST_KEY}" "AddToPath" "1"
@@ -199,7 +222,7 @@ Function applyPath
         ${If} $pathChoice == 1
             !insertmacro moraina.path remove
             ${If} $0 == 0
-                DetailPrint "Removed $INSTDIR from the PATH."
+                DetailPrint "Removed $pathDir from the PATH."
             ${EndIf}
         ${EndIf}
         WriteRegStr ${MORAINA_UNINST_ROOT} "${UNINST_KEY}" "AddToPath" "0"
@@ -302,9 +325,15 @@ Section
     SetOutPath $INSTDIR
     
     !insertmacro wails.files
+    # bin: the folder for the PATH (applyPath). Installers before it put
+    # moraina-cli.exe next to Moraina.
+    Delete "$INSTDIR\moraina-cli.exe"
+    SetOutPath "$INSTDIR\bin"
     !ifdef ARG_MORAINA_CLI_BINARY
         File "/oname=moraina-cli.exe" "${ARG_MORAINA_CLI_BINARY}"
     !endif
+    File "moraina.cmd"
+    SetOutPath $INSTDIR
     # The license and the third-party notices (go run ./tools/notices).
     File "/oname=LICENSE.txt" "..\..\..\LICENSE"
     File "..\..\..\THIRD-PARTY-NOTICES.md"
@@ -451,8 +480,15 @@ Section "uninstall"
     # (it is removed below only if it is empty then).
     Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
     Delete "$INSTDIR\moraina-cli.exe"
+    Delete "$INSTDIR\bin\moraina-cli.exe"
+    Delete "$INSTDIR\bin\moraina.cmd"
+    RMDir "$INSTDIR\bin"
 
-    # The PATH entry for this folder, if there is one (applyPath).
+    # The PATH entry, if there is one (applyPath; installers before bin\
+    # added $INSTDIR itself).
+    StrCpy $pathDir "$INSTDIR\bin"
+    !insertmacro moraina.path remove
+    StrCpy $pathDir "$INSTDIR"
     !insertmacro moraina.path remove
     Delete "$INSTDIR\LICENSE.txt"
     Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
