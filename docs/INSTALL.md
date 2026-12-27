@@ -67,8 +67,9 @@ x86-64:
 
 ## Command-line tool only
 
-`moraina-cli-<version>-<os>-<arch>` for Windows, macOS and Linux on x64
-and Arm64: a single binary, see [CLI.md](CLI.md).
+`moraina-cli-<version>-<os>-<arch>`, a single binary, see [CLI.md](CLI.md).
+`<os>` is `windows` (the file ends in `.exe`), `linux` or `darwin` (macOS);
+`<arch>` is `amd64` (x64) or `arm64`.
 
 ## Checking downloads
 

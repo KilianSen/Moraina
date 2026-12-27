@@ -47,7 +47,7 @@ import {
 import { dirOf } from "../lib/duplicates";
 import { formatBytes, formatCount, formatDuration } from "../lib/format";
 import { useDarkMode, useDevicePixelRatio, useSize, useThrottled } from "../lib/hooks";
-import type { Selection } from "../lib/selection";
+import { type Selection, arrowTo, isUpLevelKey } from "../lib/selection";
 import { displayName } from "../lib/display";
 import { AdviceList, Chip } from "./Advice";
 import { DriveHealthBadge } from "./DriveHealth";
@@ -1000,8 +1000,8 @@ interface Row {
   right: React.ReactNode;
 }
 
-/** A list of files; clicking one selects it in the tree. */
-function FileList({
+/** A list of files; clicking one selects it in the tree. Exported for its tests. */
+export function FileList({
   rows,
   rootPath,
   label,
@@ -1018,6 +1018,9 @@ function FileList({
 }) {
   const selectable = rows.filter((r) => r.id !== NO_NODE);
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (isUpLevelKey(e)) {
+      return; // not the list's: the scan view goes up a folder
+    }
     const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
     if (!step || selectable.length === 0) {
       return;
@@ -1025,7 +1028,15 @@ function FileList({
     e.preventDefault();
     const i = selectable.findIndex((r) => r.id === sel.cursor);
     const next = selectable[i < 0 ? 0 : Math.max(0, Math.min(selectable.length - 1, i + step))];
-    if (next) {
+    if (
+      next &&
+      !arrowTo(
+        e,
+        sel,
+        selectable.map((r) => r.id),
+        next.id,
+      )
+    ) {
       onSelect(next.id);
     }
   };

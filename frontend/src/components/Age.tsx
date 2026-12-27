@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { CalendarClock, Folder, Search as SearchIcon } from "lucide-react";
 import type { AgeReport } from "../../bindings/moraina/internal/scan/models";
-import { type Mode, sizeOf } from "../lib/api";
+import { type Mode, isMac, sizeOf } from "../lib/api";
 import { formatAgo, formatBytes, formatCount, formatPercent } from "../lib/format";
 import { useDarkMode } from "../lib/hooks";
 import { ageColor } from "../lib/treemapColors";
@@ -83,7 +83,9 @@ export function Age({
             : e.key === "End"
               ? rows.length - 1
               : null;
-    if (to === null || e.altKey) {
+    // Alt+arrows are not the list's on Windows and Linux (Alt+Up is up one
+    // level); on macOS Option+arrows move only the cursor, through arrowTo.
+    if (to === null || (e.altKey && !isMac)) {
       return;
     }
     e.preventDefault();
