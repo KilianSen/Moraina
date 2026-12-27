@@ -104,3 +104,38 @@ func TestLinuxSuspendedLeftAlone(t *testing.T) {
 		t.Errorf("suspended disk: asleep %v temperature %v protocol %s model %q", h.Asleep, h.Temperature, h.Protocol, h.Model)
 	}
 }
+
+// A disk in a USB enclosure: sysfs has the USB device's idVendor and
+// idProduct some levels above the SCSI device.
+func TestUSBBridgeLinux(t *testing.T) {
+	root := t.TempDir()
+	usb := filepath.Join(root, "devices", "pci0000:00", "0000:00:14.0", "usb2", "2-1")
+	scsi := filepath.Join(usb, "2-1:1.0", "host6", "target6:0:0", "6:0:0:0")
+	writeFile(t, filepath.Join(usb, "idVendor"), "152d\n")
+	writeFile(t, filepath.Join(usb, "idProduct"), "0583\n")
+	writeFile(t, filepath.Join(scsi, "model"), "JMS583\n")
+	block := filepath.Join(root, "block", "sdb")
+	if err := os.MkdirAll(block, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(scsi, filepath.Join(block, "device")); err != nil {
+		t.Fatal(err)
+	}
+	b := usbBridgeLinux(block)
+	if b.Kind != BridgeJMicronNVMe || b.SmartctlType() != "sntjmicron" {
+		t.Errorf("bridge %+v", b)
+	}
+	// A SATA disk has no USB device above it.
+	ata := filepath.Join(root, "devices", "pci0000:00", "0000:00:17.0", "ata1", "host0", "target0:0:0", "0:0:0:0")
+	writeFile(t, filepath.Join(ata, "model"), "WDC\n")
+	sda := filepath.Join(root, "block", "sda")
+	if err := os.MkdirAll(sda, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(ata, filepath.Join(sda, "device")); err != nil {
+		t.Fatal(err)
+	}
+	if b := usbBridgeLinux(sda); b.IsUSB() {
+		t.Errorf("SATA disk: %+v", b)
+	}
+}

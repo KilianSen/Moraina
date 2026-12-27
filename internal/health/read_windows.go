@@ -86,6 +86,7 @@ func readNative(dev Device) Health {
 		// nothing reaches the drive.
 		bus = applyDescriptor(&h, b)
 	}
+	noteBus(&h, dev.Path, bus)
 	// From here on, the queries reach the drive: a hard disk in standby
 	// would spin up for them. Leave a sleeping drive alone.
 	asleep, how, unsure := sleeping(dev.Path, hd, bus != "NVMe")
@@ -143,6 +144,22 @@ func readNative(dev Device) Health {
 }
 
 var procGetDevicePowerState = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetDevicePowerState")
+
+// noteBus records what the bus says about reaching the drive: the USB
+// bridge (named by the Plug and Play tree; nothing reaches the bridge),
+// or a RAID controller.
+func noteBus(h *Health, path, bus string) {
+	switch bus {
+	case "USB":
+		if b, err := usbBridgeOf(path); err == nil {
+			h.bridge = b
+		} else {
+			h.bridge = Bridge{Kind: BridgeUnknown}
+		}
+	case "RAID":
+		h.behind = behindRAID
+	}
+}
 
 // sleeping reports whether the drive is powered down or in standby, asked
 // in ways that do not wake it, and how that was found out:
@@ -202,17 +219,6 @@ func devicePowerOn(hd windows.Handle) (on, ok bool) {
 	var fOn int32 = 1
 	r, _, _ := procGetDevicePowerState.Call(uintptr(hd), uintptr(unsafe.Pointer(&fOn)))
 	return fOn != 0, r != 0
-}
-
-// ataStandby reads CHECK POWER MODE's answer (the sector count register):
-// 00h standby (or standby_z), 01h standby_y; 80h, 81h, 82h, 83h idle;
-// FFh active or idle; 40h, 41h are NV cache states of a spun-down disk.
-func ataStandby(count byte) bool {
-	switch count {
-	case 0x00, 0x01, 0x40, 0x41:
-		return true
-	}
-	return false
 }
 
 // withAccess runs fn with a handle opened with no access (hd), and again
@@ -330,6 +336,11 @@ func readATAWindows(h *Health, path string, hd windows.Handle) {
 	}
 	defer func() { _ = windows.CloseHandle(rh) }()
 	data, err := ataSMART(rh, 0xD0)
+	if err != nil && h.bridge.TriesSAT() {
+		// USB bridges take ATA commands wrapped in SCSI (SAT) instead.
+		readSATWindows(h, rh)
+		return
+	}
 	if err != nil {
 		h.note("SMART could not be read through ATA pass-through (common behind RAID and SAS controllers and USB bridges): " + err.Error())
 		return
@@ -345,6 +356,20 @@ func readATAWindows(h *Health, path string, hd windows.Handle) {
 	}
 	applyATA(h, attrs, isSSDATA(attrs), true)
 	h.method("ata-smart(read/write)")
+}
+
+// readSATWindows reads a drive behind a USB bridge through SCSI ATA
+// PASS-THROUGH (see satRead) on the read/write handle rh.
+func readSATWindows(h *Health, rh windows.Handle) {
+	asleep, err := satRead(h, scsiTransport(rh))
+	switch {
+	case asleep:
+		h.Asleep = true
+		h.method("power-state(sat-check-power-mode)")
+		h.note(ErrAsleep.Error())
+	case err != nil:
+		h.behind = behindBridge
+	}
 }
 
 func errText(err error) string {
@@ -515,8 +540,6 @@ var (
 const (
 	ataFlagsDRDYRequired = 1
 	ataFlagsDataIn       = 2
-	ataCmdSMART          = 0xB0
-	ataCmdCheckPowerMode = 0xE5
 )
 
 // ataPassThrough sends a SMART command; it returns the data read and the
@@ -525,12 +548,6 @@ func ataPassThrough(h windows.Handle, features byte, dataIn bool) ([]byte, [8]by
 	// Sector count 1, LBA low 1, LBA mid and high the SMART signature.
 	return ataCommand(h, ataCmdSMART, [5]byte{features, 1, 1, 0x4F, 0xC2}, dataIn)
 }
-
-// powerModeSeed is what CHECK POWER MODE's sector count register is sent
-// with: not a valid answer, so a driver that hands the input back
-// unchanged (some RAID, RST and bridge drivers do) is not read as a mode.
-// Sending 00h would make such an echo read as "standby".
-const powerModeSeed = 0x5A
 
 // ataCheckPowerMode sends CHECK POWER MODE (E5h, no data) and returns the
 // power mode the drive answers in the sector count register.
@@ -548,20 +565,6 @@ func powerModeOf(tf [8]byte) (byte, error) {
 		return 0, errNoRegisters
 	}
 	return tf[1], nil
-}
-
-// errNoRegisters: the driver completed the pass-through without giving
-// back the drive's registers (smartmontools: "ATA output registers
-// missing"), so what is in them says nothing about the drive.
-var errNoRegisters = errors.New("the driver did not return the drive's registers")
-
-// registersReturned tells whether the task file looks like the drive's
-// answer: the status register (tf[6]) has DRDY set and BSY clear. A
-// status of 0, or the command byte handed back unchanged (B0h for SMART
-// has no DRDY), means the registers never came back.
-func registersReturned(tf [8]byte, command byte) bool {
-	status := tf[6]
-	return status&0x40 != 0 && status&0x80 == 0 && status != command
 }
 
 // ataCommand sends an ATA command with the given features, sector count
@@ -624,21 +627,4 @@ func ataSMARTStatus(h windows.Handle) (bool, error) {
 		return false, err
 	}
 	return smartStatusOf(tf)
-}
-
-// smartStatusOf reads SMART RETURN STATUS's answer from the task file.
-// The command is sent with 4Fh/C2h in LBA mid and high, the "passed"
-// answer itself, so it is trusted only with the status register showing
-// the drive wrote the registers back.
-func smartStatusOf(tf [8]byte) (bool, error) {
-	if !registersReturned(tf, ataCmdSMART) {
-		return false, errNoRegisters
-	}
-	switch {
-	case tf[3] == 0x4F && tf[4] == 0xC2:
-		return true, nil
-	case tf[3] == 0xF4 && tf[4] == 0x2C:
-		return false, nil
-	}
-	return false, errors.New("no SMART status in the reply")
 }

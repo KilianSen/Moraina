@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/ebitengine/purego v0.11.3
+	github.com/go-ole/go-ole v1.3.0
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/mattn/go-runewidth v0.0.33
 	github.com/wailsapp/wails/v3 v3.1.0
@@ -30,7 +31,6 @@ require (
 	github.com/evilmartians/lefthook/v2 v2.3.3 // indirect
 	github.com/fatih/color v1.18.0 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
-	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/gobwas/glob v0.2.3 // indirect
 	github.com/goccy/go-yaml v1.19.2 // indirect

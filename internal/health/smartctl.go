@@ -156,9 +156,16 @@ const smartctlWaitDelay = 2 * time.Second
 // bridge) ends only when the OS lets go, and is left behind rather than
 // waited for.
 func RunSmartctl(ctx context.Context, smartctl, dev string) (Health, error) {
+	return RunSmartctlType(ctx, smartctl, dev, "")
+}
+
+// RunSmartctlType is RunSmartctl with smartctl's device type (-d), for a
+// drive behind a USB bridge smartctl does not recognize on its own (see
+// Bridge.SmartctlType); "" lets smartctl pick.
+func RunSmartctlType(ctx context.Context, smartctl, dev, devType string) (Health, error) {
 	ctx, cancel := context.WithTimeout(ctx, SmartctlTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, smartctl, "-j", "-a", "-n", "standby", dev) //nolint:gosec // G204: smartctl found by FindSmartctl; the device is one argument, never parsed by a shell
+	cmd := exec.CommandContext(ctx, smartctl, smartctlArgs(dev, devType)...) //nolint:gosec // G204: smartctl found by FindSmartctl; the device and type are single arguments, never parsed by a shell
 	hideWindow(cmd)
 	ownProcessGroup(cmd)
 	cmd.Env = appenv.ForChild() // not an AppImage's library paths
@@ -185,6 +192,20 @@ func RunSmartctl(ctx context.Context, smartctl, dev string) (Health, error) {
 		return Health{}, err
 	}
 	return ParseSmartctl(stdout.Bytes(), code)
+}
+
+// smartctlTypes are the device types smartctlArgs passes on: the only
+// ones Bridge.SmartctlType names.
+var smartctlTypes = map[string]bool{"sat": true, "sntjmicron": true, "sntrealtek": true, "sntasmedia": true}
+
+// smartctlArgs are smartctl's arguments for reading dev: -d devType only
+// for a known read-only type.
+func smartctlArgs(dev, devType string) []string {
+	args := []string{"-j", "-a", "-n", "standby"}
+	if smartctlTypes[devType] {
+		args = append(args, "-d", devType)
+	}
+	return append(args, dev)
 }
 
 // waitAbandonable calls wait in a goroutine and returns true and its

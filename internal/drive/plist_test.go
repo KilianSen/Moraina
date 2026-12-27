@@ -23,6 +23,8 @@ const diskutilPlist = `<?xml version="1.0" encoding="UTF-8"?>
 			<false/>
 		</dict>
 	</array>
+	<key>SMARTStatus</key>
+	<string>Verified</string>
 	<key>SolidState</key>
 	<true/>
 	<key>TotalSize</key>
@@ -49,7 +51,7 @@ func TestParsePlistDict(t *testing.T) {
 
 func TestFromPlist(t *testing.T) {
 	info := fromPlist(parsePlistDict([]byte(diskutilPlist)))
-	if info.Kind != KindSSD || info.Bus != "NVMe" || info.Model != "APPLE SSD AP0512Z" || info.Device != "disk3" || info.Removable {
+	if info.Kind != KindSSD || info.Bus != "NVMe" || info.Model != "APPLE SSD AP0512Z" || info.Device != "disk3" || info.Removable || info.SMARTStatus != "Verified" {
 		t.Errorf("got %+v", info)
 	}
 	hdd := fromPlist(map[string]string{"SolidState": "false", "BusProtocol": "USB", "Internal": "false"})
