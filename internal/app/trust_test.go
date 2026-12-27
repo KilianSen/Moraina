@@ -411,6 +411,36 @@ func TestElevatedConfig(t *testing.T) {
 	removePrivateConfig()
 }
 
+// The private config folder is guarded with its autosave folder; if that
+// fails it is deleted and not used.
+func TestNewPrivateConfig(t *testing.T) {
+	t.Cleanup(configdir.Release)
+	dir, err := newPrivateConfig(configdir.Guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, autosaveSubdir)); err != nil {
+		t.Errorf("autosave folder not prepared: %v", err)
+	}
+	configdir.Release()
+	_ = os.RemoveAll(dir)
+
+	var made string
+	_, err = newPrivateConfig(func(d string, sub ...string) error {
+		made = d
+		if len(sub) != 1 || sub[0] != autosaveSubdir {
+			t.Errorf("guarded subfolders %q", sub)
+		}
+		return errors.New("a link")
+	})
+	if err == nil {
+		t.Fatal("a folder that failed the guard is used")
+	}
+	if _, serr := os.Stat(made); made == "" || serr == nil {
+		t.Errorf("unguarded folder %q left behind", made)
+	}
+}
+
 // An elevated instance that dropped an inherited $MORAINA_CONFIG_DIR uses
 // a private folder, like one running as another account; only then does
 // its user's own folder come in.

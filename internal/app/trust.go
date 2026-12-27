@@ -256,9 +256,10 @@ func useElevatedConfig(foreign bool) {
 		}
 		log.Printf("config folder not used as administrator: %v", err)
 	}
-	dir, err := os.MkdirTemp("", "Moraina-admin-")
+	dir, err := newPrivateConfig(configdir.Guard)
 	if err != nil {
 		// Nowhere safe to keep anything: trust no saved scan at least.
+		log.Printf("no private config folder: %v", err)
 		snapshot.DisableSeal()
 		return
 	}
@@ -266,9 +267,28 @@ func useElevatedConfig(foreign bool) {
 	_ = os.Setenv(configdir.EnvOverride, dir)
 }
 
-// removePrivateConfig deletes the private config folder when Moraina quits.
+// newPrivateConfig makes a private config folder for an elevated instance
+// and guards it, and its autosave folder, like its user's own (guard:
+// configdir.Guard): it is in the user's temporary folder, where their
+// programs could replace a folder with a link. If guarding fails the
+// folder is deleted and must not be used.
+func newPrivateConfig(guard func(string, ...string) error) (string, error) {
+	dir, err := os.MkdirTemp("", "Moraina-admin-")
+	if err != nil {
+		return "", err
+	}
+	if err := guard(dir, autosaveSubdir); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
+// removePrivateConfig deletes the private config folder when Moraina quits
+// (closing the guarded folders first: open, they cannot be deleted).
 func removePrivateConfig() {
 	if privateConfig != "" {
+		configdir.Release()
 		_ = os.RemoveAll(privateConfig)
 	}
 }
