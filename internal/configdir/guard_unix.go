@@ -53,17 +53,20 @@ func ownedByRoot(path string, folder bool) bool {
 }
 
 // hold checks that the folder at path is not a link. Unix cannot keep a
-// folder from being renamed while it is open.
-func hold(path string) error {
+// folder from being renamed while it is open: there is nothing to release.
+func hold(path string) (release func(), err error) {
 	link, err := isLink(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if link {
-		return errLink
+		return nil, errLink
 	}
-	return nil
+	return func() {}, nil
 }
+
+// keep keeps nothing open (see hold).
+func keep([]func()) {}
 
 // Release closes the folders Guard keeps open: none here.
 func Release() {}

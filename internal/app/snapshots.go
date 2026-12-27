@@ -129,12 +129,11 @@ func sameRoot(a, b string) bool {
 }
 
 // scanFinished is called once when the scan of t stops. A finished live
-// scan is autosaved in the background if that is on (never in a server
-// build, which writes nothing to the config folder); closing or replacing
+// scan is autosaved in the background if that is on; closing or replacing
 // the tab stops that.
 func (s *DiskService) scanFinished(t *openScan) {
 	sc := t.sc
-	if serverMode || sc.Origin() != nil || sc.Progress().Cancelled || !s.store().Get().Snapshots.Autosave {
+	if sc.Origin() != nil || sc.Progress().Cancelled || !s.store().Get().Snapshots.Autosave {
 		return
 	}
 	s.snap.saving.Go(func() {
@@ -158,9 +157,6 @@ func (s *DiskService) scanFinished(t *openScan) {
 // autosave saves sc to the autosave folder and deletes the oldest autosaves
 // of its folder beyond the number to keep.
 func (s *DiskService) autosave(ctx context.Context, sc *scan.Scan) (string, error) {
-	if serverMode {
-		return "", errServerMode
-	}
 	select {
 	case <-sc.Idle():
 	case <-ctx.Done():
@@ -215,9 +211,6 @@ func (s *DiskService) ServiceStartup(context.Context, application.ServiceOptions
 // sweepAutosaveTemps deletes the temporary files saves left in the
 // autosave folder when Moraina was killed or crashed while saving.
 func sweepAutosaveTemps() {
-	if serverMode {
-		return // it touches nothing in the config folder
-	}
 	dir, err := autosaveDir()
 	if err != nil {
 		return

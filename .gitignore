@@ -17,6 +17,8 @@ build/linux/appimage/build/
 # the CI smoke test's reports.
 /moraina
 /moraina-cli
+/moraina-launcher
+/moraina-launcher.exe
 /*.syso
 build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
 /scan.json

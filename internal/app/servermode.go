@@ -15,7 +15,8 @@ import (
 // README screenshots are taken from it (tools/screenshots). It updates
 // nothing, takes no single instance lock, starts no elevated copy, shows no
 // notifications and leaves autostart and the context menu alone: none of
-// that belongs to a headless test run.
+// that belongs to a headless test run. Nor does its runner's config
+// folder: it keeps its files in one of its own (useServerConfig).
 //
 // It is not meant to be deployed: it listens on this computer only
 // (serverHostEnv) and refuses what acts on files or the desktop beyond

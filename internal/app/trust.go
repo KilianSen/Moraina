@@ -271,7 +271,8 @@ func useElevatedConfig(foreign bool) {
 // and guards it, and its autosave folder, like its user's own (guard:
 // configdir.Guard): it is in the user's temporary folder, where their
 // programs could replace a folder with a link. If guarding fails the
-// folder is deleted and must not be used.
+// folder (which a failed Guard keeps no handle on) is deleted and must
+// not be used.
 func newPrivateConfig(guard func(string, ...string) error) (string, error) {
 	dir, err := os.MkdirTemp("", "Moraina-admin-")
 	if err != nil {

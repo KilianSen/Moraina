@@ -60,8 +60,7 @@ func (s *DiskService) sessionFiles() []string {
 // read again under a lock, the tabs this process wrote before (or
 // restored) are replaced by its tabs now, and the rest are kept.
 func (s *DiskService) saveSession() {
-	// A server build writes nothing to the config folder.
-	if serverMode || !s.store().Get().Snapshots.RestoreTabs {
+	if !s.store().Get().Snapshots.RestoreTabs {
 		return
 	}
 	path, err := sessionFile()

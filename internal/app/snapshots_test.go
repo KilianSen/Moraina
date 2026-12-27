@@ -41,7 +41,6 @@ func (s *DiskService) testScan(t *testing.T, root string) *scan.Scan {
 }
 
 func TestAutosaveAndCompare(t *testing.T) {
-	skipInServerMode(t) // it writes nothing to the config folder
 	cfg := t.TempDir()
 	t.Setenv(configdir.EnvOverride, cfg)
 	root := t.TempDir()
@@ -254,7 +253,6 @@ func TestSnapshotSettings(t *testing.T) {
 // TestSweepAutosaveTemps: temporary files of saves that never finished are
 // deleted once they are old; young ones may be a save in progress.
 func TestSweepAutosaveTemps(t *testing.T) {
-	skipInServerMode(t) // it writes nothing to the config folder
 	t.Setenv(configdir.EnvOverride, t.TempDir())
 	dir, err := autosaveDir()
 	if err != nil {
@@ -280,7 +278,6 @@ func TestSweepAutosaveTemps(t *testing.T) {
 
 // TestAutosaveStopsWithTab: closing the tab stops its autosave.
 func TestAutosaveStopsWithTab(t *testing.T) {
-	skipInServerMode(t) // it writes nothing to the config folder
 	t.Setenv(configdir.EnvOverride, t.TempDir())
 	s := &DiskService{}
 	sc := s.testScan(t, t.TempDir())
