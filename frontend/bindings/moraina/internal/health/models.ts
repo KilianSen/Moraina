@@ -217,6 +217,176 @@ export interface Sample {
 }
 
 /**
+ * SelfTestEntry is one test in the drive's self-test log.
+ */
+export interface SelfTestEntry {
+    "kind": SelfTestKind;
+    "result": SelfTestResult;
+
+    /**
+     * Text is what the drive says about it, in words.
+     */
+    "text": string;
+
+    /**
+     * PowerOnHours is the drive's age when the test ran, if logged.
+     */
+    "powerOnHours": number | null;
+
+    /**
+     * At estimates when the test ran (Unix seconds) from PowerOnHours and
+     * the drive's age now; 0 when that is not known. It assumes the
+     * drive was powered on all the time since, so it is a lower bound of
+     * how long ago.
+     */
+    "at": number;
+
+    /**
+     * FailingLBA is the first sector that failed, if the drive says.
+     */
+    "failingLBA": number | null;
+
+    /**
+     * Segment is the NVMe test segment that failed, 0 if none.
+     */
+    "segment": number;
+
+    /**
+     * Remaining is the percent left of a test still running (ATA).
+     */
+    "remaining": number;
+}
+
+/**
+ * SelfTestKind is a self-test to start, or the kind of one in the log.
+ */
+export enum SelfTestKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The self-tests. Abort stops the one running. Conveyance, Selective,
+     * Offline and Vendor appear only in logs.
+     */
+    SelfTestShort = "short",
+    SelfTestExtended = "extended",
+    SelfTestAbort = "abort",
+    SelfTestConveyance = "conveyance",
+    SelfTestSelective = "selective",
+    SelfTestOffline = "offline",
+    SelfTestVendor = "vendor",
+    SelfTestOther = "other",
+};
+
+/**
+ * SelfTestResult is the outcome of a logged self-test.
+ */
+export enum SelfTestResult {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The outcomes.
+     */
+    ResultPassed = "passed",
+    ResultFailed = "failed",
+    ResultAborted = "aborted",
+    ResultInterrupted = "interrupted",
+    ResultRunning = "running",
+    ResultUnknown = "unknown",
+};
+
+/**
+ * SelfTestStatus is what a drive says about its self-tests.
+ */
+export interface SelfTestStatus {
+    "device": string;
+    "protocol": Protocol;
+
+    /**
+     * Supported: the drive does self-tests. False also when it could not
+     * be asked (see NeedsAdmin, Asleep, Notes).
+     */
+    "supported": boolean;
+
+    /**
+     * Known: the drive was asked and answered.
+     */
+    "known": boolean;
+
+    /**
+     * Running: a test is under way; RunningKind is which and Progress
+     * how far it got, in percent (-1 when the drive does not say).
+     */
+    "running": boolean;
+    "runningKind": SelfTestKind;
+    "progress": number;
+
+    /**
+     * ShortMinutes and ExtendedMinutes are the drive's estimates of how
+     * long each test takes, 0 when it gives none.
+     */
+    "shortMinutes": number;
+    "extendedMinutes": number;
+
+    /**
+     * Log is the self-test log, most recent first.
+     */
+    "log": SelfTestEntry[] | null;
+
+    /**
+     * PowerOnHours is the drive's age now, used to date the log.
+     */
+    "powerOnHours": number | null;
+
+    /**
+     * Elevated: Moraina runs as administrator (root), which starting a
+     * test needs; NeedsAdmin: more could be done with those rights.
+     */
+    "elevated": boolean;
+    "needsAdmin": boolean;
+
+    /**
+     * Asleep: the drive is in standby and was not woken to ask it;
+     * starting a test wakes it.
+     */
+    "asleep": boolean;
+
+    /**
+     * Via is how the drive was asked: "native" or "smartctl".
+     */
+    "via": string;
+
+    /**
+     * CanStart: a test can be started here (elevated, supported, a way
+     * to send it). StartVia is how it would be sent.
+     */
+    "canStart": boolean;
+    "startVia": string;
+
+    /**
+     * SudoCommand is a terminal command that starts a short test as root,
+     * offered where Moraina does not run as root and cannot restart so
+     * (Linux, macOS); "" elsewhere.
+     */
+    "sudoCommand": string;
+
+    /**
+     * Notes say what could not be done and why.
+     */
+    "notes": string[] | null;
+
+    /**
+     * ReadAt is when this was read, Unix seconds.
+     */
+    "readAt": number;
+}
+
+/**
  * Summary is what the history says about a drive.
  */
 export interface Summary {
