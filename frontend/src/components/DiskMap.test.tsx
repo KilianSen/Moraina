@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type * as Platform from "../lib/platform";
-import { afterEach, describe, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@wailsio/runtime", () => ({
   Call: { ByID: () => Promise.resolve(null), ByName: () => Promise.resolve(null) },
@@ -45,5 +45,21 @@ describe("DiskMap file list", () => {
     fireEvent.click(a);
     list.focus();
     expectArrowKeys(mac, rows, () => list);
+  });
+
+  it.each([false, true])("rings and points at the moved cursor (macOS: %s)", (mac) => {
+    platform.mac = mac;
+    render(<View />);
+    const list = screen.getByRole("listbox", { name: "Files" });
+    const rows = within(list).getAllByRole("option");
+    const [a, b] = rows as [HTMLElement, HTMLElement];
+    fireEvent.click(a);
+    expect(list.getAttribute("aria-activedescendant")).toBe(a.id);
+    fireEvent.keyDown(list, { key: "ArrowDown", ctrlKey: !mac, altKey: mac });
+    expect(a.getAttribute("aria-selected")).toBe("true");
+    expect(b.getAttribute("aria-selected")).toBe("false");
+    expect(list.getAttribute("aria-activedescendant")).toBe(b.id);
+    expect(b.className).toContain("group-focus-visible:shadow");
+    expect(a.className).not.toContain("group-focus-visible:shadow");
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import {
   CircleCheck,
@@ -1016,7 +1016,9 @@ export function FileList({
   onSelect: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, id: number) => void;
 }) {
+  const uid = useId();
   const selectable = rows.filter((r) => r.id !== NO_NODE);
+  const cursor = selectable.find((r) => r.id === sel.cursor);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (isUpLevelKey(e)) {
       return; // not the list's: the scan view goes up a folder
@@ -1041,7 +1043,14 @@ export function FileList({
     }
   };
   return (
-    <div role="listbox" tabIndex={0} aria-label={label} className="py-1 outline-none" onKeyDown={onKeyDown}>
+    <div
+      role="listbox"
+      tabIndex={0}
+      aria-label={label}
+      aria-activedescendant={cursor ? `${uid}row-${cursor.id}` : undefined}
+      className="group py-1 outline-none"
+      onKeyDown={onKeyDown}
+    >
       {rows.map((r) => {
         const node = r.id !== NO_NODE;
         const selected = node && sel.ids.has(r.id);
@@ -1051,13 +1060,14 @@ export function FileList({
           <div
             // A file outside the scan has no node id, but its path is unique.
             key={node ? r.id : r.path}
+            id={node ? `${uid}row-${r.id}` : undefined}
             role="option"
             aria-selected={selected}
             aria-disabled={!node}
             title={node ? displayName(r.path) : `${displayName(r.path)}\nNot part of the scan`}
             className={`flex h-11 cursor-default items-center gap-2 px-3 ${
               selected ? "bg-select" : node ? "hover:bg-hover" : "opacity-70"
-            }`}
+            } ${node && r.id === sel.cursor ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""}`}
             onClick={() => {
               if (node) {
                 onSelect(r.id);
