@@ -95,12 +95,12 @@ tasks:
         sh: 'wails3 tool docker-mounts'
 
   build:cli:
-    summary: Builds moraina-cli.exe, which the installer puts next to Moraina
+    summary: Builds moraina-cli.exe, which the installer puts in Moraina's bin folder
     desc: |
-      The installer adds its folder to the PATH (an option on its
+      The installer adds that folder to the PATH (an option on its
       components page), so `moraina <folder>` and `moraina-cli` work in a
-      terminal.
-    run: once
+      terminal. Runs again for another ARCH (the output name has none).
+    run: when_changed
     cmds:
       - go build -trimpath -buildvcs=false -ldflags="-w -s -X main.version={{.VERSION}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}-cli.exe" ./cmd/moraina-cli
     env:

@@ -99,6 +99,11 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test -race ${{ matrix.tags }} ./internal/... ./cmd/... ./tools/... .
+      - name: go test (server build)
+        # The server build (-tags server, Taskfile.yml) compiles internal/app
+        # with serverMode set: its branches are only tested here.
+        if: runner.os == 'Linux'
+        run: go test -short -tags server,purego ./internal/app/
       - name: CLI smoke test
         shell: bash
         run: |

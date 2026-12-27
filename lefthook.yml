@@ -49,6 +49,8 @@ pre-push:
   jobs:
     - name: go test
       run: mkdir -p frontend/dist && touch frontend/dist/.keep && go test ./internal/... ./cmd/... ./tools/... .
+    - name: go test server
+      run: mkdir -p frontend/dist && touch frontend/dist/.keep && go test -short -tags server,purego ./internal/app/
     - name: go lint windows
       run: mkdir -p frontend/dist && touch frontend/dist/.keep && golangci-lint run --allow-parallel-runners ./...
       env:
