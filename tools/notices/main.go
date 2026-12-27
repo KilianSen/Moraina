@@ -44,6 +44,7 @@ var targets = []target{
 	{"linux", "arm64", "0", "", "./cmd/moraina-cli"},
 	{"darwin", "amd64", "0", "", "./cmd/moraina-cli"},
 	{"darwin", "arm64", "0", "", "./cmd/moraina-cli"},
+	{"windows", "amd64", "0", "", "./cmd/moraina-launcher"},
 }
 
 // component is one third-party module or package and its license files.

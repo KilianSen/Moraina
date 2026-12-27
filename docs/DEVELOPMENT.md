@@ -37,6 +37,9 @@ single-instance lock, notifications, elevation or autostart, and it refuses
 file actions (moving to the trash, opening, revealing, saving scans and
 reports). A `WAILS_SERVER_HOST` that is not a loopback address is ignored. It
 is a harness for the screenshots and tests, not a way to deploy Moraina.
+It keeps its files in `$MORAINA_CONFIG_DIR` if set, otherwise in a temporary
+config folder (seeded with a copy of your settings, deleted on quit), so it
+never writes to your own.
 
 ## Tests, lint and hooks
 

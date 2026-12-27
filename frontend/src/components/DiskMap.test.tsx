@@ -62,4 +62,21 @@ describe("DiskMap file list", () => {
     expect(b.className).toContain("group-focus-visible:shadow");
     expect(a.className).not.toContain("group-focus-visible:shadow");
   });
+
+  it("scrolls the cursor into view when the keyboard moves it", () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    try {
+      render(<View />);
+      const list = screen.getByRole("listbox", { name: "Files" });
+      const [a, b] = within(list).getAllByRole("option") as [HTMLElement, HTMLElement];
+      fireEvent.click(a);
+      expect(scroll).not.toHaveBeenCalled();
+      fireEvent.keyDown(list, { key: "ArrowDown" });
+      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll.mock.contexts[0]).toBe(b);
+      expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    } finally {
+      scroll.mockRestore();
+    }
+  });
 });

@@ -460,6 +460,17 @@ func TestElevatedPrivate(t *testing.T) {
 	}
 }
 
+// A server build, even elevated, leaves its config folder to
+// useServerConfig.
+func TestElevatedConfigApplies(t *testing.T) {
+	if elevatedConfigApplies(false) {
+		t.Error("applies unelevated")
+	}
+	if got := elevatedConfigApplies(true); got == serverMode {
+		t.Errorf("elevated: applies = %v in serverMode = %v", got, serverMode)
+	}
+}
+
 // linkDir makes link point to the folder target: a junction on Windows,
 // as any program of the user could make, a symbolic link elsewhere.
 func linkDir(t *testing.T, target, link string) ([]byte, error) {

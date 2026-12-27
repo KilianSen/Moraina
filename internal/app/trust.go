@@ -217,8 +217,11 @@ func checkSavedFolder(sc *scan.Scan, id uint32, path string) error {
 //     the defaults, nothing is written into anyone's profile, and the
 //     user's saved scans, opened from there, are not trusted (they are
 //     not sealed with this folder's key).
+//
+// A server build never does this: it has its own config folder
+// (useServerConfig) and does not act as administrator.
 func init() {
-	if !elevate.IsElevated() {
+	if !elevatedConfigApplies(elevate.IsElevated()) {
 		return
 	}
 	user, _ := elevate.ParseHandoff(os.Args[1:])
@@ -229,6 +232,12 @@ func init() {
 		return
 	}
 	useElevatedConfig(elevatedPrivate(configdir.DroppedOverride(), elevate.ForeignUser))
+}
+
+// elevatedConfigApplies reports whether init chooses the config folder of
+// an elevated instance: elevated, and not a server build.
+func elevatedConfigApplies(elevated bool) bool {
+	return elevated && !serverMode
 }
 
 // elevatedPrivate reports whether an elevated instance uses a private
