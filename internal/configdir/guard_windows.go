@@ -11,8 +11,8 @@ import (
 
 // held are the folders Guard keeps open until the process exits.
 var held struct {
-	mu      sync.Mutex
-	handles []windows.Handle
+	mu       sync.Mutex
+	releases []func()
 }
 
 // isLink reports whether path is a reparse point (a symbolic link, a
@@ -40,11 +40,11 @@ func systemLink(string) bool { return false }
 // hold opens the folder at path, not following a link, without letting
 // anyone delete or rename it (or, so, any folder above it), checks that it
 // is a folder, not a link, and is at path (no folder above it was a link
-// when it was opened), and keeps it open.
-func hold(path string) error {
+// when it was opened). It stays open until release is called.
+func hold(path string) (release func(), err error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Read access (listing): a handle with attribute access only would not
 	// take part in sharing, and the folder could be renamed or deleted.
@@ -52,26 +52,30 @@ func hold(path string) error {
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		_ = windows.CloseHandle(h)
-		return err
+		return nil, err
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
 		info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
 		_ = windows.CloseHandle(h)
-		return errLink
+		return nil, errLink
 	}
 	if final, err := finalPath(h); err != nil || !strings.EqualFold(final, longPath(filepath.Clean(path))) {
 		_ = windows.CloseHandle(h)
-		return errLink
+		return nil, errLink
 	}
+	return func() { _ = windows.CloseHandle(h) }, nil
+}
+
+// keep keeps the folders Guard opened open until Release.
+func keep(releases []func()) {
 	held.mu.Lock()
-	held.handles = append(held.handles, h)
+	held.releases = append(held.releases, releases...)
 	held.mu.Unlock()
-	return nil
 }
 
 // longPath returns path with 8.3 short names spelled out, path itself if
@@ -115,8 +119,8 @@ func finalPath(h windows.Handle) (string, error) {
 func Release() {
 	held.mu.Lock()
 	defer held.mu.Unlock()
-	for _, h := range held.handles {
-		_ = windows.CloseHandle(h)
+	for _, release := range held.releases {
+		release()
 	}
-	held.handles = nil
+	held.releases = nil
 }

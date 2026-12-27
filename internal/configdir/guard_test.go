@@ -93,6 +93,38 @@ func TestGuard(t *testing.T) {
 	Release()
 }
 
+// A Guard that fails keeps none of the folders it opened open: the caller
+// may delete them (an elevated instance's private folder), and those of
+// another Guard stay held.
+func TestGuardFailsOpen(t *testing.T) {
+	trustOnly(t)
+	base := realTemp(t)
+	t.Cleanup(Release) // before the folders are deleted
+	kept := filepath.Join(base, "kept")
+	if err := Guard(kept); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "Moraina")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A file where the subfolder should be: dir is held by then.
+	if err := os.WriteFile(filepath.Join(dir, "scans"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Guard(dir, "scans"); err == nil {
+		t.Fatal("a file for a subfolder was accepted")
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Errorf("the folder of a failed Guard cannot be deleted: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if err := os.Rename(kept, kept+".old"); err == nil {
+			t.Error("another Guard's folder was released")
+		}
+	}
+}
+
 // trustOnly makes trustedLink trust the given links only.
 func trustOnly(t *testing.T, links ...string) {
 	t.Helper()
