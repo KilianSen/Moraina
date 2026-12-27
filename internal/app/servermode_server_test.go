@@ -4,15 +4,20 @@ package app
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"moraina/internal/configdir"
+	"moraina/internal/health"
+	"moraina/internal/history"
 	"moraina/internal/settings"
+	"moraina/internal/snapshot"
 )
 
 // TestServerModeOff checks that a server build updates nothing, takes no
@@ -63,7 +68,6 @@ func TestServerModeOff(t *testing.T) {
 		"OpenReleasePage":    (&UpdateService{}).OpenReleasePage(),
 		"RestartToUpdate":    (&UpdateService{}).RestartToUpdate(0),
 		"StartSelfTest":      selfTestErr,
-		"autosave":           autosaveErr(disk),
 	} {
 		if !errors.Is(err, errServerMode) {
 			t.Errorf("%s in a server build: %v, want errServerMode", name, err)
@@ -71,38 +75,47 @@ func TestServerModeOff(t *testing.T) {
 	}
 }
 
-func autosaveErr(disk *DiskService) error {
-	_, err := disk.autosave(context.Background(), nil)
-	return err
-}
+// A server build started without $MORAINA_CONFIG_DIR keeps its files in a
+// temporary folder of its own, which starts with a copy of the runner's
+// settings and is deleted when it quits: nothing is written to the
+// runner's config folder (here a sentinel standing in for it).
+func TestServerModeConfigFolder(t *testing.T) {
+	sentinel := t.TempDir()
+	t.Setenv("APPDATA", sentinel)         // Windows
+	t.Setenv("XDG_CONFIG_HOME", sentinel) // Linux
+	t.Setenv("HOME", sentinel)            // macOS
+	t.Setenv(configdir.EnvOverride, "")   // unset: the runner's folder
+	userDir, err := configdir.Dir()
+	if err != nil || !strings.HasPrefix(userDir, sentinel) {
+		t.Fatalf("the user's config folder is %q (%v), not in the sentinel", userDir, err)
+	}
+	orig := []byte(`{"snapshots":{"autosave":true,"restoreTabs":true}}`)
+	if err := os.MkdirAll(userDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userDir, settings.FileName), orig, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-// A server build reads the settings file but writes nothing to the config
-// folder: not the settings, the session nor autosaves, and it deletes no
-// leftover temporary file there.
-func TestServerModeConfigReadOnly(t *testing.T) {
-	cfgDir := t.TempDir()
-	t.Setenv("MORAINA_CONFIG_DIR", cfgDir)
-	file := filepath.Join(cfgDir, settings.FileName)
-	orig := []byte(`{"snapshots":{"autosave":false,"restoreTabs":true}}`)
-	if err := os.WriteFile(file, orig, 0o600); err != nil {
-		t.Fatal(err)
+	remove := useServerConfig()
+	removed := false
+	t.Cleanup(func() {
+		if !removed {
+			remove()
+		}
+	})
+	dir, err := configdir.Dir()
+	if err != nil || dir == userDir || strings.HasPrefix(dir, userDir) {
+		t.Fatalf("server config folder %q (%v)", dir, err)
 	}
-	tmp := filepath.Join(cfgDir, autosaveSubdir, ".moraina-1.tmp")
-	if err := os.MkdirAll(filepath.Dir(tmp), 0o700); err != nil {
-		t.Fatal(err)
+	if data, _ := os.ReadFile(filepath.Join(dir, settings.FileName)); !bytes.Equal(data, orig) {
+		t.Errorf("the settings were not copied: %s", data)
 	}
-	if err := os.WriteFile(tmp, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-2 * staleTempAge)
-	_ = os.Chtimes(tmp, old, old)
 
+	// What a run writes to the config folder.
 	prefs := openSettings()
-	if prefs.Path() != "" {
-		t.Errorf("settings kept in %q", prefs.Path())
-	}
-	if v := prefs.Get(); v.Snapshots.Autosave || !v.Snapshots.RestoreTabs {
-		t.Errorf("the settings file was not read: %+v", v.Snapshots)
+	if v := prefs.Get(); !v.Snapshots.Autosave || !v.Snapshots.RestoreTabs {
+		t.Errorf("the runner's settings were not used: %+v", v.Snapshots)
 	}
 	disk := &DiskService{prefs: prefs}
 	v := prefs.Get()
@@ -110,24 +123,57 @@ func TestServerModeConfigReadOnly(t *testing.T) {
 	if _, err := disk.SetSettings(v); err != nil {
 		t.Fatal(err)
 	}
-	if got := disk.GetSettings(); got.Display.ShowHidden != v.Display.ShowHidden {
-		t.Error("the change was not kept in memory")
-	}
-	if _, err := disk.ResetSettings(); err != nil {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "f.bin"), 100)
+	sc := disk.testScan(t, root)
+	if _, err := disk.autosave(t.Context(), sc); err != nil { // and its seal key
 		t.Fatal(err)
 	}
-	_, _ = prefs.Update(func(v *settings.Settings) { v.Snapshots.RestoreTabs = true })
 	disk.saveSession()
+	addRecent(filepath.Join(t.TempDir(), "saved"+snapshot.Ext))
+	integration := newIntegrationService(prefs, launchArgs{active: -1})
+	now := time.Now()
+	if err := integration.hist.Append(now, []history.Reading{{Path: root, Total: 100, Free: 50}}); err != nil {
+		t.Fatal(err)
+	}
+	healthSvc := newHealthService(prefs, nil)
+	temp := 40
+	if err := healthSvc.hist.Append(now, map[string]health.Sample{"disk": {Temperature: &temp}}); err != nil {
+		t.Fatal(err)
+	}
 	sweepAutosaveTemps()
 
-	if data, _ := os.ReadFile(file); !bytes.Equal(data, orig) {
-		t.Errorf("the settings file was written: %s", data)
+	for _, name := range []string{sessionName, autosaveSubdir, history.FileName, health.HistoryFileName} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("not kept in the server's folder: %v", err)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(cfgDir, sessionName)); err == nil {
-		t.Error("the session file was written")
+	entries, _ := os.ReadDir(userDir)
+	if len(entries) != 1 || entries[0].Name() != settings.FileName {
+		t.Errorf("written to the runner's config folder: %v", entries)
 	}
-	if _, err := os.Stat(tmp); err != nil {
-		t.Errorf("a temporary file in the autosave folder was deleted: %v", err)
+	if data, _ := os.ReadFile(filepath.Join(userDir, settings.FileName)); !bytes.Equal(data, orig) {
+		t.Errorf("the runner's settings file was written: %s", data)
+	}
+
+	remove()
+	removed = true
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the server's folder was not deleted: %v", err)
+	}
+}
+
+// With $MORAINA_CONFIG_DIR set (tools/screenshots), a server build uses
+// that folder as it is, and leaves it when it quits.
+func TestServerModeConfigOverride(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv(configdir.EnvOverride, cfg)
+	useServerConfig()()
+	if got := os.Getenv(configdir.EnvOverride); got != cfg {
+		t.Errorf("config folder %q, want %q", got, cfg)
+	}
+	if _, err := os.Stat(cfg); err != nil {
+		t.Errorf("the given folder was deleted: %v", err)
 	}
 }
 

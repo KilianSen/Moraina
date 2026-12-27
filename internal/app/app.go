@@ -63,6 +63,9 @@ func Run(opts Options) {
 	}
 	updateRepo = opts.UpdateRepo
 	trayIcons = opts.Tray
+	// A server build keeps nothing in its runner's config folder
+	// (servermode_shared.go): set up before anything uses the folder.
+	removeServerConfig := useServerConfig()
 	// A Windows GUI program has no console: log to the config folder.
 	if dir, err := configdir.Dir(); err == nil {
 		logfile.Start(dir)
@@ -70,7 +73,9 @@ func Run(opts Options) {
 	// Installing an update on Windows: Moraina runs as the installer
 	// helper, from a copy outside the install folder (internal/update).
 	if len(os.Args) > 1 && os.Args[1] == update.HelperFlag {
-		os.Exit(update.RunHelper(os.Args[2:]))
+		code := update.RunHelper(os.Args[2:])
+		removeServerConfig()
+		os.Exit(code)
 	}
 	launch := parseArgs(os.Args[1:])
 	if launch.waitPID > 0 {
@@ -139,6 +144,7 @@ func Run(opts Options) {
 	err := app.Run()
 	// An elevated instance's private config folder: trust.go.
 	removePrivateConfig()
+	removeServerConfig()
 	if err != nil {
 		log.Fatal(err)
 	}
