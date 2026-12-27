@@ -37,8 +37,10 @@ const (
 	// how often the drives are looked at in the background.
 	healthSampleEvery = 6 * time.Hour
 	// healthFirstLook is how long after the start the first background
-	// look waits, so that it does not compete with the first scan.
-	healthFirstLook = 2 * time.Minute
+	// look waits: long enough for the window to come up, short enough
+	// that the drive selectors show health marks almost at once. Reading
+	// does not wake a sleeping disk, and is cheap next to a scan.
+	healthFirstLook = 10 * time.Second
 	// healthReadTimeout bounds reading all drives: each drive's read is
 	// given up on after health.ReadTimeout (health.Reader).
 	healthReadTimeout = health.ReadTimeout
@@ -189,11 +191,14 @@ func sampleOn(in settings.Integration) bool {
 	return in.HistoryMinutes > 0 || in.HealthAlerts
 }
 
-// sampler looks at the drives every healthSampleEvery while the history or
-// health alerts are on.
+// sampler looks at the drives once shortly after the start, so that the
+// drive selectors can show health marks, and then every healthSampleEvery
+// while the history or health alerts are on. What a look records or
+// notifies is decided by record, from the same settings.
 func (s *HealthService) sampler(ctx context.Context) {
 	timer := time.NewTimer(healthFirstLook)
 	defer timer.Stop()
+	first := true
 	for {
 		select {
 		case <-ctx.Done():
@@ -210,9 +215,10 @@ func (s *HealthService) sampler(ctx context.Context) {
 			continue
 		case <-timer.C:
 		}
-		if sampleOn(s.prefs.Get().Integration) {
+		if first || sampleOn(s.prefs.Get().Integration) {
 			s.reports(true)
 		}
+		first = false
 		timer.Reset(healthSampleEvery)
 	}
 }
