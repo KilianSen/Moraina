@@ -352,7 +352,7 @@ func unquote(s string) string {
 // readFile returns the contents of a small file, nil if it cannot be read
 // or is too large.
 func readFile(name string) []byte {
-	f, err := os.Open(name) //nolint:gosec // a project file above a directory being scanned
+	f, err := openLocal(name)
 	if err != nil {
 		return nil
 	}
@@ -367,7 +367,7 @@ func readFile(name string) []byte {
 // readLines returns the lines of the start of a text file (at most limit
 // bytes), nil if it cannot be read.
 func readLines(name string, limit int64) []string {
-	f, err := os.Open(name) //nolint:gosec // a project file above a directory being scanned
+	f, err := openLocal(name)
 	if err != nil {
 		return nil
 	}
