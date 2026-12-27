@@ -7,7 +7,11 @@ export {
 
 export type {
     Attribute,
+    ETA,
+    Forecast,
     Health,
     Sample,
-    Summary
+    Summary,
+    TrendWarning,
+    Trends
 } from "./models.js";

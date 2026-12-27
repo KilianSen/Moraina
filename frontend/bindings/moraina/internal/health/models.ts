@@ -25,6 +25,65 @@ export interface Attribute {
 }
 
 /**
+ * ETA is when a wear level is reached at the current rate, in days from
+ * the last reading: Days at the fitted rate, Early at the fastest rate the
+ * data allows, Late at the slowest (nil: possibly never). 0 when it
+ * already is. Capped at a hundred years.
+ */
+export interface ETA {
+    "days": number;
+    "early": number;
+    "late": number | null;
+}
+
+/**
+ * Forecast is the wear forecast of a drive.
+ */
+export interface Forecast {
+    /**
+     * Available: there is an estimate; else Reason says why not.
+     */
+    "available": boolean;
+    "reason": string;
+
+    /**
+     * From and To bound the readings it is based on (Unix seconds);
+     * BasisDays is their span in days, Points how many daily values.
+     */
+    "from": number;
+    "to": number;
+    "basisDays": number;
+    "points": number;
+
+    /**
+     * Used is the last wear reading, percent.
+     */
+    "used": number;
+
+    /**
+     * Fitted is the fitted wear at To; RatePerDay the fitted rate in
+     * percent a day, between RateLow and RateHigh.
+     */
+    "fitted": number;
+    "ratePerDay": number;
+    "rateLow": number;
+    "rateHigh": number;
+
+    /**
+     * To90 is when 90% is used (10% of the rated endurance left), To100
+     * when all of it is.
+     */
+    "to90": ETA | null;
+    "to100": ETA | null;
+
+    /**
+     * Confidence: rough, fair or good, from the span and how far the
+     * wear moved.
+     */
+    "confidence": string;
+}
+
+/**
  * Health is what is known about one physical device. Pointer fields are
  * nil when the device did not tell.
  */
@@ -194,6 +253,10 @@ export enum Protocol {
 /**
  * Sample is one reading of a drive's health. Fields the drive did not
  * give are nil.
+ * 
+ * A sample older than KeepFull stands for a whole day (UTC): its values are
+ * the day's last, TempMin and TempMax the day's lowest and highest
+ * temperature (left out when the day had a single one).
  */
 export interface Sample {
     /**
@@ -202,18 +265,41 @@ export interface Sample {
     "t": number;
 
     /**
-     * Written is the data written, in bytes.
+     * Written and Read are the host's writes and reads, in bytes.
      */
     "w"?: number | null;
+    "rd"?: number | null;
 
     /**
-     * PercentUsed is the endurance used.
+     * PercentUsed is the endurance used (NVMe Percentage Used, or 100
+     * minus an ATA SSD's wear attribute: see Health.PercentUsed).
      */
     "u"?: number | null;
     "h"?: number | null;
+
+    /**
+     * Temperature in °C; TempMin and TempMax see above.
+     */
     "c"?: number | null;
+    "cn"?: number | null;
+    "cx"?: number | null;
+
+    /**
+     * Spare is the NVMe available spare, percent.
+     */
+    "s"?: number | null;
+
+    /**
+     * The error counters: SMART 5, 197, 198, 199, 187 and NVMe media
+     * errors; unsafe shutdowns (NVMe).
+     */
     "p"?: number | null;
     "r"?: number | null;
+    "x"?: number | null;
+    "crc"?: number | null;
+    "ru"?: number | null;
+    "m"?: number | null;
+    "us"?: number | null;
 }
 
 /**
@@ -252,4 +338,51 @@ export interface Summary {
      * are measured against; nil if there is none.
      */
     "baseline": Sample | null;
+}
+
+/**
+ * TrendWarning is something the history shows getting worse.
+ */
+export interface TrendWarning {
+    /**
+     * Kind: reallocated, pending, uncorrectable, crc, reported, media,
+     * hot (often above the limit) or warmer.
+     */
+    "kind": string;
+    "level": string;
+    "title": string;
+    "text": string;
+
+    /**
+     * From and To are the values compared, Since when From was read
+     * (Unix seconds).
+     */
+    "from": number;
+    "to": number;
+    "since": number;
+}
+
+/**
+ * Trends is a drive's history with its forecast and warnings.
+ */
+export interface Trends {
+    /**
+     * Samples are those asked for (merged down to at most the points
+     * asked for), oldest first.
+     */
+    "samples": Sample[] | null;
+
+    /**
+     * First is when the history begins (Unix seconds, 0 if empty), Total
+     * how many samples it has.
+     */
+    "first": number;
+    "total": number;
+    "forecast": Forecast;
+    "warnings": TrendWarning[] | null;
+
+    /**
+     * TempLimit is the temperature the warnings measure against, °C.
+     */
+    "tempLimit": number;
 }

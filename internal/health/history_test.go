@@ -63,20 +63,30 @@ func TestHistoryCompaction(t *testing.T) {
 	start := now.Add(-6 * 366 * 24 * time.Hour)
 	// Every 6 hours for six years.
 	for at := start; !at.After(now); at = at.Add(6 * time.Hour) {
-		h.series["dA"] = append(h.series["dA"], Sample{T: at.Unix(), PercentUsed: new(1)})
+		h.series["dA"] = append(h.series["dA"], Sample{T: at.Unix(), PercentUsed: new(1), Temperature: new(30 + at.Hour()/6)})
 	}
 	if err := h.Compact(now); err != nil {
 		t.Fatal(err)
 	}
 	got := h.Get("dA", 0, 0)
-	oldest := now.Add(-Retention.All).Unix()
+	oldest := now.Add(-KeepAll).Unix()
 	if got[0].T < oldest {
 		t.Errorf("kept a sample older than the retention: %v", time.Unix(got[0].T, 0))
 	}
-	// Up to 90 days all of them (4 a day: one per hour bucket at most),
-	// then one a day up to five years.
-	if n := len(got); n < 2050 || n > 2150 {
+	// Up to 30 days all of them (4 a day), then one a day up to five years.
+	if n := len(got); n < 1900 || n > 2000 {
 		t.Errorf("%d samples after compaction", n)
+	}
+	// A merged day keeps its last temperature and its range.
+	if d := got[0]; d.TempMin == nil || d.TempMax == nil || *d.TempMin > *d.Temperature || *d.TempMax < *d.Temperature || *d.TempMax-*d.TempMin != 3 {
+		t.Errorf("merged day %+v", d)
+	}
+	if last := got[len(got)-1]; last.TempMin != nil || last.T != now.Unix() {
+		t.Errorf("a recent sample was changed: %+v", last)
+	}
+	// Compacting again changes nothing.
+	if err := h.Compact(now); err != nil || len(h.Get("dA", 0, 0)) != len(got) {
+		t.Errorf("second compaction: %v, %d samples", err, len(h.Get("dA", 0, 0)))
 	}
 	r, _ := OpenHistory(path)
 	if len(r.Get("dA", 0, 0)) != len(got) {
@@ -104,11 +114,12 @@ func TestSummarize(t *testing.T) {
 	if s.WriteRate == nil || *s.WriteRate != 50_000_000_000 {
 		t.Errorf("write rate %v", s.WriteRate)
 	}
-	// 10 points in 200 days: 18.25% a year; 80 points left: 1600 days.
-	if s.WearRate == nil || *s.WearRate < 18 || *s.WearRate > 18.5 {
+	// 10 points in 200 days: 18.25% a year; 80 points left: 1600 days
+	// (the robust estimate over the last 12 weeks, within its steps).
+	if s.WearRate == nil || *s.WearRate < 17 || *s.WearRate > 19.5 {
 		t.Errorf("wear rate %v", s.WearRate)
 	}
-	if s.DaysLeft == nil || *s.DaysLeft < 1590 || *s.DaysLeft > 1610 {
+	if s.DaysLeft == nil || *s.DaysLeft < 1500 || *s.DaysLeft > 1750 {
 		t.Errorf("days left %v", s.DaysLeft)
 	}
 	if s.Baseline == nil || s.Baseline.T != now.Unix()-30*day {
@@ -135,9 +146,51 @@ func TestSummarize(t *testing.T) {
 }
 
 func TestSampleOf(t *testing.T) {
-	h := Health{DataWritten: new(int64(5)), PercentUsed: new(7), Temperature: new(33), Pending: new(int64(1))}
+	h := Health{
+		DataWritten: new(int64(5)), DataRead: new(int64(6)), PercentUsed: new(7), Temperature: new(33), Pending: new(int64(1)),
+		AvailableSpare: new(100), MediaErrors: new(int64(2)), UnsafeShutdowns: new(int64(9)), CRCErrors: new(int64(3)),
+		Uncorrectable: new(int64(4)), ReportedUncorrectable: new(int64(8)),
+	}
 	s := SampleOf(&h, time.Unix(100, 0))
-	if s.T != 100 || *s.Written != 5 || *s.PercentUsed != 7 || *s.Temperature != 33 || *s.Pending != 1 || s.Reallocated != nil {
+	if s.T != 100 || *s.Written != 5 || *s.Read != 6 || *s.PercentUsed != 7 || *s.Temperature != 33 || *s.Pending != 1 || s.Reallocated != nil ||
+		*s.Spare != 100 || *s.MediaErrors != 2 || *s.UnsafeShutdowns != 9 || *s.CRCErrors != 3 || *s.Uncorrectable != 4 || *s.Reported != 8 {
 		t.Errorf("%+v", s)
+	}
+	if (Sample{UnsafeShutdowns: new(int64(0))}).empty() || !(Sample{T: 5}).empty() {
+		t.Error("empty")
+	}
+}
+
+func TestMergeSamples(t *testing.T) {
+	a := Sample{T: 1, Temperature: new(40), Pending: new(int64(1)), Written: new(int64(10))}
+	b := Sample{T: 2, Temperature: new(35), Written: new(int64(20))}
+	m := mergeSamples(a, b)
+	if m.T != 2 || *m.Temperature != 35 || *m.TempMin != 35 || *m.TempMax != 40 || *m.Pending != 1 || *m.Written != 20 {
+		t.Errorf("merged %+v", m)
+	}
+	c := mergeSamples(m, Sample{T: 3, Temperature: new(50)})
+	if *c.TempMin != 35 || *c.TempMax != 50 || *c.Temperature != 50 {
+		t.Errorf("merged again %+v", c)
+	}
+	// One temperature: no range.
+	if one := mergeSamples(Sample{T: 1, Temperature: new(30)}, Sample{T: 2, Pending: new(int64(0))}); one.TempMin != nil || *one.Temperature != 30 {
+		t.Errorf("one temperature %+v", one)
+	}
+}
+
+func TestThinMerge(t *testing.T) {
+	list := make([]Sample, 0, 100)
+	for i := range 100 {
+		list = append(list, Sample{T: int64(i) * 3600, Temperature: new(30 + i%10)})
+	}
+	got := thinMerge(list, 10)
+	if len(got) > 10 || len(got) < 8 || got[len(got)-1].T != list[99].T {
+		t.Fatalf("thinned to %d, last %d", len(got), got[len(got)-1].T)
+	}
+	if *got[0].TempMin != 30 || *got[0].TempMax != 39 {
+		t.Errorf("range lost: %+v", got[0])
+	}
+	if len(thinMerge(list, 0)) != 100 || len(thinMerge(list[:5], 10)) != 5 {
+		t.Error("no thinning")
 	}
 }
