@@ -218,6 +218,54 @@ func TestHealthReadDeadline(t *testing.T) {
 	}
 }
 
+// Timed-out readings in a row mark the last reports once, not once each.
+func TestHealthReadDeadlineNoteOnce(t *testing.T) {
+	s, _ := testHealthService(t, settings.Integration{})
+	s.RefreshHealth()
+	block := make(chan struct{})
+	defer close(block)
+	s.read = func(context.Context) []HealthReport { <-block; return nil }
+	s.deadline = 20 * time.Millisecond
+	s.RefreshHealth()
+	r := s.RefreshHealth()
+	n := 0
+	for _, note := range r[0].Health.Notes {
+		if note == notAnsweredNote {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d notes that the drives did not answer, want 1: %q", n, r[0].Health.Notes)
+	}
+}
+
+// A first reading that times out with nothing to show is not cached as
+// fresh: the next call reads again.
+func TestHealthReadDeadlineEmptyNotCached(t *testing.T) {
+	s, reads := testHealthService(t, settings.Integration{})
+	block := make(chan struct{})
+	defer close(block)
+	good := s.read
+	var slow atomic.Bool
+	slow.Store(true)
+	s.read = func(ctx context.Context) []HealthReport {
+		if slow.Load() {
+			<-block
+			return nil
+		}
+		return good(ctx)
+	}
+	s.deadline = 20 * time.Millisecond
+	if r := s.DrivesHealth(); len(r) != 0 {
+		t.Fatalf("timed out: %+v", r)
+	}
+	slow.Store(false)
+	s.deadline = 10 * time.Second
+	if r := s.DrivesHealth(); len(r) != 1 || reads.Load() != 1 {
+		t.Errorf("after an empty timed-out reading: %+v, %d reads", r, reads.Load())
+	}
+}
+
 func TestHealthVerdictFollowsLimits(t *testing.T) {
 	s, _ := testHealthService(t, settings.Integration{})
 	r := s.DrivesHealth()

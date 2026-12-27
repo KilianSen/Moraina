@@ -460,7 +460,7 @@ func (s *HealthService) reports(fresh bool) []HealthReport {
 	s.reading = ch
 	s.mu.Unlock()
 
-	out := s.readWithDeadline()
+	out, timedOut := s.readWithDeadline()
 	now := time.Now()
 	s.record(now, out)
 	for i := range out {
@@ -471,7 +471,12 @@ func (s *HealthService) reports(fresh bool) []HealthReport {
 	}
 
 	s.mu.Lock()
-	s.cache, s.cachedAt, s.reading = out, now, nil
+	s.cache, s.reading = out, nil
+	if !timedOut || len(out) > 0 {
+		// A reading that timed out with nothing to show is not kept as
+		// fresh: the next call reads again.
+		s.cachedAt = now
+	}
 	s.mu.Unlock()
 	close(ch)
 	s.announce()
@@ -480,8 +485,8 @@ func (s *HealthService) reports(fresh bool) []HealthReport {
 
 // readWithDeadline reads all drives, giving up after s.deadline whatever
 // the reading does (finding the drives can block too): then the last
-// reports stand, each drive marked as not answering.
-func (s *HealthService) readWithDeadline() []HealthReport {
+// reports stand, each drive marked as not answering, and timedOut is true.
+func (s *HealthService) readWithDeadline() (reports []HealthReport, timedOut bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), healthReadTimeout)
 	defer cancel()
 	read := s.read
@@ -494,7 +499,7 @@ func (s *HealthService) readWithDeadline() []HealthReport {
 	defer t.Stop()
 	select {
 	case out := <-ch:
-		return out
+		return out, false
 	case <-t.C:
 	}
 	log.Printf("health: reading the drives did not end in %v; showing the last reading", s.deadline)
@@ -502,15 +507,20 @@ func (s *HealthService) readWithDeadline() []HealthReport {
 	out := make([]HealthReport, 0, len(s.cache))
 	for i := range s.cache {
 		r := s.cache[i]
-		r.Health.Notes = append(slices.Clone(r.Health.Notes), "The drives did not answer in time: these figures are from the last reading.")
+		if !slices.Contains(r.Health.Notes, notAnsweredNote) {
+			r.Health.Notes = append(slices.Clone(r.Health.Notes), notAnsweredNote)
+		}
 		if r.Health.StaleAt == 0 {
 			r.Health.StaleAt = cmp.Or(r.ReadAt, s.cachedAt.Unix())
 		}
 		out = append(out, r)
 	}
 	s.mu.Unlock()
-	return out
+	return out, true
 }
+
+// notAnsweredNote marks the reports of a reading that timed out.
+const notAnsweredNote = "The drives did not answer in time: these figures are from the last reading."
 
 // readAll reads every physical drive behind the listed volumes, in
 // parallel.

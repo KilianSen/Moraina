@@ -34,6 +34,7 @@ func TestServerModeOff(t *testing.T) {
 	} else {
 		trashErr = errServerMode
 	}
+	_, selfTestErr := (&HealthService{}).StartSelfTest(`\\.\PhysicalDrive0`, "short", false)
 	before := s.Status()
 	st, autostartErr := s.SetAutostart(true)
 	if st.Autostart.Installed != before.Autostart.Installed {
@@ -56,6 +57,8 @@ func TestServerModeOff(t *testing.T) {
 		"SaveScan":           saveErr,
 		"Trash":              trashErr,
 		"OpenReleasePage":    (&UpdateService{}).OpenReleasePage(),
+		"RestartToUpdate":    (&UpdateService{}).RestartToUpdate(0),
+		"StartSelfTest":      selfTestErr,
 	} {
 		if !errors.Is(err, errServerMode) {
 			t.Errorf("%s in a server build: %v, want errServerMode", name, err)

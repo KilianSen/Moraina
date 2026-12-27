@@ -75,7 +75,11 @@ func (s *HealthService) SelfTestStatus(device string) (health.SelfTestStatus, er
 // aborts the one running ("abort"), and returns the status after. It
 // needs administrator (root) rights. A drive in standby is woken only with
 // wake set (the user confirmed); otherwise the error says it is asleep.
+// A server build starts none (errServerMode).
 func (s *HealthService) StartSelfTest(device, kind string, wake bool) (health.SelfTestStatus, error) {
+	if serverMode {
+		return health.SelfTestStatus{}, errServerMode
+	}
 	k, err := health.ParseSelfTestKind(kind)
 	if err != nil {
 		return health.SelfTestStatus{}, err
