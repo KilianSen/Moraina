@@ -2,6 +2,7 @@ package health
 
 import (
 	"context"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -117,9 +118,14 @@ func TestNotePowerUnknown(t *testing.T) {
 	if !h.NotWoken || len(h.Notes) != 1 || strings.Contains(h.Notes[0], "install") || strings.Contains(h.Notes[0], "USB") || !strings.Contains(h.Notes[0], "in use") {
 		t.Errorf("drive: %+v", h)
 	}
+	// macOS never reports it, bridge or not, so the note blames macOS there.
+	want := "USB bridge"
+	if runtime.GOOS == "darwin" {
+		want = "macOS does not report"
+	}
 	h = Health{powerUnknown: true, bridge: Bridge{Kind: BridgeUnknown}}
 	notePowerUnknown(&h)
-	if !h.NotWoken || len(h.Notes) != 1 || !strings.Contains(h.Notes[0], "USB bridge") {
+	if !h.NotWoken || len(h.Notes) != 1 || !strings.Contains(h.Notes[0], want) {
 		t.Errorf("bridge: %+v", h)
 	}
 }
