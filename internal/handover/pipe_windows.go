@@ -182,25 +182,58 @@ func (s *Server) serve(h windows.Handle) {
 	}
 }
 
-// connect waits for a client on h; false if the server stops first.
+// connect waits for a client on h; false if the server stops first. A
+// client that came and went before the connect (ERROR_NO_DATA), or a
+// connect that failed, is dropped and the next one awaited on the same
+// instance: serve must not stop listening, or the next launch would start
+// a second instance.
 func (s *Server) connect(h windows.Handle) bool {
+	for !s.stopped() {
+		ok, err := s.connectOnce(h)
+		if ok {
+			return true
+		}
+		if err == nil {
+			return false // stopped
+		}
+		if !errors.Is(err, windows.ERROR_NO_DATA) {
+			log.Printf("hand-over pipe: %v", err)
+			// Do not spin on an error that persists.
+			if ev, _ := windows.WaitForSingleObject(s.stop, 100); ev == windows.WAIT_OBJECT_0 {
+				return false
+			}
+		}
+		_ = windows.DisconnectNamedPipe(h)
+	}
+	return false
+}
+
+// connectOnce waits for one client on h: true when one is connected,
+// false and nil when the server stops first, false and the error when the
+// connect fails.
+func (s *Server) connectOnce(h windows.Handle) (bool, error) {
 	_ = windows.ResetEvent(s.conn)
 	err := windows.ConnectNamedPipe(h, s.ov)
 	switch {
 	case err == nil, errors.Is(err, windows.ERROR_PIPE_CONNECTED):
-		return true
+		return true, nil
 	case !errors.Is(err, windows.ERROR_IO_PENDING):
-		log.Printf("hand-over pipe: %v", err)
-		return false
+		return false, err
 	}
 	ev, err := windows.WaitForMultipleObjects([]windows.Handle{s.conn, s.stop}, false, windows.INFINITE)
 	var n uint32
 	if err == nil && ev == windows.WAIT_OBJECT_0 {
-		return windows.GetOverlappedResult(h, s.ov, &n, false) == nil
+		if err := windows.GetOverlappedResult(h, s.ov, &n, false); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	_ = windows.CancelIoEx(h, s.ov)
 	_ = windows.GetOverlappedResult(h, s.ov, &n, true)
-	return false
+	if err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
 // serveConn reads one request from the connected instance h, answers it

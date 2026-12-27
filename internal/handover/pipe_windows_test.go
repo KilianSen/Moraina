@@ -47,7 +47,6 @@ func listen(t *testing.T, name, sddl string) chan Request {
 }
 
 func TestPipeHandOver(t *testing.T) {
-	shortTimeouts(t)
 	name := testPipe(t)
 	sid := selfSID(t)
 	got := listen(t, name, SDDL(sid, sid))
@@ -85,6 +84,46 @@ func TestPipeHandOver(t *testing.T) {
 	case r := <-got:
 		t.Errorf("refused request handled: %+v", r)
 	default:
+	}
+
+	// The server survives the client that left without a word.
+	if err := Send(name, testKey, req, isSelf); err != nil {
+		t.Fatalf("send after untrusted: %v", err)
+	}
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request after untrusted not handled")
+	}
+}
+
+// A client that opens the next instance and closes it before the server
+// connects it (ERROR_NO_DATA) must not stop the server.
+func TestPipeQuickDisconnect(t *testing.T) {
+	name := testPipe(t)
+	sid := selfSID(t)
+	got := listen(t, name, SDDL(sid, sid))
+
+	p, _ := windows.UTF16PtrFromString(name)
+	open := func() windows.Handle {
+		h, err := windows.CreateFile(p, windows.FILE_GENERIC_READ|windows.FILE_WRITE_DATA, 0, nil, windows.OPEN_EXISTING, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	a := open() // held while served: the server makes instance B meanwhile
+	time.Sleep(100 * time.Millisecond)
+	_ = windows.CloseHandle(open()) // opens B before its connect and leaves
+	_ = windows.CloseHandle(a)
+
+	if err := Send(name, testKey, testRequest(time.Now()), isSelf); err != nil {
+		t.Fatalf("send after quick disconnect: %v", err)
+	}
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request not handled")
 	}
 }
 
