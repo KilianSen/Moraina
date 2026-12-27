@@ -142,8 +142,7 @@ func ataSelfTestWindows(st SelfTestStatus, dev Device, hd windows.Handle) (SelfT
 		return st, nil
 	}
 	if !proceed {
-		// smartctl, run with -n standby, is asked instead.
-		return st, errSelfTestUnsupported
+		return powerUnknownStatus(st), nil
 	}
 	data, _, err := ataCommand(rh, ataCmdSMART, [5]byte{ataSMARTReadData, 1, 1, ataSMARTSignatureMid, ataSMARTSignatureHi}, true)
 	if err != nil {

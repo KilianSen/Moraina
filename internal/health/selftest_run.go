@@ -17,12 +17,13 @@ const selfTestNativeTimeout = 10 * time.Second
 
 // Errors of starting a self-test, for the user.
 var (
-	ErrSelfTestNeedsAdmin = errors.New("starting a self-test needs administrator (root) rights")
-	ErrSelfTestAsleep     = errors.New("the drive is asleep: starting a self-test wakes it up, confirm to go ahead")
-	ErrSelfTestRunning    = errors.New("a self-test is already running on this drive: abort it first")
-	ErrSelfTestNoSupport  = errors.New("this drive does not do self-tests")
-	ErrSelfTestNoWay      = errors.New("self-tests on this drive need smartctl (smartmontools), which is not installed")
-	ErrSelfTestBusy       = errors.New("the drive is still answering an earlier request")
+	ErrSelfTestNeedsAdmin  = errors.New("starting a self-test needs administrator (root) rights")
+	ErrSelfTestAsleep      = errors.New("the drive is asleep: starting a self-test wakes it up, confirm to go ahead")
+	ErrSelfTestMayBeAsleep = errors.New("the drive may be asleep: starting a self-test would wake it up, confirm to go ahead")
+	ErrSelfTestRunning     = errors.New("a self-test is already running on this drive: abort it first")
+	ErrSelfTestNoSupport   = errors.New("this drive does not do self-tests")
+	ErrSelfTestNoWay       = errors.New("self-tests on this drive need smartctl (smartmontools), which is not installed")
+	ErrSelfTestBusy        = errors.New("the drive is still answering an earlier request")
 )
 
 // selfTestOps are a platform's native self-test commands; selftest_*.go
@@ -181,7 +182,7 @@ func (t *SelfTester) status(ctx context.Context, dev Device) SelfTestStatus {
 		}
 	}
 	if native.Log == nil {
-		native = SelfTestStatus{Device: dev.Path, Protocol: native.Protocol, NeedsAdmin: native.NeedsAdmin, Progress: -1, Log: []SelfTestEntry{}}
+		native = SelfTestStatus{Device: dev.Path, Protocol: native.Protocol, NeedsAdmin: native.NeedsAdmin, Progress: -1, Log: []SelfTestEntry{}, powerUnknown: native.powerUnknown}
 	}
 	native.Notes = notes
 	return t.finish(native, dev, smartctl)
@@ -258,6 +259,8 @@ func (t *SelfTester) Start(ctx context.Context, dev Device, kind SelfTestKind, w
 	switch {
 	case st.Asleep && !wake:
 		return ErrSelfTestAsleep
+	case st.powerUnknown && !wake:
+		return ErrSelfTestMayBeAsleep
 	case kind != SelfTestAbort && st.Known && !st.Supported:
 		return ErrSelfTestNoSupport
 	case kind != SelfTestAbort && st.Running:

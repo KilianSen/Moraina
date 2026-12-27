@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"moraina/internal/drive"
 	"moraina/internal/volumes"
 
 	"golang.org/x/sys/windows"
@@ -90,5 +91,54 @@ func TestPowerAnswer(t *testing.T) {
 	}
 	if asleep, _, unsure := powerAnswer(0xFF, nil); asleep || unsure {
 		t.Errorf("active: %v %v", asleep, unsure)
+	}
+}
+
+// Elevated, an idle disk behind a USB bridge whose ATA pass-through fails
+// is not marked not woken: SAT asks its power mode, sending nothing else
+// while that is unknown.
+func TestWakeDecisionUSBBridge(t *testing.T) {
+	hdd := Device{Path: `\\.\PhysicalDrive2`, Info: drive.Info{Bus: "USB", Kind: drive.KindUnknown}}
+	idle := func() bool { return false }
+	h := Health{bridge: Bridge{Kind: BridgeUnknown}}
+	if asleep, _, mayWake := wakeDecision(&h, hdd, false, "", true, idle); asleep || mayWake || h.NotWoken || len(h.Notes) != 0 {
+		t.Fatalf("bridge: asleep %v, mayWake %v, %+v", asleep, mayWake, h)
+	}
+	// Unelevated it cannot be asked any way: not woken, as before.
+	h = Health{bridge: Bridge{Kind: BridgeUnknown}}
+	if _, _, mayWake := wakeDecision(&h, hdd, false, "denied", true, idle); mayWake || !h.NotWoken {
+		t.Errorf("denied: mayWake %v, %+v", mayWake, h)
+	}
+	// Not behind a bridge: the activity decides.
+	h = Health{}
+	if _, _, mayWake := wakeDecision(&h, hdd, false, "", true, idle); mayWake || !h.NotWoken {
+		t.Errorf("no bridge, idle: mayWake %v, %+v", mayWake, h)
+	}
+	h = Health{}
+	if _, _, mayWake := wakeDecision(&h, hdd, false, "", true, func() bool { return true }); !mayWake || h.NotWoken {
+		t.Errorf("no bridge, in use: mayWake %v, %+v", mayWake, h)
+	}
+
+	// Then SAT: active is read, standby is left alone, unknown is left
+	// to Read.
+	d := newFakeDrive()
+	h = Health{bridge: Bridge{Kind: BridgeUnknown}}
+	applySAT(&h, d.send, false)
+	if !h.HasData() || h.Asleep || h.powerUnknown {
+		t.Errorf("active: %+v", h)
+	}
+	d = newFakeDrive()
+	d.power = 0x00
+	h = Health{bridge: Bridge{Kind: BridgeUnknown}}
+	applySAT(&h, d.send, false)
+	if !h.Asleep || h.HasData() || len(d.sent) != 1 {
+		t.Errorf("standby: sent %d, %+v", len(d.sent), h)
+	}
+	d = newFakeDrive()
+	d.noPowerRegs = true
+	h = Health{bridge: Bridge{Kind: BridgeUnknown}}
+	applySAT(&h, d.send, false)
+	if !h.powerUnknown || h.NotWoken || h.HasData() || len(d.sent) != 1 {
+		t.Errorf("unknown: sent %d, %+v", len(d.sent), h)
 	}
 }

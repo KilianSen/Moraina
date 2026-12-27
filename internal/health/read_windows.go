@@ -208,18 +208,35 @@ func powerAnswer(mode byte, err error) (asleep bool, how string, unsure bool) {
 
 // wakeCheck asks whether the drive is asleep (see sleeping) and whether it
 // may be asked although its power mode is not known (mayWake: it does not
-// rotate, or is known to be awake). A hard disk whose power mode could
-// not be read (no rights, or a driver that does not pass CHECK POWER MODE
-// on) and whose I/O counters show it idle is marked NotWoken: one in
-// standby by its own timer cannot be told from one that is awake, so it
-// is read only when it is in use.
+// rotate, or is known to be awake); see wakeDecision.
 func wakeCheck(h *Health, dev Device, hd windows.Handle, ata bool) (asleep bool, how string, mayWake bool) {
 	asleep, how, unsure := sleeping(dev.Path, hd, ata)
-	mayWake = !mayRotate(dev) || (how == "check-power-mode" && !asleep)
+	return wakeDecision(h, dev, asleep, how, unsure, func() bool {
+		return diskActivity.awake(dev.Path, func() (ioCounters, error) { return diskCounters(hd) }, time.Sleep)
+	})
+}
+
+// wakeDecision decides from sleeping's answer how readNative goes on. A
+// hard disk whose power mode could not be read (no rights, or a driver
+// that does not pass CHECK POWER MODE on) and whose I/O counters show it
+// idle (awake false) is marked NotWoken: one in standby by its own timer
+// cannot be told from one that is awake, so it is read only when it is in
+// use.
+//
+// Behind a USB bridge, ATA pass-through failing (elevated) says nothing:
+// the bridge takes ATA commands wrapped in SCSI instead, and satRead asks
+// it CHECK POWER MODE that way, sending nothing more while the power mode
+// is unknown (mayWake false). A bridge that takes no ATA commands at all
+// has none to spin the disk up with.
+func wakeDecision(h *Health, dev Device, asleep bool, how string, unsure bool, awake func() bool) (bool, string, bool) {
+	mayWake := !mayRotate(dev) || (how == "check-power-mode" && !asleep)
 	if asleep || !unsure || !mayRotate(dev) {
 		return asleep, how, mayWake
 	}
-	if diskActivity.awake(dev.Path, func() (ioCounters, error) { return diskCounters(hd) }, time.Sleep) {
+	if h.bridge.IsUSB() && how != "denied" {
+		return false, how, false
+	}
+	if awake() {
 		return false, how, true
 	}
 	h.NotWoken = true
@@ -349,7 +366,12 @@ func readATAWindows(h *Health, path string, hd windows.Handle, mayWake bool) {
 		h.Protocol = ProtocolATA
 		h.method(methodDeviceStats)
 	}
+	readATASMARTWindows(h, path, mayWake)
+}
 
+// readATASMARTWindows reads SMART through ATA pass-through, or SAT behind
+// a USB bridge, on a read/write handle (administrator).
+func readATASMARTWindows(h *Health, path string, mayWake bool) {
 	rh, err := openDevice(path, rwAccess)
 	if err != nil {
 		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
@@ -361,6 +383,13 @@ func readATAWindows(h *Health, path string, hd windows.Handle, mayWake bool) {
 		return
 	}
 	defer func() { _ = windows.CloseHandle(rh) }()
+	if h.bridge.TriesSAT() && !mayWake {
+		// Its power mode is not known: SMART READ DATA through ATA
+		// pass-through could spin it up, so satRead asks CHECK POWER MODE
+		// first.
+		readSATWindows(h, rh, mayWake)
+		return
+	}
 	data, err := ataSMART(rh, 0xD0)
 	if err != nil && h.bridge.TriesSAT() {
 		// USB bridges take ATA commands wrapped in SCSI (SAT) instead.
@@ -387,16 +416,23 @@ func readATAWindows(h *Health, path string, hd windows.Handle, mayWake bool) {
 // readSATWindows reads a drive behind a USB bridge through SCSI ATA
 // PASS-THROUGH (see satRead) on the read/write handle rh.
 func readSATWindows(h *Health, rh windows.Handle, mayWake bool) {
-	asleep, err := satRead(h, scsiTransport(rh), mayWake)
+	applySAT(h, scsiTransport(rh), mayWake)
+}
+
+// applySAT reads a drive behind a USB bridge through send (see satRead)
+// and records the outcome in h. A power mode the bridge does not report
+// leaves h.powerUnknown set: Read then lets smartctl, run with -n standby,
+// try, and explains if nothing read the drive.
+func applySAT(h *Health, send satTransport, mayWake bool) {
+	asleep, err := satRead(h, send, mayWake)
 	switch {
 	case asleep:
 		h.Asleep = true
 		h.method("power-state(sat-check-power-mode)")
 		h.note(ErrAsleep.Error())
 	case errors.Is(err, errPowerUnknown):
-		h.NotWoken = true
+		h.powerUnknown = true
 		h.method("power-state(unknown)")
-		h.note(notWokenNote(false))
 	case err != nil:
 		h.behind = behindBridge
 	}

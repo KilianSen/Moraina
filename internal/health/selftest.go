@@ -112,6 +112,10 @@ type SelfTestStatus struct {
 	Notes []string `json:"notes"`
 	// ReadAt is when this was read, Unix seconds.
 	ReadAt int64 `json:"readAt"`
+
+	// powerUnknown: the drive's power mode could not be read natively, so
+	// it was not asked (see powerUnknownStatus).
+	powerUnknown bool
 }
 
 func (s *SelfTestStatus) note(n string) {
@@ -623,4 +627,16 @@ func selfTestPowerGate(mode byte, known bool, mayWake func() bool) (asleep, proc
 		return ataStandby(mode), !ataStandby(mode)
 	}
 	return false, mayWake()
+}
+
+// powerUnknownStatus is the native status of an ATA drive whose power mode
+// could not be read and which may be a spinning disk: it was not asked,
+// as reading SMART could spin it up. smartctl, run with -n standby, is
+// asked next; failing that, a test can still be started natively once the
+// user confirmed waking it (see SelfTester.Start).
+func powerUnknownStatus(st SelfTestStatus) SelfTestStatus {
+	st.Protocol = ProtocolATA
+	st.powerUnknown = true
+	st.note("The drive's power mode could not be read, so its self-test status was not asked, as that could spin it up.")
+	return st
 }
