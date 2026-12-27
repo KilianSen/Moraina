@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<dict>
+		<key>IOClass</key>
+		<string>IOBlockStorageDriver</string>
+		<key>IOObjectClass</key>
+		<string>IOBlockStorageDriver</string>
+		<key>IOPropertyMatch</key>
+		<dict>
+			<key>Protocol Characteristics</key>
+			<dict>
+				<key>Physical Interconnect</key>
+				<string>Apple Fabric</string>
+			</dict>
+		</dict>
+		<key>IORegistryEntryChildren</key>
+		<array>
+			<dict>
+				<key>BSD Major</key>
+				<integer>1</integer>
+				<key>BSD Minor</key>
+				<integer>0</integer>
+				<key>BSD Name</key>
+				<string>disk0</string>
+				<key>BSD Unit</key>
+				<integer>0</integer>
+				<key>Content</key>
+				<string>GUID_partition_scheme</string>
+				<key>Ejectable</key>
+				<false/>
+				<key>IOObjectClass</key>
+				<string>IOMedia</string>
+				<key>IORegistryEntryName</key>
+				<string>APPLE SSD AP0512Q Media</string>
+				<key>Size</key>
+				<integer>500277792768</integer>
+				<key>Whole</key>
+				<true/>
+				<key>Writable</key>
+				<true/>
+			</dict>
+		</array>
+		<key>IORegistryEntryID</key>
+		<integer>4294968761</integer>
+		<key>IORegistryEntryName</key>
+		<string>IOBlockStorageDriver</string>
+		<key>Statistics</key>
+		<dict>
+			<key>Bytes (Read)</key>
+			<integer>271880458240</integer>
+			<key>Bytes (Write)</key>
+			<integer>198723534848</integer>
+			<key>Errors (Read)</key>
+			<integer>0</integer>
+			<key>Errors (Write)</key>
+			<integer>0</integer>
+			<key>Latency Time (Read)</key>
+			<integer>0</integer>
+			<key>Latency Time (Write)</key>
+			<integer>0</integer>
+			<key>Operations (Read)</key>
+			<integer>11894523</integer>
+			<key>Operations (Write)</key>
+			<integer>6630187</integer>
+			<key>Retries (Read)</key>
+			<integer>0</integer>
+			<key>Retries (Write)</key>
+			<integer>0</integer>
+			<key>Total Time (Read)</key>
+			<integer>3245092349123</integer>
+			<key>Total Time (Write)</key>
+			<integer>1834572014487</integer>
+		</dict>
+	</dict>
+	<dict>
+		<key>IOClass</key>
+		<string>IOBlockStorageDriver</string>
+		<key>IOObjectClass</key>
+		<string>IOBlockStorageDriver</string>
+		<key>IORegistryEntryChildren</key>
+		<array>
+			<dict>
+				<key>BSD Name</key>
+				<string>disk4</string>
+				<key>IOObjectClass</key>
+				<string>IOMedia</string>
+				<key>IORegistryEntryName</key>
+				<string>WD Elements 25A3 Media</string>
+				<key>Size</key>
+				<integer>4000752599040</integer>
+				<key>Whole</key>
+				<true/>
+			</dict>
+		</array>
+		<key>IORegistryEntryName</key>
+		<string>IOBlockStorageDriver</string>
+		<key>Statistics</key>
+		<dict>
+			<key>Bytes (Read)</key>
+			<integer>1048576000</integer>
+			<key>Bytes (Write)</key>
+			<integer>524288</integer>
+			<key>Operations (Read)</key>
+			<integer>25600</integer>
+			<key>Operations (Write)</key>
+			<integer>128</integer>
+		</dict>
+	</dict>
+	<dict>
+		<key>IOClass</key>
+		<string>IOBlockStorageDriver</string>
+		<key>IOObjectClass</key>
+		<string>IOBlockStorageDriver</string>
+		<key>IORegistryEntryName</key>
+		<string>IOBlockStorageDriver</string>
+		<key>Statistics</key>
+		<dict>
+			<key>Bytes (Read)</key>
+			<integer>0</integer>
+			<key>Operations (Read)</key>
+			<integer>0</integer>
+		</dict>
+	</dict>
+</array>
+</plist>

@@ -96,7 +96,9 @@ func askSmartctl(h *Health, smartctl string) bool {
 func notePowerUnknown(h *Health) {
 	h.NotWoken = true
 	why := "the drive does not report whether it is spinning"
-	if h.bridge.IsUSB() {
+	if runtime.GOOS == "darwin" {
+		why = "macOS does not report whether the disk is spinning"
+	} else if h.bridge.IsUSB() {
 		why = "the USB bridge does not report whether the disk is spinning"
 	}
 	h.note("Not read: " + why + ", and reading it, smartctl included, could spin it up. It is read while it is in use.")

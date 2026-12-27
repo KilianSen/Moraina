@@ -28,10 +28,13 @@
 //     its own verdict, and as administrator its reliability counters, for
 //     disks the native reader got little from (see wmi_windows.go). A RAID
 //     controller's volume is reported as such.
-//   - macOS: diskutil's overall SMART verdict, smartctl for the rest. The
-//     SMART data of internal Apple SSDs is behind the IONVMeFamily SMART
-//     plugin and ATA SMART behind the IOKit SMARTLib plugin, COM-style
-//     plugin interfaces called through function tables. Reached without
+//   - macOS: diskutil's overall SMART verdict, smartctl for the rest (for
+//     a disk that may rotate only while its I/O counters, the IORegistry's
+//     block storage statistics, show it in use: smartctl's -n standby does
+//     nothing there, see macos.go). The SMART data of internal Apple SSDs
+//     is behind the IONVMeFamily SMART plugin and ATA SMART behind the
+//     IOKit SMARTLib plugin, COM-style plugin interfaces called through
+//     function tables. Reached without
 //     cgo (purego), a wrong table offset would crash the app, and there is
 //     no Mac to test on; smartmontools implements both and is one brew
 //     install away.
