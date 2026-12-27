@@ -55,6 +55,9 @@ type SelfTester struct {
 
 	mu   sync.Mutex
 	busy map[string]bool
+	// stuck are the devices with a native call given up on that has not
+	// returned yet: nothing more is sent to them until it does.
+	stuck map[string]bool
 }
 
 // NewSelfTester returns a SelfTester for this system.
@@ -75,7 +78,7 @@ func (t *SelfTester) lock(dev Device) bool {
 	key := strings.ToLower(dev.Path)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.busy[key] {
+	if t.busy[key] || t.stuck[key] {
 		return false
 	}
 	if t.busy == nil {
@@ -89,6 +92,34 @@ func (t *SelfTester) unlock(dev Device) {
 	t.mu.Lock()
 	delete(t.busy, strings.ToLower(dev.Path))
 	t.mu.Unlock()
+}
+
+// call runs a native call on dev through bounded. If it is given up on,
+// dev stays busy until fn returns, as Reader does with a stuck read.
+func (t *SelfTester) call(ctx context.Context, dev Device, fn func()) bool {
+	key := strings.ToLower(dev.Path)
+	returned, abandoned := false, false
+	ok := t.bounded(ctx, func() {
+		fn()
+		t.mu.Lock()
+		returned = true
+		if abandoned {
+			delete(t.stuck, key)
+		}
+		t.mu.Unlock()
+	})
+	if !ok {
+		t.mu.Lock()
+		if !returned {
+			abandoned = true
+			if t.stuck == nil {
+				t.stuck = map[string]bool{}
+			}
+			t.stuck[key] = true
+		}
+		t.mu.Unlock()
+	}
+	return ok
 }
 
 // Status reads dev's self-test status and log.
@@ -163,7 +194,7 @@ func (t *SelfTester) nativeStatus(ctx context.Context, dev Device) (SelfTestStat
 	}
 	var st SelfTestStatus
 	var err error
-	if !t.bounded(ctx, func() { st, err = t.native.status(dev) }) {
+	if !t.call(ctx, dev, func() { st, err = t.native.status(dev) }) {
 		return SelfTestStatus{}, errors.New("the drive did not answer in time")
 	}
 	if err == nil {
@@ -236,7 +267,7 @@ func (t *SelfTester) Start(ctx context.Context, dev Device, kind SelfTestKind, w
 	}
 	if st.StartVia == "native" {
 		var err error
-		if !t.bounded(ctx, func() { err = t.native.start(dev, kind) }) {
+		if !t.call(ctx, dev, func() { err = t.native.start(dev, kind) }) {
 			return errors.New("the drive did not answer in time")
 		}
 		if !errors.Is(err, errSelfTestUnsupported) {

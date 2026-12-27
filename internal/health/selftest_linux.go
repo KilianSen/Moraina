@@ -33,19 +33,9 @@ const (
 
 // The ATA commands sent through SG_IO (as read_windows.go sends them
 // through ATA pass-through): SMART, and CHECK POWER MODE with a seed in
-// the count register that is no valid answer, so that a bridge handing
-// the input back is not read as "standby".
-const (
-	sgCmdSMART          = 0xB0
-	sgCmdCheckPowerMode = 0xE5
-	sgPowerModeSeed     = 0x5A
-)
-
-// sgStandby reads CHECK POWER MODE's answer: 00h, 01h standby, 40h, 41h
-// NV cache states of a spun-down disk.
-func sgStandby(count byte) bool {
-	return count == 0x00 || count == 0x01 || count == 0x40 || count == 0x41
-}
+// the count register that is no valid answer (powerModeSeed), so that a
+// bridge handing the input back is not read as "standby".
+const sgCmdSMART = 0xB0
 
 // sdName: sat_linux.go.
 
@@ -97,7 +87,7 @@ func selfTestStatusLinux(dev Device) (SelfTestStatus, error) {
 		st.note(ErrAsleep.Error())
 		return st, nil
 	}
-	return ataSelfTestLinux(st, dev.Path)
+	return ataSelfTestLinux(st, dev)
 }
 
 func nvmeSelfTestLinux(st SelfTestStatus, ctrl string) (SelfTestStatus, error) {
@@ -141,8 +131,8 @@ func nvmeSelfTestLinux(st SelfTestStatus, ctrl string) (SelfTestStatus, error) {
 	return st, nil
 }
 
-func ataSelfTestLinux(st SelfTestStatus, path string) (SelfTestStatus, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0) //nolint:gosec // G304: a disk below /dev, its name checked
+func ataSelfTestLinux(st SelfTestStatus, dev Device) (SelfTestStatus, error) {
+	f, err := os.OpenFile(dev.Path, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		if permissionErr(err) {
 			st.NeedsAdmin = true
@@ -153,15 +143,24 @@ func ataSelfTestLinux(st SelfTestStatus, path string) (SelfTestStatus, error) {
 	defer func() { _ = f.Close() }()
 	fd := f.Fd()
 	sense := make([]byte, 32)
-	if err := sgATA(fd, satCDB(sgCmdCheckPowerMode, [5]byte{0, sgPowerModeSeed}, false, true), nil, sense); err == nil {
-		if count, _, ok := selfTestRegisters(sense); ok && count != sgPowerModeSeed && sgStandby(count) {
-			st.Asleep = true
-			st.note(ErrAsleep.Error())
-			return st, nil
-		}
+	var mode byte
+	known := false
+	if err := sgATA(fd, satCDB(ataCmdCheckPowerMode, [5]byte{0, powerModeSeed}, false, true), nil, sense); err == nil {
+		mode, known = powerModeOfSense(sense)
 	} else if permissionErr(err) {
 		st.NeedsAdmin = true
 		return st, nil
+	}
+	asleep, proceed := selfTestPowerGate(mode, known, func() bool { return !mayRotate(dev) })
+	if asleep {
+		st.Asleep = true
+		st.note(ErrAsleep.Error())
+		return st, nil
+	}
+	if !proceed {
+		// Not a known answer from a disk that may rotate: SMART READ DATA
+		// could spin it up. smartctl -n standby asks instead.
+		return st, errSelfTestUnsupported
 	}
 	data := make([]byte, ataSectorSize)
 	if err := sgATA(fd, satCDB(sgCmdSMART, [5]byte{ataSMARTReadData, 1, 1, ataSMARTSignatureMid, ataSMARTSignatureHi}, true, false), data, nil); err != nil {

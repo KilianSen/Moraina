@@ -249,6 +249,12 @@ func satCheck(c satCommand, scsiStatus byte, sense []byte) (ataRegs, error) {
 		if r.Status&0x01 != 0 { // ERR
 			return r, errors.New("the drive rejected the command")
 		}
+		if !c.DataIn && !ataReady(r.Status) {
+			// DRDY clear or BSY set: not the drive's answer (a bridge
+			// handing back zeros or its input), so the registers, CHECK
+			// POWER MODE's count among them, say nothing.
+			return r, errSATNoRegisters
+		}
 		return r, nil
 	case key == senseAbortedCommand:
 		if r, err := satRegisters(sense); err == nil && r.Status&0x01 != 0 {
@@ -312,22 +318,53 @@ func (s *satSession) do(c satCommand) ([]byte, ataRegs, error) {
 	return nil, ataRegs{}, lastErr
 }
 
+// ataReady reports whether an ATA status register looks like the drive's
+// answer: DRDY set, BSY clear.
+func ataReady(status byte) bool {
+	return status&0x40 != 0 && status&0x80 == 0
+}
+
+// powerModeOfRegs reads CHECK POWER MODE's answer from the registers a
+// drive returned; ok is false when they are not its answer (DRDY clear,
+// or the seed handed back unchanged).
+func powerModeOfRegs(r ataRegs) (mode byte, ok bool) {
+	if !ataReady(r.Status) || r.Count == powerModeSeed {
+		return 0, false
+	}
+	return r.Count, true
+}
+
+// errPowerUnknown: the drive's power mode could not be read and it may be
+// a spinning disk, so nothing that could spin it up was sent.
+var errPowerUnknown = errors.New("the power mode could not be read: the drive was not asked, as that could spin it up")
+
 // satRead reads an ATA drive through SAT into h: its power mode first (a
 // drive in standby is left asleep: asleep is returned and nothing else is
 // sent), then IDENTIFY DEVICE, SMART READ DATA and THRESHOLDS, and RETURN
 // STATUS. It returns an error, and leaves h as it was, if the device does
 // not take ATA pass-through at all.
-func satRead(h *Health, send satTransport) (asleep bool, err error) {
+//
+// If the power mode cannot be read (a bridge that returns no registers or
+// its input), the drive is asked further only if mayWake: it does not
+// rotate, or is known to be awake. Otherwise errPowerUnknown is returned
+// and nothing else is sent.
+func satRead(h *Health, send satTransport, mayWake bool) (asleep bool, err error) {
 	s := &satSession{send: send}
-	if _, regs, err := s.do(satCheckPower); err == nil {
-		if regs.Count != powerModeSeed && ataStandby(regs.Count) {
-			return true, nil
-		}
-	} else if errors.Is(err, errSATUnsupported) {
+	_, regs, err := s.do(satCheckPower)
+	if errors.Is(err, errSATUnsupported) {
 		return false, err
 	}
-	// The power mode could not be read (some bridges do not return
-	// registers): IDENTIFY decides whether SAT works at all.
+	if mode, ok := powerModeOfRegs(regs); err == nil && ok {
+		if ataStandby(mode) {
+			return true, nil
+		}
+	} else if !mayWake {
+		if err != nil {
+			return false, errors.Join(errPowerUnknown, err)
+		}
+		return false, errPowerUnknown
+	}
+	// IDENTIFY decides whether SAT works at all.
 	idb, _, err := s.do(satIdentify)
 	if err != nil {
 		return false, err

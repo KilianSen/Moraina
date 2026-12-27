@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"moraina/internal/drive"
 	"moraina/internal/volumes"
 
 	"golang.org/x/sys/windows"
@@ -61,14 +60,6 @@ func TestActivityAwake(t *testing.T) {
 	// Counters that cannot be read: not known awake.
 	if a.awake(`\\.\PhysicalDrive2`, func() (ioCounters, error) { return ioCounters{}, errors.New("off") }, noSleep) {
 		t.Error("unreadable counters counted as awake")
-	}
-}
-
-func TestMayRotate(t *testing.T) {
-	for kind, want := range map[drive.Kind]bool{drive.KindHDD: true, drive.KindUnknown: true, "": true, drive.KindSSD: false} {
-		if got := mayRotate(Device{Info: drive.Info{Kind: kind}}); got != want {
-			t.Errorf("mayRotate(%q) = %v", kind, got)
-		}
 	}
 }
 

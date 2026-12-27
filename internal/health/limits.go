@@ -53,27 +53,29 @@ func (l Limits) wearBands() []int {
 
 // tempLimit returns the temperature from which the drive counts as hot,
 // and where that limit comes from: the user's setting for its kind, the
-// drive's own warning limit, or the default for its kind.
+// drive's own warning limit, or the default for its kind. A drive of
+// unknown kind (a disk behind a USB bridge, often a hard disk) is held to
+// the stricter hard disk rules.
 func tempLimit(h *Health, kind drive.Kind, l Limits) (limit int, from string) {
-	hdd := kind == drive.KindHDD
+	ssd := kind == drive.KindSSD
 	switch {
-	case hdd && l.TempHDD > 0:
+	case !ssd && l.TempHDD > 0:
 		return l.TempHDD, "your limit for hard disks"
-	case !hdd && l.TempSSD > 0:
+	case ssd && l.TempSSD > 0:
 		return l.TempSSD, "your limit for SSDs"
 	case h.TempWarning != nil && *h.TempWarning > 0:
 		return *h.TempWarning, "the drive's warning limit"
-	case hdd:
-		return tempHDD, "hard disks"
+	case ssd:
+		return tempSSD, "SSDs"
 	}
-	return tempSSD, "SSDs"
+	return tempHDD, "hard disks"
 }
 
-// userTempLimit returns the user's temperature limit for the kind, 0 if
-// it is automatic.
+// userTempLimit returns the user's temperature limit for the kind (that
+// for hard disks if it is not known), 0 if it is automatic.
 func userTempLimit(kind drive.Kind, l Limits) int {
-	if kind == drive.KindHDD {
-		return l.TempHDD
+	if kind == drive.KindSSD {
+		return l.TempSSD
 	}
-	return l.TempSSD
+	return l.TempHDD
 }

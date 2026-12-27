@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"moraina/internal/drive"
 )
 
 // NativeTimeout bounds the native reader: a device query can block while a
@@ -134,6 +136,13 @@ func unanswered(dev Device, smartctl, why string) Health {
 	h.note(why)
 	finish(&h, dev)
 	return h
+}
+
+// mayRotate reports whether dev may be a spinning disk: the OS says so, or
+// does not know (USB bridges, some RAID drivers). An SSD has nothing to
+// spin up.
+func mayRotate(dev Device) bool {
+	return dev.Info.Kind != drive.KindSSD
 }
 
 // IsVirtual reports whether dev is a virtual disk: Hyper-V's, virtio,

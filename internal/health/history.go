@@ -275,9 +275,20 @@ func (s *History) Last(id string) (Sample, bool) {
 }
 
 // Due reports whether the drive was last sampled at least every ago.
+// Samples stamped more than a day after now (by a clock that was wrong;
+// dropped at the next compaction) are not counted, so they do not hold
+// recording up.
 func (s *History) Due(id string, now time.Time, every time.Duration) bool {
-	last, ok := s.Last(id)
-	return !ok || now.Sub(time.Unix(last.T, 0)) >= every
+	limit := now.Unix() + daySeconds
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.series[id]
+	for i := range slices.Backward(list) {
+		if t := list[i].T; t <= limit {
+			return now.Sub(time.Unix(t, 0)) >= every
+		}
+	}
+	return true
 }
 
 // Append records samples of several drives (by ID) taken at now. Empty

@@ -99,3 +99,11 @@ func TestCarryOver(t *testing.T) {
 		t.Errorf("another drive's figures carried: %+v", got)
 	}
 }
+
+func TestMayRotate(t *testing.T) {
+	for kind, want := range map[drive.Kind]bool{drive.KindHDD: true, drive.KindUnknown: true, "": true, drive.KindSSD: false} {
+		if got := mayRotate(Device{Info: drive.Info{Kind: kind}}); got != want {
+			t.Errorf("mayRotate(%q) = %v", kind, got)
+		}
+	}
+}

@@ -8,8 +8,6 @@ import (
 	"time"
 	"unsafe"
 
-	"moraina/internal/drive"
-
 	"golang.org/x/sys/windows"
 )
 
@@ -89,15 +87,7 @@ func readNative(dev Device) Health {
 	noteBus(&h, dev.Path, bus)
 	// From here on, the queries reach the drive: a hard disk in standby
 	// would spin up for them. Leave a sleeping drive alone.
-	asleep, how, unsure := sleeping(dev.Path, hd, bus != "NVMe")
-	if !asleep && unsure && mayRotate(dev) &&
-		!diskActivity.awake(dev.Path, func() (ioCounters, error) { return diskCounters(hd) }, time.Sleep) {
-		// Unelevated, a hard disk in standby by its own timer cannot be
-		// told from one that is awake: read it only when it is in use.
-		h.NotWoken = true
-		how = "unknown"
-		h.note("Not read: the disk may be in standby, which Windows tells only administrators, and reading it could spin it up. It is read while it is in use, or as administrator.")
-	}
+	asleep, how, mayWake := wakeCheck(&h, dev, hd, bus != "NVMe")
 	if asleep || h.NotWoken {
 		h.Asleep = asleep
 		h.method("power-state(" + how + ")")
@@ -135,7 +125,7 @@ func readNative(dev Device) Health {
 	if bus == "NVMe" {
 		readNVMeWindows(&h, dev.Path, hd)
 	} else {
-		readATAWindows(&h, dev.Path, hd)
+		readATAWindows(&h, dev.Path, hd, mayWake)
 	}
 	if h.HasData() {
 		h.Source = SourceNative
@@ -184,9 +174,9 @@ func noteBus(h *Health, path, bus string) {
 // the controller answer without leaving a non-operational state, and
 // there is nothing to spin up.
 //
-// unsure is true when the drive could not be asked for lack of rights:
-// then readNative reads a hard disk only if its I/O counters show it in
-// use (see activity).
+// unsure is true when the drive could not be asked, for lack of rights or
+// because CHECK POWER MODE gave no usable answer: then readNative reads a
+// hard disk only if its I/O counters show it in use (see activity).
 func sleeping(path string, hd windows.Handle, ata bool) (asleep bool, how string, unsure bool) {
 	if on, ok := devicePowerOn(hd); ok && !on {
 		return true, "device", false
@@ -196,21 +186,54 @@ func sleeping(path string, hd windows.Handle, ata bool) (asleep bool, how string
 	}
 	rh, err := openDevice(path, rwAccess)
 	if err != nil {
-		return false, "", errors.Is(err, windows.ERROR_ACCESS_DENIED)
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return false, "denied", true
+		}
+		return false, "", false
 	}
 	defer func() { _ = windows.CloseHandle(rh) }()
-	mode, err := ataCheckPowerMode(rh)
+	return powerAnswer(ataCheckPowerMode(rh))
+}
+
+// powerAnswer reads the outcome of CHECK POWER MODE for sleeping. Any
+// failure, the driver not passing the command on or handing back no
+// registers (RST, RAID and bridge drivers echoing the input), leaves the
+// power mode unknown (unsure).
+func powerAnswer(mode byte, err error) (asleep bool, how string, unsure bool) {
 	if err != nil {
-		return false, "", false
+		return false, "", true
 	}
 	return ataStandby(mode), "check-power-mode", false
 }
 
-// mayRotate reports whether dev may be a spinning disk: the OS says so, or
-// does not know (USB bridges, some RAID drivers). An SSD has nothing to
-// spin up.
-func mayRotate(dev Device) bool {
-	return dev.Info.Kind != drive.KindSSD
+// wakeCheck asks whether the drive is asleep (see sleeping) and whether it
+// may be asked although its power mode is not known (mayWake: it does not
+// rotate, or is known to be awake). A hard disk whose power mode could
+// not be read (no rights, or a driver that does not pass CHECK POWER MODE
+// on) and whose I/O counters show it idle is marked NotWoken: one in
+// standby by its own timer cannot be told from one that is awake, so it
+// is read only when it is in use.
+func wakeCheck(h *Health, dev Device, hd windows.Handle, ata bool) (asleep bool, how string, mayWake bool) {
+	asleep, how, unsure := sleeping(dev.Path, hd, ata)
+	mayWake = !mayRotate(dev) || (how == "check-power-mode" && !asleep)
+	if asleep || !unsure || !mayRotate(dev) {
+		return asleep, how, mayWake
+	}
+	if diskActivity.awake(dev.Path, func() (ioCounters, error) { return diskCounters(hd) }, time.Sleep) {
+		return false, how, true
+	}
+	h.NotWoken = true
+	h.note(notWokenNote(how == "denied"))
+	return false, "unknown", false
+}
+
+// notWokenNote explains a disk not read lest it spin up: Windows tells
+// its power mode only administrators (denied), or its driver does not.
+func notWokenNote(denied bool) string {
+	if denied {
+		return "Not read: the disk may be in standby, which Windows tells only administrators, and reading it could spin it up. It is read while it is in use, or as administrator."
+	}
+	return "Not read: the disk may be in standby, which its driver does not tell, and reading it could spin it up. It is read while it is in use."
 }
 
 // devicePowerOn asks GetDevicePowerState whether the device is in its
@@ -284,7 +307,10 @@ func readNVMeWindows(h *Health, path string, hd windows.Handle) {
 // unelevated where the driver supports them (storahci does; RAID drivers
 // and USB bridges often do not), then SMART through ATA pass-through, which
 // needs a read/write handle (administrator).
-func readATAWindows(h *Health, path string, hd windows.Handle) {
+//
+// mayWake: the drive may be asked although its power mode is not known
+// (see satRead).
+func readATAWindows(h *Health, path string, hd windows.Handle, mayWake bool) {
 	sectorSize := 512
 	var idb []byte
 	if a, err := withAccess(path, hd, func(x windows.Handle) (err error) {
@@ -338,7 +364,7 @@ func readATAWindows(h *Health, path string, hd windows.Handle) {
 	data, err := ataSMART(rh, 0xD0)
 	if err != nil && h.bridge.TriesSAT() {
 		// USB bridges take ATA commands wrapped in SCSI (SAT) instead.
-		readSATWindows(h, rh)
+		readSATWindows(h, rh, mayWake)
 		return
 	}
 	if err != nil {
@@ -360,13 +386,17 @@ func readATAWindows(h *Health, path string, hd windows.Handle) {
 
 // readSATWindows reads a drive behind a USB bridge through SCSI ATA
 // PASS-THROUGH (see satRead) on the read/write handle rh.
-func readSATWindows(h *Health, rh windows.Handle) {
-	asleep, err := satRead(h, scsiTransport(rh))
+func readSATWindows(h *Health, rh windows.Handle, mayWake bool) {
+	asleep, err := satRead(h, scsiTransport(rh), mayWake)
 	switch {
 	case asleep:
 		h.Asleep = true
 		h.method("power-state(sat-check-power-mode)")
 		h.note(ErrAsleep.Error())
+	case errors.Is(err, errPowerUnknown):
+		h.NotWoken = true
+		h.method("power-state(unknown)")
+		h.note(notWokenNote(false))
 	case err != nil:
 		h.behind = behindBridge
 	}

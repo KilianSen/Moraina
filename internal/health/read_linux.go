@@ -115,7 +115,7 @@ func readSCSIDiskLinux(h *Health, dev Device, name, dir string) {
 		return
 	}
 	h.bridge = usbBridgeLinux(dir)
-	if (!h.bridge.IsUSB() || h.bridge.TriesSAT()) && readSATLinux(h, name) {
+	if (!h.bridge.IsUSB() || h.bridge.TriesSAT()) && readSATLinux(h, name, !mayRotate(dev)) {
 		return
 	}
 	if os.Geteuid() != 0 {

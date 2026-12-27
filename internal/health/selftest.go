@@ -591,29 +591,36 @@ func satCDB(command byte, regs [5]byte, dataIn, ckCond bool) [16]byte {
 }
 
 // selfTestRegisters reads the ATA registers a CK_COND command returns in its
-// sense data: the ATA Status Return descriptor (09h) of descriptor-format
-// sense, or the fixed-format information fields. It returns the sector
+// sense data, as satRegisters does (fixed-format sense only with RECOVERED
+// ERROR, ATA PASS-THROUGH INFORMATION AVAILABLE). It returns the sector
 // count and status registers; ok is false when the sense has neither.
 func selfTestRegisters(sense []byte) (count, status byte, ok bool) {
-	if len(sense) < 8 {
+	r, err := satRegisters(sense)
+	if err != nil {
 		return 0, 0, false
 	}
-	switch sense[0] & 0x7F {
-	case 0x72, 0x73:
-		n := min(8+int(sense[7]), len(sense))
-		for i := 8; i+1 < n; {
-			l := int(sense[i+1])
-			if sense[i] == 0x09 && l >= 0x0C && i+14 <= n {
-				d := sense[i : i+14]
-				return d[5], d[13], true
-			}
-			i += 2 + l
-		}
-	case 0x70, 0x71:
-		// SAT: information bytes 3-6 hold error, status, device and count.
-		if len(sense) >= 7 {
-			return sense[6], sense[4], true
-		}
+	return r.Count, r.Status, true
+}
+
+// powerModeOfSense reads CHECK POWER MODE's answer from the sense data it
+// returned with CK_COND; ok is false when the sense holds no registers or
+// they are not the drive's answer (see powerModeOfRegs).
+func powerModeOfSense(sense []byte) (mode byte, ok bool) {
+	r, err := satRegisters(sense)
+	if err != nil {
+		return 0, false
 	}
-	return 0, 0, false
+	return powerModeOfRegs(r)
+}
+
+// selfTestPowerGate decides from CHECK POWER MODE's answer (mode, if
+// known) whether a self-test query may read the drive: asleep when it is
+// in standby; proceed false when the mode is not known and the drive may
+// be a spinning disk not known to be awake (mayWake false), which a SMART
+// read could spin up. Then smartctl, run with -n standby, is left to ask.
+func selfTestPowerGate(mode byte, known bool, mayWake func() bool) (asleep, proceed bool) {
+	if known {
+		return ataStandby(mode), !ataStandby(mode)
+	}
+	return false, mayWake()
 }
