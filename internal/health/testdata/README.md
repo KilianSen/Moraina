@@ -26,3 +26,10 @@ Self-tests (`smartctl -j -c -A -l selftest`), synthetic in the same way:
   done; an earlier extended test failed in segment 3.
 - `smartctl-selftest-standby.json`: the disk was asleep, `-n standby` left
   it so.
+
+macOS I/O counters, synthetic in the same way (written from the format of
+`ioreg -r -c IOBlockStorageDriver -d 2 -w0 -a`, not captured on a Mac):
+
+- `ioreg-blockstorage.plist`: an internal Apple SSD (disk0), an external
+  hard disk in a USB enclosure (disk4), and a driver with no media below it
+  (an empty card reader).

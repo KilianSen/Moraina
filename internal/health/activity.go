@@ -12,7 +12,8 @@ import (
 // spin it up unless it is known to be awake: its I/O counters, which the
 // OS keeps and answers without reaching the drive, moved within the last
 // activeWindow (Windows: IOCTL_DISK_PERFORMANCE, see activity_windows.go;
-// Linux: /sys/block/<dev>/stat, see activity_linux.go).
+// Linux: /sys/block/<dev>/stat, see activity_linux.go; macOS: the
+// IOBlockStorageDriver's Statistics, see ioreg.go).
 
 const (
 	// activeWindow is how recent a change of the counters must be for the

@@ -1,7 +1,7 @@
-//go:build !windows && !linux
+//go:build !windows && !linux && !darwin
 
 package health
 
-// nativeSelfTestOps has nothing natively on macOS and the BSDs (see the
-// package comment): smartctl runs the tests.
+// nativeSelfTestOps has nothing natively on the BSDs: smartctl runs the
+// tests.
 func nativeSelfTestOps() selfTestOps { return selfTestOps{} }
