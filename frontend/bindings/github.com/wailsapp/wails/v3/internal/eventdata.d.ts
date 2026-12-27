@@ -7,7 +7,7 @@ import type { Events } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import type * as main$0 from "../../../../../moraina/models.js";
+import type * as app$0 from "../../../../../moraina/internal/app/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import type * as scan$0 from "../../../../../moraina/internal/scan/models.js";
@@ -21,13 +21,13 @@ import type * as update$0 from "../../../../../moraina/internal/update/models.js
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
-            "app:launch": main$0.LaunchRequest;
-            "diskmap:progress": main$0.DiskMapProgress;
-            "dupes:progress": main$0.DupProgress;
-            "health:changed": main$0.DriveVerdict[] | null;
-            "scan:changed": main$0.LiveChange;
+            "app:launch": app$0.LaunchRequest;
+            "diskmap:progress": app$0.DiskMapProgress;
+            "dupes:progress": app$0.DupProgress;
+            "health:changed": app$0.DriveVerdict[] | null;
+            "scan:changed": app$0.LiveChange;
             "scan:insights": number;
-            "scan:live": main$0.LiveStatus;
+            "scan:live": app$0.LiveStatus;
             "scan:progress": scan$0.Progress;
             "settings:changed": settings$0.Settings;
             "snapshots:changed": string;

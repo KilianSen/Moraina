@@ -3,8 +3,8 @@ export {
   HealthService as Health,
   IntegrationService as Integration,
   UpdateService as Updates,
-} from "../../bindings/moraina";
-export type { DriveVerdict, HealthReport } from "../../bindings/moraina/models";
+} from "../../bindings/moraina/internal/app";
+export type { DriveVerdict, HealthReport } from "../../bindings/moraina/internal/app/models";
 export {
   type Attribute as SmartAttribute,
   type Health as HealthData,
@@ -23,19 +23,24 @@ export {
   type ETA as WearETA,
   type TrendWarning,
 } from "../../bindings/moraina/internal/health/models";
-export type { IntegrationStatus, LaunchRequest } from "../../bindings/moraina/models";
+export type { IntegrationStatus, LaunchRequest } from "../../bindings/moraina/internal/app/models";
 export type { Sample, Series } from "../../bindings/moraina/internal/history/models";
-export type { ScanInfo, StartupInfo, DeniedInfo } from "../../bindings/moraina/models";
-export { type LiveChange, LiveState, type LiveStatus } from "../../bindings/moraina/models";
-export type { CompareInfo, RecentScan } from "../../bindings/moraina/models";
-export type { ExportOptions, InsightsInfo } from "../../bindings/moraina/models";
+export type { ScanInfo, StartupInfo, DeniedInfo } from "../../bindings/moraina/internal/app/models";
+export { type LiveChange, LiveState, type LiveStatus } from "../../bindings/moraina/internal/app/models";
+export type { CompareInfo, RecentScan } from "../../bindings/moraina/internal/app/models";
+export type { ExportOptions, InsightsInfo } from "../../bindings/moraina/internal/app/models";
 export type { Insight, InsightGroup, InsightItem } from "../../bindings/moraina/internal/scan/models";
 export { Kind as Elevation } from "../../bindings/moraina/internal/elevate/models";
 export type { Item, TMNode, FileItem, ExtStat, Progress, Crumb } from "../../bindings/moraina/internal/scan/models";
 export type { CleanupGroup, CleanupItem } from "../../bindings/moraina/internal/scan/models";
 export type { Change, GrowthItem, Origin } from "../../bindings/moraina/internal/scan/models";
 export { type Rule, Safety } from "../../bindings/moraina/internal/patterns/models";
-export type { DiskMapCell, DiskMapCells, DiskMapProgress, DiskMapStatus } from "../../bindings/moraina/models";
+export type {
+  DiskMapCell,
+  DiskMapCells,
+  DiskMapProgress,
+  DiskMapStatus,
+} from "../../bindings/moraina/internal/app/models";
 export type {
   Advice,
   CellFile,

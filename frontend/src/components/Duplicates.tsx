@@ -14,7 +14,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { Disk, type Mode } from "../lib/api";
-import type { DupGroup, DupPage, DupProgress } from "../../bindings/moraina/models";
+import type { DupGroup, DupPage, DupProgress } from "../../bindings/moraina/internal/app/models";
 import { DupesProgress } from "../../bindings/events";
 import {
   MIN_SIZE_PRESETS,

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Protocol, SelfTestKind, SelfTestResult } from "../../bindings/moraina/internal/health/models";
 import type { SelfTestEntry, SelfTestStatus } from "../../bindings/moraina/internal/health/models";
-import type { HealthReport } from "../../bindings/moraina/models";
+import type { HealthReport } from "../../bindings/moraina/internal/app/models";
 
 const api = vi.hoisted(() => ({
   SelfTestStatus: vi.fn(),
