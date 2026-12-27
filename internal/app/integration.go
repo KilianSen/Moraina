@@ -528,6 +528,8 @@ type IntegrationStatus struct {
 	Elevated bool `json:"elevated"`
 	// HistoryPath is the history file.
 	HistoryPath string `json:"historyPath"`
+	// CommandLine: moraina and moraina-cli on the PATH (clitools.go).
+	CommandLine CommandLine `json:"commandLine"`
 }
 
 // errElevatedIntegration refuses to change registrations as administrator.
@@ -550,6 +552,7 @@ func (s *IntegrationService) Status() IntegrationStatus {
 		log.Printf("context menu: %v", err)
 	}
 	st.HistoryPath, _ = history.DefaultPath()
+	st.CommandLine = commandLineStatus()
 	return st
 }
 

@@ -36,6 +36,15 @@ export function HistoryAll(days: number, maxPoints: number): $CancellablePromise
 }
 
 /**
+ * InstallCommandLine links moraina and moraina-cli into /usr/local/bin
+ * (macOS; macOS asks for an administrator password). It returns the new
+ * status.
+ */
+export function InstallCommandLine(): $CancellablePromise<$models.IntegrationStatus> {
+    return $Call.ByID(1882426959);
+}
+
+/**
  * SetAutostart adds or removes the entry that starts Moraina, minimised to
  * the tray, when the user logs in. It returns the new status.
  */
@@ -64,4 +73,12 @@ export function Status(): $CancellablePromise<$models.IntegrationStatus> {
  */
 export function TestAlert(): $CancellablePromise<void> {
     return $Call.ByID(3179626909);
+}
+
+/**
+ * UninstallCommandLine removes the links InstallCommandLine made (any
+ * that point into a Moraina.app). It returns the new status.
+ */
+export function UninstallCommandLine(): $CancellablePromise<$models.IntegrationStatus> {
+    return $Call.ByID(3337722792);
 }

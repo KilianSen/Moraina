@@ -117,10 +117,45 @@ tasks:
       - wails3 tool lipo -output "{{.BIN_DIR}}/{{.APP_NAME}}" -input "{{.BIN_DIR}}/{{.APP_NAME}}-amd64" -input "{{.BIN_DIR}}/{{.APP_NAME}}-arm64"
       - rm -f "{{.BIN_DIR}}/{{.APP_NAME}}-amd64" "{{.BIN_DIR}}/{{.APP_NAME}}-arm64"
 
+  build:cli:
+    summary: Builds moraina-cli, which the `.app` bundle carries in Contents/MacOS
+    desc: |
+      Settings › Integration › Command line links it (and Moraina) into
+      /usr/local/bin (internal/app/clitools.go).
+    run: when_changed
+    cmds:
+      - go build -trimpath -buildvcs=false -ldflags="-w -s -X main.version={{.VERSION}}" -o "{{.OUTPUT}}" ./cmd/moraina-cli
+    vars:
+      DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}-cli'
+      OUTPUT: '{{ .OUTPUT | default .DEFAULT_OUTPUT }}'
+    env:
+      GOOS: darwin
+      CGO_ENABLED: '0'
+      GOARCH: '{{.ARCH | default ARCH}}'
+
+  build:cli:universal:
+    summary: Builds moraina-cli as a universal binary (arm64 + amd64)
+    deps:
+      - task: build:cli
+        vars:
+          ARCH: amd64
+          OUTPUT: "{{.BIN_DIR}}/{{.APP_NAME}}-cli-amd64"
+      - task: build:cli
+        vars:
+          ARCH: arm64
+          OUTPUT: "{{.BIN_DIR}}/{{.APP_NAME}}-cli-arm64"
+    cmds:
+      - cmd: lipo -create -output "{{.BIN_DIR}}/{{.APP_NAME}}-cli" "{{.BIN_DIR}}/{{.APP_NAME}}-cli-amd64" "{{.BIN_DIR}}/{{.APP_NAME}}-cli-arm64"
+        platforms: [darwin]
+      - cmd: wails3 tool lipo -output "{{.BIN_DIR}}/{{.APP_NAME}}-cli" -input "{{.BIN_DIR}}/{{.APP_NAME}}-cli-amd64" -input "{{.BIN_DIR}}/{{.APP_NAME}}-cli-arm64"
+        platforms: [linux, windows]
+      - rm -f "{{.BIN_DIR}}/{{.APP_NAME}}-cli-amd64" "{{.BIN_DIR}}/{{.APP_NAME}}-cli-arm64"
+
   package:
     summary: Packages the application into a `.app` bundle
     deps:
       - task: build
+      - task: build:cli
     cmds:
       - task: create:app:bundle
 
@@ -128,6 +163,7 @@ tasks:
     summary: Packages darwin universal binary (arm64 + amd64)
     deps:
       - task: build:universal
+      - task: build:cli:universal
     cmds:
       - task: create:app:bundle
 
@@ -173,6 +209,8 @@ tasks:
           cp build/darwin/Assets.car "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"
         fi
       - cp "{{.BIN_DIR}}/{{.APP_NAME}}" "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS"
+      # The command-line tool (build:cli), signed with the app below.
+      - cp "{{.BIN_DIR}}/{{.APP_NAME}}-cli" "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS"
       - cp build/darwin/Info.plist "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents"
       # The license and the third-party notices (go run ./tools/notices).
       - cp LICENSE THIRD-PARTY-NOTICES.md "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"

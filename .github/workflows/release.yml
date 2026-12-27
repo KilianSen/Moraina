@@ -259,6 +259,8 @@ jobs:
 
       - name: Package (Windows NSIS installer)
         if: runner.os == 'Windows'
+        # The installer carries moraina-cli.exe (windows:build:cli) and can
+        # put its folder on the PATH.
         run: |
           wails3 package
           mkdir -p dist
@@ -269,6 +271,8 @@ jobs:
 
       - name: Package (macOS universal .app)
         if: runner.os == 'macOS'
+        # The .app carries a universal moraina-cli in Contents/MacOS
+        # (darwin:build:cli:universal).
         run: |
           wails3 task darwin:package:universal
           mkdir -p dist

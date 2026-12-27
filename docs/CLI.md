@@ -4,9 +4,14 @@ Back to the [README](../README.md).
 
 `moraina-cli` scans from a terminal or over SSH, prints reports and saves
 scans the app can open. (It is a separate program because the Windows GUI
-cannot write to a console.) It comes with the Linux packages and as its own
-download (see [INSTALL.md](INSTALL.md#command-line-tool-only)); or
+cannot write to a console.) It comes with the Windows installer, the
+macOS app and the Linux packages, and as its own download (see
+[INSTALL.md](INSTALL.md#command-line-tool-only)); or
 `go install ./cmd/moraina-cli` from a checkout.
+
+On the PATH (Windows installer option, macOS **Settings › Integration ›
+Command line**, Linux packages), `moraina <folder>` opens the app on that
+folder, or a new tab in the running one.
 
 ```sh
 moraina-cli scan --depth 2 --top 10 C:\Users            # aligned table
