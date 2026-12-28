@@ -79,13 +79,17 @@ func replaceFile(target, staged string, want [32]byte, start func() error) ([]st
 // replaceBundle replaces the macOS app bundle at bundle with the .app in
 // the verified zip, then calls start with it. The zip is unpacked with
 // ditto (which keeps the bundle's symbolic links, modes and extended
-// attributes) into a folder beside the bundle, so that the bundle can be
-// renamed into place on the same volume. The quarantine attribute is
-// cleared on the new bundle only, which was verified. It returns the old
-// bundle, to be removed at the next start.
+// attributes) into a folder beside the bundle, on the same volume, and the
+// quarantine attribute is cleared on the new bundle only, which was
+// verified. The two bundles are then exchanged in one step (renamex_np
+// RENAME_SWAP), so that bundle is always a complete app even if Moraina is
+// stopped half-way, and the old one ends up in the unpacking folder; where
+// the volume cannot exchange them, the old bundle is moved into that
+// folder and the new one renamed into its place. If start fails the old
+// bundle goes back. It returns the unpacking folder, to be removed at the
+// next start (sweepLeftovers removes one an interrupted update left).
 func replaceBundle(bundle, zipPath string, start func(bundle string) error) ([]string, error) {
-	parent := filepath.Dir(bundle)
-	tmp, err := os.MkdirTemp(parent, ".moraina-update-*")
+	tmp, err := os.MkdirTemp(filepath.Dir(bundle), ".moraina-update-*")
 	if err != nil {
 		return nil, err
 	}
@@ -107,21 +111,40 @@ func replaceBundle(bundle, zipPath string, start func(bundle string) error) ([]s
 	}
 	//nolint:gosec // a fixed program; the path is the verified bundle we just unpacked
 	_ = exec.CommandContext(ctx, "/usr/bin/xattr", "-dr", "com.apple.quarantine", fresh).Run()
-	old := fmt.Sprintf("%s.old-%d", bundle, time.Now().UnixNano())
-	if err := os.Rename(bundle, old); err != nil {
-		return nil, err
-	}
-	if err := os.Rename(fresh, bundle); err != nil {
-		_ = os.Rename(old, bundle)
+	// exchange swaps the bundles; after it the old one is at fresh.
+	exchange := func() error { return swapDirs(fresh, bundle) }
+	if err := exchange(); errors.Is(err, errSwapUnsupported) {
+		// Two renames: for a moment there is no bundle at all.
+		aside := filepath.Join(tmp, "old-"+filepath.Base(bundle))
+		exchange = func() error {
+			if err := os.Rename(bundle, aside); err != nil {
+				return err
+			}
+			if err := os.Rename(fresh, bundle); err != nil {
+				_ = os.Rename(aside, bundle)
+				return err
+			}
+			fresh, aside = aside, fresh
+			return nil
+		}
+		if err := exchange(); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
 		return nil, err
 	}
 	if err := start(bundle); err != nil {
-		_ = os.Rename(bundle, fresh)
-		_ = os.Rename(old, bundle)
+		// Put the old bundle back: this instance goes on running.
+		if berr := exchange(); berr != nil {
+			// The new bundle stays: it is complete, it just did not
+			// start. The unpacking folder may hold the old one.
+			ok = true
+			return nil, errors.Join(err, fmt.Errorf("putting the old version back: %w", berr))
+		}
 		return nil, err
 	}
 	ok = true
-	return []string{old, tmp}, nil
+	return []string{tmp}, nil
 }
 
 // findApp returns the one .app bundle at the top of dir.
@@ -188,11 +211,27 @@ func writeAtomic(path string, data []byte) error {
 	return nil
 }
 
+// openCmd is open(1), which starts an updated app bundle.
+const openCmd = "/usr/bin/open"
+
 // startProcess starts path with args and does not wait for it. A new
 // AppImage gets the session's environment, not the one the old AppImage
-// set up (its variables point into the old one's mount).
+// set up (its variables point into the old one's mount). open(1) is waited
+// for: it ends as soon as LaunchServices has started the app, and fails if
+// it could not (a damaged bundle, a macOS too old for it), so that the old
+// bundle can go back.
 func startProcess(path string, args []string) error {
-	cmd := exec.CommandContext(context.Background(), path, args...) //nolint:gosec // our own exe, or open(1)
+	if path == openCmd {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // open(1) with our bundle
+		cmd.Env = appenv.ForChild()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("starting the new version: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	cmd := exec.CommandContext(context.Background(), path, args...) //nolint:gosec // our own exe
 	cmd.Dir = filepath.Dir(path)
 	cmd.Env = appenv.ForChild()
 	detach(cmd)
