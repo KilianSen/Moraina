@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -168,16 +167,30 @@ func TestPendingCap(t *testing.T) {
 // A rename within the tree is reported as one, with both paths also
 // reported as changed (Windows: an old name and a new name record, or for
 // a move to another folder the name removed and added there; Linux:
-// IN_MOVED_FROM and IN_MOVED_TO of one cookie).
+// IN_MOVED_FROM and IN_MOVED_TO of one cookie; macOS: two renamed events
+// of consecutive IDs, see renamedFrom).
 func TestWatchRename(t *testing.T) {
 	t.Run("in its folder", func(t *testing.T) { testWatchRename(t, "new") })
 	t.Run("to another folder", func(t *testing.T) { testWatchRename(t, filepath.Join("sub", "old")) })
+	t.Run("case only", func(t *testing.T) {
+		if !caseInsensitive(t) {
+			t.Skip("the temp folder is on a case-sensitive volume")
+		}
+		testWatchRename(t, "OLD")
+	})
+}
+
+// caseInsensitive reports whether the temp folder's volume ignores case.
+func caseInsensitive(t *testing.T) bool {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Stat(filepath.Join(dir, "A"))
+	return err == nil
 }
 
 func testWatchRename(t *testing.T, dest string) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("FSEvents pairs renames by a guess; see watch_darwin.go")
-	}
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

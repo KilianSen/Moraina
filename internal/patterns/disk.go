@@ -26,7 +26,7 @@ const maxGitignore = 256 << 10
 // Git keeps those files, and deleting the folder loses them). Only when the
 // folder itself is ignored ("build/") can nothing inside it come back.
 func (m *Matcher) readGitignore(file string) map[string]bool {
-	f, err := os.Open(file) //nolint:gosec // the .gitignore of a directory being scanned
+	f, err := openLocal(file)
 	if err != nil {
 		return nil
 	}

@@ -84,6 +84,12 @@ type Install struct {
 	Unwritable error
 }
 
+// noteError is an Install.Unwritable that is the whole note shown with
+// the update (it says what to do instead).
+type noteError string
+
+func (n noteError) Error() string { return string(n) }
+
 // Config sets up an Updater.
 type Config struct {
 	// Repo is the GitHub repository, "owner/name".
@@ -383,6 +389,9 @@ func (u *Updater) canInstall(rel *Release) (bool, string) {
 	if _, ok := rel.Asset(SumsName); !ok {
 		return false, "This release has no checksums, so Moraina does not install it: download it instead."
 	}
+	if note, ok := errors.AsType[noteError](in.Unwritable); ok {
+		return false, string(note)
+	}
 	if in.Unwritable != nil {
 		return false, "Moraina cannot replace itself where it is installed (" + in.Unwritable.Error() + "): download the new version."
 	}
@@ -580,7 +589,7 @@ func (u *Updater) apply(staged *Staged, want [32]byte, args []string) ([]string,
 		return replaceFile(in.Path, staged.Path, want, func() error { return u.cfg.Start(in.Path, args) })
 	case KindMacApp:
 		return replaceBundle(in.Path, staged.Path, func(bundle string) error {
-			return u.cfg.Start("/usr/bin/open", append([]string{"-n", bundle, "--args"}, args...))
+			return u.cfg.Start(openCmd, append([]string{"-n", bundle, "--args"}, args...))
 		})
 	case KindInstaller:
 		helper, err := u.copyHelper()
@@ -651,6 +660,7 @@ func (u *Updater) cleanup() {
 		}
 		u.st.Cleanup, changed = left, true
 	}
+	sweepLeftovers(u.cfg.Install, u.cfg.Now())
 	if st := u.st.Staged; st != nil {
 		// Installed already, or not a complete, signed download (made
 		// by an earlier version, or changed since): it goes, and a

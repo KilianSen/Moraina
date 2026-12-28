@@ -712,6 +712,7 @@ func listDirStd(path string, _ *volInfo) ([]entry, error) {
 		}
 		e.mtime = fi.ModTime().Unix()
 		e.hidden = stdHidden(e.name, fi)
+		e.cloud = stdCloud(fi)
 		switch {
 		case fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0:
 			e.link = true

@@ -28,7 +28,8 @@
 //     its own verdict, and as administrator its reliability counters, for
 //     disks the native reader got little from (see wmi_windows.go). A RAID
 //     controller's volume is reported as such.
-//   - macOS: diskutil's overall SMART verdict, smartctl for the rest (for
+//   - macOS: the IORegistry gives model and serial (ioreg_identity.go),
+//     diskutil the overall SMART verdict, smartctl the rest (for
 //     a disk that may rotate only while its I/O counters, the IORegistry's
 //     block storage statistics, show it in use: smartctl's -n standby does
 //     nothing there, see macos.go). The SMART data of internal Apple SSDs

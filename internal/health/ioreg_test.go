@@ -135,3 +135,15 @@ func TestSelfTesterMacPowerUnknown(t *testing.T) {
 		t.Errorf("SSD: calls %v, status %+v", calls, st)
 	}
 }
+
+func TestParseIoregStatisticsCaptured(t *testing.T) {
+	// Captured on an Apple silicon Mac with ioregArgs: the child IOMedia's
+	// BSD name is there only with -l.
+	m, err := parseIoregStatistics(fixture(t, "ioreg-blockstorage-apple-ssd.plist"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := m["disk0"]; !ok || c.reads == 0 || c.bytesRead == 0 {
+		t.Errorf("disk0: %+v %v (all: %v)", c, ok, m)
+	}
+}

@@ -40,6 +40,25 @@ grep -q "^  version: \"$numeric\"" config.yml || {
 cp linux/nfpm/nfpm.yaml linux/nfpm/nfpm.yaml.keep
 (cd .. && wails3 task common:update:build-assets)
 mv linux/nfpm/nfpm.yaml.keep linux/nfpm/nfpm.yaml
+# It also writes the iOS project, which Moraina does not build.
+rm -rf ios
+
+# The template puts its own LSMinimumSystemVersion into the Info.plist
+# files; stamp the one the macOS build targets (MACOS_MIN in
+# darwin/Taskfile.yml).
+macos_min=$(sed -nE "s/^  MACOS_MIN: '([0-9.]+)'.*/\1/p" darwin/Taskfile.yml)
+[[ $macos_min =~ ^[0-9]+\.[0-9]+$ ]] || {
+	echo "set-version: no MACOS_MIN in build/darwin/Taskfile.yml" >&2
+	exit 1
+}
+for f in darwin/Info.plist darwin/Info.dev.plist; do
+	sed -i.bak -E "/<key>LSMinimumSystemVersion<\/key>/{n;s/<string>[^<]*<\/string>/<string>$macos_min.0<\/string>/;}" "$f"
+	rm "$f.bak"
+	grep -A1 '<key>LSMinimumSystemVersion</key>' "$f" | grep -q "<string>$macos_min.0</string>" || {
+		echo "set-version: could not set LSMinimumSystemVersion in build/$f" >&2
+		exit 1
+	}
+done
 sed -i.bak -E "s/^version: \"[^\"]*\"/version: \"$full\"/" linux/nfpm/nfpm.yaml
 rm linux/nfpm/nfpm.yaml.bak
 

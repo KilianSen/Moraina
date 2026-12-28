@@ -75,5 +75,9 @@ func stdHidden(_ string, fi os.FileInfo) bool {
 	return false
 }
 
+// stdCloud is false: the portable lister leaves Windows placeholders to
+// listDir.
+func stdCloud(os.FileInfo) bool { return false }
+
 // isDotHidden is false on Windows, where attributes alone hide files.
 func isDotHidden(string) bool { return false }

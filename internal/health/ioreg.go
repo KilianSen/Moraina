@@ -11,7 +11,7 @@ import (
 
 // On macOS a disk's I/O counters are the Statistics of the
 // IOBlockStorageDriver above its IOMedia, as iostat reads them. They are
-// read from `ioreg -r -c IOBlockStorageDriver -d 2 -w0 -a` (see
+// read from `ioreg -r -c IOBlockStorageDriver -d 2 -l -w0 -a` (see
 // activity_darwin.go), which prints each driver with its child IOMedia
 // (and that one's BSD Name) as an XML property list. Kept free of build constraints so that its tests run
 // everywhere.
@@ -47,6 +47,16 @@ func parseIoregStatistics(b []byte, at time.Time) (map[string]ioCounters, error)
 		}
 	}
 	return out, nil
+}
+
+// macBSDName is the BSD name of a macOS device path: disk2 for disk2,
+// /dev/disk2 and /dev/rdisk2.
+func macBSDName(path string) string {
+	name := strings.TrimPrefix(path, "/dev/")
+	if strings.HasPrefix(name, "rdisk") {
+		name = name[1:]
+	}
+	return name
 }
 
 // countersOfStatistics reads an IOBlockStorageDriver's Statistics; ok is

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -144,8 +145,13 @@ func TestDirtyOf(t *testing.T) {
 		{Path: r + sep + "a" + sep + "y"},
 		{Path: r + sep + "b", Overflow: true},
 	})
-	want := []Dirty{{Path: r + sep + "a"}, {Path: r + sep + "b", Subtree: true}}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	want := []Dirty{
+		{Path: r + sep + "a"},
+		{Path: r + sep + "a" + sep + "x"},
+		{Path: r + sep + "a" + sep + "y"},
+		{Path: r + sep + "b", Subtree: true},
+	}
+	if !slices.Equal(got, want) {
 		t.Fatalf("dirtyOf = %v, want %v", got, want)
 	}
 }
