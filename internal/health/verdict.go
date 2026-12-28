@@ -50,7 +50,8 @@ const (
 )
 
 // spareMargin: spare blocks within this many points above their threshold
-// are worth watching.
+// are worth watching, once some are used: Apple SSDs report a threshold of
+// 99%, so a full 100% is not close to running out.
 const spareMargin = 10
 
 // Reason is one finding behind a verdict.
@@ -171,7 +172,7 @@ func selfReasons(h *Health, add addFunc) {
 		add(VerdictReplace, "Its spare blocks are used up (%d%% left, limit %d%%): it may soon switch to read-only.", *s, *t)
 	case cw&NVMeWarnSpare != 0:
 		add(VerdictReplace, "The drive reports that its spare blocks are below their limit: it may soon switch to read-only.")
-	case s != nil && t != nil && *t > 0 && *s < *t+spareMargin:
+	case s != nil && t != nil && *t > 0 && *s < *t+spareMargin && *s < 100:
 		add(VerdictWatch, "Only %d%% of its spare blocks are left; below %d%% it may switch to read-only.", *s, *t)
 	}
 	if cw&NVMeWarnReliability != 0 {
