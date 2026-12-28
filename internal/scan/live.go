@@ -147,18 +147,26 @@ func (l *Live) loop() {
 
 // dirtyOf turns changed paths into the folders whose listing changed: the
 // folder each path is in, and for an overflow the path's whole subtree.
+// The path itself is listed too: a folder whose permissions changed (made
+// unreadable, or readable again) reports only itself, and its own listing
+// is what changed. A path that is a file resolves to its folder (see
+// Tree.targets), so this adds no listing for files.
 func dirtyOf(events []watch.Event) []Dirty {
-	out := make([]Dirty, 0, len(events))
-	seen := make(map[Dirty]bool, len(events))
-	for _, e := range events {
-		d := Dirty{Path: filepath.Dir(e.Path)}
-		if e.Overflow {
-			d = Dirty{Path: e.Path, Subtree: true}
-		}
+	out := make([]Dirty, 0, 2*len(events))
+	seen := make(map[Dirty]bool, 2*len(events))
+	add := func(d Dirty) {
 		if !seen[d] {
 			seen[d] = true
 			out = append(out, d)
 		}
+	}
+	for _, e := range events {
+		if e.Overflow {
+			add(Dirty{Path: e.Path, Subtree: true})
+			continue
+		}
+		add(Dirty{Path: filepath.Dir(e.Path)})
+		add(Dirty{Path: e.Path})
 	}
 	return out
 }
