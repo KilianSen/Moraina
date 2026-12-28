@@ -72,6 +72,8 @@ func TestJudge(t *testing.T) {
 		{"wear 100", AdviceInput{Health: Health{PercentUsed: new(100), SmartPassed: new(true)}}, VerdictReplace, "used up its rated endurance"},
 		{"spare low", AdviceInput{Health: Health{AvailableSpare: new(5), AvailableSpareThreshold: new(10), CriticalWarning: new(1), PercentUsed: new(60)}}, VerdictReplace, "5% left, limit 10%"},
 		{"spare close", AdviceInput{Health: Health{AvailableSpare: new(15), AvailableSpareThreshold: new(10), CriticalWarning: new(0), PercentUsed: new(40)}}, VerdictWatch, "Only 15%"},
+		{"spare full, threshold 99 (Apple)", AdviceInput{Health: Health{AvailableSpare: new(100), AvailableSpareThreshold: new(99), CriticalWarning: new(0), PercentUsed: new(1), SmartPassed: new(true)}, Kind: drive.KindSSD}, VerdictGood, ""},
+		{"spare close, some used (Apple)", AdviceInput{Health: Health{AvailableSpare: new(99), AvailableSpareThreshold: new(99), CriticalWarning: new(0), PercentUsed: new(1)}}, VerdictWatch, "Only 99%"},
 		{"read only", AdviceInput{Health: Health{CriticalWarning: new(NVMeWarnReadOnly), PercentUsed: new(40)}}, VerdictReplace, "read-only"},
 		{"temperature bit", AdviceInput{Health: Health{CriticalWarning: new(NVMeWarnTemperature), Temperature: new(40), PercentUsed: new(1)}}, VerdictWatch, "too cold"},
 		{"nvme limit", AdviceInput{Health: Health{Temperature: new(72), TempWarning: new(70), PercentUsed: new(1), SmartPassed: new(true)}}, VerdictWatch, "the drive's warning limit"},
