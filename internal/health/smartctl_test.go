@@ -337,3 +337,52 @@ func TestSmartctlNoRotationRateHDD(t *testing.T) {
 		t.Errorf("231 named Temperature_Celsius read as wear: %d", *h.PercentUsed)
 	}
 }
+
+func TestSmartctlHarmlessMessage(t *testing.T) {
+	// smartctl 7.5 on an Apple silicon Mac's internal SSD: exit status 4.
+	const appleLog = "Read 1 entries from Error Information Log failed: GetLogPage failed: system=0x38, sub=0x0, code=745"
+	out := `{"smartctl":{"exit_status":4,"messages":[{"string":"` + appleLog + `","severity":"error"}]},` +
+		`"device":{"name":"disk0","protocol":"NVMe"},"model_name":"APPLE SSD AP0512Z",` +
+		`"smart_status":{"passed":true},"nvme_smart_health_information_log":{"percentage_used":1,"available_spare":100}}`
+	h, err := ParseSmartctl([]byte(out), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "darwin" {
+		if len(h.Notes) != 0 {
+			t.Errorf("notes: %q", h.Notes)
+		}
+	} else if len(h.Notes) != 1 || !strings.Contains(h.Notes[0], "Error Information Log") {
+		t.Errorf("notes: %q", h.Notes)
+	}
+	if h.PercentUsed == nil || *h.PercentUsed != 1 {
+		t.Errorf("data: %+v", h)
+	}
+
+	for _, c := range []struct {
+		goos, msg string
+		want      bool
+	}{
+		{"darwin", appleLog, true},
+		{"darwin", "Read 16 entries from Error Information Log failed: GetLogPage failed: system=0x38, sub=0x0, code=745", true},
+		{"linux", appleLog, false},
+		{"windows", appleLog, false},
+		{"darwin", "Read NVMe SMART/Health Information failed: GetLogPage failed: system=0x38, sub=0x0, code=745", false},
+		{"darwin", "Read Self-test Log failed: GetLogPage failed", false},
+		{"darwin", "", false},
+	} {
+		if got := harmlessSmartctlMessage(c.goos, c.msg); got != c.want {
+			t.Errorf("%s %q: %v", c.goos, c.msg, got)
+		}
+	}
+
+	// A real error next to it is kept.
+	out = strings.Replace(out, `"severity":"error"}]`, `"severity":"error"},{"string":"Read Self-test Log failed","severity":"error"}]`, 1)
+	h, err = ParseSmartctl([]byte(out), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Notes) != 1 || !strings.HasSuffix(h.Notes[0], "Read Self-test Log failed") {
+		t.Errorf("notes: %q", h.Notes)
+	}
+}

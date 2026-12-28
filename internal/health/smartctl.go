@@ -354,14 +354,29 @@ func ParseSmartctl(out []byte, exitCode int) (Health, error) {
 	if h.Protocol == ProtocolUnknown && len(h.Attributes) > 0 {
 		h.Protocol = ProtocolATA
 	}
-	if exitCode&ExitCommandFail != 0 && msg != "" {
-		h.note("smartctl: " + msg)
+	if exitCode&ExitCommandFail != 0 {
+		notes := slices.DeleteFunc(msgs, func(m string) bool { return harmlessSmartctlMessage(runtime.GOOS, m) })
+		if note := strings.Join(notes, "; "); note != "" {
+			h.note("smartctl: " + note)
+		}
 	}
 	if h.HasData() {
 		h.Source = SourceSmartctl
 		h.method("smartctl")
 	}
 	return h, nil
+}
+
+// harmlessSmartctlMessage reports whether smartctl's message m, on the OS
+// goos, is a known failure that says nothing about the drive. On macOS the
+// NVMe Error Information log is not passed through (Apple's NVMe driver
+// answers GetLogPage for it with an error, smartctl prints "Read 1 entries
+// from Error Information Log failed: GetLogPage failed: system=0x38,
+// sub=0x0, code=745" and sets exit bit 2): the SMART / Health log, which
+// holds the error count, is read all the same.
+func harmlessSmartctlMessage(goos, m string) bool {
+	return goos == "darwin" && strings.HasPrefix(m, "Read ") &&
+		strings.Contains(m, " entries from Error Information Log failed: GetLogPage failed")
 }
 
 // smartctlFailure explains a fatal exit status from smartctl's messages.
