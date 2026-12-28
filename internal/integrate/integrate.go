@@ -111,7 +111,7 @@ func NewWith(app App, opts Options) *Integrator {
 	case "windows":
 		return &Integrator{b: newWindows(app, opts.RegistryBase)}
 	case "darwin":
-		return &Integrator{b: &mac{app: app, home: home}}
+		return &Integrator{b: &mac{app: app, home: home, refresh: opts.Home == ""}}
 	case "linux", "freebsd", "openbsd", "netbsd", "dragonfly":
 		x := &xdg{app: app, config: opts.ConfigHome, data: opts.DataHome, has: opts.HasCommand}
 		if x.config == "" {

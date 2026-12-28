@@ -189,3 +189,25 @@ func TestUnsupported(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+// An executable whose path has characters that the files quote or escape
+// still counts as current.
+func TestCurrentWithOddPath(t *testing.T) {
+	app := App{Exe: `/Users/o'neil/Apps & "Tools" $x/Moraina.app/Contents/MacOS/Moraina`, Name: "Moraina", ID: "com.kiliansen.moraina"}
+	mac := NewWith(app, Options{GOOS: "darwin", Home: t.TempDir()})
+	cfg, data := t.TempDir(), t.TempDir()
+	linux := NewWith(app, Options{
+		GOOS: "linux", ConfigHome: cfg, DataHome: data,
+		HasCommand: func(string) bool { return true },
+	})
+	for name, in := range map[string]*Integrator{"darwin": mac, "linux": linux} {
+		if err := errors.Join(in.SetAutostart(true), in.SetContextMenu(true)); err != nil {
+			t.Fatal(err)
+		}
+		a, _ := in.Autostart()
+		c, _ := in.ContextMenu()
+		if !a.Installed || !a.Current || !c.Installed || !c.Current {
+			t.Errorf("%s: autostart %+v, context menu %+v", name, a, c)
+		}
+	}
+}
