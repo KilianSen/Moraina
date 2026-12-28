@@ -354,17 +354,21 @@ func ParseSmartctl(out []byte, exitCode int) (Health, error) {
 	if h.Protocol == ProtocolUnknown && len(h.Attributes) > 0 {
 		h.Protocol = ProtocolATA
 	}
-	if exitCode&ExitCommandFail != 0 {
-		notes := slices.DeleteFunc(msgs, func(m string) bool { return harmlessSmartctlMessage(runtime.GOOS, m) })
-		if note := strings.Join(notes, "; "); note != "" {
-			h.note("smartctl: " + note)
-		}
+	if note := smartctlNote(msgs); exitCode&ExitCommandFail != 0 && note != "" {
+		h.note("smartctl: " + note)
 	}
 	if h.HasData() {
 		h.Source = SourceSmartctl
 		h.method("smartctl")
 	}
 	return h, nil
+}
+
+// smartctlNote joins smartctl's messages into a note, leaving out those
+// that say nothing about the drive.
+func smartctlNote(msgs []string) string {
+	notes := slices.DeleteFunc(slices.Clone(msgs), func(m string) bool { return harmlessSmartctlMessage(runtime.GOOS, m) })
+	return strings.Join(notes, "; ")
 }
 
 // harmlessSmartctlMessage reports whether smartctl's message m, on the OS
