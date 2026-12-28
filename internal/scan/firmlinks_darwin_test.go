@@ -88,3 +88,50 @@ func TestScanRootFirmlinks(t *testing.T) {
 		t.Fatalf("/Users: flags %#x, want a folder that is read", n.flags.Load())
 	}
 }
+
+// TestScanSystemFirmlinks scans /System, a parent of the data volume's
+// mount point that holds firmlinks of its own (/System/Library/AssetsV2
+// and others), listing only the folders on the way to both paths:
+// /System/Library/AssetsV2 must be read and its data volume copy be a
+// link to it, while the data volume's Users is read (no firmlink to it is
+// in this scan).
+func TestScanSystemFirmlinks(t *testing.T) {
+	sysLib := filepath.Join(dataVolume, "System", "Library")
+	if _, err := os.Lstat(filepath.Join(sysLib, "AssetsV2")); err != nil {
+		t.Skipf("no AssetsV2 firmlink: %v", err)
+	}
+	read := map[string]bool{
+		"/System": true, "/System/Library": true, "/System/Volumes": true, dataVolume: true,
+		filepath.Join(dataVolume, "System"): true, sysLib: true,
+	}
+	list := func(path string, v *volInfo) ([]entry, error) {
+		if !read[path] {
+			return nil, nil
+		}
+		return listDir(path, v)
+	}
+	s, err := Start("/System", 1, Options{Workers: 1, OneFileSystem: true, list: list})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-s.Idle()
+	node := func(path string) (*Node, string) {
+		t.Helper()
+		id, ok := s.Tree.Lookup(path)
+		if !ok {
+			t.Fatalf("no node for %s", path)
+		}
+		s.Tree.mu.RLock()
+		defer s.Tree.mu.RUnlock()
+		return s.Tree.nodes[id], s.Tree.linkTargets[id]
+	}
+	if n, target := node(filepath.Join(sysLib, "AssetsV2")); !n.has(flagLink) || target != "/System/Library/AssetsV2" {
+		t.Fatalf("data volume's AssetsV2: flags %#x, target %q; want a link to /System/Library/AssetsV2", n.flags.Load(), target)
+	}
+	if n, _ := node("/System/Library/AssetsV2"); n.has(flagLink|flagMount) || !n.has(flagDir) {
+		t.Fatalf("/System/Library/AssetsV2: flags %#x, want a folder that is read", n.flags.Load())
+	}
+	if n, _ := node(filepath.Join(dataVolume, "Users")); n.has(flagLink|flagMount) || !n.has(flagDir) {
+		t.Fatalf("data volume's Users: flags %#x, want a folder that is read in a scan of /System", n.flags.Load())
+	}
+}
