@@ -146,7 +146,9 @@ func TestDirtyOf(t *testing.T) {
 		{Path: r + sep + "b", Overflow: true},
 	})
 	want := []Dirty{
-		{Path: r + sep + "a"}, {Path: r + sep + "a" + sep + "x"}, {Path: r + sep + "a" + sep + "y"},
+		{Path: r + sep + "a"},
+		{Path: r + sep + "a" + sep + "x"},
+		{Path: r + sep + "a" + sep + "y"},
 		{Path: r + sep + "b", Subtree: true},
 	}
 	if !slices.Equal(got, want) {

@@ -263,7 +263,7 @@ func caseRenamed(from, path string) bool {
 	if !strings.EqualFold(filepath.Dir(from), dir) {
 		return false
 	}
-	f, err := os.Open(dir)
+	f, err := os.Open(dir) //nolint:gosec // G304: the watched folder FSEvents reported a rename in
 	if err != nil {
 		return false
 	}
