@@ -127,11 +127,20 @@ func Trash(path string, want Expect, owner uintptr) error {
 }
 
 // spellings returns path as given and as the file system sees it
-// (realPath), and with a drive letter that stands for another place (a
-// subst or network drive, fsutil.DriveAlias) replaced by that place, each
-// once: rules about paths must hold for every name of an item.
+// (realPath), with a drive letter that stands for another place (a subst
+// or network drive, fsutil.DriveAlias) replaced by that place, and, on
+// macOS, a path on the data volume's mount point by its firmlinked name
+// (firmlinkAlias: /System/Volumes/Data/Users/me is /Users/me), each once:
+// rules about paths must hold for every name of an item.
 func spellings(path string) []string {
 	out := uniq(path, realPath(path))
+	for _, p := range out {
+		if a := firmlinkAlias(filepath.Clean(p)); a != "" && !slices.ContainsFunc(out, func(s string) bool {
+			return sameName(filepath.Clean(s), a)
+		}) {
+			out = append(out, a)
+		}
+	}
 	if a := fsutil.DriveAlias(filepath.Clean(path)); a != "" && !slices.ContainsFunc(out, func(s string) bool {
 		return sameName(filepath.Clean(s), a)
 	}) {
