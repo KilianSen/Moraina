@@ -53,7 +53,7 @@ func removeFromTrash(t *testing.T, p string) {
 	}
 	_ = filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
-			_ = os.Chmod(q, 0o700) //nolint:gosec // our own test folders, made writable to empty them
+			_ = os.Chmod(q, 0o700)
 		}
 		return nil
 	})
@@ -131,7 +131,7 @@ func TestTrashReal(t *testing.T) {
 		if err := os.Chmod(d, 0o555); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = os.Chmod(d, 0o700) }) //nolint:gosec // our own test folder
+		t.Cleanup(func() { _ = os.Chmod(d, 0o700) })
 		trashAndCheck(t, homeTrash, d, nil)
 	})
 

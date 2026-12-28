@@ -27,7 +27,7 @@ func TestMacFilesOnAMac(t *testing.T) {
 	// It writes its arguments after a moment: the Quick Action does not
 	// wait for it, so this also checks it outlives the workflow.
 	script := "#!/bin/sh\nsleep 1\nprintf '%s\\n' \"$@\" > " + shellQuote(got) + "\n"
-	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil { //nolint:gosec // a test stand-in for Moraina
+	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	in := NewWith(App{Exe: exe, Name: "Moraina", ID: "com.kiliansen.moraina"}, Options{Home: home})
@@ -76,7 +76,7 @@ func TestMacFilesOnAMac(t *testing.T) {
 		}
 		var args []byte
 		for range 50 {
-			if args, _ = os.ReadFile(got); len(args) > 0 { //nolint:gosec // the test's own file
+			if args, _ = os.ReadFile(got); len(args) > 0 {
 				break
 			}
 			time.Sleep(100 * time.Millisecond)
