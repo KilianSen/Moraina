@@ -1,6 +1,6 @@
 # Test data
 
-All files here are **synthetic**: written by hand from smartctl's JSON
+All files here but the captured ones listed at the end are **synthetic**: written by hand from smartctl's JSON
 output format (smartmontools 7.x, `smartctl -j -a`), not captured from real
 drives. Model names are real product names so that the vendor-specific
 rules (Samsung's attribute 177) are exercised; serial numbers are made up.
@@ -28,8 +28,16 @@ Self-tests (`smartctl -j -c -A -l selftest`), synthetic in the same way:
   it so.
 
 macOS I/O counters, synthetic in the same way (written from the format of
-`ioreg -r -c IOBlockStorageDriver -d 2 -w0 -a`, not captured on a Mac):
+`ioreg -r -c IOBlockStorageDriver -d 2 -l -w0 -a`, not captured on a Mac):
 
 - `ioreg-blockstorage.plist`: an internal Apple SSD (disk0), an external
   hard disk in a USB enclosure (disk4), and a driver with no media below it
   (an empty card reader).
+
+Captured on an Apple silicon Mac (macOS 27, internal APPLE SSD AP0512Z),
+with the serial number replaced by `FAKESERIAL000001` and every UUID by
+zeros:
+
+- `ioreg-blockstorage-apple-ssd.plist`: `ioreg -r -c IOBlockStorageDriver
+  -d 2 -l -w0 -a`, the I/O counters (the child IOMedia's BSD name is
+  printed only with `-l`).
