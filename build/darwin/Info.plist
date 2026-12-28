@@ -21,7 +21,7 @@
 		<key>CFBundleVersion</key>
 		<string>0.1.0</string>
 		<key>LSMinimumSystemVersion</key>
-		<string>12.0.0</string>
+		<string>13.0.0</string>
 		<key>NSAppleEventsUsageDescription</key>
 		<string>Moraina asks Finder to move the items you choose to the Trash, so that Finder can put them back.</string>
 		<key>NSHighResolutionCapable</key>
