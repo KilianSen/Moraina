@@ -1,6 +1,10 @@
 package drive
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 const diskutilPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -66,5 +70,39 @@ func TestFromPlist(t *testing.T) {
 func TestParsePlistGarbage(t *testing.T) {
 	if d := parsePlistDict([]byte("not xml <<<")); len(d) != 0 {
 		t.Errorf("got %v", d)
+	}
+}
+
+func TestModelFrom(t *testing.T) {
+	// Captured on an Apple silicon Mac (UUIDs replaced): "/" is mounted
+	// from a snapshot of an APFS volume, which names no medium; its
+	// container disk3 names the drive.
+	read := func(name string) map[string]string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsePlistDict(b)
+	}
+	root := read("diskutil-info-root-snapshot.plist")
+	info := fromPlist(root)
+	if info.Model != "" || info.Device != "disk3" || info.Kind != KindSSD || info.Bus != "NVMe" || info.SMARTStatus != "Verified" {
+		t.Errorf("snapshot: %+v", info)
+	}
+	if got := modelFrom(info, root); got != "disk3" {
+		t.Errorf("snapshot: ask %q, want disk3", got)
+	}
+	container := read("diskutil-info-apfs-container.plist")
+	info = fromPlist(container)
+	if info.Model != "APPLE SSD AP0512Z" || info.Device != "disk3" {
+		t.Errorf("container: %+v", info)
+	}
+	if got := modelFrom(info, container); got != "" {
+		t.Errorf("container: ask %q", got)
+	}
+	// A whole disk without a name is not asked again.
+	if got := modelFrom(Info{Device: "disk4"}, map[string]string{"DeviceIdentifier": "disk4"}); got != "" {
+		t.Errorf("whole disk: ask %q", got)
 	}
 }

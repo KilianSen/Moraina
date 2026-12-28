@@ -105,3 +105,15 @@ func fromPlist(d map[string]string) Info {
 	}
 	return info
 }
+
+// modelFrom returns the whole disk to ask for the medium's name of the
+// disk diskutil described in d (read into info), "" if d named it. An APFS
+// volume and its snapshots (the system volume "/" is mounted from one)
+// name none (MediaName ""); their container, the ParentWholeDisk, gives
+// the drive's.
+func modelFrom(info Info, d map[string]string) string {
+	if info.Model != "" || info.Device == "" || info.Device == d["DeviceIdentifier"] {
+		return ""
+	}
+	return info.Device
+}
