@@ -1,0 +1,1058 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<dict>
+		<key>Device Characteristics</key>
+		<dict>
+			<key>Medium Type</key>
+			<string>Solid State</string>
+			<key>Product Name</key>
+			<string>APPLE SSD AP0512Z</string>
+			<key>Product Revision Level</key>
+			<string>241.60.3</string>
+			<key>Serial Number</key>
+			<string>FAKESERIAL000001</string>
+			<key>Vendor Name</key>
+			<string></string>
+		</dict>
+		<key>EmbeddedDeviceTypeRoot</key>
+		<true/>
+		<key>Encryption</key>
+		<true/>
+		<key>IOCFPlugInTypes</key>
+		<dict>
+			<key>00000000-0000-0000-0000-000000000000</key>
+			<string>NVMeSMARTLib.plugin</string>
+		</dict>
+		<key>IOMaximumBlockCountRead</key>
+		<integer>256</integer>
+		<key>IOMaximumBlockCountWrite</key>
+		<integer>256</integer>
+		<key>IOMaximumByteCountRead</key>
+		<integer>1048576</integer>
+		<key>IOMaximumByteCountWrite</key>
+		<integer>1048576</integer>
+		<key>IOMaximumSegmentByteCountRead</key>
+		<integer>1048576</integer>
+		<key>IOMaximumSegmentByteCountWrite</key>
+		<integer>1048576</integer>
+		<key>IOMaximumSegmentCountRead</key>
+		<integer>256</integer>
+		<key>IOMaximumSegmentCountWrite</key>
+		<integer>256</integer>
+		<key>IOMinimumSegmentAlignmentByteCount</key>
+		<integer>4096</integer>
+		<key>IOObjectClass</key>
+		<string>IOEmbeddedNVMeBlockDevice</string>
+		<key>IOObjectRetainCount</key>
+		<integer>10</integer>
+		<key>IORegistryEntryChildren</key>
+		<array>
+			<dict>
+				<key>CFBundleIdentifier</key>
+				<string>com.apple.iokit.IOStorageFamily</string>
+				<key>CFBundleIdentifierKernel</key>
+				<string>com.apple.iokit.IOStorageFamily</string>
+				<key>IOClass</key>
+				<string>IOBlockStorageDriver</string>
+				<key>IOGeneralInterest</key>
+				<string>IOCommand is not serializable</string>
+				<key>IOMatchCategory</key>
+				<string>IODefaultMatchCategory</string>
+				<key>IOMatchedAtBoot</key>
+				<true/>
+				<key>IOObjectClass</key>
+				<string>IOBlockStorageDriver</string>
+				<key>IOObjectRetainCount</key>
+				<integer>12</integer>
+				<key>IOPersonalityPublisher</key>
+				<string>com.apple.iokit.IOStorageFamily</string>
+				<key>IOPowerManagement</key>
+				<dict>
+					<key>CapabilityFlags</key>
+					<integer>0</integer>
+					<key>CurrentPowerState</key>
+					<integer>0</integer>
+				</dict>
+				<key>IOProbeScore</key>
+				<integer>0</integer>
+				<key>IOPropertyMatch</key>
+				<dict>
+					<key>device-type</key>
+					<string>Generic</string>
+				</dict>
+				<key>IOProviderClass</key>
+				<string>IOBlockStorageDevice</string>
+				<key>IORegistryEntryChildren</key>
+				<array>
+					<dict>
+						<key>BSD Major</key>
+						<integer>1</integer>
+						<key>BSD Minor</key>
+						<integer>0</integer>
+						<key>BSD Name</key>
+						<string>disk0</string>
+						<key>BSD Unit</key>
+						<integer>0</integer>
+						<key>Content</key>
+						<string>GUID_partition_scheme</string>
+						<key>Content Hint</key>
+						<string></string>
+						<key>Ejectable</key>
+						<false/>
+						<key>IOBusyInterest</key>
+						<string>IOCommand is not serializable</string>
+						<key>IOGeneralInterest</key>
+						<string>IOCommand is not serializable</string>
+						<key>IOMediaIcon</key>
+						<dict>
+							<key>CFBundleIdentifier</key>
+							<string>com.apple.iokit.IOStorageFamily</string>
+							<key>IOBundleResourceFile</key>
+							<string>Internal.icns</string>
+						</dict>
+						<key>IOObjectClass</key>
+						<string>IOMedia</string>
+						<key>IOObjectRetainCount</key>
+						<integer>12</integer>
+						<key>IORegistryEntryChildren</key>
+						<array>
+							<dict>
+								<key>CFBundleIdentifier</key>
+								<string>com.apple.iokit.IOStorageFamily</string>
+								<key>CFBundleIdentifierKernel</key>
+								<string>com.apple.iokit.IOStorageFamily</string>
+								<key>IOClass</key>
+								<string>IOMediaBSDClient</string>
+								<key>IOMatchCategory</key>
+								<string>IOMediaBSDClient</string>
+								<key>IOMatchedAtBoot</key>
+								<true/>
+								<key>IOObjectClass</key>
+								<string>IOMediaBSDClient</string>
+								<key>IOObjectRetainCount</key>
+								<integer>6</integer>
+								<key>IOPersonalityPublisher</key>
+								<string>com.apple.iokit.IOStorageFamily</string>
+								<key>IOProbeScore</key>
+								<integer>30000</integer>
+								<key>IOProviderClass</key>
+								<string>IOMedia</string>
+								<key>IORegistryEntryID</key>
+								<integer>4294969813</integer>
+								<key>IORegistryEntryName</key>
+								<string>IOMediaBSDClient</string>
+								<key>IOResourceMatch</key>
+								<string>IOBSD</string>
+								<key>IOServiceBusyState</key>
+								<integer>0</integer>
+								<key>IOServiceBusyTime</key>
+								<integer>566041</integer>
+								<key>IOServiceState</key>
+								<integer>30</integer>
+							</dict>
+							<dict>
+								<key>CFBundleIdentifier</key>
+								<string>com.apple.iokit.IOStorageFamily</string>
+								<key>CFBundleIdentifierKernel</key>
+								<string>com.apple.iokit.IOStorageFamily</string>
+								<key>Content Mask</key>
+								<string>GUID_partition_scheme</string>
+								<key>IOClass</key>
+								<string>IOGUIDPartitionScheme</string>
+								<key>IOMatchCategory</key>
+								<string>IOStorage</string>
+								<key>IOMatchedAtBoot</key>
+								<true/>
+								<key>IOObjectClass</key>
+								<string>IOGUIDPartitionScheme</string>
+								<key>IOObjectRetainCount</key>
+								<integer>8</integer>
+								<key>IOPersonalityPublisher</key>
+								<string>com.apple.iokit.IOStorageFamily</string>
+								<key>IOProbeScore</key>
+								<integer>4000</integer>
+								<key>IOPropertyMatch</key>
+								<dict>
+									<key>Whole</key>
+									<true/>
+								</dict>
+								<key>IOProviderClass</key>
+								<string>IOMedia</string>
+								<key>IORegistryEntryChildren</key>
+								<array>
+									<dict>
+										<key>BSD Major</key>
+										<integer>1</integer>
+										<key>BSD Minor</key>
+										<integer>3</integer>
+										<key>BSD Name</key>
+										<string>disk0s1</string>
+										<key>BSD Unit</key>
+										<integer>0</integer>
+										<key>Base</key>
+										<integer>24576</integer>
+										<key>Content</key>
+										<string>00000000-0000-0000-0000-000000000000</string>
+										<key>Content Hint</key>
+										<string>00000000-0000-0000-0000-000000000000</string>
+										<key>Ejectable</key>
+										<false/>
+										<key>GPT Attributes</key>
+										<integer>0</integer>
+										<key>IOBusyInterest</key>
+										<string>IOCommand is not serializable</string>
+										<key>IOGeneralInterest</key>
+										<string>IOCommand is not serializable</string>
+										<key>IOObjectClass</key>
+										<string>IOMedia</string>
+										<key>IOObjectRetainCount</key>
+										<integer>12</integer>
+										<key>IORegistryEntryChildren</key>
+										<array>
+											<dict>
+												<key>CFBundleIdentifier</key>
+												<string>com.apple.iokit.IOStorageFamily</string>
+												<key>CFBundleIdentifierKernel</key>
+												<string>com.apple.iokit.IOStorageFamily</string>
+												<key>IOClass</key>
+												<string>IOMediaBSDClient</string>
+												<key>IOMatchCategory</key>
+												<string>IOMediaBSDClient</string>
+												<key>IOMatchedAtBoot</key>
+												<true/>
+												<key>IOObjectClass</key>
+												<string>IOMediaBSDClient</string>
+												<key>IOObjectRetainCount</key>
+												<integer>6</integer>
+												<key>IOPersonalityPublisher</key>
+												<string>com.apple.iokit.IOStorageFamily</string>
+												<key>IOProbeScore</key>
+												<integer>30000</integer>
+												<key>IOProviderClass</key>
+												<string>IOMedia</string>
+												<key>IORegistryEntryID</key>
+												<integer>4294969826</integer>
+												<key>IORegistryEntryName</key>
+												<string>IOMediaBSDClient</string>
+												<key>IOResourceMatch</key>
+												<string>IOBSD</string>
+												<key>IOServiceBusyState</key>
+												<integer>0</integer>
+												<key>IOServiceBusyTime</key>
+												<integer>733708</integer>
+												<key>IOServiceState</key>
+												<integer>30</integer>
+											</dict>
+											<dict>
+												<key>APFSComposited</key>
+												<false/>
+												<key>CFBundleIdentifier</key>
+												<string>com.apple.filesystems.apfs</string>
+												<key>CFBundleIdentifierKernel</key>
+												<string>com.apple.filesystems.apfs</string>
+												<key>IOClass</key>
+												<string>AppleAPFSContainerScheme</string>
+												<key>IOGeneralInterest</key>
+												<string>IOCommand is not serializable</string>
+												<key>IOMatchCategory</key>
+												<string>IOStorage</string>
+												<key>IOMatchedAtBoot</key>
+												<true/>
+												<key>IOObjectClass</key>
+												<string>AppleAPFSContainerScheme</string>
+												<key>IOObjectRetainCount</key>
+												<integer>7</integer>
+												<key>IOPersonalityPublisher</key>
+												<string>com.apple.filesystems.apfs</string>
+												<key>IOProbeScore</key>
+												<integer>2000</integer>
+												<key>IOPropertyMatch</key>
+												<array>
+													<dict>
+														<key>Content Hint</key>
+														<string>00000000-0000-0000-0000-000000000000</string>
+													</dict>
+												</array>
+												<key>IOProviderClass</key>
+												<string>IOMedia</string>
+												<key>IORegistryEntryChildren</key>
+												<array>
+													<dict>
+														<key>BSD Major</key>
+														<integer>1</integer>
+														<key>BSD Minor</key>
+														<integer>4</integer>
+														<key>BSD Name</key>
+														<string>disk1</string>
+														<key>BSD Unit</key>
+														<integer>1</integer>
+														<key>Content</key>
+														<string>00000000-0000-0000-0000-000000000000</string>
+														<key>Content Hint</key>
+														<string>00000000-0000-0000-0000-000000000000</string>
+														<key>Ejectable</key>
+														<false/>
+														<key>EncryptionBlockSize</key>
+														<integer>4096</integer>
+														<key>IOBusyInterest</key>
+														<string>IOCommand is not serializable</string>
+														<key>IOGeneralInterest</key>
+														<string>IOCommand is not serializable</string>
+														<key>IOObjectClass</key>
+														<string>AppleAPFSMedia</string>
+														<key>IOObjectRetainCount</key>
+														<integer>11</integer>
+														<key>IORegistryEntryID</key>
+														<integer>4294969830</integer>
+														<key>IORegistryEntryName</key>
+														<string>AppleAPFSMedia</string>
+														<key>IOServiceBusyState</key>
+														<integer>0</integer>
+														<key>IOServiceBusyTime</key>
+														<integer>18256791</integer>
+														<key>IOServiceState</key>
+														<integer>30</integer>
+														<key>IOStorageFeatures</key>
+														<dict>
+															<key>Barrier</key>
+															<true/>
+															<key>Priority</key>
+															<true/>
+															<key>QueuedFlush</key>
+															<true/>
+															<key>Unmap</key>
+															<true/>
+														</dict>
+														<key>Leaf</key>
+														<false/>
+														<key>Logical Block Size</key>
+														<integer>4096</integer>
+														<key>OSInternal</key>
+														<true/>
+														<key>Open</key>
+														<true/>
+														<key>Physical Block Size</key>
+														<integer>4096</integer>
+														<key>Preferred Block Size</key>
+														<integer>4096</integer>
+														<key>Removable</key>
+														<false/>
+														<key>Size</key>
+														<integer>524288000</integer>
+														<key>UUID</key>
+														<string>00000000-0000-0000-0000-000000000000</string>
+														<key>Whole</key>
+														<true/>
+														<key>Writable</key>
+														<true/>
+													</dict>
+												</array>
+												<key>IORegistryEntryID</key>
+												<integer>4294969827</integer>
+												<key>IORegistryEntryName</key>
+												<string>AppleAPFSContainerScheme</string>
+												<key>IOServiceBusyState</key>
+												<integer>0</integer>
+												<key>IOServiceBusyTime</key>
+												<integer>18064250</integer>
+												<key>IOServiceState</key>
+												<integer>0</integer>
+												<key>Statistics</key>
+												<dict>
+													<key>Bytes (Read)</key>
+													<integer>8540160</integer>
+													<key>Bytes (Write)</key>
+													<integer>4075520</integer>
+													<key>Operations (Read)</key>
+													<integer>2000</integer>
+													<key>Operations (Write)</key>
+													<integer>469</integer>
+												</dict>
+											</dict>
+										</array>
+										<key>IORegistryEntryID</key>
+										<integer>4294969819</integer>
+										<key>IORegistryEntryLocation</key>
+										<string>1</string>
+										<key>IORegistryEntryName</key>
+										<string>iBootSystemContainer</string>
+										<key>IOServiceBusyState</key>
+										<integer>0</integer>
+										<key>IOServiceBusyTime</key>
+										<integer>19689416</integer>
+										<key>IOServiceState</key>
+										<integer>30</integer>
+										<key>Leaf</key>
+										<false/>
+										<key>Open</key>
+										<true/>
+										<key>Partition ID</key>
+										<integer>1</integer>
+										<key>Preferred Block Size</key>
+										<integer>4096</integer>
+										<key>Removable</key>
+										<false/>
+										<key>Size</key>
+										<integer>524288000</integer>
+										<key>TierType</key>
+										<string>Main</string>
+										<key>UUID</key>
+										<string>00000000-0000-0000-0000-000000000000</string>
+										<key>Whole</key>
+										<false/>
+										<key>Writable</key>
+										<true/>
+									</dict>
+									<dict>
+										<key>BSD Major</key>
+										<integer>1</integer>
+										<key>BSD Minor</key>
+										<integer>1</integer>
+										<key>BSD Name</key>
+										<string>disk0s2</string>
+										<key>BSD Unit</key>
+										<integer>0</integer>
+										<key>Base</key>
+										<integer>524312576</integer>
+										<key>Content</key>
+										<string>00000000-0000-0000-0000-000000000000</string>
+										<key>Content Hint</key>
+										<string>00000000-0000-0000-0000-000000000000</string>
+										<key>Ejectable</key>
+										<false/>
+										<key>GPT Attributes</key>
+										<integer>0</integer>
+										<key>IOBusyInterest</key>
+										<string>IOCommand is not serializable</string>
+										<key>IOGeneralInterest</key>
+										<string>IOCommand is not serializable</string>
+										<key>IOObjectClass</key>
+										<string>IOMedia</string>
+										<key>IOObjectRetainCount</key>
+										<integer>12</integer>
+										<key>IORegistryEntryChildren</key>
+										<array>
+											<dict>
+												<key>CFBundleIdentifier</key>
+												<string>com.apple.iokit.IOStorageFamily</string>
+												<key>CFBundleIdentifierKernel</key>
+												<string>com.apple.iokit.IOStorageFamily</string>
+												<key>IOClass</key>
+												<string>IOMediaBSDClient</string>
+												<key>IOMatchCategory</key>
+												<string>IOMediaBSDClient</string>
+												<key>IOMatchedAtBoot</key>
+												<true/>
+												<key>IOObjectClass</key>
+												<string>IOMediaBSDClient</string>
+												<key>IOObjectRetainCount</key>
+												<integer>6</integer>
+												<key>IOPersonalityPublisher</key>
+												<string>com.apple.iokit.IOStorageFamily</string>
+												<key>IOProbeScore</key>
+												<integer>30000</integer>
+												<key>IOProviderClass</key>
+												<string>IOMedia</string>
+												<key>IORegistryEntryID</key>
+												<integer>4294969822</integer>
+												<key>IORegistryEntryName</key>
+												<string>IOMediaBSDClient</string>
+												<key>IOResourceMatch</key>
+												<string>IOBSD</string>
+												<key>IOServiceBusyState</key>
+												<integer>0</integer>
+												<key>IOServiceBusyTime</key>
+												<integer>334791</integer>
+												<key>IOServiceState</key>
+												<integer>30</integer>
+											</dict>
+											<dict>
+												<key>APFSComposited</key>
+												<false/>
+												<key>CFBundleIdentifier</key>
+												<string>com.apple.filesystems.apfs</string>
+												<key>CFBundleIdentifierKernel</key>
+												<string>com.apple.filesystems.apfs</string>
+												<key>IOClass</key>
+												<string>AppleAPFSContainerScheme</string>
+												<key>IOGeneralInterest</key>
+												<string>IOCommand is not serializable</string>
+												<key>IOMatchCategory</key>
+												<string>IOStorage</string>
+												<key>IOMatchedAtBoot</key>
+												<true/>
+												<key>IOObjectClass</key>
+												<string>AppleAPFSContainerScheme</string>
+												<key>IOObjectRetainCount</key>
+												<integer>7</integer>
+												<key>IOPersonalityPublisher</key>
+												<string>com.apple.filesystems.apfs</string>
+												<key>IOProbeScore</key>
+												<integer>2000</integer>
+												<key>IOPropertyMatch</key>
+												<array>
+													<dict>
+														<key>Content Hint</key>
+														<string>00000000-0000-0000-0000-000000000000</string>
+													</dict>
+												</array>
+												<key>IOProviderClass</key>
+												<string>IOMedia</string>
+												<key>IORegistryEntryChildren</key>
+												<array>
+													<dict>
+														<key>BSD Major</key>
+														<integer>1</integer>
+														<key>BSD Minor</key>
+														<integer>12</integer>
+														<key>BSD Name</key>
+														<string>disk3</string>
+														<key>BSD Unit</key>
+														<integer>3</integer>
+														<key>Content</key>
+														<string>00000000-0000-0000-0000-000000000000</string>
+														<key>Content Hint</key>
+														<string>00000000-0000-0000-0000-000000000000</string>
+														<key>Ejectable</key>
+														<false/>
+														<key>EncryptionBlockSize</key>
+														<integer>4096</integer>
+														<key>IOBusyInterest</key>
+														<string>IOCommand is not serializable</string>
+														<key>IOGeneralInterest</key>
+														<string>IOCommand is not serializable</string>
+														<key>IOObjectClass</key>
+														<string>AppleAPFSMedia</string>
+														<key>IOObjectRetainCount</key>
+														<integer>11</integer>
+														<key>IORegistryEntryID</key>
+														<integer>4294969828</integer>
+														<key>IORegistryEntryName</key>
+														<string>AppleAPFSMedia</string>
+														<key>IOServiceBusyState</key>
+														<integer>0</integer>
+														<key>IOServiceBusyTime</key>
+														<integer>83232458</integer>
+														<key>IOServiceState</key>
+														<integer>30</integer>
+														<key>IOStorageFeatures</key>
+														<dict>
+															<key>Barrier</key>
+															<true/>
+															<key>Priority</key>
+															<true/>
+															<key>QueuedFlush</key>
+															<true/>
+															<key>Unmap</key>
+															<true/>
+														</dict>
+														<key>Leaf</key>
+														<false/>
+														<key>Logical Block Size</key>
+														<integer>4096</integer>
+														<key>Open</key>
+														<true/>
+														<key>Physical Block Size</key>
+														<integer>4096</integer>
+														<key>Preferred Block Size</key>
+														<integer>4096</integer>
+														<key>Removable</key>
+														<false/>
+														<key>Size</key>
+														<integer>494384795648</integer>
+														<key>UUID</key>
+														<string>00000000-0000-0000-0000-000000000000</string>
+														<key>Whole</key>
+														<true/>
+														<key>Writable</key>
+														<true/>
+													</dict>
+												</array>
+												<key>IORegistryEntryID</key>
+												<integer>4294969823</integer>
+												<key>IORegistryEntryName</key>
+												<string>AppleAPFSContainerScheme</string>
+												<key>IOServiceBusyState</key>
+												<integer>0</integer>
+												<key>IOServiceBusyTime</key>
+												<integer>83226750</integer>
+												<key>IOServiceState</key>
+												<integer>0</integer>
+												<key>Statistics</key>
+												<dict>
+													<key>Bytes (Read)</key>
+													<integer>129197813760</integer>
+													<key>Bytes (Write)</key>
+													<integer>64519565312</integer>
+													<key>Operations (Read)</key>
+													<integer>12344312</integer>
+													<key>Operations (Write)</key>
+													<integer>1932349</integer>
+												</dict>
+											</dict>
+										</array>
+										<key>IORegistryEntryID</key>
+										<integer>4294969820</integer>
+										<key>IORegistryEntryLocation</key>
+										<string>2</string>
+										<key>IORegistryEntryName</key>
+										<string>Container</string>
+										<key>IOServiceBusyState</key>
+										<integer>0</integer>
+										<key>IOServiceBusyTime</key>
+										<integer>84065958</integer>
+										<key>IOServiceState</key>
+										<integer>30</integer>
+										<key>Leaf</key>
+										<false/>
+										<key>Open</key>
+										<true/>
+										<key>Partition ID</key>
+										<integer>2</integer>
+										<key>Preferred Block Size</key>
+										<integer>4096</integer>
+										<key>Removable</key>
+										<false/>
+										<key>Size</key>
+										<integer>494384795648</integer>
+										<key>TierType</key>
+										<string>Main</string>
+										<key>UUID</key>
+										<string>00000000-0000-0000-0000-000000000000</string>
+										<key>Whole</key>
+										<false/>
+										<key>Writable</key>
+										<true/>
+									</dict>
+									<dict>
+										<key>BSD Major</key>
+										<integer>1</integer>
+										<key>BSD Minor</key>
+										<integer>2</integer>
+										<key>BSD Name</key>
+										<string>disk0s3</string>
+										<key>BSD Unit</key>
+										<integer>0</integer>
+										<key>Base</key>
+										<integer>494909108224</integer>
+										<key>Content</key>
+										<string>00000000-0000-0000-0000-000000000000</string>
+										<key>Content Hint</key>
+										<string>00000000-0000-0000-0000-000000000000</string>
+										<key>Ejectable</key>
+										<false/>
+										<key>GPT Attributes</key>
+										<integer>0</integer>
+										<key>IOBusyInterest</key>
+										<string>IOCommand is not serializable</string>
+										<key>IOGeneralInterest</key>
+										<string>IOCommand is not serializable</string>
+										<key>IOObjectClass</key>
+										<string>IOMedia</string>
+										<key>IOObjectRetainCount</key>
+										<integer>11</integer>
+										<key>IORegistryEntryChildren</key>
+										<array>
+											<dict>
+												<key>CFBundleIdentifier</key>
+												<string>com.apple.iokit.IOStorageFamily</string>
+												<key>CFBundleIdentifierKernel</key>
+												<string>com.apple.iokit.IOStorageFamily</string>
+												<key>IOClass</key>
+												<string>IOMediaBSDClient</string>
+												<key>IOMatchCategory</key>
+												<string>IOMediaBSDClient</string>
+												<key>IOMatchedAtBoot</key>
+												<true/>
+												<key>IOObjectClass</key>
+												<string>IOMediaBSDClient</string>
+												<key>IOObjectRetainCount</key>
+												<integer>6</integer>
+												<key>IOPersonalityPublisher</key>
+												<string>com.apple.iokit.IOStorageFamily</string>
+												<key>IOProbeScore</key>
+												<integer>30000</integer>
+												<key>IOProviderClass</key>
+												<string>IOMedia</string>
+												<key>IORegistryEntryID</key>
+												<integer>4294969824</integer>
+												<key>IORegistryEntryName</key>
+												<string>IOMediaBSDClient</string>
+												<key>IOResourceMatch</key>
+												<string>IOBSD</string>
+												<key>IOServiceBusyState</key>
+												<integer>0</integer>
+												<key>IOServiceBusyTime</key>
+												<integer>664791</integer>
+												<key>IOServiceState</key>
+												<integer>30</integer>
+											</dict>
+											<dict>
+												<key>APFSComposited</key>
+												<false/>
+												<key>CFBundleIdentifier</key>
+												<string>com.apple.filesystems.apfs</string>
+												<key>CFBundleIdentifierKernel</key>
+												<string>com.apple.filesystems.apfs</string>
+												<key>IOClass</key>
+												<string>AppleAPFSContainerScheme</string>
+												<key>IOGeneralInterest</key>
+												<string>IOCommand is not serializable</string>
+												<key>IOMatchCategory</key>
+												<string>IOStorage</string>
+												<key>IOMatchedAtBoot</key>
+												<true/>
+												<key>IOObjectClass</key>
+												<string>AppleAPFSContainerScheme</string>
+												<key>IOObjectRetainCount</key>
+												<integer>6</integer>
+												<key>IOPersonalityPublisher</key>
+												<string>com.apple.filesystems.apfs</string>
+												<key>IOProbeScore</key>
+												<integer>2000</integer>
+												<key>IOPropertyMatch</key>
+												<array>
+													<dict>
+														<key>Content Hint</key>
+														<string>00000000-0000-0000-0000-000000000000</string>
+													</dict>
+												</array>
+												<key>IOProviderClass</key>
+												<string>IOMedia</string>
+												<key>IORegistryEntryChildren</key>
+												<array>
+													<dict>
+														<key>BSD Major</key>
+														<integer>1</integer>
+														<key>BSD Minor</key>
+														<integer>9</integer>
+														<key>BSD Name</key>
+														<string>disk2</string>
+														<key>BSD Unit</key>
+														<integer>2</integer>
+														<key>Content</key>
+														<string>00000000-0000-0000-0000-000000000000</string>
+														<key>Content Hint</key>
+														<string>00000000-0000-0000-0000-000000000000</string>
+														<key>Ejectable</key>
+														<false/>
+														<key>EncryptionBlockSize</key>
+														<integer>4096</integer>
+														<key>IOBusyInterest</key>
+														<string>IOCommand is not serializable</string>
+														<key>IOGeneralInterest</key>
+														<string>IOCommand is not serializable</string>
+														<key>IOObjectClass</key>
+														<string>AppleAPFSMedia</string>
+														<key>IOObjectRetainCount</key>
+														<integer>10</integer>
+														<key>IORegistryEntryID</key>
+														<integer>4294969829</integer>
+														<key>IORegistryEntryName</key>
+														<string>AppleAPFSMedia</string>
+														<key>IOServiceBusyState</key>
+														<integer>0</integer>
+														<key>IOServiceBusyTime</key>
+														<integer>30786833</integer>
+														<key>IOServiceState</key>
+														<integer>30</integer>
+														<key>IOStorageFeatures</key>
+														<dict>
+															<key>Barrier</key>
+															<true/>
+															<key>Priority</key>
+															<true/>
+															<key>QueuedFlush</key>
+															<true/>
+															<key>Unmap</key>
+															<true/>
+														</dict>
+														<key>Leaf</key>
+														<false/>
+														<key>Logical Block Size</key>
+														<integer>4096</integer>
+														<key>OSInternal</key>
+														<true/>
+														<key>Open</key>
+														<false/>
+														<key>Physical Block Size</key>
+														<integer>4096</integer>
+														<key>Preferred Block Size</key>
+														<integer>4096</integer>
+														<key>Removable</key>
+														<false/>
+														<key>Size</key>
+														<integer>5368664064</integer>
+														<key>UUID</key>
+														<string>00000000-0000-0000-0000-000000000000</string>
+														<key>Whole</key>
+														<true/>
+														<key>Writable</key>
+														<true/>
+													</dict>
+												</array>
+												<key>IORegistryEntryID</key>
+												<integer>4294969825</integer>
+												<key>IORegistryEntryName</key>
+												<string>AppleAPFSContainerScheme</string>
+												<key>IOServiceBusyState</key>
+												<integer>0</integer>
+												<key>IOServiceBusyTime</key>
+												<integer>30638041</integer>
+												<key>IOServiceState</key>
+												<integer>0</integer>
+												<key>Statistics</key>
+												<dict>
+													<key>Bytes (Read)</key>
+													<integer>1748992</integer>
+													<key>Bytes (Write)</key>
+													<integer>0</integer>
+													<key>Operations (Read)</key>
+													<integer>175</integer>
+													<key>Operations (Write)</key>
+													<integer>0</integer>
+												</dict>
+											</dict>
+										</array>
+										<key>IORegistryEntryID</key>
+										<integer>4294969821</integer>
+										<key>IORegistryEntryLocation</key>
+										<string>3</string>
+										<key>IORegistryEntryName</key>
+										<string>RecoveryOSContainer</string>
+										<key>IOServiceBusyState</key>
+										<integer>0</integer>
+										<key>IOServiceBusyTime</key>
+										<integer>31676458</integer>
+										<key>IOServiceState</key>
+										<integer>30</integer>
+										<key>Leaf</key>
+										<false/>
+										<key>Open</key>
+										<false/>
+										<key>Partition ID</key>
+										<integer>3</integer>
+										<key>Preferred Block Size</key>
+										<integer>4096</integer>
+										<key>Removable</key>
+										<false/>
+										<key>Size</key>
+										<integer>5368664064</integer>
+										<key>TierType</key>
+										<string>Main</string>
+										<key>UUID</key>
+										<string>00000000-0000-0000-0000-000000000000</string>
+										<key>Whole</key>
+										<false/>
+										<key>Writable</key>
+										<true/>
+									</dict>
+								</array>
+								<key>IORegistryEntryID</key>
+								<integer>4294969815</integer>
+								<key>IORegistryEntryName</key>
+								<string>IOGUIDPartitionScheme</string>
+								<key>IOServiceBusyState</key>
+								<integer>0</integer>
+								<key>IOServiceBusyTime</key>
+								<integer>84082125</integer>
+								<key>IOServiceState</key>
+								<integer>0</integer>
+								<key>UUID</key>
+								<string>00000000-0000-0000-0000-000000000000</string>
+							</dict>
+						</array>
+						<key>IORegistryEntryID</key>
+						<integer>4294969811</integer>
+						<key>IORegistryEntryName</key>
+						<string>APPLE SSD AP0512Z Media</string>
+						<key>IOServiceBusyState</key>
+						<integer>0</integer>
+						<key>IOServiceBusyTime</key>
+						<integer>91802000</integer>
+						<key>IOServiceState</key>
+						<integer>30</integer>
+						<key>Leaf</key>
+						<false/>
+						<key>Open</key>
+						<true/>
+						<key>Preferred Block Size</key>
+						<integer>4096</integer>
+						<key>Removable</key>
+						<false/>
+						<key>Size</key>
+						<integer>500277792768</integer>
+						<key>Whole</key>
+						<true/>
+						<key>Writable</key>
+						<true/>
+					</dict>
+				</array>
+				<key>IORegistryEntryID</key>
+				<integer>4294969810</integer>
+				<key>IORegistryEntryName</key>
+				<string>IOBlockStorageDriver</string>
+				<key>IOServiceBusyState</key>
+				<integer>0</integer>
+				<key>IOServiceBusyTime</key>
+				<integer>91796708</integer>
+				<key>IOServiceState</key>
+				<integer>30</integer>
+				<key>Statistics</key>
+				<dict>
+					<key>Bytes (Read)</key>
+					<integer>129208098816</integer>
+					<key>Bytes (Write)</key>
+					<integer>64523640832</integer>
+					<key>Errors (Read)</key>
+					<integer>0</integer>
+					<key>Errors (Write)</key>
+					<integer>0</integer>
+					<key>Latency Time (Read)</key>
+					<integer>0</integer>
+					<key>Latency Time (Write)</key>
+					<integer>0</integer>
+					<key>Operations (Read)</key>
+					<integer>12346480</integer>
+					<key>Operations (Write)</key>
+					<integer>1932818</integer>
+					<key>Retries (Read)</key>
+					<integer>0</integer>
+					<key>Retries (Write)</key>
+					<integer>0</integer>
+					<key>Total Time (Read)</key>
+					<integer>2178374946360</integer>
+					<key>Total Time (Write)</key>
+					<integer>115286477003</integer>
+				</dict>
+			</dict>
+		</array>
+		<key>IORegistryEntryID</key>
+		<integer>4294969808</integer>
+		<key>IORegistryEntryLocation</key>
+		<string>1</string>
+		<key>IORegistryEntryName</key>
+		<string>NS_01</string>
+		<key>IOReportLegend</key>
+		<array>
+			<dict>
+				<key>IOReportChannelInfo</key>
+				<dict>
+					<key>IOReportChannelUnit</key>
+					<integer>0</integer>
+				</dict>
+				<key>IOReportChannels</key>
+				<array>
+					<array>
+						<integer>6082504312848663127</integer>
+						<integer>6442450945</integer>
+						<string>Tier0 BW Scale Factor</string>
+					</array>
+					<array>
+						<integer>6082504312865440343</integer>
+						<integer>6442450945</integer>
+						<string>Tier1 BW Scale Factor</string>
+					</array>
+					<array>
+						<integer>6082504312882217559</integer>
+						<integer>6442450945</integer>
+						<string>Tier2 BW Scale Factor</string>
+					</array>
+					<array>
+						<integer>6082504312898994775</integer>
+						<integer>6442450945</integer>
+						<string>Tier3 BW Scale Factor</string>
+					</array>
+				</array>
+				<key>IOReportGroupName</key>
+				<string>NVMe</string>
+				<key>IOReportSubGroupName</key>
+				<string>BW Limits</string>
+			</dict>
+			<dict>
+				<key>IOReportChannelInfo</key>
+				<dict>
+					<key>IOReportChannelUnit</key>
+					<integer>0</integer>
+				</dict>
+				<key>IOReportChannels</key>
+				<array>
+					<array>
+						<integer>6084209303804800357</integer>
+						<integer>6442450945</integer>
+						<string>Total time elapsed</string>
+					</array>
+					<array>
+						<integer>6082504312848654368</integer>
+						<integer>6442450945</integer>
+						<string>Tier0 Throttle Time</string>
+					</array>
+					<array>
+						<integer>6082504312865431584</integer>
+						<integer>6442450945</integer>
+						<string>Tier1 Throttle Time</string>
+					</array>
+					<array>
+						<integer>6082504312882208800</integer>
+						<integer>6442450945</integer>
+						<string>Tier2 Throttle Time</string>
+					</array>
+					<array>
+						<integer>6082504312898986016</integer>
+						<integer>6442450945</integer>
+						<string>Tier3 Throttle Time</string>
+					</array>
+				</array>
+				<key>IOReportGroupName</key>
+				<string>NVMe</string>
+				<key>IOReportSubGroupName</key>
+				<string>Time weighted throttle statistics</string>
+			</dict>
+		</array>
+		<key>IOReportLegendPublic</key>
+		<true/>
+		<key>IOServiceBusyState</key>
+		<integer>0</integer>
+		<key>IOServiceBusyTime</key>
+		<integer>92443583</integer>
+		<key>IOServiceState</key>
+		<integer>30</integer>
+		<key>IOStorageFeatures</key>
+		<dict>
+			<key>Barrier</key>
+			<true/>
+			<key>Priority</key>
+			<true/>
+			<key>QueuedFlush</key>
+			<true/>
+			<key>Unmap</key>
+			<true/>
+		</dict>
+		<key>IOUnit</key>
+		<integer>1</integer>
+		<key>Logical Block Size</key>
+		<integer>4096</integer>
+		<key>NVMe SMART Capable</key>
+		<true/>
+		<key>NamespaceID</key>
+		<integer>1</integer>
+		<key>NamespaceUUID</key>
+		<integer>0</integer>
+		<key>Physical Block Size</key>
+		<integer>4096</integer>
+		<key>Protocol Characteristics</key>
+		<dict>
+			<key>Physical Interconnect</key>
+			<string>Apple Fabric</string>
+			<key>Physical Interconnect Location</key>
+			<string>Internal</string>
+		</dict>
+		<key>ThermalThrottlingSupported</key>
+		<true/>
+		<key>device-type</key>
+		<string>Generic</string>
+	</dict>
+</array>
+</plist>

@@ -38,6 +38,9 @@ Captured on an Apple silicon Mac (macOS 27, internal APPLE SSD AP0512Z),
 with the serial number replaced by `FAKESERIAL000001` and every UUID by
 zeros:
 
+- `ioreg-identity-apple-ssd.plist`: `ioreg -r -c IOBlockStorageDevice -d 7
+  -l -w0 -a`, the drive's identity down to its APFS containers (disk3, the
+  one `/` lies on, is synthesized on disk0s2).
 - `ioreg-blockstorage-apple-ssd.plist`: `ioreg -r -c IOBlockStorageDriver
   -d 2 -l -w0 -a`, the I/O counters (the child IOMedia's BSD name is
   printed only with `-l`).
