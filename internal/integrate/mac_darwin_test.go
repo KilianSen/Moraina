@@ -67,7 +67,7 @@ func TestMacFilesOnAMac(t *testing.T) {
 	if _, err := exec.LookPath("automator"); err != nil {
 		t.Log("no automator: the Quick Action was not run")
 	} else {
-		folder := filepath.Join(home, "scan me 'x' \"y\" é")
+		folder := filepath.Join(home, `scan me 'x' "y" é`)
 		if err := os.Mkdir(folder, 0o750); err != nil {
 			t.Fatal(err)
 		}

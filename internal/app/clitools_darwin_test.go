@@ -84,7 +84,7 @@ func TestAdminScriptCompiles(t *testing.T) {
 	if _, err := exec.LookPath("osacompile"); err != nil {
 		t.Skip(err)
 	}
-	root := filepath.Join(t.TempDir(), `it's "here" \ é`)
+	root := filepath.Join(t.TempDir(), `it's "here" \ é`) //nolint:gocritic // a backslash is an ordinary character in a macOS file name
 	exe := fakeApp(t, root, true)
 	script, err := installScript(cliStatusFor(exe, filepath.Join(root, "bin")))
 	if err != nil || script == "" {
