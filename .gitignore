@@ -3,7 +3,7 @@
 bin
 frontend/dist
 frontend/node_modules
-.claude/worktrees/
+.claude/
 build/linux/moraina.desktop
 # Wails' desktop entry template, which `update build-assets` (set-version.sh)
 # regenerates; the packages use the generated build/linux/moraina.desktop.
@@ -17,6 +17,8 @@ build/linux/appimage/build/
 # the CI smoke test's reports.
 /moraina
 /moraina-cli
+/moraina-launcher
+/moraina-launcher.exe
 /*.syso
 build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
 /scan.json
@@ -24,3 +26,12 @@ build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
 # Compiled from build/appicon.icon on macOS 26 (build/Taskfile.yml generate:icons).
 build/darwin/Assets.car
 build/.icon-build/
+
+# The screenshot tool (tools/screenshots) and its browsers.
+tools/screenshots/node_modules
+
+# Local secrets (environment files).
+.env
+.env.*
+# TypeScript's incremental build info (tsc -b).
+*.tsbuildinfo

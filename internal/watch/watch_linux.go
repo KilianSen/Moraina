@@ -56,6 +56,12 @@ type linuxWatch struct {
 	wds   map[int]string
 	paths map[string]int
 	limit int
+	// moved is the last IN_MOVED_FROM, waiting for the IN_MOVED_TO of the
+	// same cookie, which follows it at once for a rename within the tree.
+	moved struct {
+		cookie uint32
+		path   string
+	}
 }
 
 func start(w *Watcher, o Options) error {
@@ -275,6 +281,7 @@ func (lw *linuxWatch) parse(buf []byte) bool {
 		if name != "" {
 			path = filepath.Join(dir, name)
 		}
+		lw.pairMove(mask, ev.Cookie, path)
 		if mask&unix.IN_ISDIR != 0 {
 			switch {
 			case mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0:
@@ -289,6 +296,18 @@ func (lw *linuxWatch) parse(buf []byte) bool {
 		w.add(path, false)
 	}
 	return false
+}
+
+// pairMove reports a rename when an IN_MOVED_TO follows the IN_MOVED_FROM
+// of the same cookie, the two halves of a rename within the tree.
+func (lw *linuxWatch) pairMove(mask, cookie uint32, path string) {
+	if mask&unix.IN_MOVED_TO != 0 && cookie != 0 && lw.moved.cookie == cookie {
+		lw.w.renamed(lw.moved.path, path)
+	}
+	lw.moved.cookie = 0
+	if mask&unix.IN_MOVED_FROM != 0 && cookie != 0 {
+		lw.moved.cookie, lw.moved.path = cookie, path
+	}
 }
 
 // closing reports whether Close was called.

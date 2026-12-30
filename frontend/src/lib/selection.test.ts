@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { clear, click, extend, initialSelection, moveCursor, prune, selectAll, toggle, without } from "./selection";
+import {
+  clear,
+  click,
+  extend,
+  handleSelectionKey,
+  initialSelection,
+  isUpLevelKey,
+  moveCursor,
+  prune,
+  remap,
+  selectAll,
+  toggle,
+  without,
+  type Selection,
+} from "./selection";
 
 const ids = (s: { ids: ReadonlySet<number> }) => [...s.ids].sort((a, b) => a - b);
 const order = [10, 11, 12, 13, 14];
@@ -83,5 +97,57 @@ describe("selection", () => {
     expect(s.cursor).toBe(12);
     // Nothing selected was removed: unchanged.
     expect(prune(multi, [99], 12, 12)).toBe(multi);
+  });
+
+  it("follows renamed items to their new IDs", () => {
+    const s = toggle(toggle(initialSelection(10), 11), 12);
+    const r = remap(
+      s,
+      new Map([
+        [11, 21],
+        [12, 22],
+      ]),
+    );
+    expect(ids(r)).toEqual([10, 21, 22]);
+    expect(r.cursor).toBe(22);
+    const a = remap({ ids: new Set([10, 11]), cursor: 11, anchor: 10 }, new Map([[10, 20]]));
+    expect(a).toEqual({ ids: new Set([20, 11]), cursor: 11, anchor: 20 });
+    // Nothing selected was renamed: unchanged.
+    expect(remap(s, new Map([[99, 100]]))).toBe(s);
+  });
+});
+
+describe("up one level", () => {
+  const key = (over: Partial<KeyboardEvent>) => {
+    const e = {
+      key: "ArrowUp",
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      defaultPrevented: false,
+      preventDefault() {
+        e.defaultPrevented = true;
+      },
+      stopPropagation() {
+        // not needed here
+      },
+      ...over,
+    };
+    return e;
+  };
+
+  it("is Alt+Up off macOS", () => {
+    expect(isUpLevelKey(key({ altKey: true }))).toBe(true);
+    expect(isUpLevelKey(key({ ctrlKey: true }))).toBe(false);
+    expect(isUpLevelKey(key({ altKey: true, shiftKey: true }))).toBe(false);
+    expect(isUpLevelKey(key({ altKey: true, key: "ArrowDown" }))).toBe(false);
+  });
+
+  it("is left by the lists to the scan view", () => {
+    const e = key({ altKey: true });
+    const sel = {} as Selection;
+    expect(handleSelectionKey(e as unknown as React.KeyboardEvent, sel, order, 10)).toBe(true);
+    expect(e.defaultPrevented).toBe(false);
   });
 });

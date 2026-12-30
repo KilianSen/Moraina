@@ -21,9 +21,25 @@ vi.mock("@wailsio/runtime", () => {
     Events: { On: () => () => undefined, Emit: () => Promise.resolve() },
   };
 });
+// The Disk calls made, and answers other than null by method name.
+interface DiskStub {
+  calls: [string, unknown[]][];
+  answers: Record<string, unknown>;
+}
+const disk = vi.hoisted((): DiskStub => ({ calls: [], answers: {} }));
 vi.mock("./lib/api", async (importOriginal) => {
   const real = await importOriginal<Record<string, unknown>>();
-  const Disk = new Proxy({}, { get: () => () => Promise.resolve(null) });
+  const Disk = new Proxy(
+    {},
+    {
+      get:
+        (_t, k: string) =>
+        (...args: unknown[]) => {
+          disk.calls.push([k, args]);
+          return Promise.resolve(disk.answers[k] ?? null);
+        },
+    },
+  );
   return { ...real, Disk };
 });
 
@@ -31,6 +47,8 @@ import App from "./App";
 
 beforeEach(() => {
   localStorage.clear();
+  disk.calls.length = 0;
+  disk.answers = {};
 });
 afterEach(cleanup);
 
@@ -114,5 +132,43 @@ describe("App command palette", () => {
     // The app behind the new dialog stays inert, and the focus stays in the dialog.
     expect(view.container.closest("[inert]")).not.toBeNull();
     expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+});
+
+describe("App tabs across a relaunch", () => {
+  const lastLayout = () => disk.calls.filter(([k]) => k === "SetTabLayout").at(-1)?.[1];
+
+  it("tells the backend every tab, the empty ones as 0, and the one shown", async () => {
+    render(<App />);
+    await settle();
+    expect(lastLayout()).toEqual([[0], 0]);
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    await settle();
+    expect(lastLayout()).toEqual([[0, 0], 1]);
+  });
+
+  it("reopens the empty tabs an elevated instance is started with", async () => {
+    disk.answers.Startup = {
+      scanPath: "",
+      session: [],
+      tabs: [
+        { kind: "new", path: "" },
+        { kind: "new", path: "" },
+        { kind: "new", path: "" },
+      ],
+      activeTab: 2,
+      elevated: true,
+      elevation: "",
+      adminUser: true,
+      foreignUser: false,
+      platform: "windows",
+    };
+    render(<App />);
+    await settle();
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs).toHaveLength(3);
+    expect(tabs[2]?.getAttribute("aria-selected")).toBe("true");
+    // Empty: nothing is scanned or opened.
+    expect(disk.calls.filter(([k]) => k === "StartScan" || k === "OpenScan")).toEqual([]);
   });
 });

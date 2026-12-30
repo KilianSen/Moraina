@@ -4,11 +4,12 @@
     "name": "node_modules",
     "category": "dependencies",
     "safety": "rebuildable",
-    "description": "JavaScript packages installed for a project with a lockfile or Git repository. Reinstall with npm install, pnpm install or yarn.",
+    "description": "JavaScript packages installed for a project with a lockfile or Git repository, or for a package of a workspace (monorepo) whose root has one. Reinstall with npm install, pnpm install or yarn (at the workspace's root).",
     "match": {
       "dirs": ["node_modules"],
       "markers": ["package.json"],
       "evidence": ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", ".git"],
+      "workspace": true,
       "project": true
     }
   },
@@ -17,7 +18,7 @@
     "name": "node_modules (no lockfile)",
     "category": "dependencies",
     "safety": "review",
-    "description": "JavaScript packages beside a package.json without a lockfile or Git repository (for example a package in a monorepo, or files an app ships). If it is your project, npm install restores it, possibly with newer versions.",
+    "description": "JavaScript packages beside a package.json without a lockfile or Git repository, and not a member of a workspace whose root has one (for example files an app ships). If it is your project, npm install restores it, possibly with newer versions.",
     "match": { "dirs": ["node_modules"], "markers": ["package.json"], "project": true }
   },
   {
@@ -86,7 +87,7 @@
     "name": "Build output",
     "category": "build-output",
     "safety": "rebuildable",
-    "description": "A build, out or dist folder that the project's .gitignore lists as generated. Rebuilding the project recreates it.",
+    "description": "A build, out or dist folder that the project's .gitignore (beside it, or one up to the repository's root) lists as generated. Rebuilding the project recreates it.",
     "match": {
       "dirs": ["build", "dist", "out"],
       "markers": [
@@ -132,7 +133,7 @@
     "name": "Possible build output",
     "category": "build-output",
     "safety": "review",
-    "description": "A build, out or dist folder beside a project file, but not listed in a .gitignore beside it. It is often build output, yet some projects keep hand-written files there (icons, Dockerfiles, scripts): check before deleting.",
+    "description": "A build, out or dist folder beside a project file, but not ignored by Git (a .gitignore beside it or up to the repository's root). It is often build output, yet some projects keep hand-written files there (icons, Dockerfiles, scripts): check before deleting.",
     "match": {
       "dirs": ["build", "dist", "out"],
       "markers": [

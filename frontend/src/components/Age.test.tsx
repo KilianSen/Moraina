@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type * as Platform from "../lib/platform";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@wailsio/runtime", () => ({
@@ -9,11 +10,23 @@ vi.mock("@wailsio/runtime", () => ({
   Events: { On: () => () => undefined },
 }));
 
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock("../lib/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof Platform>()),
+  get isMac() {
+    return platform.mac;
+  },
+}));
+
 import type { AgeReport } from "../../bindings/moraina/internal/scan/models";
 import { Age } from "./Age";
 import { useSelection } from "../lib/selection";
+import { expectArrowKeys } from "../test/arrowKeys";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  platform.mac = false;
+});
 
 const folder = (id: number) => ({ id, path: `C:\\old\\f${id}`, size: 1e9, alloc: 1e9, files: 3, newest: 1 });
 const REPORT = {
@@ -88,5 +101,15 @@ describe("Age, oldest large folders", () => {
     // Ctrl+A selects them all.
     fireEvent.keyDown(b, { key: "a", ctrlKey: true });
     expect(selected()).toEqual([true, true, true]);
+  });
+
+  it.each([false, true])("arrow keys with modifiers, the platform's way (macOS: %s)", (mac) => {
+    platform.mac = mac;
+    render(<View />);
+    const rows = within(screen.getByRole("listbox", { name: "Oldest large folders" })).getAllByRole("option");
+    const [a] = rows as [HTMLElement];
+    fireEvent.mouseDown(a);
+    a.focus();
+    expectArrowKeys(mac, rows, () => document.activeElement as HTMLElement);
   });
 });

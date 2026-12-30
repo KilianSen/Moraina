@@ -123,3 +123,9 @@ func runInstaller(installer, dir string) error {
 	}
 	return nil
 }
+
+// errSwapUnsupported: app bundles are only replaced on macOS.
+var errSwapUnsupported = errors.New("exchanging folders is not supported here")
+
+// swapDirs: app bundles are only replaced on macOS.
+func swapDirs(string, string) error { return errSwapUnsupported }

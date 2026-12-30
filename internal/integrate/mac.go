@@ -17,6 +17,8 @@ import (
 type mac struct {
 	app  App
 	home string
+	// refresh: home is the real home folder, whose Services macOS reads.
+	refresh bool
 }
 
 func (m *mac) agentFile() string {
@@ -97,7 +99,7 @@ func (m *mac) setContextMenu(on bool) error {
 // the Quick Action shows (or goes) at once. Only on a Mac, and only for the
 // real home folder.
 func (m *mac) refreshServices() {
-	if runtime.GOOS != "darwin" {
+	if runtime.GOOS != "darwin" || !m.refresh {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

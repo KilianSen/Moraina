@@ -21,7 +21,7 @@
 		<key>CFBundleVersion</key>
 		<string>0.1.0</string>
 		<key>LSMinimumSystemVersion</key>
-		<string>12.0.0</string>
+		<string>13.0.0</string>
 		<key>NSAppTransportSecurity</key>
 		<dict>
 			<key>NSAllowsLocalNetworking</key>
@@ -33,5 +33,48 @@
 		<string>true</string>
 		<key>NSHumanReadableCopyright</key>
 		<string>Copyright (c) 2026 KilianSen. MIT License.</string>
+		<key>CFBundleDocumentTypes</key>
+		<array>
+			<dict>
+				<key>CFBundleTypeName</key>
+				<string>Moraina scan</string>
+				<key>CFBundleTypeRole</key>
+				<string>Viewer</string>
+				<key>CFBundleTypeIconFile</key>
+				<string>icons</string>
+				<key>LSHandlerRank</key>
+				<string>Owner</string>
+				<key>LSItemContentTypes</key>
+				<array>
+					<string>com.kiliansen.moraina.scan</string>
+				</array>
+			</dict>
+		</array>
+		<key>UTExportedTypeDeclarations</key>
+		<array>
+			<dict>
+				<key>UTTypeIdentifier</key>
+				<string>com.kiliansen.moraina.scan</string>
+				<key>UTTypeDescription</key>
+				<string>Moraina scan</string>
+				<key>UTTypeConformsTo</key>
+				<array>
+					<string>public.data</string>
+				</array>
+				<key>UTTypeIconFile</key>
+				<string>icons</string>
+				<key>UTTypeTagSpecification</key>
+				<dict>
+					<key>public.filename-extension</key>
+					<array>
+						<string>moraina</string>
+					</array>
+					<key>public.mime-type</key>
+					<array>
+						<string>application/x-moraina-scan</string>
+					</array>
+				</dict>
+			</dict>
+		</array>
 	</dict>
 </plist>

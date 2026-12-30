@@ -37,6 +37,10 @@ type fileInfo struct {
 	id      identity
 	size    int64
 	mtimeNs int64
+	// ctimeNs is the inode's change time, which no program can set: a
+	// file whose contents were rewritten and its mtime put back still has
+	// a new one.
+	ctimeNs int64
 	offline bool
 }
 
@@ -49,6 +53,7 @@ func statFile(f *os.File) (fileInfo, error) {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 		out.id = identity{vol: devOf(st), ino: [2]uint64{st.Ino}, ok: true}
 		out.offline = dataless(st)
+		out.ctimeNs = ctimeOf(st)
 	}
 	return out, nil
 }

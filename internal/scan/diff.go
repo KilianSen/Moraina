@@ -66,7 +66,21 @@ type diffBuilder struct {
 	compare func(a, b string) int
 	slab    nodeSlab
 	created int
+	depth   int // of the folder whose records are read: at most MaxDepth
 }
+
+// enter goes one folder deeper into the baseline, leave back up: the
+// baseline is read recursively, so a crafted one nested too deeply is
+// refused rather than exhausting the stack.
+func (b *diffBuilder) enter() error {
+	if b.depth >= MaxDepth {
+		return errTooDeep
+	}
+	b.depth++
+	return nil
+}
+
+func (b *diffBuilder) leave() { b.depth-- }
 
 // NewDiff compares t with the baseline whose records next returns, in the
 // order Export writes them. With foldCase, names that differ only in case
@@ -120,6 +134,10 @@ func (b *diffBuilder) read(rec *Record) error {
 // the current directory cur, both sorted by name, and returns the
 // baseline directory's totals.
 func (b *diffBuilder) dir(cur *Node, count int) (sums, error) {
+	if err := b.enter(); err != nil {
+		return sums{}, err
+	}
+	defer b.leave()
 	kids := slices.Clone(cur.children)
 	slices.SortFunc(kids, byName)
 	var total sums
@@ -219,6 +237,10 @@ func (b *diffBuilder) gone(parent *Node, rec *Record, top bool) (sums, error) {
 	if rec.Flags&RecDir == 0 {
 		return sums{size: rec.Size, alloc: rec.Alloc}, nil
 	}
+	if err := b.enter(); err != nil {
+		return sums{}, err
+	}
+	defer b.leave()
 	var own sums
 	for range rec.Children {
 		if err := b.read(rec); err != nil {
@@ -241,6 +263,10 @@ func (b *diffBuilder) gone(parent *Node, rec *Record, top bool) (sums, error) {
 // skip reads count baseline records and their subtrees without keeping
 // them, and returns their totals.
 func (b *diffBuilder) skip(count int) (sums, error) {
+	if err := b.enter(); err != nil {
+		return sums{}, err
+	}
+	defer b.leave()
 	var total sums
 	var rec Record
 	for range count {

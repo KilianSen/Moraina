@@ -2,9 +2,10 @@
 // updater (see internal/update/pubkey.go).
 //
 //	go run ./tools/updatekey generate
-//	    prints a new key pair: the private key goes into the repository
-//	    secret UPDATE_SIGNING_KEY, the public key into
-//	    internal/update/pubkey.go. Keep the private key nowhere else.
+//	    prints a new key pair: the private key goes into the secret
+//	    UPDATE_SIGNING_KEY of the repository's "release" environment, the
+//	    public key into internal/update/pubkey.go. Keep the private key
+//	    nowhere else.
 //
 //	UPDATE_SIGNING_KEY=... go run ./tools/updatekey sign SHA256SUMS > SHA256SUMS.sig
 //	    signs a checksums file (the release workflow does this).
@@ -42,7 +43,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println("Private key (repository secret UPDATE_SIGNING_KEY, keep it secret):")
+		fmt.Println("Private key (secret UPDATE_SIGNING_KEY of the \"release\" environment, keep it secret):")
 		fmt.Println("  " + base64.StdEncoding.EncodeToString(priv.Seed()))
 		fmt.Println("Public key (PublicKey in internal/update/pubkey.go):")
 		fmt.Println("  " + base64.StdEncoding.EncodeToString(pub))

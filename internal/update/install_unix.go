@@ -3,6 +3,7 @@
 package update
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,3 +51,9 @@ func installDirOK(string) bool { return false }
 
 // runInstaller is only used on Windows.
 func runInstaller(string, string) error { return ErrNotReady }
+
+// errSwapUnsupported: app bundles are only replaced on macOS.
+var errSwapUnsupported = errors.New("exchanging folders is not supported here")
+
+// swapDirs: app bundles are only replaced on macOS.
+func swapDirs(string, string) error { return errSwapUnsupported }

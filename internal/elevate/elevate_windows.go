@@ -189,6 +189,9 @@ func OpenFullDiskAccess() error { return ErrUnsupported }
 // Protected is only meaningful on macOS.
 func Protected(string) bool { return false }
 
+// NeedsFullDiskAccess is only meaningful on macOS.
+func NeedsFullDiskAccess(string) bool { return false }
+
 // Command is only offered on Linux and other Unix systems.
 func Command(string) string { return "" }
 

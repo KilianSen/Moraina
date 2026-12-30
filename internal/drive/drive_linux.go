@@ -79,13 +79,27 @@ func sourceOf(abs string, mounts []volumes.MountInfo) string {
 // partition is described by its disk; a device mapper or md device (LVM,
 // LUKS, RAID) by the first device it is built on.
 func fromSysfs(maj, minor uint32) (Info, error) {
-	info := Info{Kind: KindUnknown}
 	dir, err := filepath.EvalSymlinks(filepath.Join(sysBlock, fmt.Sprintf("%d:%d", maj, minor)))
 	if err != nil {
-		return info, err
+		return Info{Kind: KindUnknown}, err
 	}
 	top := dir
-	dir = diskDir(dir)
+	info := describeDisk(diskDir(dir))
+	if info.TrimSupported != nil && *info.TrimSupported {
+		info.TrimLayer = trimLayer(top)
+	}
+	if disks := leafDisks(top); len(disks) > 1 {
+		info.Array = arrayName(top)
+		for _, d := range disks {
+			info.Members = append(info.Members, describeDisk(d))
+		}
+	}
+	return info, nil
+}
+
+// describeDisk describes the disk whose sysfs directory is dir.
+func describeDisk(dir string) Info {
+	info := Info{Kind: KindUnknown}
 	info.Device = "/dev/" + filepath.Base(dir)
 	switch readSys(dir, "queue/rotational") {
 	case "1":
@@ -99,15 +113,61 @@ func fromSysfs(maj, minor uint32) (Info, error) {
 			info.TrimSupported = new(n > 0)
 		}
 	}
-	if info.TrimSupported != nil && *info.TrimSupported {
-		info.TrimLayer = trimLayer(top)
-	}
 	info.Removable = readSys(dir, "removable") == "1"
 	vendor := readSys(dir, "device/vendor")
 	model := readSys(dir, "device/model")
 	info.Model = strings.Join(strings.Fields(vendor+" "+model), " ")
 	info.Bus = busOf(dir)
-	return info, nil
+	return info
+}
+
+// leafDisks returns the disks (their sysfs directories) a stacked device
+// is built on, each once, in the order sysfs lists them: an md RAID's
+// members, the physical volumes below an LVM volume. A partition stands
+// for its disk. A device on a single disk gives that one disk.
+func leafDisks(top string) []string {
+	var out []string
+	seen := map[string]bool{}
+	var walk func(dir string, depth int)
+	walk = func(dir string, depth int) {
+		if depth > 8 || len(out) >= 64 {
+			return
+		}
+		if _, err := os.Stat(filepath.Join(dir, "partition")); err == nil {
+			dir = filepath.Dir(dir)
+		}
+		slaves, err := os.ReadDir(filepath.Join(dir, "slaves"))
+		if err != nil || len(slaves) == 0 {
+			if !seen[dir] {
+				seen[dir] = true
+				out = append(out, dir)
+			}
+			return
+		}
+		for _, sl := range slaves {
+			next, err := filepath.EvalSymlinks(filepath.Join(dir, "slaves", sl.Name()))
+			if err == nil {
+				walk(next, depth+1)
+			}
+		}
+	}
+	walk(top, 0)
+	return out
+}
+
+// arrayName names a stacked device for the user: md0, or a device mapper
+// target by its name ("vg0-root").
+func arrayName(dir string) string {
+	if _, err := os.Stat(filepath.Join(dir, "partition")); err == nil {
+		dir = filepath.Dir(dir)
+	}
+	if dm := readSys(dir, "dm/name"); dm != "" {
+		return dm
+	}
+	if level := readSys(dir, "md/level"); level != "" {
+		return filepath.Base(dir) + " (" + level + ")"
+	}
+	return filepath.Base(dir)
 }
 
 // trimLayer returns the first device from top down to the disk that does

@@ -31,6 +31,7 @@ import { displayName } from "./lib/display";
 import { errorText } from "./lib/errors";
 import { NoteAnnouncer } from "./components/NoteAnnouncer";
 import { SPARK_DAYS, useHistories } from "./lib/history";
+import { useKnownHealth } from "./lib/knownHealth";
 
 /** A tab: its key, and what it was last asked to show. */
 interface TabEntry {
@@ -83,6 +84,8 @@ function droppedKind(path: string): Promise<"open" | "scan" | "file" | { error: 
 }
 
 export default function App() {
+  // Where the tab shown puts its location and actions: in the title bar (Toolbar).
+  const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [recentScans] = useRecentScans(6);
   // The settings (Settings.tsx); the size mode is one of them, so the
@@ -122,6 +125,9 @@ export default function App() {
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   // "Drive health" (DriveHealth.tsx), open at a drive's health ID ("" for none).
   const [healthFor, setHealthFor] = useState<string | null>(null);
+  // The drive health verdicts known, for the drive lists' marks: never a
+  // reading of their own (lib/knownHealth.ts).
+  const { known: knownHealth, refresh: refreshHealth } = useKnownHealth(settings?.integration.health);
   const mode = modeOf(settings);
   const setMode = useCallback(
     (m: Mode) => {
@@ -320,10 +326,11 @@ export default function App() {
         const session = info.session ?? [];
         const launchTabs = info.tabs ?? [];
         if (launchTabs.length > 1) {
-          // An elevated instance: the tabs of the window it replaced.
+          // An elevated instance: the tabs of the window it replaced, the
+          // empty ones too. Or several files opened with Moraina at once.
           const opened = launchTabs.map((t) => ({
             key: nextKey.current++,
-            request: makeRequest(t.kind === "open" ? "open" : "scan", t.path),
+            request: t.kind === "new" ? null : makeRequest(t.kind === "open" ? "open" : "scan", t.path),
           }));
           const shown = (opened[info.activeTab] ?? opened[0])?.key ?? 0;
           current.current = { ...current.current, tabs: opened, activeKey: shown };
@@ -457,6 +464,15 @@ export default function App() {
   useEffect(() => {
     void Disk.SetTabOrder(order ? order.split(",").map(Number) : []);
   }, [order]);
+  // And every tab, the empty ones as 0, with the one shown: "Rescan as
+  // administrator" reopens them all. A tab whose scan is starting is left
+  // out.
+  const layoutTabs = tabs.filter((t) => !t.request || states.get(t.key)?.generation);
+  const layout = layoutTabs.map((t) => (t.request ? (states.get(t.key)?.generation ?? 0) : 0)).join(",");
+  const layoutActive = layoutTabs.findIndex((t) => t.key === activeKey);
+  useEffect(() => {
+    void Disk.SetTabLayout(layout ? layout.split(",").map(Number) : [], layoutActive);
+  }, [layout, layoutActive]);
 
   // Window-wide shortcuts: settings, command palette, and the tabs.
   const modalOpen = settingsOpen || shortcutsOpen || paletteOpen || historyFor !== null || healthFor !== null;
@@ -605,7 +621,8 @@ export default function App() {
   const memory = [...states.values()].reduce((sum, s) => sum + (s.generation ? s.memory : 0), 0);
   const activeState = states.get(activeKey);
   // Drive health's offer to read more as administrator (Windows): the tabs
-  // go along with a scan shown, else the drive is scanned.
+  // go along, with the shown scan scanned again, or the drive scanned in
+  // the empty tab shown.
   const activeGeneration = activeState?.generation ?? 0;
   const canElevate =
     startup?.elevation === Elevation.KindAdmin &&
@@ -626,7 +643,7 @@ export default function App() {
           }
         : {
             label: `Scan ${volume.replace(/\\$/, "")} as administrator`,
-            hint: `${hint} Moraina then reopens as administrator and scans this drive.`,
+            hint: `${hint} Moraina then reopens as administrator with your tabs and scans this drive.`,
             run: () => Disk.RescanElevated(volume),
           };
   }, [canElevate, activeGeneration]);
@@ -660,7 +677,12 @@ export default function App() {
         rootPath={activeState && activeState.rootPath !== "" ? activeState.rootPath : null}
         mode={mode}
         onMode={setMode}
-        onRefreshVolumes={refreshVolumes}
+        onRefreshVolumes={() => {
+          refreshVolumes();
+          refreshHealth();
+        }}
+        knownHealth={knownHealth}
+        onHealth={onHealth}
         onScan={(path, inNewTab) => {
           const request = makeRequest("scan", path);
           if (inNewTab) {
@@ -683,6 +705,8 @@ export default function App() {
           setSettingsOpen(true);
         }}
         settingsBadge={<UpdateBadge status={updateStatus} />}
+        tabCount={tabs.length}
+        locationRef={setBarSlot}
         settingsNotice={notice?.text}
         tabs={
           <TabStrip
@@ -799,8 +823,11 @@ export default function App() {
                 onOpenInNewTab={onOpenInNewTab}
                 onHistory={onHistory}
                 onHealth={onHealth}
+                knownHealth={knownHealth}
                 onOpenSettings={onOpenSettings}
                 sameRoot={sameRoot}
+                openTabs={tabs.length}
+                barSlot={barSlot}
               />
             </div>
           );
@@ -841,7 +868,7 @@ export default function App() {
           elevate={elevateOffer}
           onOpenSettings={() => {
             setHealthFor(null);
-            setSettingsSection("integration");
+            setSettingsSection("history");
             setSettingsOpen(true);
           }}
           onClose={() => {

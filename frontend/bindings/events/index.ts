@@ -24,6 +24,11 @@ export const DiskmapProgress = "diskmap:progress";
 export const DupesProgress = "dupes:progress";
 
 /**
+ * Name of the custom event "health:changed".
+ */
+export const HealthChanged = "health:changed";
+
+/**
  * Name of the custom event "scan:changed".
  */
 export const ScanChanged = "scan:changed";

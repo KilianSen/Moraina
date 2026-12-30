@@ -1,24 +1,26 @@
-import type { Advice, HealthData, HealthSample, HealthSummary } from "./api";
+import { type DriveVerdict, type HealthSample, type HealthSummary, VerdictLevel } from "./api";
 import { formatBytes } from "./format";
 
 /**
  * Pure helpers for the drive health views (DriveHealth.tsx and the disk
- * map's health badge): the overall status of a drive, its figures as text,
+ * map's health badge): the verdict's labels, a drive's figures as text,
  * and what its history says.
  */
 
-/** NVMe critical warning bit 1: the temperature is outside the drive's limits (health.NVMeWarnTemperature). */
-export const NVME_WARN_TEMPERATURE = 1 << 1;
+/** A drive's verdict, computed by the backend (health.Judge). */
+export type VerdictKey = "good" | "watch" | "replace" | "unknown";
 
-/** A drive's overall status, as its badge shows it. */
-export type HealthStatus = "good" | "warning" | "failing" | "unknown";
-
-export const STATUS_LABEL: Record<HealthStatus, string> = {
+export const VERDICT_LABEL: Record<VerdictKey, string> = {
   good: "Good",
-  warning: "Warning",
-  failing: "Failing",
+  watch: "Watch",
+  replace: "Replace soon",
   unknown: "Unknown",
 };
+
+/** The verdict's level as a key, unknown for anything else. */
+export function verdictKey(level: string | undefined): VerdictKey {
+  return level === "good" || level === "watch" || level === "replace" ? level : "unknown";
+}
 
 /** How long the history must span before a wear rate is estimated (as the backend). */
 export const MIN_WEAR_DAYS = 14;
@@ -26,44 +28,6 @@ export const MIN_WEAR_DAYS = 14;
 /** Temperature limits without a limit from the drive, °C (as the backend's advice). */
 const TEMP_SSD = 60;
 const TEMP_HDD = 50;
-
-/** Whether anything beyond the drive's identity was read (Health.HasData in Go). */
-export function hasData(h: HealthData): boolean {
-  return (
-    h.temperature !== null ||
-    h.powerOnHours !== null ||
-    h.percentUsed !== null ||
-    h.smartPassed !== null ||
-    (h.attributes?.length ?? 0) > 0 ||
-    h.dataWritten !== null
-  );
-}
-
-/**
- * The overall status of a drive: failing when it says so itself (SMART
- * failed, an NVMe critical warning other than the temperature, spare
- * blocks below their threshold), a
- * warning when any advice warns, unknown when nothing could be read, else
- * good.
- */
-export function healthStatus(h: HealthData, advice: readonly Advice[] | null): HealthStatus {
-  if (h.smartPassed === false) {
-    return "failing";
-  }
-  // The temperature bit is not a failing drive: the temperature advice warns about it.
-  if (h.criticalWarning !== null && (h.criticalWarning & ~NVME_WARN_TEMPERATURE) !== 0) {
-    return "failing";
-  }
-  const spare = h.availableSpare;
-  const limit = h.availableSpareThreshold;
-  if (spare !== null && limit !== null && limit > 0 && spare < limit) {
-    return "failing";
-  }
-  if ((advice ?? []).some((a) => a.level === "warn")) {
-    return "warning";
-  }
-  return hasData(h) ? "good" : "unknown";
-}
 
 /** Power-on time from hours: "17 h", "41 d", "3 y 41 d". */
 export function formatPowerOn(hours: number): string {
@@ -258,4 +222,104 @@ export function protocolLabel(p: string): string {
     default:
       return "";
   }
+}
+
+/** How serious each verdict is, the most serious first. */
+const VERDICT_RANK: Record<VerdictKey, number> = { replace: 0, watch: 1, good: 2, unknown: 3 };
+
+/**
+ * A volume path compared across lists: "C:\\" and "c:" are one, "/home/"
+ * and "/home" too (only drive letters ignore case).
+ */
+export function volumeKey(path: string): string {
+  const p = path.replace(/[\\/]+$/, "") || path;
+  return /^[a-z]:/i.test(p) ? p.toLowerCase() : p;
+}
+
+/** What the drive lists show of a volume's health: the worst verdict of the drives it lies on. */
+export interface VolumeHealth {
+  level: VerdictKey;
+  /** The drives the volume lies on (several for Storage Spaces, RAID, md), the worst first. */
+  drives: DriveVerdict[];
+}
+
+/**
+ * The health of the volume from the verdicts known (HealthService.KnownHealth),
+ * null when none of its drives has a known verdict: nothing is shown then.
+ */
+export function volumeHealth(path: string, known: readonly DriveVerdict[]): VolumeHealth | null {
+  const key = volumeKey(path);
+  const drives = known
+    .filter((d) => (d.volumes ?? []).some((v) => volumeKey(v) === key))
+    .sort((a, b) => VERDICT_RANK[verdictKey(a.verdict.level)] - VERDICT_RANK[verdictKey(b.verdict.level)]);
+  const worst = drives[0];
+  if (!worst) {
+    return null;
+  }
+  const level = verdictKey(worst.verdict.level);
+  return level === "unknown" ? null : { level, drives };
+}
+
+/** The finding behind a verdict worth naming: its most serious reason that is not only a note. */
+export function verdictReason(d: DriveVerdict): string {
+  return (d.verdict.reasons ?? []).find((r) => r.level !== VerdictLevel.ReasonInfo)?.text ?? "";
+}
+
+/** "last known, read 3 days ago, the disk was asleep" for a verdict of an earlier reading; "" otherwise. */
+function staleText(d: DriveVerdict, now: number): string {
+  const at = d.verdict.staleAt;
+  if (!at) {
+    return "";
+  }
+  return `last known, ${formatReadAgo(at, now)}${d.asleep ? ", the disk was asleep" : ""}`;
+}
+
+/**
+ * A volume's health in words, for a tooltip and an accessible name:
+ * "Health: Replace soon — 4 sectors waiting to be remapped", with the
+ * drives it lies on when there are several.
+ */
+export function volumeHealthText(h: VolumeHealth, now: number): string {
+  const [worst] = h.drives;
+  if (!worst) {
+    return "";
+  }
+  const reason = h.level === "good" ? "" : verdictReason(worst);
+  const stale = staleText(worst, now);
+  let text = `Health: ${VERDICT_LABEL[h.level]}${reason ? ` — ${reason}` : ""}${stale ? ` (${stale})` : ""}`;
+  if (h.drives.length > 1) {
+    const members = h.drives.map((d) => `${d.name}: ${VERDICT_LABEL[verdictKey(d.verdict.level)]}`).join("; ");
+    text += `. On ${h.drives.length} drives: ${members}`;
+  }
+  return text;
+}
+
+/** The drive Drive health opens at for a volume: its worst drive. */
+export function volumeHealthId(h: VolumeHealth): string {
+  const [worst] = h.drives;
+  return worst ? worst.id || worst.device : "";
+}
+
+/**
+ * The volumes listed whose health asks for attention (watch or replace
+ * soon), the most serious first; with the level of the most serious, for
+ * the Drives button's badge. Unavailable volumes are left out, as the
+ * menu's marks leave them out.
+ */
+export function healthAlerts<V extends { path: string; available?: boolean }>(
+  vols: readonly V[],
+  known: readonly DriveVerdict[],
+): { level: "watch" | "replace"; volumes: { volume: V; health: VolumeHealth }[] } | null {
+  const out = vols
+    .filter((volume) => volume.available !== false)
+    .map((volume) => ({ volume, health: volumeHealth(volume.path, known) }))
+    .filter(
+      (x): x is { volume: V; health: VolumeHealth } => x.health?.level === "watch" || x.health?.level === "replace",
+    )
+    .sort((a, b) => VERDICT_RANK[a.health.level] - VERDICT_RANK[b.health.level]);
+  const first = out[0];
+  if (!first) {
+    return null;
+  }
+  return { level: first.health.level === "replace" ? "replace" : "watch", volumes: out };
 }

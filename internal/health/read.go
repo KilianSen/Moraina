@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"moraina/internal/drive"
 )
 
 // NativeTimeout bounds the native reader: a device query can block while a
@@ -23,15 +25,32 @@ func Read(ctx context.Context, dev Device, smartctl string) Health {
 	h := readNativeTimeout(ctx, dev)
 	h.Device = dev.Path
 	h.Smartctl = smartctl
+	if smartctl == "" {
+		h.SmartctlRefused = refusedSmartctlOnce()
+	}
 	if IsVirtual(dev) {
 		// Nothing to read: no SMART behind a virtual disk.
 		h.Virtual, h.NeedsAdmin, h.Notes = true, false, nil
+		if strings.EqualFold(dev.Info.Bus, "Storage Spaces") {
+			h.behind = behindSpaces
+			if dev.Member != "" {
+				h.behind = behindSpacesMembers
+			}
+		}
 		finish(&h, dev)
 		return h
 	}
-	if !h.complete() && smartctl != "" {
+	if dev.Member != "" {
+		h.note("Part of " + dev.Member + ": the volumes on it lie on all of its drives.")
+	}
+	// Windows' storage management may send SMART to the drive: not while
+	// its power mode is unknown.
+	if !h.complete() && !h.Asleep && !h.NotWoken && !h.powerUnknown {
+		readPlatform(ctx, dev, &h)
+	}
+	if askSmartctl(&h, smartctl) {
 		if sd := SmartctlDevice(runtime.GOOS, dev.Path); sd != "" {
-			s, err := RunSmartctl(ctx, smartctl, sd)
+			s, err := RunSmartctlType(ctx, smartctl, sd, h.bridge.SmartctlType())
 			switch {
 			case errors.Is(err, errNeedsAdmin):
 				h.NeedsAdmin = true
@@ -46,9 +65,48 @@ func Read(ctx context.Context, dev Device, smartctl string) Health {
 			}
 		}
 	}
+	switch {
+	case h.HasData() || h.Asleep || h.NotWoken || h.NeedsAdmin:
+	case h.powerUnknown:
+		notePowerUnknown(&h)
+	case h.bridge.IsUSB():
+		noteBridge(&h, h.bridge, smartctl)
+	}
 	finish(&h, dev)
 	return h
 }
+
+// askSmartctl reports whether smartctl is to read the drive after the
+// native reader: it got less than everything, and the drive is not left
+// alone. A disk not woken, or whose power mode the native reader could
+// not learn while it is not in use, is not handed to smartctl: its
+// -n standby relies on CHECK POWER MODE too, and where that gets no
+// answer smartctl prints "CHECK POWER MODE not implemented, ignoring -n
+// option" (or "returned unknown value") and reads the drive anyway,
+// spinning it up. Where the power mode is known, -n standby is what keeps
+// smartctl off a disk that went to sleep since.
+func askSmartctl(h *Health, smartctl string) bool {
+	return !h.complete() && smartctl != "" && !h.NotWoken && !h.powerUnknown
+}
+
+// notePowerUnknown marks a drive not read because its power mode could not
+// be learned and it showed no I/O: like a disk not woken, it keeps its
+// last figures and is read while it is in use. smartctl is not asked
+// either (see Read).
+func notePowerUnknown(h *Health) {
+	h.NotWoken = true
+	why := "the drive does not report whether it is spinning"
+	if runtime.GOOS == "darwin" {
+		why = "macOS does not report whether the disk is spinning"
+	} else if h.bridge.IsUSB() {
+		why = "the USB bridge does not report whether the disk is spinning"
+	}
+	h.note("Not read: " + why + ", and reading it, smartctl included, could spin it up. It is read while it is in use.")
+}
+
+// refusedSmartctlOnce is RefusedSmartctl, looked up once: it can change
+// only with an install, and elevation only with a restart.
+var refusedSmartctlOnce = sync.OnceValue(RefusedSmartctl)
 
 // ReadTimeout bounds a whole Read: the native reader, smartctl, and the
 // time either takes to be given up on.
@@ -112,6 +170,13 @@ func unanswered(dev Device, smartctl, why string) Health {
 	return h
 }
 
+// mayRotate reports whether dev may be a spinning disk: the OS says so, or
+// does not know (USB bridges, some RAID drivers). An SSD has nothing to
+// spin up.
+func mayRotate(dev Device) bool {
+	return dev.Info.Kind != drive.KindSSD
+}
+
 // IsVirtual reports whether dev is a virtual disk: Hyper-V's, virtio,
 // a loop device or RAM disk.
 func IsVirtual(dev Device) bool {
@@ -128,16 +193,19 @@ func IsVirtual(dev Device) bool {
 }
 
 // readNativeTimeout runs readNative, giving up after NativeTimeout. A
-// query that does not return keeps its goroutine until the OS lets go.
+// query that does not return is cancelled where the OS can (Windows:
+// CancelSynchronousIo, see runNative); otherwise its goroutine stays until
+// the OS lets go.
 func readNativeTimeout(ctx context.Context, dev Device) Health {
 	ctx, cancel := context.WithTimeout(ctx, NativeTimeout)
 	defer cancel()
 	ch := make(chan Health, 1)
-	go func() { ch <- readNative(dev) }()
+	stop := runNative(dev, ch)
 	select {
 	case h := <-ch:
 		return h
 	case <-ctx.Done():
+		stop()
 		h := Health{Device: dev.Path, Protocol: ProtocolUnknown}
 		h.note("The drive did not answer in time.")
 		return h
@@ -152,6 +220,9 @@ func merge(h *Health, s Health) {
 		}
 	}
 	str(&h.Model, s.Model)
+	if s.Model != h.Model {
+		str(&h.DriveModel, s.Model)
+	}
 	str(&h.Serial, s.Serial)
 	str(&h.Firmware, s.Firmware)
 	if h.Protocol == ProtocolUnknown || h.Protocol == "" || (h.Protocol == ProtocolSCSI && s.Protocol != ProtocolUnknown) {
@@ -243,7 +314,13 @@ func finish(h *Health, dev Device) {
 			h.Protocol = ProtocolUnknown
 		}
 	}
-	h.ID = DeviceID(h.Model, h.Serial, dev.Path)
+	// The ID is made from what the OS reports, which a sleeping drive
+	// reports too: not from what only the drive tells while awake.
+	serial := h.Serial
+	if h.hasOSIdentity {
+		serial = h.osSerial
+	}
+	h.ID = DeviceID(h.Model, serial, dev.Path)
 	h.HasSerial = h.Serial != ""
 	if h.Attributes == nil {
 		h.Attributes = []Attribute{}

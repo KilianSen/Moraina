@@ -114,7 +114,18 @@ type fileInfo struct {
 	id      identity
 	size    int64
 	mtimeNs int64
+	// ctimeNs is the change time (FILE_BASIC_INFO.ChangeTime), 0 if the
+	// file system does not answer: it changes with the file's metadata
+	// and contents, also when the modification time is put back.
+	ctimeNs int64
 	offline bool
+}
+
+// fileBasicInfo is FILE_BASIC_INFO.
+type fileBasicInfo struct {
+	CreationTime, LastAccessTime, LastWriteTime, ChangeTime int64
+	FileAttributes                                          uint32
+	_                                                       uint32
 }
 
 // Attributes of files whose data is not on this disk (cloud placeholders,
@@ -130,12 +141,18 @@ func statFile(f *os.File) (fileInfo, error) {
 		return fileInfo{}, &os.PathError{Op: "stat", Path: f.Name(), Err: err}
 	}
 	ft := int64(d.LastWriteTime.HighDateTime)<<32 | int64(d.LastWriteTime.LowDateTime)
-	return fileInfo{
+	info := fileInfo{
 		id:      fileID(windows.Handle(f.Fd()), &d),
 		size:    int64(d.FileSizeHigh)<<32 | int64(d.FileSizeLow),
 		mtimeNs: (ft - filetimeUnixEpoch) * 100,
 		offline: d.FileAttributes&offlineAttrs != 0,
-	}, nil
+	}
+	var basic fileBasicInfo
+	if err := windows.GetFileInformationByHandleEx(windows.Handle(f.Fd()), windows.FileBasicInfo,
+		(*byte)(unsafe.Pointer(&basic)), uint32(unsafe.Sizeof(basic))); err == nil && basic.ChangeTime != 0 {
+		info.ctimeNs = (basic.ChangeTime - filetimeUnixEpoch) * 100
+	}
+	return info, nil
 }
 
 // longPath adds the \\?\ prefix so paths longer than MAX_PATH work.

@@ -20,7 +20,7 @@ import type { MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
 import { trashName } from "../lib/platform";
-import { type Selection, handleSelectionKey, modsOf } from "../lib/selection";
+import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
 
 export interface InsightActions {
   scanning: boolean;
@@ -118,6 +118,8 @@ export function InsightGroups({ info, mode, rootPath, ...actions }: Props) {
         <span className="text-[12px] text-fg-subtle">
           Worked out from names, sizes and dates; no file was read.
           {info.result?.partial && " The search stopped early on this large folder: some may be missing."}
+          {info.linksUnknown &&
+            " Saved with an older version: hard links may be counted twice (as compressed files and reclaimable copies); rescan for exact figures."}
         </span>
         {info.stale && (
           <span
@@ -441,13 +443,8 @@ function ItemRow({
             return;
           }
           const id = Number(next.dataset.id);
-          const mods = modsOf(e);
           next.focus();
-          if (mods.range) {
-            sel.extend(order, id);
-          } else if (mods.toggle) {
-            sel.moveCursor(id);
-          } else {
+          if (!arrowTo(e, sel, order, id)) {
             onSelect(id);
           }
         } else if (e.key === "Enter") {

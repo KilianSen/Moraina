@@ -96,6 +96,7 @@ func fromPlist(d map[string]string) Info {
 		info.Bus = bus
 	}
 	info.Model = strings.TrimSpace(d["MediaName"])
+	info.SMARTStatus = strings.TrimSpace(d["SMARTStatus"])
 	info.Removable = d["Removable"] == "true" || d["RemovableMedia"] == "true" || d["Internal"] == "false"
 	if dev := d["ParentWholeDisk"]; dev != "" {
 		info.Device = dev
@@ -103,4 +104,16 @@ func fromPlist(d map[string]string) Info {
 		info.Device = d["DeviceIdentifier"]
 	}
 	return info
+}
+
+// modelFrom returns the whole disk to ask for the medium's name of the
+// disk diskutil described in d (read into info), "" if d named it. An APFS
+// volume and its snapshots (the system volume "/" is mounted from one)
+// name none (MediaName ""); their container, the ParentWholeDisk, gives
+// the drive's.
+func modelFrom(info Info, d map[string]string) string {
+	if info.Model != "" || info.Device == "" || info.Device == d["DeviceIdentifier"] {
+		return ""
+	}
+	return info.Device
 }

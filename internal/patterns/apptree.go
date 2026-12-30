@@ -88,7 +88,7 @@ func (m *Matcher) newAppTree(env Env) appTree {
 // side by side are how the software is meant to be (see appTree).
 func (m *Matcher) InSoftware(p string) bool {
 	var buf [512]byte
-	return m.inApp(m.foldTo(buf[:0], p))
+	return m.inApp(m.foldTo(buf[:0], m.canonical(p)))
 }
 
 // inApp reports whether dir (a folded absolute path) lies inside software.

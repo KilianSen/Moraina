@@ -1,11 +1,31 @@
-import { memo, useEffect, useId, useMemo, useRef } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRight, Ellipsis, File, Folder, FolderOpen, HardDrive, Link2, TriangleAlert } from "lucide-react";
 import { type Item, type Mode, type Rule, sizeOf } from "../lib/api";
 import { type Units, formatBytes, formatCount, formatDate, formatPercent } from "../lib/format";
 import { SAFETY } from "../lib/safety";
 import { type Selection, arrowTo, handleSelectionKey, modsOf } from "../lib/selection";
-import { ChangeCell, NewChip, RemovedChip } from "./CompareCells";
+import {
+  type ColumnId,
+  type SortKey,
+  OPTIONAL_COLUMNS,
+  type Measure,
+  NAME_MIN,
+  attributesOf,
+  avgFileSize,
+  canvasMeasure,
+  dateSamples,
+  fitColumns,
+  fitWidth,
+  roughMeasure,
+  savedOf,
+  savedTitle,
+  shortOwner,
+  showSaved,
+} from "../lib/columns";
+import { type OwnerFetcher, useOwners } from "../lib/owners";
+import { CHANGE_WIDTH, ChangeCell, NewChip, RemovedChip } from "./CompareCells";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { Name } from "./Name";
 import { displayName } from "../lib/display";
 
@@ -13,12 +33,93 @@ import { displayName } from "../lib/display";
 const ROW_HEIGHT = 28;
 const ROW_HEIGHT_COMPACT = 23;
 const HEADER_HEIGHT = 40;
-const COLUMNS =
-  "grid-cols-[minmax(160px,1fr)_84px_96px] @[450px]:grid-cols-[minmax(160px,1fr)_84px_96px_72px] @[520px]:grid-cols-[minmax(180px,1fr)_84px_96px_72px_92px]";
-/** While comparing scans, a Change column follows the size. */
-// (Spelled out for Tailwind; the third width is CHANGE_WIDTH.)
-const COLUMNS_COMPARE =
-  "grid-cols-[minmax(160px,1fr)_84px_92px_96px] @[540px]:grid-cols-[minmax(160px,1fr)_84px_92px_96px_72px] @[610px]:grid-cols-[minmax(180px,1fr)_84px_92px_96px_72px_92px]";
+/** A column after the name: the fixed ones and the optional ones (lib/columns). */
+type TrackId = "size" | "change" | "share" | "files" | "modified" | ColumnId;
+interface Track {
+  id: TrackId;
+  width: number;
+}
+const OPTIONAL_BY_ID = new Map(OPTIONAL_COLUMNS.map((c) => [c.id, c]));
+/**
+ * The columns that go first when the pane is narrow: the optional ones (the
+ * last first), then Modified, then Files.
+ */
+const EXTRAS: ReadonlySet<string> = new Set(OPTIONAL_COLUMNS.map((c) => c.id));
+const DROP_ORDER: readonly string[] = [...OPTIONAL_COLUMNS.map((c) => c.id).reverse(), "modified", "files"];
+
+/**
+ * The widths of the columns that hold counts and dates: wide enough for the
+ * largest count in the tree and the longest date in this locale
+ * ("9.871.915", "28. Sept. 2026"), never less than the defaults.
+ */
+interface Widths {
+  files: number;
+  folders: number;
+  modified: number;
+}
+
+/** The columns to show, in order, for these choices (before fitting them to the width). */
+function wantedTracks(comparing: boolean, optional: readonly ColumnId[], widths: Widths): Track[] {
+  const tracks: Track[] = [{ id: "size", width: 84 }];
+  if (comparing) {
+    tracks.push({ id: "change", width: CHANGE_WIDTH });
+  }
+  tracks.push({ id: "share", width: 96 }, { id: "files", width: widths.files });
+  for (const id of optional) {
+    tracks.push({ id, width: id === "folders" ? widths.folders : (OPTIONAL_BY_ID.get(id)?.width ?? 72) });
+  }
+  tracks.push({ id: "modified", width: widths.modified });
+  return tracks;
+}
+
+/**
+ * Measures text in the font of an element (the tree's rows), measured again
+ * once web fonts have loaded; a rough estimate where nothing can be drawn.
+ */
+function useMeasure(ref: React.RefObject<HTMLElement | null>): Measure {
+  const [font, setFont] = useState("");
+  useEffect(() => {
+    const read = () => {
+      const el = ref.current;
+      if (el) {
+        const cs = getComputedStyle(el);
+        setFont(`${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`);
+      }
+    };
+    read();
+    let live = true;
+    // Not in every DOM (tests).
+    const fonts = (document as { fonts?: FontFaceSet }).fonts;
+    void fonts?.ready.then(() => {
+      if (live) {
+        read();
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [ref]);
+  return useMemo(() => canvasMeasure(font) ?? roughMeasure(), [font]);
+}
+
+/** The width of an element, kept up to date (0 until measured). */
+function useWidth(ref: React.RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const ro = new ResizeObserver(() => {
+      setWidth(el.clientWidth);
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+    };
+  }, [ref]);
+  return width;
+}
 
 interface Props {
   rows: Item[];
@@ -50,6 +151,16 @@ interface Props {
   dense?: boolean;
   /** Rows a live refresh just changed: briefly tinted. */
   flash?: ReadonlySet<number>;
+  /** The optional columns shown (Settings > Display), in display order. */
+  columns?: readonly ColumnId[];
+  /** Shows or hides the optional columns (the header's right-click menu). */
+  onColumnsChange?: (columns: ColumnId[]) => void;
+  /** What each folder's children are sorted by (not while comparing). */
+  sortKey?: SortKey;
+  onSortKey?: (key: SortKey) => void;
+  /** Reads the owners of rows for the Owner column; ownerKey changes with the scan. */
+  fetchOwners?: OwnerFetcher;
+  ownerKey?: unknown;
 }
 
 export const TreeView = memo(function TreeView({
@@ -70,10 +181,40 @@ export const TreeView = memo(function TreeView({
   onSortByChange,
   dense = false,
   flash,
+  columns: optional = NO_COLUMNS,
+  onColumnsChange,
+  sortKey = "size",
+  onSortKey,
+  fetchOwners,
+  ownerKey,
 }: Props) {
-  const columns = comparing ? COLUMNS_COMPARE : COLUMNS;
   const uid = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const width = useWidth(scrollRef);
+  const measure = useMeasure(scrollRef);
+  // The root row comes first and holds the most; the others are cheap to check.
+  const [maxFiles, maxDirs] = useMemo(() => {
+    let files = 0;
+    let dirs = 0;
+    for (const r of rows) {
+      files = Math.max(files, r.files);
+      dirs = Math.max(dirs, r.dirs);
+    }
+    return [files, dirs];
+  }, [rows]);
+  const widths = useMemo<Widths>(
+    () => ({
+      files: fitWidth([formatCount(maxFiles)], 72, measure),
+      folders: fitWidth([formatCount(maxDirs)], OPTIONAL_BY_ID.get("folders")?.width ?? 60, measure),
+      modified: Math.max(92, fitWidth(dateSamples(formatDate), 0, measure) + 4), // and its pr-1
+    }),
+    [maxFiles, maxDirs, measure],
+  );
+  const wanted = useMemo(() => wantedTracks(comparing, optional, widths), [comparing, optional, widths]);
+  const tracks = useMemo(() => fitColumns(width, wanted, DROP_ORDER, EXTRAS), [width, wanted]);
+  const trackIds = useMemo(() => tracks.map((t) => t.id), [tracks]);
+  const template = `minmax(${NAME_MIN}px,1fr) ${tracks.map((t) => `${t.width}px`).join(" ")}`;
+  const [columnMenu, setColumnMenu] = useState<{ x: number; y: number } | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   const rowHeight = dense ? ROW_HEIGHT_COMPACT : ROW_HEIGHT;
   const virtualizer = useVirtualizer({
@@ -196,6 +337,43 @@ export const TreeView = memo(function TreeView({
 
   const selectedRow = rows[selectedIndex];
   const items = virtualizer.getVirtualItems();
+  const showOwner = trackIds.includes("owner");
+  const onScreen = showOwner
+    ? items.flatMap((v) => {
+        const r = rows[v.index];
+        return r && !r.more ? [r.id] : [];
+      })
+    : [];
+  const owners = useOwners(showOwner ? fetchOwners : undefined, ownerKey, onScreen);
+  // Sorting by a column needs it on screen; while comparing, rows sort by size or change.
+  const sortable = !comparing && !!onSortKey;
+  const sortHeaders = sortable && tracks.some((t) => OPTIONAL_BY_ID.get(t.id as ColumnId)?.sort);
+  const sortBy = (key: SortKey) => {
+    onSortKey?.(key);
+  };
+  // Columns chosen but left out for lack of room.
+  const squeezed = OPTIONAL_COLUMNS.filter((c) => optional.includes(c.id) && !trackIds.includes(c.id)).map(
+    (c) => c.title,
+  );
+  const columnItems: MenuItem[] = OPTIONAL_COLUMNS.map((c) => {
+    const on = optional.includes(c.id);
+    const squeezed = on && !trackIds.includes(c.id);
+    return {
+      label: squeezed ? `${c.title} (pane too narrow)` : c.title,
+      hint: c.description,
+      checked: on,
+      keepOpen: true,
+      onSelect: () => {
+        const next = new Set(optional);
+        if (on) {
+          next.delete(c.id);
+        } else {
+          next.add(c.id);
+        }
+        onColumnsChange?.(OPTIONAL_COLUMNS.filter((x) => next.has(x.id)).map((x) => x.id));
+      },
+    };
+  });
   // Only a row that is rendered can be the active descendant.
   const activeRendered = items.some((v) => v.index === selectedIndex);
   return (
@@ -204,34 +382,128 @@ export const TreeView = memo(function TreeView({
         {/* Inside the scroll container, so it scrolls sideways with the rows
             and leaves the same room for the scrollbar. */}
         <div
-          aria-hidden={!comparing}
-          className={`sticky top-0 z-10 grid ${columns} items-center border-b border-line/70 bg-surface px-2 text-[11px] font-medium text-fg-subtle group-has-[[role=tree]:focus-visible]/scroll:border-accent`}
-          style={{ height: HEADER_HEIGHT }}
+          aria-hidden={!comparing && !sortHeaders && squeezed.length === 0}
+          className="sticky top-0 z-10 grid items-center border-b border-line/70 bg-surface px-2 text-[11px] font-medium text-fg-subtle group-has-[[role=tree]:focus-visible]/scroll:border-accent"
+          style={{ height: HEADER_HEIGHT, gridTemplateColumns: template }}
+          title={onColumnsChange ? "Right-click to choose columns" : undefined}
+          onContextMenu={(e) => {
+            if (!onColumnsChange) {
+              return;
+            }
+            e.preventDefault();
+            setColumnMenu({ x: e.clientX, y: e.clientY });
+          }}
+          onKeyDown={(e) => {
+            // On a header button: the Menu key or Shift+F10 opens the column chooser.
+            if (onColumnsChange && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) {
+              e.preventDefault();
+              const r = (e.target as HTMLElement).getBoundingClientRect();
+              setColumnMenu({ x: r.left, y: r.bottom + 2 });
+            }
+          }}
         >
-          <div className="pl-[26px]">Name</div>
-          {comparing ? (
-            <>
-              <SortHeader
-                label={mode === "alloc" ? "On disk" : "Size"}
-                active={!sortByChange}
-                title="Sort by size"
-                onClick={() => onSortByChange?.(false)}
-              />
-              <SortHeader
-                label="Change"
-                active={sortByChange}
-                title="Sort by growth: what grew most first, what shrank or went last"
-                onClick={() => onSortByChange?.(true)}
-              />
-            </>
-          ) : (
-            <div className="text-right">{mode === "alloc" ? "On disk" : "Size"}</div>
-          )}
-          <div className="pl-3">% of parent</div>
-          <div className={`text-right ${comparing ? "hidden @[540px]:block" : "hidden @[450px]:block"}`}>Files</div>
-          <div className={`pr-1 text-right ${comparing ? "hidden @[610px]:block" : "hidden @[520px]:block"}`}>
-            Modified
+          <div className="flex min-w-0 items-center gap-2 pl-[26px]">
+            Name
+            {squeezed.length > 0 && onColumnsChange && (
+              <button
+                type="button"
+                className="no-drag mr-1 ml-auto shrink-0 rounded px-1.5 py-0.5 font-normal text-fg-subtle focus-ring hover:bg-hover hover:text-fg"
+                title={`Too narrow for ${squeezed.join(", ")}: widen the pane, or choose fewer columns`}
+                aria-haspopup="menu"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                }}
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setColumnMenu({ x: r.left, y: r.bottom + 2 });
+                }}
+              >
+                +{squeezed.length} hidden
+              </button>
+            )}
           </div>
+          {tracks.map((t) => {
+            const label = mode === "alloc" ? "On disk" : "Size";
+            switch (t.id) {
+              case "size":
+                return comparing ? (
+                  <SortHeader
+                    key={t.id}
+                    label={label}
+                    active={!sortByChange}
+                    title="Sort by size"
+                    onClick={() => onSortByChange?.(false)}
+                  />
+                ) : sortHeaders ? (
+                  <SortHeader
+                    key={t.id}
+                    label={label}
+                    active={sortKey === "size"}
+                    title="Sort by size"
+                    onClick={() => {
+                      sortBy("size");
+                    }}
+                  />
+                ) : (
+                  <div key={t.id} className="text-right">
+                    {label}
+                  </div>
+                );
+              case "change":
+                return (
+                  <SortHeader
+                    key={t.id}
+                    label="Change"
+                    active={sortByChange}
+                    title="Sort by growth: what grew most first, what shrank or went last"
+                    onClick={() => onSortByChange?.(true)}
+                  />
+                );
+              case "share":
+                return (
+                  <div key={t.id} className="pl-3">
+                    % of parent
+                  </div>
+                );
+              case "files":
+                return (
+                  <div key={t.id} className="text-right">
+                    Files
+                  </div>
+                );
+              case "modified":
+                return (
+                  <div key={t.id} className="pr-1 text-right">
+                    Modified
+                  </div>
+                );
+              case "folders":
+              case "avgSize":
+              case "saved":
+              case "attributes":
+              case "owner": {
+                const c = OPTIONAL_BY_ID.get(t.id);
+                if (!c) {
+                  return <div key={t.id} />;
+                }
+                return c.sort && sortable ? (
+                  <SortHeader
+                    key={t.id}
+                    label={c.label}
+                    active={sortKey === c.sort}
+                    title={`${c.title}: ${c.description} Click to sort by it.`}
+                    onClick={() => {
+                      sortBy(c.sort ?? "size");
+                    }}
+                  />
+                ) : (
+                  <div key={t.id} className={`truncate ${c.text ? "pl-3" : "text-right"}`} title={c.description}>
+                    {c.label}
+                  </div>
+                );
+              }
+            }
+          })}
         </div>
         <div
           ref={treeRef}
@@ -259,8 +531,9 @@ export const TreeView = memo(function TreeView({
                 row={row}
                 rule={row.tag ? rules[row.tag - 1] : undefined}
                 mode={mode}
-                columns={columns}
-                comparing={comparing}
+                template={template}
+                tracks={trackIds}
+                owner={showOwner && !row.more ? owners.get(row.id) : undefined}
                 selected={sel.ids.has(row.id) && !row.more}
                 hovered={!row.more && hoveredId === row.id}
                 onHover={onHover}
@@ -288,9 +561,21 @@ export const TreeView = memo(function TreeView({
           })}
         </div>
       </div>
+      {columnMenu && (
+        <ContextMenu
+          x={columnMenu.x}
+          y={columnMenu.y}
+          items={columnItems}
+          onClose={() => {
+            setColumnMenu(null);
+          }}
+        />
+      )}
     </div>
   );
 });
+
+const NO_COLUMNS: readonly ColumnId[] = [];
 
 /** A row's element id; uid keeps the trees of several tabs apart. */
 const rowId = (uid: string, row: Item) => `${uid}tree-row-${row.id}`;
@@ -299,8 +584,11 @@ interface RowProps {
   row: Item;
   rule: Rule | undefined;
   mode: Mode;
-  columns: string;
-  comparing: boolean;
+  /** The grid columns, and which column each cell after the name is. */
+  template: string;
+  tracks: readonly TrackId[];
+  /** The owner, "" if it could not be read, undefined if not read (yet). */
+  owner: string | undefined;
   selected: boolean;
   hovered: boolean;
   onHover?: (id: number | null) => void;
@@ -321,8 +609,9 @@ function Row({
   row,
   rule,
   mode,
-  columns,
-  comparing,
+  template,
+  tracks,
+  owner,
   selected,
   hovered,
   onHover,
@@ -345,8 +634,8 @@ function Row({
         aria-level={row.depth + 1}
         aria-disabled
         aria-selected={false}
-        className={`absolute inset-x-1.5 grid ${columns} items-center rounded-md px-1.5 text-fg-subtle`}
-        style={{ top, height }}
+        className="absolute inset-x-1.5 grid items-center rounded-md px-1.5 text-fg-subtle"
+        style={{ top, height, gridTemplateColumns: template }}
         onContextMenu={(e) => {
           e.preventDefault();
         }}
@@ -355,21 +644,49 @@ function Row({
           <Ellipsis className="size-4 shrink-0" strokeWidth={1.75} />
           <span className="truncate">{formatCount(row.more)} smaller items</span>
         </div>
-        <div className="tabular text-right">{formatBytes(size)}</div>
-        {comparing && <ChangeCell change={row.change} mode={mode} />}
-        <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} muted />
-        <div className={`tabular text-right ${comparing ? "hidden @[540px]:block" : "hidden @[450px]:block"}`}>
-          {row.files ? formatCount(row.files) : ""}
-        </div>
-        <div className={comparing ? "hidden @[610px]:block" : "hidden @[520px]:block"} />
+        {tracks.map((t) => {
+          switch (t) {
+            case "size":
+              return (
+                <div key={t} className="tabular truncate text-right">
+                  {formatBytes(size)}
+                </div>
+              );
+            case "share":
+              return <ShareBar key={t} fraction={fraction} label={formatPercent(size, row.parentSize)} muted />;
+            case "files":
+              return (
+                <div key={t} className="tabular truncate text-right">
+                  {row.files ? formatCount(row.files) : ""}
+                </div>
+              );
+            case "folders":
+              return (
+                <div key={t} className="tabular truncate text-right">
+                  {row.dirs ? formatCount(row.dirs) : ""}
+                </div>
+              );
+            case "avgSize":
+              return (
+                <div key={t} className="tabular truncate text-right">
+                  {row.files ? formatBytes(Math.round(size / row.files)) : ""}
+                </div>
+              );
+            case "change":
+              return <ChangeCell key={t} change={row.change} mode={mode} />;
+            case "modified":
+            case "saved":
+            case "attributes":
+            case "owner":
+              return <div key={t} />;
+          }
+        })}
       </div>
     );
   }
 
   const removed = !!row.change?.removed;
   const Icon = row.depth === 0 ? HardDrive : row.link ? Link2 : row.isDir ? (row.expanded ? FolderOpen : Folder) : File;
-  // No size: links not followed, mount points, excluded folders.
-  const sizeless = (row.link && !row.followed) || (row.isDir && row.mount) || row.excluded;
   const iconColor =
     row.depth === 0
       ? "text-fg-muted"
@@ -386,10 +703,10 @@ function Row({
       aria-level={row.depth + 1}
       aria-selected={selected}
       aria-expanded={row.hasChildren ? row.expanded : undefined}
-      className={`group/row absolute inset-x-1.5 grid ${columns} cursor-default items-center rounded-md px-1.5 transition-colors ${
+      className={`group/row absolute inset-x-1.5 grid cursor-default items-center rounded-md px-1.5 transition-colors ${
         selected ? "bg-select group-focus:bg-select-focus" : hovered ? "bg-hover" : "hover:bg-hover"
       } ${cursor ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""} ${flash ? "live-flash" : ""}`}
-      style={{ top, height }}
+      style={{ top, height, gridTemplateColumns: template }}
       onMouseEnter={() => {
         onHover?.(row.id);
       }}
@@ -480,46 +797,147 @@ function Row({
           <Ellipsis className="size-3.5" />
         </button>
       </div>
-      <div
-        className={`tabular text-right ${
-          removed ? "text-fg-subtle" : row.isDir || fraction >= 0.01 ? "font-medium text-fg" : "text-fg-muted"
-        }`}
-      >
-        {sizeless ? (
-          ""
-        ) : (
-          <>
-            {/* The row is read as one line: say what each number is. */}
-            <span className="sr-only">{mode === "alloc" ? ", on disk " : ", "}</span>
-            {formatBytes(size)}
-          </>
-        )}
-      </div>
-      {comparing && <ChangeCell change={row.change} mode={mode} />}
-      {sizeless ? <div /> : <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} />}
-      <div
-        className={`tabular text-right text-fg-subtle ${comparing ? "hidden @[540px]:block" : "hidden @[450px]:block"}`}
-      >
-        {row.isDir ? (
-          <>
-            <span className="sr-only">, </span>
-            {formatCount(row.files)}
-            <span className="sr-only"> {row.files === 1 ? "file" : "files"}</span>
-          </>
-        ) : (
-          ""
-        )}
-      </div>
-      <div
-        className={`tabular pr-1 text-right text-fg-subtle ${
-          comparing ? "hidden @[610px]:block" : "hidden @[520px]:block"
-        }`}
-      >
-        {row.mtime > 0 && <span className="sr-only">, modified </span>}
-        {formatDate(row.mtime)}
-      </div>
+      {tracks.map((t) => (
+        <Cell key={t} track={t} row={row} mode={mode} size={size} fraction={fraction} owner={owner} />
+      ))}
     </div>
   );
+}
+
+/** A cell after the name of a row (not a "more items" row). */
+function Cell({
+  track,
+  row,
+  mode,
+  size,
+  fraction,
+  owner,
+}: {
+  track: TrackId;
+  row: Item;
+  mode: Mode;
+  size: number;
+  fraction: number;
+  owner: string | undefined;
+}) {
+  const removed = !!row.change?.removed;
+  // No size: links not followed, mount points, excluded folders.
+  const sizeless = (row.link && !row.followed) || (row.isDir && row.mount) || row.excluded;
+  const secondary = "tabular truncate text-right text-fg-subtle";
+  switch (track) {
+    case "size":
+      return (
+        <div
+          className={`tabular truncate text-right ${
+            removed ? "text-fg-subtle" : row.isDir || fraction >= 0.01 ? "font-medium text-fg" : "text-fg-muted"
+          }`}
+        >
+          {sizeless ? (
+            ""
+          ) : (
+            <>
+              {/* The row is read as one line: say what each number is. */}
+              <span className="sr-only">{mode === "alloc" ? ", on disk " : ", "}</span>
+              {formatBytes(size)}
+            </>
+          )}
+        </div>
+      );
+    case "change":
+      return <ChangeCell change={row.change} mode={mode} />;
+    case "share":
+      return sizeless ? <div /> : <ShareBar fraction={fraction} label={formatPercent(size, row.parentSize)} />;
+    case "files":
+      return (
+        <div className="tabular truncate text-right text-fg-subtle">
+          {row.isDir ? (
+            <>
+              <span className="sr-only">, </span>
+              {formatCount(row.files)}
+              <span className="sr-only"> {row.files === 1 ? "file" : "files"}</span>
+            </>
+          ) : (
+            ""
+          )}
+        </div>
+      );
+    case "modified":
+      return (
+        <div className="tabular truncate pr-1 text-right text-fg-subtle">
+          {row.mtime > 0 && <span className="sr-only">, modified </span>}
+          {formatDate(row.mtime)}
+        </div>
+      );
+    case "folders":
+      return (
+        <div className={secondary}>
+          {row.isDir && !sizeless ? (
+            <>
+              <span className="sr-only">, </span>
+              {formatCount(row.dirs)}
+              <span className="sr-only"> {row.dirs === 1 ? "folder" : "folders"}</span>
+            </>
+          ) : (
+            ""
+          )}
+        </div>
+      );
+    case "avgSize": {
+      const avg = sizeless ? null : avgFileSize(row, mode);
+      return (
+        <div className={secondary}>
+          {avg !== null && (
+            <>
+              <span className="sr-only">, average file </span>
+              {formatBytes(avg)}
+            </>
+          )}
+        </div>
+      );
+    }
+    case "saved": {
+      const saved = savedOf(row);
+      const show = showSaved(row, saved);
+      return (
+        <div className={secondary} title={show ? savedTitle(row, saved) : undefined}>
+          {show && (
+            <>
+              <span className="sr-only">, saves </span>
+              {formatBytes(saved)}
+              <span className="sr-only"> on disk</span>
+            </>
+          )}
+        </div>
+      );
+    }
+    case "attributes": {
+      const attrs = attributesOf(row);
+      return (
+        <div
+          className="truncate pl-3 text-[11px] font-medium tracking-wider text-fg-subtle"
+          title={attrs.length ? attrs.map((a) => `${a.letter}  ${a.label}`).join("\n") : undefined}
+        >
+          {attrs.length > 0 && <span className="sr-only">, {attrs.map((a) => a.label).join(", ")}</span>}
+          <span aria-hidden>{attrs.map((a) => a.letter).join("")}</span>
+        </div>
+      );
+    }
+    case "owner":
+      return (
+        <div className="truncate pl-3 text-[12px] text-fg-subtle" title={owner === "" ? undefined : owner}>
+          {owner === undefined ? (
+            ""
+          ) : owner === "" ? (
+            <span aria-hidden>—</span>
+          ) : (
+            <>
+              <span className="sr-only">, owner </span>
+              {shortOwner(owner)}
+            </>
+          )}
+        </div>
+      );
+  }
 }
 
 /** A row's share of its folder: a slim bar (aligned with formatPercent >= 0.5%) and the percentage. */
@@ -558,7 +976,7 @@ function SortHeader({
 }) {
   return (
     <button
-      className={`no-drag -mr-1 truncate rounded px-1 text-right focus-ring hover:bg-hover hover:text-fg ${
+      className={`no-drag -mr-1 max-w-full justify-self-end truncate rounded px-1 text-right focus-ring hover:bg-hover hover:text-fg ${
         active ? "font-semibold text-fg" : ""
       }`}
       title={title}

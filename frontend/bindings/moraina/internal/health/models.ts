@@ -25,6 +25,65 @@ export interface Attribute {
 }
 
 /**
+ * ETA is when a wear level is reached at the current rate, in days from
+ * the last reading: Days at the fitted rate, Early at the fastest rate the
+ * data allows, Late at the slowest (nil: possibly never). 0 when it
+ * already is. Capped at a hundred years.
+ */
+export interface ETA {
+    "days": number;
+    "early": number;
+    "late": number | null;
+}
+
+/**
+ * Forecast is the wear forecast of a drive.
+ */
+export interface Forecast {
+    /**
+     * Available: there is an estimate; else Reason says why not.
+     */
+    "available": boolean;
+    "reason": string;
+
+    /**
+     * From and To bound the readings it is based on (Unix seconds);
+     * BasisDays is their span in days, Points how many daily values.
+     */
+    "from": number;
+    "to": number;
+    "basisDays": number;
+    "points": number;
+
+    /**
+     * Used is the last wear reading, percent.
+     */
+    "used": number;
+
+    /**
+     * Fitted is the fitted wear at To; RatePerDay the fitted rate in
+     * percent a day, between RateLow and RateHigh.
+     */
+    "fitted": number;
+    "ratePerDay": number;
+    "rateLow": number;
+    "rateHigh": number;
+
+    /**
+     * To90 is when 90% is used (10% of the rated endurance left), To100
+     * when all of it is.
+     */
+    "to90": ETA | null;
+    "to100": ETA | null;
+
+    /**
+     * Confidence: rough, fair or good, from the span and how far the
+     * wear moved.
+     */
+    "confidence": string;
+}
+
+/**
  * Health is what is known about one physical device. Pointer fields are
  * nil when the device did not tell.
  */
@@ -41,7 +100,20 @@ export interface Health {
      */
     "id": string;
     "protocol": Protocol;
+
+    /**
+     * Model is the model the OS reports, read without reaching the drive:
+     * for a disk in a USB enclosure, often the enclosure's. It names the
+     * drive in its ID, so that the ID stays the same asleep and awake.
+     */
     "model": string;
+
+    /**
+     * DriveModel is the drive's own model, from IDENTIFY DEVICE or
+     * smartctl, when the drive was read; "" otherwise. It is the better
+     * name to show.
+     */
+    "driveModel": string;
 
     /**
      * HasSerial says there is a serial number to ask for.
@@ -135,10 +207,24 @@ export interface Health {
     "smartctl": string;
 
     /**
+     * SmartctlRefused is a smartctl that is installed but was not used
+     * because Moraina runs as root and a user can change it or its folder
+     * (Homebrew's, see FindSmartctl); "" otherwise.
+     */
+    "smartctlRefused": string;
+
+    /**
      * Asleep: the disk was in standby (or the system had powered it
      * down) and was left asleep rather than woken up to read it.
      */
     "asleep": boolean;
+
+    /**
+     * NotWoken: the disk may be in standby and could not be asked without
+     * the risk of waking it, so it was not read: a hard disk, unelevated
+     * on Windows, that showed no recent activity (see readNative).
+     */
+    "notWoken": boolean;
 
     /**
      * StaleAt is set (Unix seconds) when the figures are not from this
@@ -178,8 +264,24 @@ export enum Protocol {
 };
 
 /**
+ * Reason is one finding behind a verdict.
+ */
+export interface Reason {
+    /**
+     * Level is what the finding alone would make the verdict: replace,
+     * watch, or info for what is fine or only worth knowing.
+     */
+    "level": VerdictLevel;
+    "text": string;
+}
+
+/**
  * Sample is one reading of a drive's health. Fields the drive did not
  * give are nil.
+ * 
+ * A sample older than KeepFull stands for a whole day (UTC): its values are
+ * the day's last, TempMin and TempMax the day's lowest and highest
+ * temperature (left out when the day had a single one).
  */
 export interface Sample {
     /**
@@ -188,18 +290,218 @@ export interface Sample {
     "t": number;
 
     /**
-     * Written is the data written, in bytes.
+     * Written and Read are the host's writes and reads, in bytes.
      */
     "w"?: number | null;
+    "rd"?: number | null;
 
     /**
-     * PercentUsed is the endurance used.
+     * PercentUsed is the endurance used (NVMe Percentage Used, or 100
+     * minus an ATA SSD's wear attribute: see Health.PercentUsed).
      */
     "u"?: number | null;
     "h"?: number | null;
+
+    /**
+     * Temperature in °C; TempMin and TempMax see above.
+     */
     "c"?: number | null;
+    "cn"?: number | null;
+    "cx"?: number | null;
+
+    /**
+     * Spare is the NVMe available spare, percent.
+     */
+    "s"?: number | null;
+
+    /**
+     * The error counters: SMART 5, 197, 198, 199, 187 and NVMe media
+     * errors; unsafe shutdowns (NVMe).
+     */
     "p"?: number | null;
     "r"?: number | null;
+    "x"?: number | null;
+    "crc"?: number | null;
+    "ru"?: number | null;
+    "m"?: number | null;
+    "us"?: number | null;
+}
+
+/**
+ * SelfTestEntry is one test in the drive's self-test log.
+ */
+export interface SelfTestEntry {
+    "kind": SelfTestKind;
+    "result": SelfTestResult;
+
+    /**
+     * Text is what the drive says about it, in words.
+     */
+    "text": string;
+
+    /**
+     * PowerOnHours is the drive's age when the test ran, if logged.
+     */
+    "powerOnHours": number | null;
+
+    /**
+     * At estimates when the test ran (Unix seconds) from PowerOnHours and
+     * the drive's age now; 0 when that is not known. It assumes the
+     * drive was powered on all the time since, so it is a lower bound of
+     * how long ago.
+     */
+    "at": number;
+
+    /**
+     * FailingLBA is the first sector that failed, if the drive says.
+     */
+    "failingLBA": number | null;
+
+    /**
+     * Segment is the NVMe test segment that failed, 0 if none.
+     */
+    "segment": number;
+
+    /**
+     * Remaining is the percent left of a test still running (ATA).
+     */
+    "remaining": number;
+}
+
+/**
+ * SelfTestKind is a self-test to start, or the kind of one in the log.
+ */
+export enum SelfTestKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The self-tests. Abort stops the one running. Conveyance, Selective,
+     * Offline and Vendor appear only in logs.
+     */
+    SelfTestShort = "short",
+    SelfTestExtended = "extended",
+    SelfTestAbort = "abort",
+    SelfTestConveyance = "conveyance",
+    SelfTestSelective = "selective",
+    SelfTestOffline = "offline",
+    SelfTestVendor = "vendor",
+    SelfTestOther = "other",
+};
+
+/**
+ * SelfTestResult is the outcome of a logged self-test.
+ */
+export enum SelfTestResult {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The outcomes.
+     */
+    ResultPassed = "passed",
+    ResultFailed = "failed",
+    ResultAborted = "aborted",
+    ResultInterrupted = "interrupted",
+    ResultRunning = "running",
+    ResultUnknown = "unknown",
+};
+
+/**
+ * SelfTestStatus is what a drive says about its self-tests.
+ */
+export interface SelfTestStatus {
+    "device": string;
+    "protocol": Protocol;
+
+    /**
+     * Supported: the drive does self-tests. False also when it could not
+     * be asked (see NeedsAdmin, Asleep, Notes).
+     */
+    "supported": boolean;
+
+    /**
+     * Known: the drive was asked and answered.
+     */
+    "known": boolean;
+
+    /**
+     * Running: a test is under way; RunningKind is which and Progress
+     * how far it got, in percent (-1 when the drive does not say).
+     */
+    "running": boolean;
+    "runningKind": SelfTestKind;
+    "progress": number;
+
+    /**
+     * ShortMinutes and ExtendedMinutes are the drive's estimates of how
+     * long each test takes, 0 when it gives none.
+     */
+    "shortMinutes": number;
+    "extendedMinutes": number;
+
+    /**
+     * Log is the self-test log, most recent first.
+     */
+    "log": SelfTestEntry[] | null;
+
+    /**
+     * PowerOnHours is the drive's age now, used to date the log.
+     */
+    "powerOnHours": number | null;
+
+    /**
+     * Elevated: Moraina runs as administrator (root), which starting a
+     * test needs; NeedsAdmin: more could be done with those rights.
+     */
+    "elevated": boolean;
+    "needsAdmin": boolean;
+
+    /**
+     * Asleep: the drive is in standby and was not woken to ask it;
+     * starting a test wakes it.
+     */
+    "asleep": boolean;
+
+    /**
+     * Via is how the drive was asked: "native" or "smartctl".
+     */
+    "via": string;
+
+    /**
+     * CanStart: a test can be started here (elevated, supported, a way
+     * to send it). StartVia is how it would be sent.
+     */
+    "canStart": boolean;
+    "startVia": string;
+
+    /**
+     * SudoCommand is a terminal command that starts a short test as root,
+     * offered where Moraina does not run as root and cannot restart so
+     * (Linux, macOS); "" elsewhere.
+     */
+    "sudoCommand": string;
+
+    /**
+     * Notes say what could not be done and why.
+     */
+    "notes": string[] | null;
+
+    /**
+     * ReadAt is when this was read, Unix seconds.
+     */
+    "readAt": number;
+
+    /**
+     * PowerUnknown: the drive's power mode could not be read and it showed
+     * no I/O, so it was not asked (see powerUnknownStatus); starting a test
+     * may wake it.
+     */
+    "powerUnknown": boolean;
 }
 
 /**
@@ -239,3 +541,92 @@ export interface Summary {
      */
     "baseline": Sample | null;
 }
+
+/**
+ * TrendWarning is something the history shows getting worse.
+ */
+export interface TrendWarning {
+    /**
+     * Kind: reallocated, pending, uncorrectable, crc, reported, media,
+     * hot (often above the limit) or warmer.
+     */
+    "kind": string;
+    "level": string;
+    "title": string;
+    "text": string;
+
+    /**
+     * From and To are the values compared, Since when From was read
+     * (Unix seconds).
+     */
+    "from": number;
+    "to": number;
+    "since": number;
+}
+
+/**
+ * Trends is a drive's history with its forecast and warnings.
+ */
+export interface Trends {
+    /**
+     * Samples are those asked for (merged down to at most the points
+     * asked for), oldest first.
+     */
+    "samples": Sample[] | null;
+
+    /**
+     * First is when the history begins (Unix seconds, 0 if empty), Total
+     * how many samples it has.
+     */
+    "first": number;
+    "total": number;
+    "forecast": Forecast;
+    "warnings": TrendWarning[] | null;
+
+    /**
+     * TempLimit is the temperature the warnings measure against, °C.
+     */
+    "tempLimit": number;
+}
+
+/**
+ * Verdict is the overall health of a drive.
+ */
+export interface Verdict {
+    "level": VerdictLevel;
+
+    /**
+     * Summary says in a sentence what to do.
+     */
+    "summary": string;
+
+    /**
+     * Reasons are the findings, the most serious first.
+     */
+    "reasons": Reason[] | null;
+
+    /**
+     * StaleAt is set (Unix seconds) when the verdict is of figures carried
+     * over from an earlier reading (Health.StaleAt).
+     */
+    "staleAt": number;
+}
+
+/**
+ * VerdictLevel is a drive's verdict.
+ */
+export enum VerdictLevel {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The verdicts, and the level of a reason that is only information.
+     */
+    VerdictGood = "good",
+    VerdictWatch = "watch",
+    VerdictReplace = "replace",
+    VerdictUnknown = "unknown",
+    ReasonInfo = "info",
+};

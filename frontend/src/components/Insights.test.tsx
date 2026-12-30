@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type * as Platform from "../lib/platform";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@wailsio/runtime", () => ({
@@ -9,11 +10,23 @@ vi.mock("@wailsio/runtime", () => ({
   Events: { On: () => () => undefined },
 }));
 
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock("../lib/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof Platform>()),
+  get isMac() {
+    return platform.mac;
+  },
+}));
+
 import type { InsightsInfo } from "../lib/api";
 import { useSelection } from "../lib/selection";
 import { Patterns } from "./Insights";
+import { expectArrowKeys } from "../test/arrowKeys";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  platform.mac = false;
+});
 
 const item = (id: number, role: string, isDir = false) => ({
   id,
@@ -90,6 +103,15 @@ function open() {
 const selected = (rows: HTMLElement[]) => rows.map((r) => r.getAttribute("aria-selected") === "true");
 
 describe("Patterns items", () => {
+  it.each([false, true])("take arrow keys with modifiers, the platform's way (macOS: %s)", (mac) => {
+    platform.mac = mac;
+    const { rows } = open();
+    const [a] = rows as [HTMLElement];
+    fireEvent.mouseDown(a);
+    a.focus();
+    expectArrowKeys(mac, rows, () => document.activeElement as HTMLElement);
+  });
+
   it("are a multi-select list with one Tab stop and arrow keys", () => {
     const { list, rows } = open();
     expect(list.getAttribute("aria-multiselectable")).toBe("true");

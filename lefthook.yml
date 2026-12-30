@@ -1,6 +1,6 @@
 # Git hooks, run by lefthook (pinned as a Go tool in go.mod).
 # Install once per clone:  go tool lefthook install
-# Needs golangci-lint v2 on PATH (see README) and `npm ci` in frontend/.
+# Needs golangci-lint v2 on PATH (see docs/DEVELOPMENT.md) and `npm ci` in frontend/.
 #
 # Go lint commands first create frontend/dist/.keep: main.go embeds
 # frontend/dist, which only exists after a frontend build, so a fresh clone
@@ -44,10 +44,13 @@ pre-commit:
 pre-push:
   parallel: true
   # Cross-OS lint runs without cgo; the purego tag lets Wails type-check
-  # without it (otherwise the root package is silently skipped). CI does the same.
+  # without it (otherwise the app packages are silently skipped). CI does
+  # the same.
   jobs:
     - name: go test
       run: mkdir -p frontend/dist && touch frontend/dist/.keep && go test ./internal/... ./cmd/... ./tools/... .
+    - name: go test server
+      run: mkdir -p frontend/dist && touch frontend/dist/.keep && go test -short -tags server,purego ./internal/app/
     - name: go lint windows
       run: mkdir -p frontend/dist && touch frontend/dist/.keep && golangci-lint run --allow-parallel-runners ./...
       env:

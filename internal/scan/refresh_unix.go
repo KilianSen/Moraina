@@ -5,6 +5,8 @@ package scan
 import (
 	"errors"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // refreshVolOf returns volume information for listing folders again.
@@ -32,3 +34,16 @@ type fileNow struct {
 // fileNowOf is not needed on Unix, where the listing's sizes and times are
 // the files' own.
 func fileNowOf(string) (fileNow, bool) { return fileNow{}, false }
+
+// probesLinks: a Unix listing has link counts but no other names, so a
+// refresh probes for them (probe.go).
+const probesLinks = true
+
+// fileKey returns the hard-link key (device, inode) of the file at path.
+func fileKey(path string) (linkKey, bool) {
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err != nil {
+		return linkKey{}, false
+	}
+	return linkKey{uint64(st.Dev), uint64(st.Ino)}, true
+}

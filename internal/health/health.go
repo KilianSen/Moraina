@@ -13,14 +13,37 @@
 //   - Linux: sysfs gives model, serial, firmware and capacity, and hwmon
 //     the temperature of NVMe drives (and of SATA drives with the drivetemp
 //     module) to every user; the NVMe log page (NVME_IOCTL_ADMIN_CMD) needs
-//     root. ATA SMART is left to smartctl.
-//   - macOS: smartctl only. The SMART data of internal Apple SSDs is behind
-//     the private IONVMeFamily user client and ATA SMART behind the IOKit
-//     SMARTLib plugin, both COM-style IOKit interfaces that would need cgo;
-//     smartmontools implements both and is one brew install away.
+//     root, and so does ATA SMART, read through SCSI ATA PASS-THROUGH
+//     (SG_IO, see sat.go) from SATA disks (libata translates it) and disks
+//     in USB enclosures.
+//   - USB enclosures: the bridge is named by its USB vendor and product ID
+//     (sysfs; the Plug and Play tree on Windows). USB-to-SATA bridges take
+//     SAT (ATA PASS-THROUGH, sent on Windows through IOCTL_SCSI_PASS_THROUGH
+//     as administrator); USB-to-NVMe bridges (JMicron, Realtek, ASMedia)
+//     pass NVMe commands only through vendor commands, left to smartctl
+//     with the matching -d type (see usbbridge.go).
+//   - RAID and Storage Spaces: the members of a Linux md array (or LVM
+//     across disks) are read one by one; Windows' storage management (WMI)
+//     lists the physical disks of a Storage Spaces virtual disk and gives
+//     its own verdict, and as administrator its reliability counters, for
+//     disks the native reader got little from (see wmi_windows.go). A RAID
+//     controller's volume is reported as such.
+//   - macOS: the IORegistry gives model and serial (ioreg_identity.go),
+//     diskutil the overall SMART verdict, smartctl the rest (for
+//     a disk that may rotate only while its I/O counters, the IORegistry's
+//     block storage statistics, show it in use: smartctl's -n standby does
+//     nothing there, see macos.go). The SMART data of internal Apple SSDs
+//     is behind the IONVMeFamily SMART plugin and ATA SMART behind the
+//     IOKit SMARTLib plugin, COM-style plugin interfaces called through
+//     function tables. Reached without
+//     cgo (purego), a wrong table offset would crash the app, and there is
+//     no Mac to test on; smartmontools implements both and is one brew
+//     install away.
 //
 // Everywhere, smartctl (smartmontools) fills in what the native readers did
-// not get, if it is installed. Nothing here writes to a device.
+// not get, if it is installed. Nothing here writes data to a device: the
+// only commands that are not reads start or abort a drive's own self-test
+// (selftest.go), and only when the user asks.
 package health
 
 import (
@@ -77,7 +100,14 @@ type Health struct {
 	// hash of its model and serial number (see DeviceID).
 	ID       string   `json:"id"`
 	Protocol Protocol `json:"protocol"`
-	Model    string   `json:"model"`
+	// Model is the model the OS reports, read without reaching the drive:
+	// for a disk in a USB enclosure, often the enclosure's. It names the
+	// drive in its ID, so that the ID stays the same asleep and awake.
+	Model string `json:"model"`
+	// DriveModel is the drive's own model, from IDENTIFY DEVICE or
+	// smartctl, when the drive was read; "" otherwise. It is the better
+	// name to show.
+	DriveModel string `json:"driveModel"`
 	// Serial is the serial number. It is never logged nor written to a
 	// file, and not sent to the frontend with the rest: the user asks for
 	// it (DriveSerial) when they want to see it.
@@ -142,9 +172,17 @@ type Health struct {
 	NeedsAdmin bool `json:"needsAdmin"`
 	// Smartctl is the smartctl used, "" if none was found.
 	Smartctl string `json:"smartctl"`
+	// SmartctlRefused is a smartctl that is installed but was not used
+	// because Moraina runs as root and a user can change it or its folder
+	// (Homebrew's, see FindSmartctl); "" otherwise.
+	SmartctlRefused string `json:"smartctlRefused"`
 	// Asleep: the disk was in standby (or the system had powered it
 	// down) and was left asleep rather than woken up to read it.
 	Asleep bool `json:"asleep"`
+	// NotWoken: the disk may be in standby and could not be asked without
+	// the risk of waking it, so it was not read: a hard disk, unelevated
+	// on Windows, that showed no recent activity (see readNative).
+	NotWoken bool `json:"notWoken"`
 	// StaleAt is set (Unix seconds) when the figures are not from this
 	// reading but carried over from the last one that had any, because the
 	// drive was asleep or did not answer now; 0 for a fresh reading.
@@ -159,6 +197,34 @@ type Health struct {
 	// attributes 241 / 242 rather than the Device Statistics, so a value
 	// from smartctl, which knows each vendor's unit, replaces them.
 	dataFromAttrs bool
+	// bridge is the USB bridge the drive sits behind, if any; behind says
+	// what keeps its health from being read (see coverage.go), "" if
+	// nothing known does.
+	bridge Bridge
+	behind string
+	// powerUnknown: the native reader could not learn the drive's power
+	// mode, so it sent nothing that could spin it up (see satRead).
+	powerUnknown bool
+	// osSerial is the serial number the OS reported without reaching the
+	// drive, if hasOSIdentity: the one the ID is made from (see finish),
+	// as Serial may be the drive's own, read only while it is awake.
+	osSerial      string
+	hasOSIdentity bool
+}
+
+// osIdentity records Model and Serial, just read from the OS without
+// reaching the drive, as the drive's identity.
+func (h *Health) osIdentity() {
+	h.osSerial, h.hasOSIdentity = h.Serial, true
+}
+
+// Name is the name to show for the drive: its own model if it was read,
+// else the OS's.
+func (h *Health) Name() string {
+	if h.DriveModel != "" {
+		return h.DriveModel
+	}
+	return h.Model
 }
 
 // Device is a physical device to read.
@@ -167,6 +233,10 @@ type Device struct {
 	Path string
 	// Info is what package drive knows about it.
 	Info drive.Info
+	// Member names the array or pool the device is a member of ("md0",
+	// "Storage Spaces pool Pool1"), "" if none: its volumes lie on all of
+	// that array's members.
+	Member string
 }
 
 // ErrUnsupported is returned where there is no native way to ask.
@@ -201,11 +271,11 @@ func (h *Health) complete() bool {
 const methodDeviceStats = "ata-device-statistics"
 
 // CarryOver returns prev, the last reading of a drive that had figures,
-// for a drive that gave none now (cur: asleep, or it did not answer), so
-// that its figures stay on screen marked as stale (StaleAt is when prev
-// was read, Unix seconds). cur's state (Asleep, notes, the smartctl used)
-// is kept. If cur has figures, or prev is of another drive (another
-// model), cur is returned as it is.
+// for a drive that gave none now (cur: asleep, not woken, or it did not
+// answer), so that its figures stay on screen marked as stale (StaleAt is
+// when prev was read, Unix seconds). cur's state (Asleep, NotWoken, notes,
+// the smartctl used) is kept. If cur has figures, or prev is of another
+// drive (another model as the OS reports it), cur is returned as it is.
 func CarryOver(cur, prev Health, prevAt int64) Health {
 	if cur.HasData() || !prev.HasData() || (cur.Model != "" && prev.Model != "" && cur.Model != prev.Model) {
 		return cur
@@ -216,11 +286,13 @@ func CarryOver(cur, prev Health, prevAt int64) Health {
 	}
 	out.Device = cur.Device
 	out.Asleep = cur.Asleep
+	out.NotWoken = cur.NotWoken
 	out.Smartctl = cur.Smartctl
+	out.SmartctlRefused = cur.SmartctlRefused
 	out.NeedsAdmin = cur.NeedsAdmin
 	out.Notes = slices.Clone(cur.Notes)
 	out.Methods = slices.Clone(cur.Methods)
-	if cur.Asleep {
+	if cur.Asleep || cur.NotWoken {
 		out.note("The figures are from when the disk was last awake.")
 	} else {
 		out.note("The figures are from the last reading that worked.")

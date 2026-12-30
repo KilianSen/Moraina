@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -83,12 +84,16 @@ func readNative(dev Device) Health {
 		// nothing reaches the drive.
 		bus = applyDescriptor(&h, b)
 	}
+	noteBus(&h, dev.Path, bus)
 	// From here on, the queries reach the drive: a hard disk in standby
 	// would spin up for them. Leave a sleeping drive alone.
-	if asleep, how := sleeping(dev.Path, hd, bus != "NVMe"); asleep {
-		h.Asleep = true
+	asleep, how, mayWake := wakeCheck(&h, dev, hd, bus != "NVMe")
+	if asleep || h.NotWoken {
+		h.Asleep = asleep
 		h.method("power-state(" + how + ")")
-		h.note(ErrAsleep.Error())
+		if asleep {
+			h.note(ErrAsleep.Error())
+		}
 		switch bus {
 		case "NVMe":
 			h.Protocol = ProtocolNVMe
@@ -97,13 +102,45 @@ func readNative(dev Device) Health {
 		}
 		return h
 	}
+	// A disk behind a USB bridge whose power mode is not known yet is
+	// asked nothing the bridge may pass on to it before satRead's CHECK
+	// POWER MODE says it is awake.
+	gated := usbGated(h.bridge, mayWake)
+	if !gated {
+		readProperties(&h, hd)
+	}
+	if bus == "NVMe" {
+		readNVMeWindows(&h, dev.Path, hd)
+	} else {
+		readATAWindows(&h, dev.Path, hd, mayWake)
+	}
+	if gated && h.HasData() {
+		// satRead found it awake and read it.
+		readProperties(&h, hd)
+	}
+	if h.HasData() {
+		h.Source = SourceNative
+	}
+	return h
+}
+
+// usbGated reports whether a drive behind a USB bridge may be asleep for
+// all that is known (mayWake false): then only satRead, which asks CHECK
+// POWER MODE first, sends it anything.
+func usbGated(b Bridge, mayWake bool) bool {
+	return b.IsUSB() && !mayWake
+}
+
+// readProperties asks the storage stack for the capacity, temperature,
+// unsafe shutdowns and endurance. These queries may reach the drive.
+func readProperties(h *Health, hd windows.Handle) {
 	if b, err := ioctl(hd, ioctlDiskGeometryEx, nil, 256); err == nil && len(b) >= 32 {
 		if n := int64(binary.LittleEndian.Uint64(b[24:])); n > 0 {
 			h.Capacity = n
 		}
 	}
 	if b, err := storageQuery(hd, propDeviceTemperature, 512); err == nil {
-		if applyTemperature(&h, b) {
+		if applyTemperature(h, b) {
 			h.method("temperature-property")
 		}
 	}
@@ -112,23 +149,29 @@ func readNative(dev Device) Health {
 		h.method("unsafe-shutdown-property")
 	}
 	if b, err := storageQuery(hd, propDeviceEndurance, 128); err == nil {
-		if applyEndurance(&h, b) {
+		if applyEndurance(h, b) {
 			h.method("endurance-property")
 		}
 	}
-
-	if bus == "NVMe" {
-		readNVMeWindows(&h, dev.Path, hd)
-	} else {
-		readATAWindows(&h, dev.Path, hd)
-	}
-	if h.HasData() {
-		h.Source = SourceNative
-	}
-	return h
 }
 
 var procGetDevicePowerState = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetDevicePowerState")
+
+// noteBus records what the bus says about reaching the drive: the USB
+// bridge (named by the Plug and Play tree; nothing reaches the bridge),
+// or a RAID controller.
+func noteBus(h *Health, path, bus string) {
+	switch bus {
+	case "USB":
+		if b, err := usbBridgeOf(path); err == nil {
+			h.bridge = b
+		} else {
+			h.bridge = Bridge{Kind: BridgeUnknown}
+		}
+	case "RAID":
+		h.behind = behindRAID
+	}
+}
 
 // sleeping reports whether the drive is powered down or in standby, asked
 // in ways that do not wake it, and how that was found out:
@@ -146,29 +189,91 @@ var procGetDevicePowerState = windows.NewLazySystemDLL("kernel32.dll").NewProc("
 //     that is in D0, so the storage stack has no reason to power it up,
 //     and only to ATA drives (an NVMe drive or USB bridge rejects it).
 //
-// Unelevated, a hard disk asleep by its own timer cannot be told apart
-// and may be woken by the reads that follow; Windows' own power plan, the
-// usual way disks spin down, is seen. An NVMe drive's autonomous low-power
-// states (APST) are left to the drive: the health log page is an admin
-// command, which the NVMe standard lets the controller answer without
-// leaving a non-operational state, and there is nothing to spin up.
-func sleeping(path string, hd windows.Handle, ata bool) (bool, string) {
+// Unelevated, a hard disk asleep by its own timer cannot be told apart;
+// Windows' own power plan, the usual way disks spin down, is seen. An
+// NVMe drive's autonomous low-power states (APST) are left to the drive:
+// the health log page is an admin command, which the NVMe standard lets
+// the controller answer without leaving a non-operational state, and
+// there is nothing to spin up.
+//
+// unsure is true when the drive could not be asked, for lack of rights or
+// because CHECK POWER MODE gave no usable answer: then readNative reads a
+// hard disk only if its I/O counters show it in use (see activity).
+func sleeping(path string, hd windows.Handle, ata bool) (asleep bool, how string, unsure bool) {
 	if on, ok := devicePowerOn(hd); ok && !on {
-		return true, "device"
+		return true, "device", false
 	}
 	if !ata {
-		return false, ""
+		return false, "", false
 	}
 	rh, err := openDevice(path, rwAccess)
 	if err != nil {
-		return false, ""
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return false, "denied", true
+		}
+		return false, "", false
 	}
 	defer func() { _ = windows.CloseHandle(rh) }()
-	mode, err := ataCheckPowerMode(rh)
+	return powerAnswer(ataCheckPowerMode(rh))
+}
+
+// powerAnswer reads the outcome of CHECK POWER MODE for sleeping. Any
+// failure, the driver not passing the command on or handing back no
+// registers (RST, RAID and bridge drivers echoing the input), leaves the
+// power mode unknown (unsure).
+func powerAnswer(mode byte, err error) (asleep bool, how string, unsure bool) {
 	if err != nil {
-		return false, ""
+		return false, "", true
 	}
-	return ataStandby(mode), "check-power-mode"
+	return ataStandby(mode), "check-power-mode", false
+}
+
+// wakeCheck asks whether the drive is asleep (see sleeping) and whether it
+// may be asked although its power mode is not known (mayWake: it does not
+// rotate, or is known to be awake); see wakeDecision.
+func wakeCheck(h *Health, dev Device, hd windows.Handle, ata bool) (asleep bool, how string, mayWake bool) {
+	asleep, how, unsure := sleeping(dev.Path, hd, ata)
+	return wakeDecision(h, dev, asleep, how, unsure, func() bool {
+		return diskActivity.awake(dev.Path, func() (ioCounters, error) { return diskCounters(hd) }, time.Sleep)
+	})
+}
+
+// wakeDecision decides from sleeping's answer how readNative goes on. A
+// hard disk whose power mode could not be read (no rights, or a driver
+// that does not pass CHECK POWER MODE on) and whose I/O counters show it
+// idle (awake false) is marked NotWoken: one in standby by its own timer
+// cannot be told from one that is awake, so it is read only when it is in
+// use.
+//
+// Behind a USB bridge, ATA pass-through failing (elevated) says nothing:
+// the bridge takes ATA commands wrapped in SCSI instead, and satRead asks
+// it CHECK POWER MODE that way. A disk in use (awake) is read whatever
+// the answer; an idle one only if the answer is "active" (mayWake false:
+// readNative sends nothing else first, see usbGated). A bridge that takes
+// no ATA commands at all has none to spin the disk up with.
+func wakeDecision(h *Health, dev Device, asleep bool, how string, unsure bool, awake func() bool) (bool, string, bool) {
+	mayWake := !mayRotate(dev) || (how == "check-power-mode" && !asleep)
+	if asleep || !unsure || !mayRotate(dev) {
+		return asleep, how, mayWake
+	}
+	if h.bridge.IsUSB() && how != "denied" {
+		return false, how, awake()
+	}
+	if awake() {
+		return false, how, true
+	}
+	h.NotWoken = true
+	h.note(notWokenNote(how == "denied"))
+	return false, "unknown", false
+}
+
+// notWokenNote explains a disk not read lest it spin up: Windows tells
+// its power mode only administrators (denied), or its driver does not.
+func notWokenNote(denied bool) string {
+	if denied {
+		return "Not read: the disk may be in standby, which Windows tells only administrators, and reading it could spin it up. It is read while it is in use, or as administrator."
+	}
+	return "Not read: the disk may be in standby, which its driver does not tell, and reading it could spin it up. It is read while it is in use."
 }
 
 // devicePowerOn asks GetDevicePowerState whether the device is in its
@@ -177,17 +282,6 @@ func devicePowerOn(hd windows.Handle) (on, ok bool) {
 	var fOn int32 = 1
 	r, _, _ := procGetDevicePowerState.Call(uintptr(hd), uintptr(unsafe.Pointer(&fOn)))
 	return fOn != 0, r != 0
-}
-
-// ataStandby reads CHECK POWER MODE's answer (the sector count register):
-// 00h standby (or standby_z), 01h standby_y; 80h, 81h, 82h, 83h idle;
-// FFh active or idle; 40h, 41h are NV cache states of a spun-down disk.
-func ataStandby(count byte) bool {
-	switch count {
-	case 0x00, 0x01, 0x40, 0x41:
-		return true
-	}
-	return false
 }
 
 // withAccess runs fn with a handle opened with no access (hd), and again
@@ -253,7 +347,16 @@ func readNVMeWindows(h *Health, path string, hd windows.Handle) {
 // unelevated where the driver supports them (storahci does; RAID drivers
 // and USB bridges often do not), then SMART through ATA pass-through, which
 // needs a read/write handle (administrator).
-func readATAWindows(h *Health, path string, hd windows.Handle) {
+//
+// mayWake: the drive may be asked although its power mode is not known
+// (see satRead).
+func readATAWindows(h *Health, path string, hd windows.Handle, mayWake bool) {
+	if usbGated(h.bridge, mayWake) {
+		// The protocol queries may reach the disk: satRead asks CHECK
+		// POWER MODE first.
+		readATASMARTWindows(h, path, mayWake)
+		return
+	}
 	sectorSize := 512
 	var idb []byte
 	if a, err := withAccess(path, hd, func(x windows.Handle) (err error) {
@@ -292,7 +395,12 @@ func readATAWindows(h *Health, path string, hd windows.Handle) {
 		h.Protocol = ProtocolATA
 		h.method(methodDeviceStats)
 	}
+	readATASMARTWindows(h, path, mayWake)
+}
 
+// readATASMARTWindows reads SMART through ATA pass-through, or SAT behind
+// a USB bridge, on a read/write handle (administrator).
+func readATASMARTWindows(h *Health, path string, mayWake bool) {
 	rh, err := openDevice(path, rwAccess)
 	if err != nil {
 		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
@@ -304,7 +412,21 @@ func readATAWindows(h *Health, path string, hd windows.Handle) {
 		return
 	}
 	defer func() { _ = windows.CloseHandle(rh) }()
+	if usbGated(h.bridge, mayWake) {
+		// Its power mode is not known: SMART READ DATA through ATA
+		// pass-through could spin it up, so satRead asks CHECK POWER MODE
+		// first. A bridge that takes no SAT is sent nothing.
+		if h.bridge.TriesSAT() {
+			readSATWindows(h, rh, mayWake)
+		}
+		return
+	}
 	data, err := ataSMART(rh, 0xD0)
+	if err != nil && h.bridge.TriesSAT() {
+		// USB bridges take ATA commands wrapped in SCSI (SAT) instead.
+		readSATWindows(h, rh, mayWake)
+		return
+	}
 	if err != nil {
 		h.note("SMART could not be read through ATA pass-through (common behind RAID and SAS controllers and USB bridges): " + err.Error())
 		return
@@ -320,6 +442,31 @@ func readATAWindows(h *Health, path string, hd windows.Handle) {
 	}
 	applyATA(h, attrs, isSSDATA(attrs), true)
 	h.method("ata-smart(read/write)")
+}
+
+// readSATWindows reads a drive behind a USB bridge through SCSI ATA
+// PASS-THROUGH (see satRead) on the read/write handle rh.
+func readSATWindows(h *Health, rh windows.Handle, mayWake bool) {
+	applySAT(h, scsiTransport(rh), mayWake)
+}
+
+// applySAT reads a drive behind a USB bridge through send (see satRead)
+// and records the outcome in h. A power mode the bridge does not report
+// (mayWake false: the disk showed no I/O) leaves h.powerUnknown set: Read
+// then asks it nothing more, smartctl included, and explains.
+func applySAT(h *Health, send satTransport, mayWake bool) {
+	asleep, err := satRead(h, send, mayWake)
+	switch {
+	case asleep:
+		h.Asleep = true
+		h.method("power-state(sat-check-power-mode)")
+		h.note(ErrAsleep.Error())
+	case errors.Is(err, errPowerUnknown):
+		h.powerUnknown = true
+		h.method("power-state(unknown)")
+	case err != nil:
+		h.behind = behindBridge
+	}
 }
 
 func errText(err error) string {
@@ -414,6 +561,7 @@ func applyDescriptor(h *Health, b []byte) string {
 	h.Model = cleanString(vendor + " " + product)
 	h.Firmware = str(20)
 	h.Serial = str(24)
+	h.osIdentity()
 	return storageBusTypes[binary.LittleEndian.Uint32(b[28:])]
 }
 
@@ -490,8 +638,6 @@ var (
 const (
 	ataFlagsDRDYRequired = 1
 	ataFlagsDataIn       = 2
-	ataCmdSMART          = 0xB0
-	ataCmdCheckPowerMode = 0xE5
 )
 
 // ataPassThrough sends a SMART command; it returns the data read and the
@@ -500,12 +646,6 @@ func ataPassThrough(h windows.Handle, features byte, dataIn bool) ([]byte, [8]by
 	// Sector count 1, LBA low 1, LBA mid and high the SMART signature.
 	return ataCommand(h, ataCmdSMART, [5]byte{features, 1, 1, 0x4F, 0xC2}, dataIn)
 }
-
-// powerModeSeed is what CHECK POWER MODE's sector count register is sent
-// with: not a valid answer, so a driver that hands the input back
-// unchanged (some RAID, RST and bridge drivers do) is not read as a mode.
-// Sending 00h would make such an echo read as "standby".
-const powerModeSeed = 0x5A
 
 // ataCheckPowerMode sends CHECK POWER MODE (E5h, no data) and returns the
 // power mode the drive answers in the sector count register.
@@ -525,24 +665,11 @@ func powerModeOf(tf [8]byte) (byte, error) {
 	return tf[1], nil
 }
 
-// errNoRegisters: the driver completed the pass-through without giving
-// back the drive's registers (smartmontools: "ATA output registers
-// missing"), so what is in them says nothing about the drive.
-var errNoRegisters = errors.New("the driver did not return the drive's registers")
-
-// registersReturned tells whether the task file looks like the drive's
-// answer: the status register (tf[6]) has DRDY set and BSY clear. A
-// status of 0, or the command byte handed back unchanged (B0h for SMART
-// has no DRDY), means the registers never came back.
-func registersReturned(tf [8]byte, command byte) bool {
-	status := tf[6]
-	return status&0x40 != 0 && status&0x80 == 0 && status != command
-}
-
 // ataCommand sends an ATA command with the given features, sector count
 // and LBA low, mid and high registers (regs); it reads one sector if
-// dataIn. Only read commands are ever sent: SMART READ DATA / THRESHOLDS
-// / RETURN STATUS and CHECK POWER MODE.
+// dataIn. Only these are ever sent: SMART READ DATA / THRESHOLDS /
+// RETURN STATUS / READ LOG, CHECK POWER MODE, and SMART EXECUTE OFF-LINE
+// IMMEDIATE in its background modes (selftest_windows.go).
 func ataCommand(h windows.Handle, command byte, regs [5]byte, dataIn bool) ([]byte, [8]byte, error) {
 	var tf [8]byte
 	dataLen := 0
@@ -599,21 +726,4 @@ func ataSMARTStatus(h windows.Handle) (bool, error) {
 		return false, err
 	}
 	return smartStatusOf(tf)
-}
-
-// smartStatusOf reads SMART RETURN STATUS's answer from the task file.
-// The command is sent with 4Fh/C2h in LBA mid and high, the "passed"
-// answer itself, so it is trusted only with the status register showing
-// the drive wrote the registers back.
-func smartStatusOf(tf [8]byte) (bool, error) {
-	if !registersReturned(tf, ataCmdSMART) {
-		return false, errNoRegisters
-	}
-	switch {
-	case tf[3] == 0x4F && tf[4] == 0xC2:
-		return true, nil
-	case tf[3] == 0xF4 && tf[4] == 0x2C:
-		return false, nil
-	}
-	return false, errors.New("no SMART status in the reply")
 }

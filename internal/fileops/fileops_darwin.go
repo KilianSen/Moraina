@@ -32,10 +32,27 @@ end run`
 // canTrash refuses what Finder would not move to a Trash: on a network
 // volume (or any volume that is not local) or a read-only one, Finder
 // offers to delete the item immediately instead, in a dialog that may sit
-// behind Moraina. Symbolic links are refused because Finder may resolve
-// them and trash the target instead.
+// behind Moraina. The root of a volume is refused too: Finder would eject
+// it.
+//
+// The volume is the one of the item's folder: statfs on the item would
+// follow a symbolic link. Only a folder can be a mount point, and for one
+// its own volume is asked.
 func canTrash(path string, _ Expect) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return &fs.PathError{Op: opTrash, Path: path, Err: err}
+	}
 	var st unix.Statfs_t
+	if fi.IsDir() {
+		if err := unix.Statfs(path, &st); err != nil {
+			return &fs.PathError{Op: opTrash, Path: path, Err: err}
+		}
+		if mnt := unix.ByteSliceToString(st.Mntonname[:]); sameName(mnt, realPath(path)) || sameName(mnt, filepath.Clean(path)) {
+			return &fs.PathError{Op: opTrash, Path: path, Err: errors.New(
+				"it is the root of a volume; eject it in Finder instead")}
+		}
+	}
 	if err := unix.Statfs(filepath.Dir(path), &st); err != nil {
 		return &fs.PathError{Op: opTrash, Path: path, Err: err}
 	}
@@ -45,9 +62,6 @@ func canTrash(path string, _ Expect) error {
 			"it is not on a local volume, which has no Trash; delete it in Finder instead")}
 	case st.Flags&unix.MNT_RDONLY != 0:
 		return &fs.PathError{Op: opTrash, Path: path, Err: errors.New("the volume is read-only")}
-	}
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		return &fs.PathError{Op: opTrash, Path: path, Err: errors.New("symbolic links cannot be moved to the Trash from Moraina")}
 	}
 	return nil
 }
@@ -61,7 +75,18 @@ func canTrash(path string, _ Expect) error {
 // declined, or macOS cannot ask, the item goes to the Trash through
 // NSFileManager instead: still in the Trash and recoverable by dragging
 // it out, only without "Put Back".
+//
+// A symbolic link always goes through NSFileManager, which moves the link
+// itself: Finder never answers an Apple Event to delete one (tested on
+// macOS 27: links to files, folders and nothing all time out after two
+// minutes, the link left in place).
 func trash(path string, _ uintptr) error {
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		if err := fileManagerTrash(path); err != nil {
+			return &fs.PathError{Op: "move to Trash", Path: path, Err: err}
+		}
+		return stillThere(path)
+	}
 	err := run("move to Trash", path, "/usr/bin/osascript", "-e", trashScript, path)
 	if err != nil && finderRefused(err) {
 		if ferr := fileManagerTrash(path); ferr != nil {
@@ -73,12 +98,18 @@ func trash(path string, _ uintptr) error {
 		}
 		err = nil
 	}
-	if err == nil {
-		if _, serr := os.Lstat(path); serr == nil {
-			err = &fs.PathError{Op: "move to Trash", Path: path, Err: errors.New("it is still there after it was moved to the Trash")}
-		}
+	if err != nil {
+		return err
 	}
-	return err
+	return stillThere(path)
+}
+
+// stillThere refuses to report success for an item that did not go.
+func stillThere(path string) error {
+	if _, err := os.Lstat(path); err == nil {
+		return &fs.PathError{Op: "move to Trash", Path: path, Err: errors.New("it is still there after it was moved to the Trash")}
+	}
+	return nil
 }
 
 // finderRefused reports whether osascript failed because macOS did not

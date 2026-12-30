@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"moraina/internal/configdir"
+	"moraina/internal/drive"
 	"moraina/internal/history"
 )
 
@@ -23,7 +24,7 @@ func AlertsPath() (string, error) {
 // Alert is a change in a drive's health worth a notification.
 type Alert struct {
 	// Kind is what changed: "failed", "spare", "warning", "temperature",
-	// "wear", "pending", "reallocated", "uncorrectable", "media".
+	// "wear", "pending", "reallocated", "uncorrectable", "media", "verdict".
 	Kind  string `json:"kind"`
 	Title string `json:"title"`
 	Text  string `json:"text"`
@@ -44,15 +45,25 @@ type alertState struct {
 	// when it was last alerted about (Unix seconds).
 	Hot        bool  `json:"hot,omitempty"`
 	HotAlertAt int64 `json:"hotAlertAt,omitempty"`
+	// Verdict is the last known verdict (never "unknown").
+	Verdict VerdictLevel `json:"verdict,omitempty"`
+}
+
+// AlertInput is what the alerts depend on besides the reading.
+type AlertInput struct {
+	// Kind is the drive type package drive found: it picks the user's
+	// temperature limit.
+	Kind   drive.Kind
+	Limits Limits
+	// Verdict is the drive's verdict now (Judge); "" leaves the verdict
+	// out.
+	Verdict VerdictLevel
 }
 
 // hotCooldown is the least time between two temperature alerts of a
 // drive: one whose temperature hovers around its limit alerts once, not
 // at every reading that crosses it.
 const hotCooldown = 24 * time.Hour
-
-// wearBands are the endurance levels alerted about as they are crossed.
-var wearBands = []int{80, 90, 100}
 
 // Alerts decides which health changes to alert about: each change once
 // (a SMART failure, the spare dropping below its threshold, a new critical
@@ -87,7 +98,17 @@ func OpenAlerts(path string) *Alerts {
 // wrong). The new state is remembered whether or not there are alerts;
 // counters that went down (a drive that remapped its pending sectors) are
 // lowered so that a new rise alerts again.
+//
+// Check uses the default limits; CheckWith takes the user's.
 func (a *Alerts) Check(h *Health, now time.Time) []Alert {
+	return a.CheckWith(h, AlertInput{Limits: DefaultLimits()}, now)
+}
+
+// CheckWith is Check with the user's limits: the wear from which to alert,
+// a temperature limit, whether new bad sectors are alerted about, and
+// whether a change of the verdict is. What was seen is remembered either
+// way, so that turning an alert on does not report old news.
+func (a *Alerts) CheckWith(h *Health, in AlertInput, now time.Time) []Alert {
 	if h.ID == "" || !h.HasData() {
 		return nil
 	}
@@ -95,14 +116,14 @@ func (a *Alerts) Check(h *Health, now time.Time) []Alert {
 	defer a.mu.Unlock()
 	old := a.state[h.ID]
 	cur := alertState{At: now.Unix()}
-	name := h.Model
+	name := h.Name()
 	if name == "" {
 		name = h.Device
 	}
 	out := verdictAlerts(h, old, &cur, name)
-	out = append(out, hotAlerts(h, old, &cur, name, now)...)
+	out = append(out, hotAlerts(h, userTempLimit(in.Kind, in.Limits), old, &cur, name, now)...)
 	if h.PercentUsed != nil {
-		for _, b := range wearBands {
+		for _, b := range in.Limits.wearBands() {
 			if *h.PercentUsed >= b {
 				cur.WearBand = b
 			}
@@ -122,7 +143,7 @@ func (a *Alerts) Check(h *Health, now time.Time) []Alert {
 			return
 		}
 		*dst = *v
-		if *v > prev {
+		if *v > prev && in.Limits.NewSectors {
 			text := fmt.Sprintf("Now %d (was %d). Make sure your backups are current.", *v, prev)
 			if prev == 0 {
 				text = fmt.Sprintf("%d so far. They often come before a failure: make sure your backups are current.", *v)
@@ -134,6 +155,17 @@ func (a *Alerts) Check(h *Health, now time.Time) []Alert {
 	counter(h.Reallocated, old.Reallocated, &cur.Reallocated, "reallocated", "reallocated sectors")
 	counter(h.Uncorrectable, old.Uncorrectable, &cur.Uncorrectable, "uncorrectable", "uncorrectable sectors")
 	counter(h.MediaErrors, old.Media, &cur.Media, "media", "media errors")
+
+	cur.Verdict = old.Verdict
+	if in.Verdict != "" && in.Verdict != VerdictUnknown {
+		cur.Verdict = in.Verdict
+		if in.Limits.VerdictChange && old.Verdict != "" && old.Verdict != in.Verdict {
+			out = append(out, Alert{
+				Kind: "verdict", Title: fmt.Sprintf("%s: health is now %s", name, verdictName[in.Verdict]),
+				Text: fmt.Sprintf("It was %s. %s", verdictName[old.Verdict], verdictSummary[in.Verdict]),
+			})
+		}
+	}
 
 	a.state[h.ID] = cur
 	// If it cannot be saved, the state lives on in memory.
@@ -183,10 +215,10 @@ func verdictAlerts(h *Health, old alertState, cur *alertState, name string) []Al
 
 // hotAlerts alerts about a drive outside its temperature limits, once per
 // hot spell and at most every hotCooldown, and sets its state in cur.
-func hotAlerts(h *Health, old alertState, cur *alertState, name string, now time.Time) []Alert {
+func hotAlerts(h *Health, userLimit int, old alertState, cur *alertState, name string, now time.Time) []Alert {
 	var out []Alert
 	cur.Hot, cur.HotAlertAt = old.Hot, old.HotAlertAt
-	if hot, known := tooHot(h); known {
+	if hot, known := tooHot(h, userLimit); known {
 		cur.Hot = hot
 		if hot && !old.Hot && now.Unix()-old.HotAlertAt >= int64(hotCooldown/time.Second) {
 			cur.HotAlertAt = now.Unix()
@@ -198,8 +230,9 @@ func hotAlerts(h *Health, old alertState, cur *alertState, name string, now time
 
 // tooHot reports whether the drive is outside its temperature limits: its
 // NVMe temperature warning bit, or a temperature at or above its own
-// critical limit. known is false when neither was read.
-func tooHot(h *Health) (hot, known bool) {
+// critical limit, or at or above the user's limit (userLimit, 0 if none).
+// known is false when none of them could be told.
+func tooHot(h *Health, userLimit int) (hot, known bool) {
 	if h.CriticalWarning != nil {
 		known = true
 		hot = *h.CriticalWarning&NVMeWarnTemperature != 0
@@ -207,6 +240,10 @@ func tooHot(h *Health) (hot, known bool) {
 	if h.Temperature != nil && h.TempCritical != nil && *h.TempCritical > 0 {
 		known = true
 		hot = hot || *h.Temperature >= *h.TempCritical
+	}
+	if h.Temperature != nil && userLimit > 0 {
+		known = true
+		hot = hot || *h.Temperature >= userLimit
 	}
 	return hot, known
 }

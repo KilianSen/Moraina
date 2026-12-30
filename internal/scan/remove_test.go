@@ -320,3 +320,52 @@ func TestRemoveFreesRemovedNode(t *testing.T) {
 		t.Errorf("Nearest(%d) = %d, want %d", inner, got, dir.ID)
 	}
 }
+
+// TestSubtreeReasons checks that Subtree names why a folder was not read:
+// excluded, a cloud placeholder or not reached before the scan stopped are
+// told apart, so that the confirm dialog does not blame a stopped scan for
+// folders skipped on purpose.
+func TestSubtreeReasons(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "a", "skipme", "x.bin"), 1_000)
+	write(t, filepath.Join(root, "a", "cloud", "y.bin"), 1_000)
+	write(t, filepath.Join(root, "a", "stopped", "z.bin"), 1_000)
+	write(t, filepath.Join(root, "b", "w.bin"), 1_000)
+	s, err := Start(root, 1, Options{Workers: 2, Exclude: NewExcluder([]string{"skipme"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-s.Idle()
+	tr := s.Tree
+	a := child(t, tr, 0, "a")
+	b := child(t, tr, 0, "b")
+	cloud := child(t, tr, a, "cloud")
+	stopped := child(t, tr, a, "stopped")
+	unlist := func(id, flag uint32) {
+		tr.mu.Lock()
+		n := tr.nodes[id]
+		n.flags.And(^flagListed)
+		n.setFlag(flag)
+		tr.mu.Unlock()
+	}
+	if info, _ := tr.Subtree(a); !info.Excluded || info.Cloud || info.Unscanned {
+		t.Fatalf("excluded folder: %+v", info)
+	}
+	unlist(cloud, flagCloud)
+	if info, _ := tr.Subtree(a); !info.Excluded || !info.Cloud || info.Unscanned {
+		t.Fatalf("cloud folder: %+v", info)
+	}
+	unlist(stopped, 0)
+	if info, _ := tr.Subtree(a); !info.Excluded || !info.Cloud || !info.Unscanned {
+		t.Fatalf("stopped folder: %+v", info)
+	}
+	if info, _ := tr.Subtree(b); info != (SubtreeInfo{}) {
+		t.Fatalf("fully read folder: %+v", info)
+	}
+	tr.mu.Lock()
+	tr.nodes[b].setFlag(flagErr | flagDenied)
+	tr.mu.Unlock()
+	if info, _ := tr.Subtree(b); !info.Unreadable || !info.Denied || info.Unscanned {
+		t.Fatalf("denied folder: %+v", info)
+	}
+}

@@ -66,6 +66,7 @@ import (
 	"strings"
 	"time"
 
+	"moraina/internal/fsutil"
 	"moraina/internal/ntfs"
 )
 
@@ -87,7 +88,7 @@ func readMFT(ctx context.Context, files []File, geo geometry, in Input, report f
 	if in.Parent == nil || !strings.EqualFold(geo.fs, "NTFS") {
 		return nil, nil, errNoMFT
 	}
-	rel, err := relPath(in.Root, geo.root)
+	rel, err := rootRel(in.Root, geo.root)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -133,6 +134,13 @@ func readMFT(ctx context.Context, files []File, geo geometry, in Input, report f
 	}
 	extra, results := mftExtents(tab, dirs, files, recs, geo)
 	return extra, results, nil
+}
+
+// rootRel returns the path components of the scan root below the volume
+// root as the MFT names them: a root given with short (8.3) names
+// (C:\PROGRA~1) is made long first.
+func rootRel(root, volRoot string) ([]string, error) {
+	return relPath(fsutil.LongForm(root), volRoot)
 }
 
 // relPath returns the path components of root below the volume root.

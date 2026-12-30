@@ -18,7 +18,8 @@ import (
 // point) that is not the system's own (trustedLink: /var on macOS),
 // creates the folders, and on Windows keeps them open so that they cannot
 // be renamed or replaced while Moraina runs. If it fails, the folder must
-// not be used.
+// not be used, and it keeps none of the folders it opened open: the
+// caller may delete them.
 func Guard(dir string, subdirs ...string) error {
 	dir = filepath.Clean(dir)
 	all := make([]string, 0, 1+len(subdirs))
@@ -31,14 +32,24 @@ func Guard(dir string, subdirs ...string) error {
 			return err
 		}
 	}
+	opened := make([]func(), 0, len(all))
+	fail := func(err error) error {
+		for _, release := range opened {
+			release()
+		}
+		return err
+	}
 	for _, p := range all {
 		if err := os.MkdirAll(p, 0o700); err != nil {
-			return err
+			return fail(err)
 		}
-		if err := hold(p); err != nil {
-			return fmt.Errorf("config folder %s: %w", p, err)
+		release, err := hold(p)
+		if err != nil {
+			return fail(fmt.Errorf("config folder %s: %w", p, err))
 		}
+		opened = append(opened, release)
 	}
+	keep(opened)
 	return nil
 }
 

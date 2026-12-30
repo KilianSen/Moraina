@@ -50,6 +50,18 @@ type Info struct {
 	TrimEnabled *bool `json:"trimEnabled"`
 	// Device names the device: \\.\PhysicalDrive0, /dev/nvme0n1, disk0.
 	Device string `json:"device"`
+
+	// The rest is for drive health only, not sent to the frontend.
+
+	// SMARTStatus is the drive's SMART verdict as macOS reports it
+	// ("Verified", "Failing", "Not Supported"), "" elsewhere.
+	SMARTStatus string `json:"-"`
+	// Array names the device stacked on several disks that the path is on
+	// (Linux md RAID or a device mapper target spanning disks: "md0"),
+	// and Members are those disks; Device is the first of them. Empty for
+	// a path on a single disk.
+	Array   string `json:"-"`
+	Members []Info `json:"-"`
 }
 
 // ErrUnsupported is returned where the OS has no way to ask.

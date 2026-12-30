@@ -105,6 +105,13 @@ func TestAdviceTemperature(t *testing.T) {
 		{Health{Temperature: new(49)}, drive.KindHDD, false},
 		{Health{Temperature: new(70), TempWarning: new(82)}, drive.KindSSD, false},
 		{Health{Temperature: new(83), TempWarning: new(82)}, drive.KindSSD, true},
+		// A drive of unknown kind (a USB hard disk) is held to the hard
+		// disk default, or its own limit.
+		{Health{Temperature: new(52)}, drive.KindUnknown, true},
+		{Health{Temperature: new(52)}, "", true},
+		{Health{Temperature: new(49)}, drive.KindUnknown, false},
+		{Health{Temperature: new(52), TempWarning: new(55)}, drive.KindUnknown, false},
+		{Health{Temperature: new(56), TempWarning: new(55)}, drive.KindUnknown, true},
 	}
 	for _, c := range cases {
 		got := Advise(AdviceInput{Health: c.h, Kind: c.kind})
@@ -161,5 +168,23 @@ func TestAdviceTemperatureBit(t *testing.T) {
 	h.ReportedUncorrectable = new(int64(2))
 	if got := Advise(AdviceInput{Health: h, Kind: drive.KindSSD}); !has(got, LevelWarn, "2 reported uncorrectable errors") {
 		t.Errorf("reported uncorrectable: %s", titles(got))
+	}
+}
+
+// A disk left unread so as not to wake it, and a smartctl refused as
+// root, are explained rather than met with "install smartmontools".
+func TestAdviceNotWokenAndRefused(t *testing.T) {
+	got := Advise(AdviceInput{Health: Health{Protocol: ProtocolATA, NotWoken: true, NeedsAdmin: true}, Kind: drive.KindHDD, OS: "windows"})
+	if !has(got, LevelInfo, "keep the disk asleep") {
+		t.Errorf("not woken: %s", titles(got))
+	}
+	// Elevated, a USB disk whose power mode is unknown: not "administrator".
+	got = Advise(AdviceInput{Health: Health{Protocol: ProtocolATA, NotWoken: true}, Kind: drive.KindHDD, OS: "linux", Elevated: true})
+	if !has(got, LevelInfo, "keep the disk asleep") || strings.Contains(got[0].Text, "administrator") {
+		t.Errorf("not woken, elevated: %+v", got)
+	}
+	got = Advise(AdviceInput{Health: Health{Protocol: ProtocolUnknown, SmartctlRefused: "/opt/homebrew/sbin/smartctl"}, OS: "darwin", Elevated: true})
+	if !has(got, LevelInfo, "not used as root") || got[0].Command != "sudo port install smartmontools" || !strings.Contains(got[0].Text, "/opt/homebrew/sbin/smartctl") {
+		t.Errorf("refused smartctl: %+v", got)
 	}
 }

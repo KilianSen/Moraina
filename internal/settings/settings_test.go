@@ -462,3 +462,39 @@ func TestTwoStoresOnOneFile(t *testing.T) {
 		t.Errorf("B's settings: %+v, last path %q", got.Display, got.Scan.LastPath)
 	}
 }
+
+func TestNormalizeColumns(t *testing.T) {
+	s := Defaults()
+	s.Display.Columns = []string{"owner", "bogus", "folders", "owner"}
+	got := Normalize(s).Display.Columns
+	if !slices.Equal(got, []string{"folders", "owner"}) {
+		t.Errorf("columns = %v, want [folders owner]: known ones, once, in TreeColumns order", got)
+	}
+	s.Display.Columns = nil
+	if got := Normalize(s).Display.Columns; got == nil || len(got) != 0 {
+		t.Errorf("no columns = %#v, want an empty list (JSON [])", got)
+	}
+}
+
+func TestHealthLimits(t *testing.T) {
+	d := Defaults().Integration.Health
+	if d.TempHDD != 0 || d.TempSSD != 0 || d.WearPercent != DefaultHealthWear || !d.NewSectors || d.VerdictChange {
+		t.Fatalf("defaults: %+v", d)
+	}
+	// A file from before the limits keeps the defaults; the new-sector
+	// alerts stay on.
+	got, _, _, err := Decode([]byte(`{"integration":{"healthAlerts":true}}`))
+	if err != nil || got.Integration.Health != d {
+		t.Fatalf("old file: %+v, %v", got.Integration.Health, err)
+	}
+	got, _, _, _ = Decode([]byte(`{"integration":{"health":{"tempHDD":5,"tempSSD":200,"wearPercent":0,"newSectors":false,"verdictChange":true}}}`))
+	want := HealthLimits{TempHDD: MinHealthTemp, TempSSD: MaxHealthTemp, WearPercent: DefaultHealthWear, VerdictChange: true}
+	if got.Integration.Health != want {
+		t.Errorf("clamped: %+v, want %+v", got.Integration.Health, want)
+	}
+	s := Defaults()
+	s.Integration.Health = HealthLimits{TempHDD: -3, TempSSD: 55, WearPercent: 3}
+	if h := Normalize(s).Integration.Health; h.TempHDD != 0 || h.TempSSD != 55 || h.WearPercent != MinHealthWear {
+		t.Errorf("normalized: %+v", h)
+	}
+}

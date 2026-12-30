@@ -80,6 +80,33 @@ func findSmartctl(elevated bool, lookPath func(string) (string, error), candidat
 	return ""
 }
 
+// RefusedSmartctl returns the smartctl FindSmartctl passed over because
+// Moraina runs elevated and the file or its folder is not root's alone
+// (Homebrew's /opt/homebrew/sbin belongs to the user who installed it), if
+// FindSmartctl found none it could use; "" otherwise.
+func RefusedSmartctl() string {
+	return refusedSmartctl(elevate.IsElevated(), smartctlCandidates(), smartctlTrusted)
+}
+
+func refusedSmartctl(elevated bool, candidates []string, trusted func(string) bool) string {
+	if !elevated {
+		return ""
+	}
+	refused := ""
+	for _, c := range candidates {
+		if st, err := os.Stat(c); err != nil || st.IsDir() {
+			continue
+		}
+		if trusted(c) {
+			return "" // FindSmartctl uses this one
+		}
+		if refused == "" {
+			refused = c
+		}
+	}
+	return refused
+}
+
 // rootOnlyWritable reports whether a file or folder with this owner and
 // mode can be changed by root alone: owned by root (uid 0) and writable by
 // neither its group nor others.
@@ -124,13 +151,23 @@ const smartctlWaitDelay = 2 * time.Second
 // Source "smartctl" if smartctl gave data.
 //
 // It returns within SmartctlTimeout plus a few seconds whatever smartctl
-// does: a smartctl stuck in uninterruptible I/O (a dying disk, a hung USB
-// bridge) cannot be killed, and is then left behind rather than waited for.
+// does: at the deadline smartctl is killed (on Unix with its process
+// group); one stuck in uninterruptible I/O (a dying disk, a hung USB
+// bridge) ends only when the OS lets go, and is left behind rather than
+// waited for.
 func RunSmartctl(ctx context.Context, smartctl, dev string) (Health, error) {
+	return RunSmartctlType(ctx, smartctl, dev, "")
+}
+
+// RunSmartctlType is RunSmartctl with smartctl's device type (-d), for a
+// drive behind a USB bridge smartctl does not recognize on its own (see
+// Bridge.SmartctlType); "" lets smartctl pick.
+func RunSmartctlType(ctx context.Context, smartctl, dev, devType string) (Health, error) {
 	ctx, cancel := context.WithTimeout(ctx, SmartctlTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, smartctl, "-j", "-a", "-n", "standby", dev) //nolint:gosec // G204: smartctl found by FindSmartctl; the device is one argument, never parsed by a shell
+	cmd := exec.CommandContext(ctx, smartctl, smartctlArgs(dev, devType)...) //nolint:gosec // G204: smartctl found by FindSmartctl; the device and type are single arguments, never parsed by a shell
 	hideWindow(cmd)
+	ownProcessGroup(cmd)
 	cmd.Env = appenv.ForChild() // not an AppImage's library paths
 	// Once killed, Wait gives up on output still held open (by a child of
 	// smartctl's) after this long.
@@ -155,6 +192,20 @@ func RunSmartctl(ctx context.Context, smartctl, dev string) (Health, error) {
 		return Health{}, err
 	}
 	return ParseSmartctl(stdout.Bytes(), code)
+}
+
+// smartctlTypes are the device types smartctlArgs passes on: the only
+// ones Bridge.SmartctlType names.
+var smartctlTypes = map[string]bool{"sat": true, "sntjmicron": true, "sntrealtek": true, "sntasmedia": true}
+
+// smartctlArgs are smartctl's arguments for reading dev: -d devType only
+// for a known read-only type.
+func smartctlArgs(dev, devType string) []string {
+	args := []string{"-j", "-a", "-n", "standby"}
+	if smartctlTypes[devType] {
+		args = append(args, "-d", devType)
+	}
+	return append(args, dev)
 }
 
 // waitAbandonable calls wait in a goroutine and returns true and its
@@ -303,14 +354,33 @@ func ParseSmartctl(out []byte, exitCode int) (Health, error) {
 	if h.Protocol == ProtocolUnknown && len(h.Attributes) > 0 {
 		h.Protocol = ProtocolATA
 	}
-	if exitCode&ExitCommandFail != 0 && msg != "" {
-		h.note("smartctl: " + msg)
+	if note := smartctlNote(msgs); exitCode&ExitCommandFail != 0 && note != "" {
+		h.note("smartctl: " + note)
 	}
 	if h.HasData() {
 		h.Source = SourceSmartctl
 		h.method("smartctl")
 	}
 	return h, nil
+}
+
+// smartctlNote joins smartctl's messages into a note, leaving out those
+// that say nothing about the drive.
+func smartctlNote(msgs []string) string {
+	notes := slices.DeleteFunc(slices.Clone(msgs), func(m string) bool { return harmlessSmartctlMessage(runtime.GOOS, m) })
+	return strings.Join(notes, "; ")
+}
+
+// harmlessSmartctlMessage reports whether smartctl's message m, on the OS
+// goos, is a known failure that says nothing about the drive. On macOS the
+// NVMe Error Information log is not passed through (Apple's NVMe driver
+// answers GetLogPage for it with an error, smartctl prints "Read 1 entries
+// from Error Information Log failed: GetLogPage failed: system=0x38,
+// sub=0x0, code=745" and sets exit bit 2): the SMART / Health log, which
+// holds the error count, is read all the same.
+func harmlessSmartctlMessage(goos, m string) bool {
+	return goos == "darwin" && strings.HasPrefix(m, "Read ") &&
+		strings.Contains(m, " entries from Error Information Log failed: GetLogPage failed")
 }
 
 // smartctlFailure explains a fatal exit status from smartctl's messages.

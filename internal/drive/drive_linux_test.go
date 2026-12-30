@@ -227,3 +227,32 @@ func TestSourceOfStackedMounts(t *testing.T) {
 		}
 	}
 }
+
+// An md RAID 1 on two partitions: the disks of both are its members.
+func TestStackedMembers(t *testing.T) {
+	f := newFakeSysfs(t)
+	f.file("pci/ata1/block/sda/queue/rotational", "1")
+	f.file("pci/ata1/block/sda/device/model", "WDC WD40EFRX")
+	f.file("pci/ata1/block/sda/sda1/partition", "1")
+	f.file("pci/ata2/block/sdb/queue/rotational", "1")
+	f.file("pci/ata2/block/sdb/device/model", "ST4000VN008")
+	f.file("pci/ata2/block/sdb/sdb1/partition", "1")
+	f.file("virtual/block/md0/md/level", "raid1")
+	f.link("virtual/block/md0/slaves/sda1", "pci/ata1/block/sda/sda1")
+	f.link("virtual/block/md0/slaves/sdb1", "pci/ata2/block/sdb/sdb1")
+	f.link("9:0", "virtual/block/md0")
+	info, err := fromSysfs(9, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Device != "/dev/sda" || info.Array != "md0 (raid1)" || len(info.Members) != 2 ||
+		info.Members[0].Device != "/dev/sda" || info.Members[1].Device != "/dev/sdb" ||
+		info.Members[1].Model != "ST4000VN008" || info.Members[1].Kind != KindHDD || info.Members[1].Bus != "SATA" {
+		t.Errorf("got %+v", info)
+	}
+	// A plain disk has no members.
+	f.link("8:0", "pci/ata1/block/sda")
+	if info, _ := fromSysfs(8, 0); len(info.Members) != 0 || info.Array != "" {
+		t.Errorf("plain disk: %+v", info)
+	}
+}

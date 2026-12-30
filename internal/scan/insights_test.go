@@ -793,3 +793,15 @@ func TestInsightHardLinkedTreesFromRecords(t *testing.T) {
 		t.Errorf("duplicate findings %+v, want one of 0 bytes on hard links", dups)
 	}
 }
+
+// A file allocating nothing though larger than its metadata could hold may
+// be an unflagged further hard link (a scan saved before format 1.2); a
+// flagged one, a small one or a cloud file is not suspect.
+func TestMayHideLinks(t *testing.T) {
+	if buildInsightTree(t, idir("d", ifile("a.bin", 1<<20), ifile("b.bin", 1<<20).link(), ifile("small", 600).onDisk(0))).MayHideLinks() {
+		t.Error("suspect without an unflagged file allocating nothing")
+	}
+	if !buildInsightTree(t, idir("d", ifile("a.bin", 1<<20), ifile("b.bin", 1<<20).onDisk(0))).MayHideLinks() {
+		t.Error("not suspect with an unflagged file allocating nothing")
+	}
+}

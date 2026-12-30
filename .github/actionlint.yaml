@@ -1,0 +1,7 @@
+# actionlint (https://github.com/rhysd/actionlint) configuration.
+paths:
+  .github/workflows/*.yml:
+    ignore:
+      # cache-mode (GitHub Actions, September 2026) is newer than
+      # actionlint v1.7.12. Drop this once actionlint knows the key.
+      - 'unexpected key "cache-mode" for "job" section'

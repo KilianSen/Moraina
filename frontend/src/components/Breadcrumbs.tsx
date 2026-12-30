@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Folder } from "lucide-react";
 import type { Crumb } from "../lib/api";
 import { Name } from "./Name";
@@ -6,6 +6,29 @@ import { displayName } from "../lib/display";
 
 /** Crumbs past this many collapse their middle into "…". */
 const MAX_SHOWN = 4;
+
+/**
+ * How far the path is collapsed: 0 as above; 1 the first and the last crumb
+ * beside the "…"; 2 only the "…" and the last crumb. It collapses one step
+ * further while a crumb's name is cut short (in the title bar, beside many
+ * tabs), and starts over when the space or the path changes.
+ */
+type Level = 0 | 1 | 2;
+
+/** Which crumbs show at a level, and where the "…" goes among them (-1: nowhere). */
+function layout(crumbs: Crumb[], level: Level): { shown: Crumb[]; hidden: Crumb[]; at: number } {
+  const n = crumbs.length;
+  if (level === 0 && n > MAX_SHOWN) {
+    return { shown: [...crumbs.slice(0, 1), ...crumbs.slice(-2)], hidden: crumbs.slice(1, -2), at: 1 };
+  }
+  if (level === 1 && n > 2) {
+    return { shown: [...crumbs.slice(0, 1), ...crumbs.slice(-1)], hidden: crumbs.slice(1, -1), at: 1 };
+  }
+  if (level === 2 && n > 1) {
+    return { shown: crumbs.slice(-1), hidden: crumbs.slice(0, -1), at: 0 };
+  }
+  return { shown: crumbs, hidden: [], at: -1 };
+}
 
 /**
  * The path from the scanned folder to the focused one. The focused folder
@@ -26,12 +49,56 @@ export function Breadcrumbs({
   onOpen: (id: number) => void;
   scope?: "folder" | "scan";
 }) {
-  const collapse = crumbs.length > MAX_SHOWN;
-  const hidden = collapse ? crumbs.slice(1, crumbs.length - 2) : [];
-  const shown = collapse ? [crumbs[0], ...crumbs.slice(-2)] : crumbs;
+  const navRef = useRef<HTMLElement>(null);
+  const path = crumbs.map((c) => c.id).join("/");
+  // The level for this path at this width; measured (a ResizeObserver fires
+  // before the paint) as the space or the crumbs change size.
+  const [fit, setFit] = useState({ path, width: -1, level: 0 as Level });
+  const level = fit.path === path ? fit.level : 0;
+  const latest = useRef({ path, crumbs });
+  const check = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    latest.current = { path, crumbs };
+  });
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const fitNow = () => {
+      const width = nav.clientWidth;
+      // A name is cut short: its text is, or its crumb is narrower than the button.
+      const cut = [...nav.querySelectorAll<HTMLElement>("[data-crumb]")].some((b) => {
+        const crumb = b.parentElement;
+        return b.scrollWidth > b.clientWidth + 1 || (!!crumb && crumb.scrollWidth > crumb.clientWidth + 1);
+      });
+      setFit((f) => {
+        const now = latest.current;
+        if (f.path !== now.path || f.width !== width) {
+          return { path: now.path, width, level: 0 };
+        }
+        const next = (f.level + 1) as Level;
+        const more = f.level < 2 && layout(now.crumbs, next).hidden.length > layout(now.crumbs, f.level).hidden.length;
+        return cut && more ? { ...f, level: next } : f;
+      });
+    };
+    const ro = new ResizeObserver(fitNow);
+    ro.observe(nav);
+    check.current = fitNow;
+    return () => {
+      ro.disconnect();
+      check.current = null;
+    };
+  }, []);
+  // After each change, before the paint: collapse further if a name is still cut short.
+  useLayoutEffect(() => {
+    check.current?.();
+  });
+  const { shown, hidden, at } = layout(crumbs, level);
 
   return (
     <nav
+      ref={navRef}
       aria-label="Folder path"
       aria-description={
         scope === "scan"
@@ -43,43 +110,42 @@ export function Breadcrumbs({
       className="flex min-w-0 flex-1 items-center overflow-hidden"
     >
       {shown.map((c, i) => {
-        if (!c) {
-          return null;
-        }
         const last = i === shown.length - 1;
         return (
-          <span
-            key={c.id}
-            className={`flex min-w-0 items-center ${
-              last ? (shown.length > 1 ? "max-w-[75%] min-w-24 shrink" : "max-w-full shrink") : "shrink"
-            }`}
-          >
-            {i > 0 && <ChevronRight className="size-3.5 shrink-0 text-fg-subtle" />}
-            {collapse && i === 1 && (
-              <>
+          <Fragment key={c.id}>
+            {i === at && (
+              <span className="flex shrink-0 items-center">
+                {i > 0 && <ChevronRight className="size-3.5 shrink-0 text-fg-subtle" />}
                 <HiddenCrumbs crumbs={hidden} onOpen={onOpen} />
-                <ChevronRight className="size-3.5 shrink-0 text-fg-subtle" />
-              </>
+              </span>
             )}
-            <button
-              className={`min-w-6 truncate rounded-md px-1.5 py-1 focus-ring hover:bg-hover ${
-                !last
-                  ? "max-w-40 text-fg-muted hover:text-fg"
-                  : scope === "folder"
-                    ? "bg-select font-semibold text-accent-text"
-                    : scope === "scan"
-                      ? "font-medium text-fg-muted"
-                      : "font-semibold text-fg"
+            <span
+              className={`flex min-w-0 items-center overflow-hidden ${
+                last ? (shown.length > 1 ? "max-w-[75%] min-w-16 shrink" : "max-w-full shrink") : "shrink-[3]"
               }`}
-              aria-current={last ? "location" : undefined}
-              onClick={() => {
-                onOpen(c.id);
-              }}
-              title={displayName(c.name)}
             >
-              <Name text={c.name} />
-            </button>
-          </span>
+              {(i > 0 || i === at) && <ChevronRight className="size-3.5 shrink-0 text-fg-subtle" />}
+              <button
+                data-crumb
+                className={`min-w-6 truncate rounded-md px-1.5 py-1 focus-ring hover:bg-hover ${
+                  !last
+                    ? "max-w-40 text-fg-muted hover:text-fg"
+                    : scope === "folder"
+                      ? "bg-select font-semibold text-accent-text"
+                      : scope === "scan"
+                        ? "font-medium text-fg-muted"
+                        : "font-semibold text-fg"
+                }`}
+                aria-current={last ? "location" : undefined}
+                onClick={() => {
+                  onOpen(c.id);
+                }}
+                title={displayName(c.name)}
+              >
+                <Name text={c.name} />
+              </button>
+            </span>
+          </Fragment>
         );
       })}
     </nav>

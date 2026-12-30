@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DupGroup, DupPage } from "../../bindings/moraina/models";
-import type { Selection } from "../lib/selection";
+import type { DupGroup, DupPage } from "../../bindings/moraina/internal/app/models";
+import { type Selection, useSelection } from "../lib/selection";
+import { expectArrowKeys } from "../test/arrowKeys";
 
 const Disk = vi.hoisted(() => ({
   DuplicateGroups: vi.fn(),
@@ -11,7 +12,13 @@ const Disk = vi.hoisted(() => ({
   Node: vi.fn(),
 }));
 const listeners = vi.hoisted(() => new Set<(ev: { data: unknown }) => void>());
-vi.mock("../lib/api", () => ({ Disk }));
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock("../lib/api", () => ({
+  Disk,
+  get isMac() {
+    return platform.mac;
+  },
+}));
 vi.mock("../../bindings/events", () => ({ DupesProgress: "dupes" }));
 vi.mock("@wailsio/runtime", () => ({
   Events: {
@@ -102,7 +109,10 @@ beforeEach(() => {
   sel.selectAll.mockReset();
   listeners.clear();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  platform.mac = false;
+});
 
 describe("Duplicates", () => {
   it("selects across every group without drawing them all", async () => {
@@ -244,5 +254,48 @@ describe("Duplicates", () => {
     expect(edited?.title).toMatch(/may free no space/);
     // A plain copy has none (only its newest chip).
     expect(badge("C:\\root\\e\\plain")).toEqual([]);
+  });
+
+  it.each([false, true])("takes arrow keys with modifiers, the platform's way (macOS: %s)", async (mac) => {
+    platform.mac = mac;
+    const g = {
+      key: 1,
+      size: 10,
+      count: 3,
+      wasted: 20,
+      files: [10, 11, 12].map((id) => ({ id, path: `C:\\root\\d${id}\\f`, mtime: id, links: 0 })),
+    } as DupGroup;
+    Disk.DuplicateGroups.mockResolvedValue({ groups: [g], total: 1, files: 3, wasted: 20, summary: null });
+    function View() {
+      const live = useSelection(1, 99);
+      return (
+        <Duplicates
+          generation={1}
+          rootId={1}
+          rootPath="C:\root"
+          focusId={1}
+          focusName="sub"
+          inFolder={false}
+          mode="size"
+          scanning={false}
+          remote={false}
+          tick={0}
+          defaultMinSize={1}
+          sel={live}
+          onSelect={live.only}
+          onContextMenu={vi.fn()}
+          onTrash={vi.fn()}
+          onError={vi.fn()}
+        />
+      );
+    }
+    render(<View />);
+    await settle();
+    await settle();
+    const rows = screen.getAllByRole("option").filter((r) => r.dataset.item !== undefined);
+    const [a] = rows as [HTMLElement];
+    fireEvent.mouseDown(a);
+    a.focus();
+    expectArrowKeys(mac, rows, () => document.activeElement as HTMLElement);
   });
 });

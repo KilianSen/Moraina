@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { RecentScan } from "../../bindings/moraina/models";
+import type { RecentScan } from "../../bindings/moraina/internal/app/models";
 
 const Disk = vi.hoisted(() => ({ Baselines: vi.fn() }));
 vi.mock("../lib/api", () => ({ Disk }));
@@ -47,7 +47,7 @@ describe("ScanMenu", () => {
     fireEvent.click(toggle); // close
     fireEvent.click(toggle); // open again
     await act(async () => {
-      second.resolve([scan("C:\\new.dvscan", Date.UTC(2026, 0, 2))]);
+      second.resolve([scan("C:\\new.moraina", Date.UTC(2026, 0, 2))]);
       await second.promise;
     });
     await act(async () => {

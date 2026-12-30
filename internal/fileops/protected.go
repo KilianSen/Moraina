@@ -11,16 +11,17 @@ import (
 // system usually does.
 //
 // Both sides are compared as given and as the file system sees them
-// (realPath; a protected link also protects its target), so that a link
-// or an 8.3 short name in a folder does not get around a protected path.
+// (spellings; a protected link also protects its target), so that a link,
+// an 8.3 short name in a folder or a subst drive does not get around a
+// protected path.
 func CheckProtected(path string, protected []string) error {
-	paths := uniq(path, realPath(path))
+	paths := spellings(path)
 	for _, prot := range protected {
 		if prot == "" {
 			continue
 		}
 		q := filepath.Clean(prot)
-		for _, qq := range append(uniq(q, realPath(q)), realTarget(q)) {
+		for _, qq := range append(spellings(q), realTarget(q)) {
 			for _, p := range paths {
 				p = filepath.Clean(p)
 				switch {

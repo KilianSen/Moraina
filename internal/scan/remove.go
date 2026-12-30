@@ -125,8 +125,17 @@ type SubtreeInfo struct {
 	// was cancelled: the totals are too small.
 	Unscanned bool `json:"unscanned"`
 	// Unreadable is set if some directory could not be (fully) read: the
-	// totals may be too small.
+	// totals may be too small. Denied is set too if at least one of them
+	// was refused for lack of permission.
 	Unreadable bool `json:"unreadable"`
+	Denied     bool `json:"denied"`
+	// Cloud is set if some folder was not read because its listing is in
+	// the cloud (a placeholder that reading would download): its contents
+	// are not counted.
+	Cloud bool `json:"cloud"`
+	// Excluded is set if some folder was not read because the user
+	// excluded it from scans: its contents are not counted.
+	Excluded bool `json:"excluded"`
 }
 
 // Subtree inspects the node with the given ID and everything below it.
@@ -156,9 +165,19 @@ func (t *Tree) Subtree(id uint32) (SubtreeInfo, bool) {
 		}
 		if n.has(flagErr) {
 			info.Unreadable = true
+			info.Denied = info.Denied || n.has(flagDenied)
 		}
 		if n.IsDir() && !n.has(flagListed) {
-			info.Unscanned = true
+			// Why it was not read: skipped on purpose, or not reached
+			// before the scan was stopped.
+			switch {
+			case n.has(flagCloud):
+				info.Cloud = true
+			case n.has(flagExcluded):
+				info.Excluded = true
+			default:
+				info.Unscanned = true
+			}
 		}
 		stack = append(stack, n.children...)
 	}

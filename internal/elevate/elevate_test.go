@@ -51,3 +51,23 @@ func TestIsProtected(t *testing.T) {
 		t.Error("home-relative folders matched without a home")
 	}
 }
+
+func TestReachesProtected(t *testing.T) {
+	const home = "/Users/me"
+	for root, want := range map[string]bool{
+		"/":                       true,
+		"/Users":                  true,
+		"/Users/me":               true,
+		"/Users/me/Library":       true,
+		"/Users/me/Documents/x":   true,
+		"/Library":                true, // Application Support/com.apple.TCC
+		"/Users/me/Projects":      false,
+		"/Users/other":            false,
+		"/opt/homebrew":           false,
+		"/Users/me/Library/Fonts": false,
+	} {
+		if got := reachesProtected(root, home); got != want {
+			t.Errorf("reachesProtected(%q) = %v, want %v", root, got, want)
+		}
+	}
+}

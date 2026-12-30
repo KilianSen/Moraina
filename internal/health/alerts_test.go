@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"moraina/internal/drive"
 )
 
 func kinds(as []Alert) []string {
@@ -147,5 +149,73 @@ func TestAlertsTemperatureCooldown(t *testing.T) {
 	a.Check(&none, now.Add(31*time.Hour))
 	if got := a.Check(&h, now.Add(60*time.Hour)); len(got) != 0 {
 		t.Fatalf("an unread temperature ended the spell: %v", kinds(got))
+	}
+}
+
+func TestAlertsWithLimits(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	// New bad sectors off: tracked, not alerted.
+	a := OpenAlerts("")
+	h := Health{ID: "dB", Model: "Disk", SmartPassed: new(true), Pending: new(int64(2)), Temperature: new(52)}
+	lim := Limits{Wear: 80}
+	if got := a.CheckWith(&h, AlertInput{Kind: drive.KindHDD, Limits: lim}, now); len(got) != 0 {
+		t.Fatalf("alerted with new sectors off: %v", kinds(got))
+	}
+	// Turned on later: old news is not told.
+	lim.NewSectors = true
+	if got := a.CheckWith(&h, AlertInput{Kind: drive.KindHDD, Limits: lim}, now); len(got) != 0 {
+		t.Fatalf("old sectors alerted: %v", kinds(got))
+	}
+	// A temperature limit of the user's, for its kind only.
+	lim.TempSSD = 50
+	if got := a.CheckWith(&h, AlertInput{Kind: drive.KindHDD, Limits: lim}, now); len(got) != 0 {
+		t.Fatalf("SSD limit applied to a hard disk: %v", kinds(got))
+	}
+	lim.TempHDD = 50
+	if got := kinds(a.CheckWith(&h, AlertInput{Kind: drive.KindHDD, Limits: lim}, now)); len(got) != 1 || got[0] != "temperature" {
+		t.Fatalf("user temperature limit: %v", got)
+	}
+	// A wear limit of 60 alerts at 60 and 70.
+	s := OpenAlerts("")
+	w := Health{ID: "dW", Model: "SSD", PercentUsed: new(61)}
+	if got := kinds(s.CheckWith(&w, AlertInput{Limits: Limits{Wear: 60}}, now)); len(got) != 1 || got[0] != "wear" {
+		t.Fatalf("wear 61 of 60: %v", got)
+	}
+	w.PercentUsed = new(69)
+	if got := s.CheckWith(&w, AlertInput{Limits: Limits{Wear: 60}}, now); len(got) != 0 {
+		t.Fatalf("wear 69 repeated: %v", kinds(got))
+	}
+	w.PercentUsed = new(70)
+	if got := kinds(s.CheckWith(&w, AlertInput{Limits: Limits{Wear: 60}}, now)); len(got) != 1 {
+		t.Fatalf("wear 70: %v", got)
+	}
+}
+
+func TestAlertsVerdictChange(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	a := OpenAlerts("")
+	h := Health{ID: "dV", Model: "Disk", SmartPassed: new(true)}
+	on := Limits{Wear: 80, VerdictChange: true}
+	check := func(v VerdictLevel, lim Limits) []string {
+		return kinds(a.CheckWith(&h, AlertInput{Limits: lim, Verdict: v}, now))
+	}
+	if got := check(VerdictGood, on); len(got) != 0 {
+		t.Fatalf("first verdict alerted: %v", got)
+	}
+	if got := check(VerdictUnknown, on); len(got) != 0 {
+		t.Fatalf("unknown alerted: %v", got)
+	}
+	if got := check(VerdictGood, on); len(got) != 0 {
+		t.Fatalf("good, unknown, good alerted: %v", got)
+	}
+	if got := check(VerdictWatch, on); len(got) != 1 || got[0] != "verdict" {
+		t.Fatalf("good to watch: %v", got)
+	}
+	// Off: remembered, not told.
+	if got := check(VerdictReplace, Limits{Wear: 80}); len(got) != 0 {
+		t.Fatalf("verdict alerts off: %v", got)
+	}
+	if got := check(VerdictReplace, on); len(got) != 0 {
+		t.Fatalf("same verdict alerted: %v", got)
 	}
 }

@@ -5,7 +5,8 @@ import { isMac } from "./api";
  * A multi-selection of node IDs, shared by all lists (tree, largest files,
  * search results, cleanup items). `cursor` is the item the keyboard is on
  * and the one the tree and treemap highlight; it is usually selected too,
- * but Ctrl+arrows move it without changing the selection. `anchor` is where
+ * but Ctrl+arrows (Option+arrows on macOS) move it without changing the
+ * selection. `anchor` is where
  * a Shift range starts.
  */
 export interface SelectionState {
@@ -26,6 +27,20 @@ export const NO_MODS: Mods = { toggle: false, range: false };
 /** The modifier keys of a mouse or keyboard event, the platform's way. */
 export function modsOf(e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): Mods {
   return { toggle: isMac ? e.metaKey : e.ctrlKey, range: e.shiftKey };
+}
+
+/**
+ * Up one level: Alt+Up, Cmd+Up on macOS (Finder's). The lists leave it to
+ * the scan view, so it works wherever the focus is.
+ */
+export function isUpLevelKey(e: {
+  key: string;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+}): boolean {
+  return e.key === "ArrowUp" && !e.shiftKey && (isMac ? e.metaKey && !e.altKey : e.altKey && !e.ctrlKey);
 }
 
 export function initialSelection(id: number): SelectionState {
@@ -133,6 +148,18 @@ export function prune(s: SelectionState, gone: Iterable<number>, from: number, t
   return without(s, g, g.has(s.cursor) ? to : s.cursor);
 }
 
+/**
+ * After a live refresh renamed or moved items: `moved` maps their old IDs
+ * to the new ones, which take their place in the selection.
+ */
+export function remap(s: SelectionState, moved: ReadonlyMap<number, number>): SelectionState {
+  const to = (id: number) => moved.get(id) ?? id;
+  if (!moved.has(s.cursor) && !moved.has(s.anchor) && ![...s.ids].some((id) => moved.has(id))) {
+    return s;
+  }
+  return { ids: new Set([...s.ids].map(to)), cursor: to(s.cursor), anchor: to(s.anchor) };
+}
+
 export interface Selection {
   ids: ReadonlySet<number>;
   cursor: number;
@@ -149,6 +176,7 @@ export interface Selection {
   clear: () => void;
   without: (gone: ReadonlySet<number>, next: number) => void;
   prune: (gone: Iterable<number>, from: number, to: number) => void;
+  remap: (moved: ReadonlyMap<number, number>) => void;
 }
 
 /**
@@ -202,6 +230,9 @@ export function useSelection(generation: number, rootId: number): Selection {
       prune: (gone: Iterable<number>, from: number, to: number) => {
         update((x) => prune(x, gone, from, to));
       },
+      remap: (moved: ReadonlyMap<number, number>) => {
+        update((x) => remap(x, moved));
+      },
     }),
     [update],
   );
@@ -215,7 +246,8 @@ export function useSelection(generation: number, rootId: number): Selection {
  * The selection keys every list shares: Space toggles the cursor's item,
  * Ctrl+A selects all, Escape leaves only the cursor selected. Returns true
  * if it handled the key. Arrow keys stay with each list, which knows its
- * own layout; Shift and Ctrl arrows go through `arrowTo`.
+ * own layout; Shift and Ctrl arrows go through `arrowTo`. Up one level
+ * counts as handled but is left to bubble up to the scan view.
  */
 export function handleSelectionKey(
   e: React.KeyboardEvent,
@@ -223,6 +255,9 @@ export function handleSelectionKey(
   order: readonly number[],
   cursorId: number | undefined,
 ): boolean {
+  if (isUpLevelKey(e)) {
+    return true; // not the list's: the scan view goes up a folder
+  }
   const mods = modsOf(e);
   if (e.key === " " && cursorId !== undefined && !e.altKey) {
     sel.toggle(cursorId);
@@ -240,8 +275,9 @@ export function handleSelectionKey(
 
 /**
  * Moves to `id` with the arrow keys' modifiers: Shift extends the range,
- * Ctrl moves only the cursor. Returns false for a plain move, which the list
- * handles the way it always did (selecting the item).
+ * Ctrl (Option on macOS, where Cmd+Up is up one level) moves only the
+ * cursor. Returns false for a plain move, which the list handles the way it
+ * always did (selecting the item).
  */
 export function arrowTo(e: React.KeyboardEvent, sel: Selection, order: readonly number[], id: number): boolean {
   const mods = modsOf(e);
@@ -249,7 +285,7 @@ export function arrowTo(e: React.KeyboardEvent, sel: Selection, order: readonly 
     sel.extend(order, id);
     return true;
   }
-  if (mods.toggle) {
+  if (isMac ? e.altKey && !e.metaKey : mods.toggle) {
     sel.moveCursor(id);
     return true;
   }

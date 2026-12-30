@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -147,9 +148,17 @@ func ours(path string) bool {
 }
 
 // fileStatus is the status of an integration made of the files at paths:
-// installed if any of them is Moraina's, current if those name app.Exe.
+// installed if any of them is Moraina's, current if those name app.Exe
+// (as written in them: quoted for a shell or a desktop entry, escaped for
+// XML; a path with ', &, " or $ is in none of them as is).
 func fileStatus(app App, paths []string) Status {
 	st := Status{Supported: true, Current: true, Where: []string{}}
+	forms := []string{
+		app.Exe, xmlEscape(app.Exe), shellQuote(app.Exe), xmlEscape(shellQuote(app.Exe)), desktopQuote(app.Exe),
+	}
+	names := func(data string) bool {
+		return slices.ContainsFunc(forms, func(f string) bool { return strings.Contains(data, f) })
+	}
 	for _, p := range paths {
 		data, err := os.ReadFile(p) //nolint:gosec // a file Moraina may have written
 		if err != nil || !strings.Contains(string(data), marker) {
@@ -157,7 +166,7 @@ func fileStatus(app App, paths []string) Status {
 		}
 		st.Installed = true
 		st.Where = append(st.Where, p)
-		if !strings.Contains(string(data), app.Exe) {
+		if !names(string(data)) {
 			st.Current = false
 		}
 	}

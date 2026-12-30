@@ -1,11 +1,16 @@
 package patterns
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
+
+	"moraina/internal/fsutil"
 )
 
 func shortPath(t *testing.T, p string) string {
@@ -62,4 +67,53 @@ func containsFold(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// TestSubstDrive checks with a real subst drive (no administrator rights
+// needed; removed when the test ends) that the host's rules see through
+// it: a folder of %LOCALAPPDATA% scanned as Q:\... is still that folder.
+func TestSubstDrive(t *testing.T) {
+	local, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive := substDrive(t, local)
+	env := HostEnv()
+	env.Getenv = func(v string) string {
+		if v == "LOCALAPPDATA" {
+			return local
+		}
+		return ""
+	}
+	m, err := Compile(rulesJSON, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertTags(t, matched(t, m, drive+`\`, ls("Temp/", "npm-cache/", "photos/")),
+		map[string]string{"Temp": "os-temp", "npm-cache": "npm-cache"})
+}
+
+// substDrive maps a free drive letter to dir with subst for the test and
+// returns it ("Q:"); the mapping is removed when the test ends.
+func substDrive(t *testing.T, dir string) string {
+	t.Helper()
+	for c := byte('P'); c <= 'Y'; c++ {
+		drive := string(c) + ":"
+		if _, err := os.Stat(drive + `\`); err == nil {
+			continue
+		}
+		if err := exec.CommandContext(t.Context(), "subst", drive, dir).Run(); err != nil {
+			continue
+		}
+		t.Cleanup(func() { _ = exec.CommandContext(context.Background(), "subst", drive, "/D").Run() })
+		deadline := time.Now().Add(5 * time.Second)
+		// Another test process may have used the letter a moment ago:
+		// wait until it stands for dir.
+		for !strings.EqualFold(filepath.Clean(fsutil.DriveAlias(drive+`\`)), filepath.Clean(dir)) && time.Now().Before(deadline) {
+			time.Sleep(100 * time.Millisecond)
+		}
+		return drive
+	}
+	t.Skip("no drive letter could be mapped with subst")
+	return ""
 }

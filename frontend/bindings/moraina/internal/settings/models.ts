@@ -57,6 +57,12 @@ export interface Display {
      */
     "showHidden": boolean;
     "density": Density;
+
+    /**
+     * Columns lists the optional tree columns shown, in TreeColumns
+     * order: none by default.
+     */
+    "columns": string[] | null;
 }
 
 /**
@@ -130,6 +136,37 @@ export interface FileActions {
 }
 
 /**
+ * HealthLimits are the thresholds of the drive health verdict, its advice
+ * and its alerts. A temperature of 0 is automatic: the drive's own warning
+ * limit, else 50 °C for hard disks and 60 °C for SSDs.
+ */
+export interface HealthLimits {
+    /**
+     * TempHDD and TempSSD are the temperatures, in °C, from which a hard
+     * disk or an SSD counts as running hot; 0 for automatic.
+     */
+    "tempHDD": number;
+    "tempSSD": number;
+
+    /**
+     * WearPercent is the share of the rated endurance used from which an
+     * SSD is to be watched, and alerted about (then at every further 10%).
+     */
+    "wearPercent": number;
+
+    /**
+     * NewSectors alerts about every new bad (reallocated, pending,
+     * uncorrectable) sector and media error.
+     */
+    "newSectors": boolean;
+
+    /**
+     * VerdictChange alerts when a drive's verdict changes.
+     */
+    "verdictChange": boolean;
+}
+
+/**
  * Integration settings: the tray icon, disk history and low-space alerts.
  * Starting with the system and the context menu entry are not settings:
  * the OS registration itself is the truth (see internal/integrate).
@@ -177,6 +214,11 @@ export interface Integration {
      * crossing 80, 90 or 100% of its rating. Each change is told once.
      */
     "healthAlerts": boolean;
+
+    /**
+     * Health holds the limits of the drive health verdict and its alerts.
+     */
+    "health": HealthLimits;
 }
 
 /**

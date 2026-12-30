@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // A staged update is the release file in Dir/<version>/, with the
@@ -126,8 +127,9 @@ func openVerified(path string, want [32]byte) (*os.File, error) {
 
 // leftoverOf reports whether p is something an update of the install at
 // target leaves beside it: the replaced exe or AppImage
-// (".<name>.old-<n>", "<name>.old" from earlier versions), the replaced
-// bundle ("<name>.old-<n>") or an unpacking folder (".moraina-update-*").
+// (".<name>.old-<n>", "<name>.old" from earlier versions), the unpacking
+// folder (".moraina-update-*") that holds a replaced bundle, or a replaced
+// bundle beside it ("<name>.old-<n>", from earlier versions).
 // Only those are removed at the next start.
 func leftoverOf(target, p string) bool {
 	if target == "" || !filepath.IsAbs(p) {
@@ -140,6 +142,30 @@ func leftoverOf(target, p string) bool {
 	name, base := filepath.Base(p), filepath.Base(target)
 	return strings.HasPrefix(name, "."+base+".old-") || name == base+".old" ||
 		strings.HasPrefix(name, base+".old-") || strings.HasPrefix(name, ".moraina-update-")
+}
+
+// sweepLeftovers removes the unpacking folders (".moraina-update-*")
+// beside an app bundle that an interrupted update left and the state file
+// does not list: one holds a whole app, the new one or the old. Folders
+// changed in the last hour are left alone, as another account's Moraina
+// may be updating the same bundle.
+func sweepLeftovers(in Install, now time.Time) {
+	if in.Kind != KindMacApp || in.Unwritable != nil || in.Path == "" {
+		return
+	}
+	dir := filepath.Dir(in.Path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), ".moraina-update-") {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && now.Sub(fi.ModTime()) > time.Hour {
+			_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // helperConfig is what the installer helper checks against.

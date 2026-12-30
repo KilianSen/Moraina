@@ -3,7 +3,9 @@ package watch
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unsafe"
@@ -31,6 +33,7 @@ const (
 	evUserDropped     = 0x02
 	evKernelDropped   = 0x04
 	evRootChanged     = 0x20
+	evItemRenamed     = 0x800
 	// latency is how long FSEvents collects changes before delivering
 	// them, in seconds. The consumer waits for quiet anyway.
 	latency = 0.3
@@ -78,6 +81,54 @@ type stream struct {
 	// real is the root with links resolved, as FSEvents reports paths
 	// (/private/tmp for /tmp); they are mapped back to the root.
 	real string
+	// fd is the root, open for events only (O_EVTONLY does not keep its
+	// volume from being ejected): where it went when it is renamed or
+	// moved. -1 if it could not be opened.
+	fd int
+}
+
+// rootChanged returns why the watch stops when FSEvents reports that the
+// root itself went away: ErrMoved with where it is now if it was renamed
+// or moved on its volume.
+func (s *stream) rootChanged() error {
+	if s.fd >= 0 {
+		var st unix.Stat_t
+		if now, ok := pathOf(s.fd); ok && now != s.real && unix.Lstat(now, &st) == nil {
+			if inTrash(now) {
+				return fmt.Errorf("%w to the Trash", ErrMoved)
+			}
+			// As the root was given: /var/..., not /private/var/...
+			if alt, ok := strings.CutPrefix(now, "/private"); ok && strings.HasPrefix(alt, "/") &&
+				strings.HasPrefix(s.real, "/private/") && !strings.HasPrefix(s.w.root, "/private/") {
+				now = alt
+			}
+			return fmt.Errorf("%w (to %s); scan it again there", ErrMoved, now)
+		}
+	}
+	return errors.New("the folder was deleted or moved")
+}
+
+// pathOf returns the path of the open file fd now (fcntl F_GETPATH).
+func pathOf(fd int) (string, bool) {
+	var buf [unix.PathMax / 8]uint64 // aligned for the pointer below
+	// F_GETPATH writes the path into a MAXPATHLEN buffer its argument
+	// points at; FcntlFstore passes its argument as a pointer.
+	if err := unix.FcntlFstore(uintptr(fd), unix.F_GETPATH, (*unix.Fstore_t)(unsafe.Pointer(&buf[0]))); err != nil { //nolint:gosec // G103: the kernel writes at most PathMax bytes
+		return "", false
+	}
+	b := unsafe.Slice((*byte)(unsafe.Pointer(&buf[0])), unix.PathMax) //nolint:gosec // G103: the same buffer as bytes
+	return unix.ByteSliceToString(b), true
+}
+
+// inTrash reports whether path is in a Trash: ~/.Trash, or .Trashes at
+// the top of another volume.
+func inTrash(path string) bool {
+	for dir := filepath.Dir(path); dir != "/" && dir != "."; dir = filepath.Dir(dir) {
+		if b := filepath.Base(dir); b == ".Trash" || b == ".Trashes" {
+			return true
+		}
+	}
+	return false
 }
 
 // path maps a path FSEvents reported to one below the watched root.
@@ -139,7 +190,7 @@ func loadFSEvents() error {
 //	        const FSEventStreamEventId ids[])
 //
 // Without kFSEventStreamCreateFlagUseCFTypes, eventPaths is a char**.
-func onEvents(_, info, n uintptr, paths, flags, _ unsafe.Pointer) {
+func onEvents(_, info, n uintptr, paths, flags, ids unsafe.Pointer) {
 	streams.Lock()
 	s := streams.m[info]
 	streams.Unlock()
@@ -149,12 +200,13 @@ func onEvents(_, info, n uintptr, paths, flags, _ unsafe.Pointer) {
 	w := s.w
 	ps := unsafe.Slice((**byte)(paths), n)  //nolint:gosec // G103: FSEvents passes n paths (char**)
 	fs := unsafe.Slice((*uint32)(flags), n) //nolint:gosec // G103: and n flags
+	es := unsafe.Slice((*uint64)(ids), n)   //nolint:gosec // G103: and n event IDs
 	for i := range ps {
 		path := s.path(unix.BytePtrToString(ps[i]))
 		f := fs[i]
 		switch {
 		case f&evRootChanged != 0:
-			w.fail(errors.New("the folder was deleted or moved"))
+			w.fail(s.rootChanged())
 			w.add(w.root, true) // wakes the consumer, which finds the watcher done
 			go func() { _ = w.Close() }()
 			return
@@ -164,8 +216,63 @@ func onEvents(_, info, n uintptr, paths, flags, _ unsafe.Pointer) {
 			w.add(path, true)
 		default:
 			w.add(path, false)
+			if from, ok := renamedFrom(s, ps, fs, es, i, path); ok {
+				w.renamed(from, path)
+			}
 		}
 	}
+}
+
+// renamedFrom pairs the event i, at path, with the one before it as the
+// two halves of a rename: FSEvents flags both paths as renamed, with
+// consecutive event IDs, and does not say which is which. The old path
+// is the one that no longer exists. It is a guess, used only to keep a
+// renamed folder's place in the view.
+//
+// Event IDs count the changes of the whole system: two renames (a file
+// moved out, another moved in) are at least 3 apart, as each takes two
+// IDs, so they are not taken for one. A rename that changes only the
+// case of a name (APFS, macOS 27) takes 2 apart.
+func renamedFrom(s *stream, ps []*byte, fs []uint32, es []uint64, i int, path string) (string, bool) {
+	if i == 0 || fs[i]&evItemRenamed == 0 || fs[i-1]&evItemRenamed == 0 || es[i] <= es[i-1] || es[i]-es[i-1] > 2 {
+		return "", false
+	}
+	from := s.path(unix.BytePtrToString(ps[i-1]))
+	if from == path {
+		return "", false
+	}
+	if strings.EqualFold(from, path) {
+		return from, caseRenamed(from, path)
+	}
+	if es[i] != es[i-1]+1 {
+		return "", false
+	}
+	var st unix.Stat_t
+	if unix.Lstat(from, &st) == nil || unix.Lstat(path, &st) != nil {
+		return "", false
+	}
+	return from, true
+}
+
+// caseRenamed reports whether from was renamed to path, a name that
+// differs only in case. On a case-insensitive volume (the default on
+// macOS) both paths exist, so the folder's listing tells: it has the new
+// name and not the old one.
+func caseRenamed(from, path string) bool {
+	dir := filepath.Dir(path)
+	if !strings.EqualFold(filepath.Dir(from), dir) {
+		return false
+	}
+	f, err := os.Open(dir) //nolint:gosec // G304: the watched folder FSEvents reported a rename in
+	if err != nil {
+		return false
+	}
+	names, err := f.Readdirnames(-1)
+	_ = f.Close()
+	if err != nil {
+		return false
+	}
+	return slices.Contains(names, filepath.Base(path)) && !slices.Contains(names, filepath.Base(from))
 }
 
 func start(w *Watcher, _ Options) error {
@@ -191,12 +298,19 @@ func start(w *Watcher, _ Options) error {
 	}
 	streams.next++
 	info := streams.next
-	streams.m[info] = &stream{w: w, real: resolved}
+	fd, err := unix.Open(w.root, unix.O_EVTONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		fd = -1
+	}
+	streams.m[info] = &stream{w: w, real: resolved, fd: fd}
 	streams.Unlock()
 	forget := func() {
 		streams.Lock()
 		delete(streams.m, info)
 		streams.Unlock()
+		if fd >= 0 {
+			_ = unix.Close(fd)
+		}
 	}
 
 	str := f.cfStringCreate(0, w.root, kCFStringEncodingUTF8)

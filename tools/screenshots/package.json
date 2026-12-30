@@ -1,0 +1,14 @@
+{
+  "name": "moraina-screenshots",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Takes the README screenshots from a server build of Moraina (run.mjs).",
+  "scripts": {
+    "shots": "node run.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1",
+    "sharp": "0.35.6"
+  }
+}

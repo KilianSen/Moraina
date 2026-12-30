@@ -350,3 +350,63 @@ func (b neverEnding) Read(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// chain returns a generator of levels folders, each in the one before
+// (the first is the root), with a file in the last.
+func chain(levels int) (int, func(int, *scan.Record)) {
+	return levels + 1, func(i int, rec *scan.Record) {
+		if i < levels {
+			*rec = scan.Record{Name: "d", Flags: scan.RecDir | scan.RecListed, Children: 1}
+			return
+		}
+		*rec = scan.Record{Name: "f", Size: 1, Alloc: 1}
+	}
+}
+
+// Folders nested deeper than scan.MaxDepth are refused, when loading as
+// when comparing (whose reading recurses: a crafted baseline nested
+// millions of levels deep would exhaust the stack and crash Moraina).
+func TestDeepNesting(t *testing.T) {
+	file := func(levels int) []byte {
+		n, gen := chain(levels)
+		return craft(t, Meta{RootPath: `C:\deep`, OS: "windows", Files: 1, Dirs: int64(levels - 1)}, gzip.BestSpeed, n, gen)
+	}
+	deepest, tooDeep := file(scan.MaxDepth), file(scan.MaxDepth+1)
+	if _, _, err := Load(bytes.NewReader(deepest)); err != nil {
+		t.Fatalf("%d levels: %v", scan.MaxDepth, err)
+	}
+	if _, _, err := Load(bytes.NewReader(tooDeep)); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("%d levels: %v, want ErrCorrupt", scan.MaxDepth+1, err)
+	}
+	// The current tree decides how the baseline is read: matched folders
+	// (dir), a file where the baseline has a folder (skip), folders that
+	// are gone.
+	load := func(n int, gen func(int, *scan.Record)) *scan.Tree {
+		tr, _, err := Load(bytes.NewReader(craft(t, Meta{RootPath: `C:\deep`, OS: "windows", Files: 1, Dirs: int64(n)}, 1, n, gen)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tr
+	}
+	fileD := func(i int, rec *scan.Record) {
+		if i == 0 {
+			*rec = scan.Record{Flags: scan.RecDir | scan.RecListed, Children: 1}
+			return
+		}
+		*rec = scan.Record{Name: "d", Size: 1, Alloc: 1}
+	}
+	cn, cgen := chain(100)
+	an, agen := flat("a")
+	for name, cur := range map[string]*scan.Tree{
+		"matched": load(cn, cgen),
+		"skipped": load(2, fileD),
+		"gone":    load(an, agen),
+	} {
+		if _, _, err := Compare(cur, bytes.NewReader(deepest), true); err != nil {
+			t.Errorf("%s, %d levels: %v", name, scan.MaxDepth, err)
+		}
+		if _, _, err := Compare(cur, bytes.NewReader(tooDeep), true); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s, %d levels: %v, want ErrCorrupt", name, scan.MaxDepth+1, err)
+		}
+	}
+}

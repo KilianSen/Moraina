@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { MODAL_OVERLAY, useModal } from "../lib/modal";
+import { OPTIONAL_COLUMNS, columnsOf } from "../lib/columns";
 import { PANEL_TRANSITION, SPRING_PILL, SPRING_SHEET } from "../lib/motion";
 import {
   BellRing,
@@ -28,7 +29,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Disk, Integration, type IntegrationStatus, type Rule, Updates, type Volume } from "../lib/api";
-import type { RulesInfo } from "../../bindings/moraina/models";
+import type { CommandLine, RulesInfo } from "../../bindings/moraina/internal/app/models";
 import { SAFETY } from "../lib/safety";
 import type { DriveAlert } from "../../bindings/moraina/internal/settings/models";
 import {
@@ -429,6 +430,7 @@ function SnapshotsSection({ s, update }: SectionProps) {
 
 function DisplaySection({ s, update }: SectionProps) {
   const d = s.display;
+  const columns = columnsOf(d.columns);
   const set = (patch: Partial<Settings["display"]>) => update((v) => ({ ...v, display: { ...v.display, ...patch } }));
   return (
     <>
@@ -456,6 +458,25 @@ function DisplaySection({ s, update }: SectionProps) {
             onChange={(density) => set({ density })}
           />
         </Row>
+      </Group>
+      <Group title="Tree columns">
+        {OPTIONAL_COLUMNS.map((c) => (
+          <SwitchRow
+            key={c.id}
+            label={c.title}
+            description={c.description}
+            checked={columns.includes(c.id)}
+            onChange={(on) => {
+              const next = new Set(columns);
+              if (on) {
+                next.add(c.id);
+              } else {
+                next.delete(c.id);
+              }
+              void set({ columns: OPTIONAL_COLUMNS.filter((x) => next.has(x.id)).map((x) => x.id) });
+            }}
+          />
+        ))}
       </Group>
       <Group title="Sizes">
         <Row label="Measure by" description="The toolbar switch changes this too.">
@@ -964,9 +985,9 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
   const set = (patch: Partial<Settings["integration"]>) =>
     update((cur) => ({ ...cur, integration: { ...cur.integration, ...patch } }));
   const [status, setStatus] = useState<IntegrationStatus | null>(null);
-  const [busy, setBusy] = useState<"autostart" | "menu" | null>(null);
+  const [busy, setBusy] = useState<IntegrationAction | null>(null);
   // The outcome of the last action, shown under its row.
-  const [result, setResult] = useState<{ what: "autostart" | "menu"; ok: boolean; text: string } | null>(null);
+  const [result, setResult] = useState<{ what: IntegrationAction; ok: boolean; text: string } | null>(null);
   useEffect(() => {
     Integration.Status().then(setStatus, (e: unknown) => {
       console.error(e);
@@ -976,7 +997,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
   const trayName = platform === "darwin" ? "menu bar" : "notification area";
   const tray = platform === "darwin" ? "menu bar" : "tray";
 
-  const act = (what: "autostart" | "menu", call: () => Promise<IntegrationStatus>, done: string) => {
+  const act = (what: IntegrationAction, call: () => Promise<IntegrationStatus>, done: string) => {
     setBusy(what);
     setResult(null);
     call()
@@ -996,7 +1017,7 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
   const autostart = status?.autostart;
   const menu = status?.contextMenu;
   const readOnly = !!status?.elevated && platform === "windows";
-  const resultFor = (what: "autostart" | "menu") =>
+  const resultFor = (what: IntegrationAction) =>
     result?.what === what && (
       <p role="status" className={`mt-1.5 text-[12px] ${result.ok ? "text-fg-muted" : "text-danger-text"}`}>
         {result.text}
@@ -1102,7 +1123,103 @@ function IntegrationSection({ s, update, platform }: SectionProps & { platform: 
         )}
         {resultFor("menu")}
       </Group>
+      {platform === "darwin" && status && (
+        <CommandLineGroup
+          cli={status.commandLine}
+          busy={busy === "cli"}
+          onInstall={() => {
+            act("cli", () => Integration.InstallCommandLine(), "Installed. Open a new terminal window to use them.");
+          }}
+          onUninstall={() => {
+            act("cli", () => Integration.UninstallCommandLine(), "Removed.");
+          }}
+          result={resultFor("cli")}
+        />
+      )}
+      {platform === "windows" && status?.commandLine.pathChecked && (
+        <Group title="Command line">
+          <Row
+            label="Moraina on the PATH"
+            description={
+              status.commandLine.onPath ? (
+                <>
+                  Yes: <Code>moraina D:\</Code> opens Moraina on a folder, <Code>moraina-cli</Code> scans.
+                </>
+              ) : (
+                "No. The installer adds it if “Add Moraina to PATH” is ticked."
+              )
+            }
+          />
+        </Group>
+      )}
     </>
+  );
+}
+
+type IntegrationAction = "autostart" | "menu" | "cli";
+
+/** macOS: links moraina and moraina-cli into /usr/local/bin. */
+function CommandLineGroup({
+  cli,
+  busy,
+  onInstall,
+  onUninstall,
+  result,
+}: {
+  cli: CommandLine;
+  busy: boolean;
+  onInstall: () => void;
+  onUninstall: () => void;
+  result: ReactNode;
+}) {
+  const links = cli.links ?? [];
+  const foreign = links.find((l) => l.state === "elsewhere");
+  const ours = links.filter((l) => l.state === "installed" || l.state === "other");
+  let state: string;
+  if (!cli.supported) {
+    state = cli.note ?? "Not available.";
+  } else if (foreign) {
+    state = `${foreign.path} belongs to another program.`;
+  } else if (links.length > 0 && links.every((l) => l.state === "installed")) {
+    state = "Installed.";
+  } else if (ours.length > 0) {
+    state = "Installed for another copy of Moraina: install again to use this one.";
+  } else {
+    state = "Not installed.";
+  }
+  return (
+    <Group title="Command line">
+      <Row
+        label="Install command-line tools"
+        description={
+          <>
+            Links <Code>moraina</Code> and <Code>moraina-cli</Code> into {cli.dir ?? "/usr/local/bin"} (asks for an
+            administrator password). {state}
+          </>
+        }
+      >
+        <span className="flex gap-2">
+          <SmallButton disabled={!cli.supported || busy || !!foreign} onClick={onInstall}>
+            {ours.length > 0 ? "Reinstall" : "Install"}
+          </SmallButton>
+          <SmallButton disabled={!cli.supported || busy || ours.length === 0} onClick={onUninstall}>
+            Uninstall
+          </SmallButton>
+        </span>
+      </Row>
+      {links.some((l) => l.points) && (
+        <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-fg-subtle select-text">
+          {links
+            .filter((l) => l.points)
+            .map((l) => (
+              <li key={l.name} className="truncate" title={`${l.path} → ${l.points ?? ""}`}>
+                {l.path} → {l.points}
+              </li>
+            ))}
+        </ul>
+      )}
+      {result}
+    </Group>
   );
 }
 
@@ -1184,7 +1301,7 @@ function HistorySection({ s, update, platform }: SectionProps & { platform: stri
         {v.alerts && drives.length > 0 && <DriveThresholds drives={drives} s={s} set={set} />}
         <SwitchRow
           label="Notify when a drive’s health gets worse"
-          description="Checked every 6 hours while Moraina runs: when a drive reports that it is failing, runs out of spare blocks, finds more bad sectors, or passes 80, 90 or 100% of its rated endurance. Each change is told once. Clicking “Drive health” on the start screen shows the details."
+          description="Checked every 6 hours while Moraina runs: when a drive reports that it is failing, runs out of spare blocks, finds more bad sectors, gets too hot, or passes the wear limit below (then every further 10%). Each change is told once. Clicking “Drive health” on the start screen shows the details."
           checked={v.healthAlerts}
           onChange={(healthAlerts) => set({ healthAlerts })}
         />
@@ -1218,7 +1335,133 @@ function HistorySection({ s, update, platform }: SectionProps & { platform: stri
           </p>
         )}
       </Group>
+      <HealthLimitsGroup s={s} set={set} />
     </>
+  );
+}
+
+/** Built-in temperature limits without one of the user's or the drive's, °C (as the backend). */
+const TEMP_DEFAULT = { hdd: 50, ssd: 60 } as const;
+
+/**
+ * The limits of the drive health verdict and its alerts: when a drive
+ * counts as hot or worn, and which changes are notified.
+ */
+function HealthLimitsGroup({ s, set }: { s: Settings; set: (patch: Partial<Settings["integration"]>) => unknown }) {
+  const v = s.integration;
+  const lim = v.health;
+  const setLim = (patch: Partial<typeof lim>) => {
+    void set({ health: { ...lim, ...patch } });
+  };
+  return (
+    <Group title="Drive health limits">
+      <Row
+        label="Running hot from"
+        description={`Automatic uses the drive’s own warning limit if it has one, else ${TEMP_DEFAULT.hdd} °C for hard disks and ${TEMP_DEFAULT.ssd} °C for SSDs. A drive at or above it is marked “Watch”, and notified about when health alerts are on.`}
+      >
+        <span className="flex flex-col items-end gap-2">
+          <TempLimitInput
+            label="Hard disks"
+            value={lim.tempHDD}
+            fallback={TEMP_DEFAULT.hdd}
+            onChange={(tempHDD) => {
+              setLim({ tempHDD });
+            }}
+          />
+          <TempLimitInput
+            label="SSDs"
+            value={lim.tempSSD}
+            fallback={TEMP_DEFAULT.ssd}
+            onChange={(tempSSD) => {
+              setLim({ tempSSD });
+            }}
+          />
+        </span>
+      </Row>
+      <Row
+        label="Worn from"
+        description="The share of its rated endurance an SSD has used from which it is marked “Watch”, and notified about (then again at every further 10%). At 100% it is marked “Replace soon”."
+      >
+        <NumberInput
+          label="Rated endurance used"
+          value={lim.wearPercent}
+          min={10}
+          max={100}
+          suffix="%"
+          onChange={(wearPercent) => {
+            setLim({ wearPercent });
+          }}
+        />
+      </Row>
+      <SwitchRow
+        label="Notify about every new bad sector"
+        description={
+          v.healthAlerts
+            ? "Reallocated, pending and uncorrectable sectors and media errors: each rise is told, as bad sectors often come before a failure."
+            : "Needs the drive health notifications above."
+        }
+        checked={lim.newSectors}
+        disabled={!v.healthAlerts}
+        onChange={(newSectors) => {
+          setLim({ newSectors });
+        }}
+      />
+      <SwitchRow
+        label="Notify when a drive’s verdict changes"
+        description={
+          v.healthAlerts
+            ? "When a drive goes from “Good” to “Watch” or “Replace soon”, or back. A drive that could not be read does not count as a change."
+            : "Needs the drive health notifications above."
+        }
+        checked={lim.verdictChange}
+        disabled={!v.healthAlerts}
+        onChange={(verdictChange) => {
+          setLim({ verdictChange });
+        }}
+      />
+    </Group>
+  );
+}
+
+/** A temperature limit: automatic (0), or a number of °C. */
+function TempLimitInput({
+  label,
+  value,
+  fallback,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  fallback: number;
+  onChange: (v: number) => unknown;
+}) {
+  const auto = value === 0;
+  const id = useId();
+  return (
+    <span className="flex items-center gap-3">
+      <span className="w-20 text-right text-fg-muted">{label}</span>
+      <span className="flex items-center gap-1.5">
+        <input
+          id={id}
+          type="checkbox"
+          className="size-4 accent-(--color-accent)"
+          checked={auto}
+          onChange={(e) => {
+            void onChange(e.target.checked ? 0 : fallback);
+          }}
+        />
+        <label htmlFor={id}>Automatic</label>
+      </span>
+      <NumberInput
+        label={`${label}: running hot from`}
+        value={auto ? fallback : value}
+        min={30}
+        max={90}
+        suffix="°C"
+        disabled={auto}
+        onChange={onChange}
+      />
+    </span>
   );
 }
 
@@ -1331,7 +1574,7 @@ function Code({ children }: { children: ReactNode }) {
  * label and described by its description, so a screen reader reads both when
  * focus enters one of the controls.
  */
-function Row({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
+function Row({ label, description, children }: { label: string; description?: ReactNode; children?: ReactNode }) {
   const id = useId();
   return (
     <div

@@ -117,7 +117,15 @@ type Display struct {
 	// their folders' totals.
 	ShowHidden bool    `json:"showHidden"`
 	Density    Density `json:"density"`
+	// Columns lists the optional tree columns shown, in TreeColumns
+	// order: none by default.
+	Columns []string `json:"columns"`
 }
+
+// TreeColumns are the optional columns of the tree, in the order shown:
+// the number of folders, the average file size, the space saved on disk,
+// the attributes and the owner.
+var TreeColumns = []string{"folders", "avgSize", "saved", "attributes", "owner"}
 
 // Cleanup settings.
 type Cleanup struct {
@@ -214,6 +222,26 @@ type Integration struct {
 	// it reports failing, its spare blocks run out, more bad sectors, wear
 	// crossing 80, 90 or 100% of its rating. Each change is told once.
 	HealthAlerts bool `json:"healthAlerts"`
+	// Health holds the limits of the drive health verdict and its alerts.
+	Health HealthLimits `json:"health"`
+}
+
+// HealthLimits are the thresholds of the drive health verdict, its advice
+// and its alerts. A temperature of 0 is automatic: the drive's own warning
+// limit, else 50 °C for hard disks and 60 °C for SSDs.
+type HealthLimits struct {
+	// TempHDD and TempSSD are the temperatures, in °C, from which a hard
+	// disk or an SSD counts as running hot; 0 for automatic.
+	TempHDD int `json:"tempHDD"`
+	TempSSD int `json:"tempSSD"`
+	// WearPercent is the share of the rated endurance used from which an
+	// SSD is to be watched, and alerted about (then at every further 10%).
+	WearPercent int `json:"wearPercent"`
+	// NewSectors alerts about every new bad (reallocated, pending,
+	// uncorrectable) sector and media error.
+	NewSectors bool `json:"newSectors"`
+	// VerdictChange alerts when a drive's verdict changes.
+	VerdictChange bool `json:"verdictChange"`
 }
 
 // DriveAlert is the low-space threshold of one drive.
@@ -271,6 +299,13 @@ const (
 	defaultAlertPct = 10
 	defaultAlertGB  = 10
 	maxDrives       = 64
+	// MinHealthTemp and MaxHealthTemp bound the health temperature limits
+	// (0, automatic, aside); DefaultHealthWear is the wear limit of a fresh
+	// install, MinHealthWear the lowest one.
+	MinHealthTemp     = 30
+	MaxHealthTemp     = 90
+	DefaultHealthWear = 80
+	MinHealthWear     = 10
 	// DefaultDupMinSize and MaxDupMinSize bound Duplicates.MinSize.
 	DefaultDupMinSize = 1 << 20
 	MaxDupMinSize     = 1 << 40
@@ -291,6 +326,7 @@ func Defaults() Settings {
 			Units:      UnitsBinary,
 			ShowHidden: true,
 			Density:    DensityComfortable,
+			Columns:    []string{},
 		},
 		Cleanup: Cleanup{
 			DisabledRules: []string{},
@@ -308,6 +344,7 @@ func Defaults() Settings {
 			AlertPercent: defaultAlertPct,
 			AlertGB:      defaultAlertGB,
 			Drives:       []DriveAlert{},
+			Health:       HealthLimits{WearPercent: DefaultHealthWear, NewSectors: true},
 		},
 		Duplicates: Duplicates{MinSize: DefaultDupMinSize},
 		Updates:    Updates{Mode: UpdatesAuto},
@@ -331,6 +368,13 @@ func Normalize(s Settings) Settings {
 	s.Display.SizeMode = oneOf(s.Display.SizeMode, d.Display.SizeMode, SizeOnDisk)
 	s.Display.Units = oneOf(s.Display.Units, d.Display.Units, UnitsDecimal)
 	s.Display.Density = oneOf(s.Display.Density, d.Display.Density, DensityCompact)
+	columns := make([]string, 0, len(TreeColumns))
+	for _, c := range TreeColumns {
+		if slices.Contains(s.Display.Columns, c) {
+			columns = append(columns, c)
+		}
+	}
+	s.Display.Columns = columns
 
 	s.Cleanup.DisabledRules = cleanList(s.Cleanup.DisabledRules, func(string) bool { return true }, false)
 	if s.Cleanup.StaleMonths <= 0 {
@@ -392,7 +436,22 @@ func normalizeIntegration(in Integration) Integration {
 		}
 	}
 	in.Drives = drives
+	in.Health.TempHDD = clampTemp(in.Health.TempHDD)
+	in.Health.TempSSD = clampTemp(in.Health.TempSSD)
+	if in.Health.WearPercent <= 0 {
+		in.Health.WearPercent = DefaultHealthWear
+	}
+	in.Health.WearPercent = min(max(in.Health.WearPercent, MinHealthWear), 100)
 	return in
+}
+
+// clampTemp returns t within MinHealthTemp..MaxHealthTemp, 0 (automatic)
+// if it is not positive.
+func clampTemp(t int) int {
+	if t <= 0 {
+		return 0
+	}
+	return min(max(t, MinHealthTemp), MaxHealthTemp)
 }
 
 // clampAlert returns p within 1..maxPct, def if p is not positive.

@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -71,11 +72,14 @@ func readNative(dev Device) Health {
 	}
 	h.Firmware = cleanString(firstNonEmpty(readSys(dir, "device/firmware_rev"), readSys(dir, "device/rev")))
 	h.Serial = cleanString(firstNonEmpty(readSys(dir, "device/serial"), vpdSerial(dir), byIDSerial(name, h.Model)))
+	h.osIdentity()
 	// A disk the kernel has runtime-suspended would be resumed (spun up)
-	// by the reads below, the hwmon temperature included (drivetemp asks
-	// the drive): leave it alone. A disk in standby by its own timer or
-	// hdparm -y is not seen here; only smartctl, with -n standby, is
-	// asked anything ATA, and it checks the power mode itself.
+	// by the reads below: leave it alone. A disk in standby by its own
+	// timer or hdparm -y is not seen here; it is sent nothing that could
+	// spin it up: the ATA commands only after CHECK POWER MODE (see
+	// readSATLinux), and the hwmon temperature (drivetemp sends SMART and
+	// SCT commands to the drive) only once the disk answered awake, does
+	// not rotate, or its I/O counters show it in use.
 	if readSys(dir, "device/power/runtime_status") == "suspended" {
 		h.Asleep = true
 		h.method("runtime-pm")
@@ -87,23 +91,50 @@ func readNative(dev Device) Health {
 		}
 		return h
 	}
-	if t, ok := hwmonTemp(dir); ok {
-		h.Temperature = new(t)
-		h.method("hwmon")
-	}
 	if m := nvmeName.FindStringSubmatch(name); m != nil {
+		// The NVMe driver's hwmon reads the SMART / Health log: an SSD,
+		// nothing to spin up.
+		readHwmon(&h, dir)
 		readNVMeLinux(&h, m[1], name)
 	} else {
 		if strings.EqualFold(dev.Info.Bus, "SATA") {
 			h.Protocol = ProtocolATA
 		}
-		h.note("SMART attributes are read through smartctl, which needs root.")
-		h.NeedsAdmin = os.Geteuid() != 0
+		// awake is asked once: a second probe would compare the counters
+		// with the first one's last sample, taken a moment ago.
+		awake := sync.OnceValue(func() bool { return !mayRotate(dev) || blockAwake(name) })
+		answered := readSCSIDiskLinux(&h, dev, name, dir, awake)
+		if h.Temperature == nil && !h.Asleep && !h.powerUnknown && (answered || awake()) {
+			readHwmon(&h, dir)
+		}
 	}
 	if h.HasData() {
 		h.Source = SourceNative
 	}
 	return h
+}
+
+// readSCSIDiskLinux reads a SCSI disk (SATA through libata, a drive in a
+// USB enclosure) through ATA PASS-THROUGH as root; others are left to
+// smartctl, which needs root too. awake reports whether the disk does not
+// rotate or is in use (see blockAwake). It returns whether the drive
+// answered awake: its power mode was read as active, or it was read as
+// one that does not rotate or is in use.
+func readSCSIDiskLinux(h *Health, dev Device, name, dir string, awake func() bool) bool {
+	if !sdName.MatchString(name) || IsVirtual(dev) {
+		h.note("SMART attributes are read through smartctl, which needs root.")
+		h.NeedsAdmin = os.Geteuid() != 0
+		return false
+	}
+	h.bridge = usbBridgeLinux(dir)
+	if (!h.bridge.IsUSB() || h.bridge.TriesSAT()) && readSATLinux(h, name, awake) {
+		return !h.Asleep
+	}
+	if os.Geteuid() != 0 {
+		h.note("SMART attributes are read through smartctl, which needs root.")
+		h.NeedsAdmin = true
+	}
+	return false
 }
 
 // readNVMeLinux asks the controller (/dev/nvme0, else the namespace) for
@@ -173,6 +204,14 @@ func nvmeAdmin(fd uintptr, opcode uint8, nsid, cdw10 uint32, data []byte) error 
 		return errors.New("NVMe status 0x" + strconv.FormatUint(uint64(r), 16))
 	}
 	return nil
+}
+
+// readHwmon takes the hwmon temperature into h, if there is one.
+func readHwmon(h *Health, dir string) {
+	if t, ok := hwmonTemp(dir); ok {
+		h.Temperature = new(t)
+		h.method("hwmon")
+	}
 }
 
 // hwmonTemp reads the temperature hwmon gives for the device: NVMe drives

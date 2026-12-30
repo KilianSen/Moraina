@@ -347,6 +347,12 @@ export interface Item {
      * scanned: its size is the target's.
      */
     "followed"?: boolean;
+
+    /**
+     * Linked marks a file that is a further hard link of data counted on
+     * another node: it allocates nothing here.
+     */
+    "linked"?: boolean;
     "hasChildren": boolean;
 
     /**
@@ -367,6 +373,15 @@ export interface Item {
      * Change is set while the scan is compared with a baseline (Diff.Rows).
      */
     "change"?: Change | null;
+}
+
+/**
+ * Moved says that the node From became the node To in a refresh: the
+ * same file or folder under another name or in another folder.
+ */
+export interface Moved {
+    "from": number;
+    "to": number;
 }
 
 /**
@@ -391,6 +406,14 @@ export interface Origin {
      * the path are refused.
      */
     "remote": boolean;
+
+    /**
+     * LinksUnknown: saved by an older version (snapshot format before
+     * 1.2, or a JSON report), which did not flag a file's further hard
+     * links, and the tree has files that may be such links (see
+     * Tree.MayHideLinks). Their copies may be counted as reclaimable.
+     */
+    "linksUnknown"?: boolean;
 }
 
 /**

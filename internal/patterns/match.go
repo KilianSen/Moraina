@@ -33,6 +33,7 @@ var archiveSuffixes = [][]byte{
 // (the path check of project rules, reading a .gitignore or the parent
 // directory) run only for entries that already fit a rule otherwise.
 func (m *Matcher) Match(dir string, l Listing) (self Tag, tags []Tag) {
+	dir = m.canonical(dir)
 	var buf [256]byte
 	ctx := listingCtx{m: m, dir: dir, l: l}
 	if len(m.selfDirs) > 0 {
@@ -79,7 +80,7 @@ func (m *Matcher) Match(dir string, l Listing) (self Tag, tags []Tag) {
 // MatchPath recognizes a single absolute path by the path rules only. The
 // scanner uses it for the scan root, which no listing contains.
 func (m *Matcher) MatchPath(path string) Tag {
-	path, abs := m.os.clean(path)
+	path, abs := m.os.clean(m.canonical(path))
 	if !abs {
 		return 0
 	}
@@ -91,6 +92,22 @@ func (m *Matcher) MatchPath(path string) Tag {
 		return t
 	}
 	return m.childOf[m.key(parent)]
+}
+
+// canonical returns the absolute path p with a drive letter that stands
+// for another place (Env.DriveAlias) replaced by that place, and p itself
+// otherwise. Rules about paths then apply to a scan through a subst or
+// network drive as to the place itself.
+func (m *Matcher) canonical(p string) string {
+	if m.alias == nil {
+		return p
+	}
+	if a := m.alias(p); a != "" {
+		if c, abs := m.os.clean(a); abs {
+			return c
+		}
+	}
+	return p
 }
 
 func (m *Matcher) matchDir(k []byte, ctx *listingCtx) Tag {
@@ -168,11 +185,11 @@ func (c *listingCtx) confirm(r *dirRule, k []byte) bool {
 	switch {
 	case !r.markers.empty() && !c.has(r.markers):
 		return false
-	case !r.evidence.empty() && !c.has(r.evidence):
+	case !r.evidence.empty() && !c.has(r.evidence) && (!r.workspace || !c.m.inWorkspace(c.dir, r.evidence)):
 		return false
 	case r.project && c.inSoftware():
 		return false
-	case r.gitignored && !c.gitignores(k):
+	case r.gitignored && !c.gitignores(k) && !c.m.ancestorIgnores(c.dir, string(k)):
 		return false
 	}
 	return true

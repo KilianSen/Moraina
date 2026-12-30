@@ -121,6 +121,7 @@ type Scan struct {
 	origin   *Origin      // set for a scan read back from a snapshot; see Loaded
 	follower follower     // with FollowLinks
 	refresh  refreshState // live refresh after the scan; see refresh.go
+	stuckKey string       // the volume listing calls left behind are counted by; see stuck.go
 }
 
 // idleDelay, set by tests through SetIdleDelay, holds Idle back after Done
@@ -149,6 +150,12 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 	if err != nil {
 		return nil, err
 	}
+	// On Windows the volume is known from the path: refuse a share that
+	// still holds too many calls of cancelled scans before opening it.
+	key := stuckKey(abs, 0)
+	if _, err := stuckBudget(key, abs, 1); err != nil {
+		return nil, err
+	}
 	fi, err := os.Stat(abs)
 	if err != nil {
 		return nil, err
@@ -158,6 +165,12 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 	}
 	if opts.Workers <= 0 {
 		opts.Workers = min(max(8, 2*runtime.NumCPU()), 64)
+	}
+	if key == "" {
+		key = stuckKey(abs, devOf(fi))
+	}
+	if opts.Workers, err = stuckBudget(key, abs, opts.Workers); err != nil {
+		return nil, err
 	}
 	testLister := opts.list != nil
 	if opts.list == nil {
@@ -180,6 +193,7 @@ func Start(root string, generation int, opts Options) (*Scan, error) {
 		start:      time.Now(),
 		done:       make(chan struct{}),
 		idle:       make(chan struct{}),
+		stuckKey:   key,
 	}
 	s.Tree.Root.mtime.Store(fi.ModTime().Unix())
 	s.rootDev = devOf(fi)
@@ -211,7 +225,7 @@ func (s *Scan) startListing() {
 	workers, listers := new(sync.WaitGroup), new(sync.WaitGroup)
 	for range s.opts.Workers {
 		workers.Go(func() {
-			l := startLister(s.opts.list, s.vol, listers)
+			l := startLister(s.opts.list, s.vol, s.stuckKey, listers)
 			defer l.close()
 			for {
 				it, ok := s.q.pop()
@@ -331,17 +345,25 @@ type listResult struct {
 
 // listerHandle runs the listing calls of one worker on its own goroutine.
 type listerHandle struct {
-	req chan string
-	res chan listResult
-	vol *volInfo // what the listings are for
+	req  chan string
+	res  chan listResult
+	vol  *volInfo // what the listings are for
+	call *listCall
 }
 
-func startLister(list lister, vol *volInfo, wg *sync.WaitGroup) *listerHandle {
-	l := &listerHandle{req: make(chan string), res: make(chan listResult, 1), vol: vol}
-	req, res := l.req, l.res
+// startLister starts the goroutine of a worker's listing calls, on a
+// volume known by key to the count of calls left behind (stuck.go).
+func startLister(list lister, vol *volInfo, key string, wg *sync.WaitGroup) *listerHandle {
+	l := &listerHandle{req: make(chan string), res: make(chan listResult, 1), vol: vol, call: &listCall{key: key}}
+	req, res, call := l.req, l.res, l.call
 	wg.Go(func() {
+		// Locked to its thread, which a call left behind is cancelled on.
+		call.thread = lockThread()
+		defer unlockThread(call.thread)
 		for path := range req {
+			call.begin()
 			entries, err := list(path, vol)
+			call.end()
 			res <- listResult{entries, err} // buffered: never blocks
 		}
 	})
@@ -357,6 +379,7 @@ func (s *Scan) list(l *listerHandle, path string) (listResult, bool) {
 	case r := <-l.res:
 		return r, s.ctx.Err() == nil
 	case <-s.ctx.Done():
+		l.call.abandon()
 		return listResult{}, false
 	}
 }
@@ -689,6 +712,7 @@ func listDirStd(path string, _ *volInfo) ([]entry, error) {
 		}
 		e.mtime = fi.ModTime().Unix()
 		e.hidden = stdHidden(e.name, fi)
+		e.cloud = stdCloud(fi)
 		switch {
 		case fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0:
 			e.link = true

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import {
   CircleCheck,
@@ -47,7 +47,7 @@ import {
 import { dirOf } from "../lib/duplicates";
 import { formatBytes, formatCount, formatDuration } from "../lib/format";
 import { useDarkMode, useDevicePixelRatio, useSize, useThrottled } from "../lib/hooks";
-import type { Selection } from "../lib/selection";
+import { type Selection, arrowTo, isUpLevelKey } from "../lib/selection";
 import { displayName } from "../lib/display";
 import { AdviceList, Chip } from "./Advice";
 import { DriveHealthBadge } from "./DriveHealth";
@@ -1000,8 +1000,8 @@ interface Row {
   right: React.ReactNode;
 }
 
-/** A list of files; clicking one selects it in the tree. */
-function FileList({
+/** A list of files; clicking one selects it in the tree. Exported for its tests. */
+export function FileList({
   rows,
   rootPath,
   label,
@@ -1016,8 +1016,21 @@ function FileList({
   onSelect: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, id: number) => void;
 }) {
+  const uid = useId();
   const selectable = rows.filter((r) => r.id !== NO_NODE);
+  const cursor = selectable.find((r) => r.id === sel.cursor);
+  // A cursor moved by the keyboard is scrolled into view; a clicked one is in view already.
+  const keyed = useRef(false);
+  useEffect(() => {
+    if (keyed.current) {
+      keyed.current = false;
+      document.getElementById(`${uid}row-${sel.cursor}`)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [sel.cursor, uid]);
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (isUpLevelKey(e)) {
+      return; // not the list's: the scan view goes up a folder
+    }
     const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
     if (!step || selectable.length === 0) {
       return;
@@ -1025,12 +1038,28 @@ function FileList({
     e.preventDefault();
     const i = selectable.findIndex((r) => r.id === sel.cursor);
     const next = selectable[i < 0 ? 0 : Math.max(0, Math.min(selectable.length - 1, i + step))];
-    if (next) {
+    keyed.current = next !== undefined && next.id !== sel.cursor;
+    if (
+      next &&
+      !arrowTo(
+        e,
+        sel,
+        selectable.map((r) => r.id),
+        next.id,
+      )
+    ) {
       onSelect(next.id);
     }
   };
   return (
-    <div role="listbox" tabIndex={0} aria-label={label} className="py-1 outline-none" onKeyDown={onKeyDown}>
+    <div
+      role="listbox"
+      tabIndex={0}
+      aria-label={label}
+      aria-activedescendant={cursor ? `${uid}row-${cursor.id}` : undefined}
+      className="group py-1 outline-none"
+      onKeyDown={onKeyDown}
+    >
       {rows.map((r) => {
         const node = r.id !== NO_NODE;
         const selected = node && sel.ids.has(r.id);
@@ -1040,13 +1069,14 @@ function FileList({
           <div
             // A file outside the scan has no node id, but its path is unique.
             key={node ? r.id : r.path}
+            id={node ? `${uid}row-${r.id}` : undefined}
             role="option"
             aria-selected={selected}
             aria-disabled={!node}
             title={node ? displayName(r.path) : `${displayName(r.path)}\nNot part of the scan`}
             className={`flex h-11 cursor-default items-center gap-2 px-3 ${
               selected ? "bg-select" : node ? "hover:bg-hover" : "opacity-70"
-            }`}
+            } ${node && r.id === sel.cursor ? "group-focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]" : ""}`}
             onClick={() => {
               if (node) {
                 onSelect(r.id);

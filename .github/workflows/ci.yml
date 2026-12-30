@@ -1,8 +1,8 @@
 name: CI
 
-# CI minutes are billed for this private repository (macOS counts 10x,
-# Windows 2x), so CI runs on pull requests only: pushes are checked by the
-# lefthook pre-push hook (lint for all three OSes, Go tests, frontend).
+# CI runs on pull requests only, which keeps the macOS and Windows runners
+# for what gets merged: pushes are checked by the lefthook pre-push hook
+# (lint for all three OSes, Go tests, frontend).
 # Pull requests into staging get the cheap jobs (lint, frontend, Linux
 # tests); the release pull request into master, whose checks are required,
 # gets everything: tests on all three OSes and the builds.
@@ -75,9 +75,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The root package (the Wails app) needs cgo with GTK/WebKitGTK
-        # headers on Linux; the purego tag builds Wails without them, and
-        # cgo stays on for -race. Windows and macOS only for master.
+        # The Wails app (internal/app, built by the root package) needs cgo
+        # with GTK/WebKitGTK headers on Linux; the purego tag builds Wails
+        # without them, and cgo stays on for -race. Windows and macOS only for master.
         include: >-
           ${{ fromJSON(github.base_ref == 'staging'
             && '[{"os":"ubuntu-24.04","tags":"-tags=purego"}]'
@@ -89,7 +89,7 @@ jobs:
           go-version-file: go.mod
       - name: Placeholder for the embedded frontend
         # main.go embeds frontend/dist, which only exists after a frontend
-        # build; the root package's tests do not need its contents.
+        # build; the tests do not need its contents.
         shell: bash
         run: mkdir -p frontend/dist && touch frontend/dist/.keep
       - name: go test
@@ -99,6 +99,11 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test -race ${{ matrix.tags }} ./internal/... ./cmd/... ./tools/... .
+      - name: go test (server build)
+        # The server build (-tags server, Taskfile.yml) compiles internal/app
+        # with serverMode set: its branches are only tested here.
+        if: runner.os == 'Linux'
+        run: go test -short -tags server,purego ./internal/app/
       - name: CLI smoke test
         shell: bash
         run: |
@@ -165,8 +170,8 @@ jobs:
         run: go build -trimpath -ldflags "-s -w -X main.version=ci-${GITHUB_SHA::7}" -o "bin/moraina-cli$(go env GOEXE)" ./cmd/moraina-cli
       - name: Run moraina-cli
         run: bin/moraina-cli --version && bin/moraina-cli scan --top 3 .
-      # Only on request: artifact storage is shared by all private
-      # repositories of the account. Releases carry the real builds.
+      # Only on request: artifact storage is limited, and releases carry the
+      # real builds.
       - if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

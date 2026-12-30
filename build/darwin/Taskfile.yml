@@ -6,6 +6,13 @@ includes:
 vars:
   # Docker image for cross-compilation (used when building on non-macOS)
   CROSS_IMAGE: wails-cross
+  # The oldest macOS Moraina runs on: the oldest the Go toolchain in go.mod
+  # supports (Go 1.27 requires macOS 13; its linker stamps 13.0 into
+  # binaries it links itself, such as moraina-cli). Keep it equal to
+  # LSMinimumSystemVersion in Info.plist and Info.dev.plist and to the
+  # README. Wails' cgo files ask for 10.13, which the linker raises to 11.0
+  # on arm64; the flags below come after theirs and win.
+  MACOS_MIN: '13.0'
 
 tasks:
   build:
@@ -54,9 +61,9 @@ tasks:
       GOOS: darwin
       CGO_ENABLED: '{{if (has "purego" (splitList "," (.EXTRA_TAGS | default "")))}}0{{else}}1{{end}}'
       GOARCH: '{{.ARCH | default ARCH}}'
-      CGO_CFLAGS: "-mmacosx-version-min=12.0"
-      CGO_LDFLAGS: "-mmacosx-version-min=12.0"
-      MACOSX_DEPLOYMENT_TARGET: "12.0"
+      CGO_CFLAGS: "-mmacosx-version-min={{.MACOS_MIN}}"
+      CGO_LDFLAGS: "-mmacosx-version-min={{.MACOS_MIN}}"
+      MACOSX_DEPLOYMENT_TARGET: "{{.MACOS_MIN}}"
 
   build:docker:
     summary: Cross-compiles for macOS using Docker (for Linux/Windows hosts)
@@ -117,10 +124,45 @@ tasks:
       - wails3 tool lipo -output "{{.BIN_DIR}}/{{.APP_NAME}}" -input "{{.BIN_DIR}}/{{.APP_NAME}}-amd64" -input "{{.BIN_DIR}}/{{.APP_NAME}}-arm64"
       - rm -f "{{.BIN_DIR}}/{{.APP_NAME}}-amd64" "{{.BIN_DIR}}/{{.APP_NAME}}-arm64"
 
+  build:cli:
+    summary: Builds moraina-cli, which the `.app` bundle carries in Contents/MacOS
+    desc: |
+      Settings › Integration › Command line links it (and Moraina) into
+      /usr/local/bin (internal/app/clitools.go).
+    run: when_changed
+    cmds:
+      - go build -trimpath -buildvcs=false -ldflags="-w -s -X main.version={{.VERSION}}" -o "{{.OUTPUT}}" ./cmd/moraina-cli
+    vars:
+      DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}-cli'
+      OUTPUT: '{{ .OUTPUT | default .DEFAULT_OUTPUT }}'
+    env:
+      GOOS: darwin
+      CGO_ENABLED: '0'
+      GOARCH: '{{.ARCH | default ARCH}}'
+
+  build:cli:universal:
+    summary: Builds moraina-cli as a universal binary (arm64 + amd64)
+    deps:
+      - task: build:cli
+        vars:
+          ARCH: amd64
+          OUTPUT: "{{.BIN_DIR}}/{{.APP_NAME}}-cli-amd64"
+      - task: build:cli
+        vars:
+          ARCH: arm64
+          OUTPUT: "{{.BIN_DIR}}/{{.APP_NAME}}-cli-arm64"
+    cmds:
+      - cmd: lipo -create -output "{{.BIN_DIR}}/{{.APP_NAME}}-cli" "{{.BIN_DIR}}/{{.APP_NAME}}-cli-amd64" "{{.BIN_DIR}}/{{.APP_NAME}}-cli-arm64"
+        platforms: [darwin]
+      - cmd: wails3 tool lipo -output "{{.BIN_DIR}}/{{.APP_NAME}}-cli" -input "{{.BIN_DIR}}/{{.APP_NAME}}-cli-amd64" -input "{{.BIN_DIR}}/{{.APP_NAME}}-cli-arm64"
+        platforms: [linux, windows]
+      - rm -f "{{.BIN_DIR}}/{{.APP_NAME}}-cli-amd64" "{{.BIN_DIR}}/{{.APP_NAME}}-cli-arm64"
+
   package:
     summary: Packages the application into a `.app` bundle
     deps:
       - task: build
+      - task: build:cli
     cmds:
       - task: create:app:bundle
 
@@ -128,6 +170,7 @@ tasks:
     summary: Packages darwin universal binary (arm64 + amd64)
     deps:
       - task: build:universal
+      - task: build:cli:universal
     cmds:
       - task: create:app:bundle
 
@@ -173,7 +216,11 @@ tasks:
           cp build/darwin/Assets.car "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"
         fi
       - cp "{{.BIN_DIR}}/{{.APP_NAME}}" "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS"
+      # The command-line tool (build:cli), signed with the app below.
+      - cp "{{.BIN_DIR}}/{{.APP_NAME}}-cli" "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS"
       - cp build/darwin/Info.plist "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents"
+      # The license and the third-party notices (go run ./tools/notices).
+      - cp LICENSE THIRD-PARTY-NOTICES.md "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"
       - task: '{{if eq OS "darwin"}}codesign:adhoc{{else}}codesign:skip{{end}}'
 
   codesign:adhoc:
