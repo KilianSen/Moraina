@@ -8,7 +8,10 @@ tasks:
     # two `go mod tidy` processes racing on go.mod can corrupt it (#4637).
     run: once
     cmds:
-      - go mod tidy
+      # Not in CI: the build runs this next to `npm ci`, and go mod tidy
+      # then walks a half-unpacked frontend/node_modules and fails. CI
+      # builds from the go.mod as committed.
+      - 'if [ -z "$CI" ]; then go mod tidy; fi'
 
   install:frontend:deps:
     summary: Install frontend dependencies
