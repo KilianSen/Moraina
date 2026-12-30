@@ -6,8 +6,8 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/go-ole/go-ole v1.3.0
 	github.com/godbus/dbus/v5 v5.2.4
-	github.com/mattn/go-runewidth v0.0.33
-	github.com/wailsapp/wails/v3 v3.1.0
+	github.com/mattn/go-runewidth v0.0.34
+	github.com/wailsapp/wails/v3 v3.2.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
 )
