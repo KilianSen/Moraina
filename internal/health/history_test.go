@@ -63,7 +63,7 @@ func TestHistoryCompaction(t *testing.T) {
 	start := now.Add(-6 * 366 * 24 * time.Hour)
 	// Every 6 hours for six years.
 	for at := start; !at.After(now); at = at.Add(6 * time.Hour) {
-		h.series["dA"] = append(h.series["dA"], Sample{T: at.Unix(), PercentUsed: new(1), Temperature: new(30 + at.Hour()/6)})
+		h.series["dA"] = append(h.series["dA"], Sample{T: at.Unix(), PercentUsed: new(1), Temperature: new(30 + at.UTC().Hour()/6)})
 	}
 	if err := h.Compact(now); err != nil {
 		t.Fatal(err)
@@ -77,8 +77,9 @@ func TestHistoryCompaction(t *testing.T) {
 	if n := len(got); n < 1900 || n > 2000 {
 		t.Errorf("%d samples after compaction", n)
 	}
-	// A merged day keeps its last temperature and its range.
-	if d := got[0]; d.TempMin == nil || d.TempMax == nil || *d.TempMin > *d.Temperature || *d.TempMax < *d.Temperature || *d.TempMax-*d.TempMin != 3 {
+	// A merged day keeps its last temperature and its range. The oldest
+	// kept day is cut by the retention, so look at the one after it.
+	if d := got[1]; d.TempMin == nil || d.TempMax == nil || *d.TempMin > *d.Temperature || *d.TempMax < *d.Temperature || *d.TempMax-*d.TempMin != 3 {
 		t.Errorf("merged day %+v", d)
 	}
 	if last := got[len(got)-1]; last.TempMin != nil || last.T != now.Unix() {
