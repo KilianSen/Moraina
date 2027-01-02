@@ -8,6 +8,7 @@ import {
   CopyCheck,
   FileClock,
   Files,
+  FolderOpen,
   FolderSearch,
   Globe,
   Grid3x3,
@@ -58,6 +59,7 @@ interface Props {
   theme: Theme;
   onScan: (path: string, newTab: boolean) => void;
   onPickFolder: (newTab: boolean) => void;
+  onOpenFile: (newTab: boolean) => void;
   onOpenRecent: (path: string) => void;
   onNewTab: () => void;
   onScanCommand: (cmd: string) => void;
@@ -259,6 +261,16 @@ export function CommandPalette(p: Props) {
         icon: FolderSearch,
         run: (h, newTab) => {
           h.onPickFolder(newTab);
+        },
+      },
+      {
+        id: "action:open-scan",
+        group: "Actions",
+        label: "Open saved scan…",
+        keywords: "snapshot moraina open file browse",
+        icon: FolderOpen,
+        run: (h, newTab) => {
+          h.onOpenFile(newTab);
         },
       },
       {

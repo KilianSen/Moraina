@@ -28,7 +28,15 @@ import { Theme } from "../lib/settings";
 afterEach(cleanup);
 
 /** The app around the palette: a search box a command focuses, as ScanView's does. */
-function Host({ onCommand, canRescan = true }: { onCommand: (cmd: string) => void; canRescan?: boolean }) {
+function Host({
+  onCommand,
+  canRescan = true,
+  onOpenFile = vi.fn(),
+}: {
+  onCommand: (cmd: string) => void;
+  canRescan?: boolean;
+  onOpenFile?: (newTab: boolean) => void;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -54,6 +62,7 @@ function Host({ onCommand, canRescan = true }: { onCommand: (cmd: string) => voi
             theme={Theme.ThemeSystem}
             onScan={vi.fn()}
             onPickFolder={vi.fn()}
+            onOpenFile={onOpenFile}
             onOpenRecent={vi.fn()}
             onNewTab={vi.fn()}
             onScanCommand={onCommand}
@@ -151,6 +160,16 @@ describe("CommandPalette", () => {
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "k", ctrlKey: true });
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    });
+  });
+
+  it("opens a saved scan once the palette is gone", async () => {
+    const onOpenFile = vi.fn();
+    render(<Host onCommand={vi.fn()} onOpenFile={onOpenFile} />);
+    fireEvent.click(screen.getByRole("button", { name: "open palette" }));
+    fireEvent.click(screen.getByRole("option", { name: /Open saved scan/ }));
+    await waitFor(() => {
+      expect(onOpenFile).toHaveBeenCalledWith(false);
     });
   });
 });
