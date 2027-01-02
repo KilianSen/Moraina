@@ -577,6 +577,25 @@ export default function App() {
     },
     [showSomewhere],
   );
+
+  const pickSnapshot = useCallback(
+    (inNewTab: boolean) => {
+      Disk.PickSnapshot()
+        .then((path) => {
+          if (path) {
+            if (inNewTab) {
+              newTab(makeRequest("open", path));
+            } else {
+              showSomewhere("open", path);
+            }
+          }
+        })
+        .catch((e: unknown) => {
+          setDropError(e instanceof Error ? e.message : String(e));
+        });
+    },
+    [newTab, showSomewhere],
+  );
   const onHistory = useCallback((path: string) => {
     setHistoryFor(path);
   }, []);
@@ -750,6 +769,7 @@ export default function App() {
               }
             }}
             onPickFolder={pickFolder}
+            onOpenFile={pickSnapshot}
             onOpenRecent={onOpenInNewTab}
             onNewTab={() => {
               newTab(null);
